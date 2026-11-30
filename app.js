@@ -111,7 +111,10 @@ function renderAccounts() {
 
 // ----- Import -----
 async function decodeFile(file) {
-  const buf = await file.arrayBuffer();
+  let buf;
+  try { buf = await file.arrayBuffer(); } catch { // manche Cloud-Dateien (Drive) lassen sich nur per FileReader lesen
+    buf = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(new Error('Datei konnte nicht gelesen werden – bitte zuerst auf das Gerät herunterladen.')); r.readAsArrayBuffer(file); });
+  }
   let text;
   try { text = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { text = new TextDecoder('windows-1252').decode(buf); }
   return text.replace(/^﻿/, '');
@@ -135,10 +138,17 @@ function renderImport() {
 
 async function previewImport(file) {
   const out = $('imp-preview');
+  const step = msg => { out.innerHTML = `<div class="${CARD} text-sm text-zinc-400">${esc(msg)}</div>`; };
   try {
+    step(`Lese „${file.name}“ (${Math.round(file.size / 1024)} KB)…`);
     const text = await decodeFile(file);
-    const rows = Papa.parse(text, { skipEmptyLines: false }).data; // Trennzeichen automatisch
-    const res = await FinParse.parseRows(rows);
+    step('Erkenne Format…');
+    let res = null, lastErr = null;
+    for (const delimiter of ['', ';', ',', '\t']) { // erst automatisch, dann feste Trennzeichen
+      try { res = await FinParse.parseRows(Papa.parse(text, { skipEmptyLines: false, delimiter }).data); break; } catch (e) { lastErr = e; }
+    }
+    if (!res) throw lastErr || new Error('Format nicht erkannt.');
+    step(`${res.transactions.length + res.events.length} Zeilen erkannt – prüfe auf Duplikate…`);
     const acc = accounts.find(a => a.id === $('imp-acc').value);
     const cashId = $('imp-cash').value || null;
     const isTR = res.profileId === 'trade_republic';
