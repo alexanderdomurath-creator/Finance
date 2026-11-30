@@ -21,8 +21,15 @@ function toast(msg) {
 
 // ---------- Auth ----------
 async function boot() {
-  const { data: { session } } = await sb.auth.getSession();
-  showSession(session);
+  let session = null;
+  try { // getSession kann hängen (blockierter Auth-Lock) -> nach 8 s trotzdem das Login zeigen
+    session = await Promise.race([
+      sb.auth.getSession().then(r => r.data.session),
+      new Promise((_, rej) => setTimeout(() => rej(new Error('Zeitüberschreitung beim Laden der Anmeldung')), 8000)),
+    ]);
+  } catch (e) { $('login-msg').textContent = e.message; }
+  $('boot').classList.add('hidden');
+  await showSession(session);
   sb.auth.onAuthStateChange((_e, s) => showSession(s));
 }
 async function showSession(session) {

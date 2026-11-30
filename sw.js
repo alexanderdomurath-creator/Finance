@@ -1,6 +1,6 @@
 // Network-First Service Worker mit Offline-Fallback für die App-Shell.
 // Bei Änderungen an app.js/parse.js/index.html: SHELL_CACHE hochzählen UND ?v= in index.html.
-const SHELL_CACHE = 'finance-shell-v4';
+const SHELL_CACHE = 'finance-shell-v5';
 const SHELL_ASSETS = ['./', './index.html', './app.js', './parse.js', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 const CDN_ASSETS = [
   'https://cdn.tailwindcss.com/3.4.17',

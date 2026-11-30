@@ -12,6 +12,23 @@
   <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png">
   <link rel="apple-touch-icon" href="./icon-192.png">
   <link rel="manifest" href="./manifest.webmanifest">
+  <script>
+    // Fehler sichtbar machen (am Handy gibt es kein F12) + Notausgang gegen veraltete Caches
+    function showBootError(msg) {
+      var b = document.getElementById('boot'); if (!b) return;
+      b.classList.remove('hidden');
+      b.style.color = '#fbbf24';
+      b.innerHTML = 'Fehler: ' + String(msg).replace(/</g, '&lt;') + '<br><button onclick="resetApp()" style="margin-top:8px;padding:6px 12px;border:1px solid #52525b;border-radius:8px;color:#e4e4e7">App zurücksetzen &amp; neu laden</button>';
+    }
+    function resetApp() {
+      var jobs = [];
+      if (navigator.serviceWorker) jobs.push(navigator.serviceWorker.getRegistrations().then(function (rs) { return Promise.all(rs.map(function (r) { return r.unregister(); })); }));
+      if (window.caches) jobs.push(caches.keys().then(function (ks) { return Promise.all(ks.map(function (k) { return caches.delete(k); })); }));
+      Promise.all(jobs).catch(function () {}).then(function () { location.reload(); });
+    }
+    window.addEventListener('error', function (e) { showBootError(e.message || 'Skript konnte nicht geladen werden'); });
+    window.addEventListener('unhandledrejection', function (e) { showBootError((e.reason && e.reason.message) || e.reason); });
+  </script>
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
@@ -22,6 +39,8 @@
       <h1 class="flex items-center gap-2 text-xl font-semibold text-emerald-400"><svg class="w-6 h-6" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4h10l4 5.500L12 21 3 9.500z"/></svg>Stash</h1>
       <div id="userbox" class="text-sm text-zinc-400"></div>
     </header>
+
+    <div id="boot" class="text-sm text-zinc-400">Lade…</div>
 
     <section id="view-login" class="hidden max-w-sm bg-zinc-900 border border-zinc-800 rounded-xl p-5 space-y-3">
       <input id="email" type="email" placeholder="E-Mail" class="w-full bg-zinc-950 border border-zinc-800 rounded px-3 py-2">
@@ -45,6 +64,6 @@
     <div id="toast" class="fixed bottom-4 left-1/2 -translate-x-1/2 bg-zinc-800 border border-zinc-700 rounded-lg px-4 py-2 text-sm hidden"></div>
   </div>
   <script src="parse.js?v=1"></script>
-  <script src="app.js?v=4"></script>
+  <script src="app.js?v=5"></script>
 </body>
 </html>
