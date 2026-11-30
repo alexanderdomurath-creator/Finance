@@ -2,7 +2,7 @@
 -- Ausführen im Supabase SQL-Editor. Idempotent angelegt (if not exists), Policies werden neu gesetzt.
 -- Alle Tabellen: user_id = auth.uid() (Supabase Auth, E-Mail/Passwort), RLS strikt pro Nutzer.
 
-create extension if not exists pgcrypto;
+-- gen_random_uuid() ist in Postgres >= 13 eingebaut, keine Extension nötig.
 
 -- ---------- Konten ----------
 -- giro/card/cash = Zahlungskonten, depot = Wertpapierdepot.
@@ -139,3 +139,16 @@ begin
     execute format('create policy own_rows on %I for all to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid())', t);
   end loop;
 end $$;
+
+-- ---------- Rechte ----------
+-- RLS filtert nur Zeilen; die Rolle braucht zusätzlich Tabellenrechte (in neueren Supabase-Projekten
+-- werden sie für selbst angelegte Tabellen nicht mehr automatisch vergeben -> sonst "permission denied for table ...").
+-- Bewusst nur 'authenticated', nicht 'anon'.
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on
+  fin_accounts, fin_categories, fin_category_rules, fin_transactions, fin_transaction_splits,
+  fin_receipts, fin_instruments, fin_depot_events, fin_prices
+  to authenticated;
+grant select on fin_holdings to authenticated;
+
+notify pgrst, 'reload schema';

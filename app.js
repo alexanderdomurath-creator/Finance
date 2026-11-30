@@ -81,10 +81,19 @@ function renderAccounts() {
     </div>
     <div class="${CARD}"><table class="w-full text-sm">${accounts.map(a => `<tr class="border-t border-zinc-800"><td class="py-2">${esc(a.name)}</td><td>${esc(a.type)}</td><td class="text-zinc-500">${esc(a.profile || '')}</td><td class="text-right"><button data-close="${a.id}" class="text-xs underline text-zinc-400">${a.closed_at ? 'geschlossen ' + a.closed_at : 'als geschlossen markieren'}</button></td></tr>`).join('') || '<tr><td class="text-zinc-500">Noch keine Konten.</td></tr>'}</table></div>`;
   $('acc-add').onclick = async () => {
-    const name = $('acc-name').value.trim(); if (!name) return;
-    const { error } = await sb.from('fin_accounts').insert({ name, type: $('acc-type').value, profile: $('acc-profile').value || null });
-    if (error) return toast(error.message);
-    await loadAccounts(); render();
+    const name = $('acc-name').value.trim();
+    if (!name) return toast('Bitte einen Kontonamen eingeben.');
+    $('acc-add').disabled = true;
+    try {
+      const { error } = await sb.from('fin_accounts').insert({ name, type: $('acc-type').value, profile: $('acc-profile').value || null });
+      if (error) throw error;
+      await loadAccounts(); render();
+      toast(`Konto „${name}“ angelegt`);
+    } catch (e) {
+      console.error('Konto anlegen fehlgeschlagen', e);
+      toast('Konto anlegen fehlgeschlagen: ' + (e.message || e));
+      if ($('acc-add')) $('acc-add').disabled = false;
+    }
   };
   document.querySelectorAll('[data-close]').forEach(b => b.onclick = async () => {
     const a = accounts.find(x => x.id === b.dataset.close); if (a.closed_at) return;
