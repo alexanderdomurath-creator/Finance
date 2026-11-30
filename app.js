@@ -1,7 +1,10 @@
 // Stash – UI & Supabase. Parser-Logik steht in parse.js (global FinParse).
 const SUPABASE_URL = 'https://odaxtofsxgzptrmwmpge.supabase.co';           // gleiches Projekt wie Fuel & Flow
 const SUPABASE_ANON_KEY = 'sb_publishable_g6QltrJ_o277vLibdAx8AQ_XY74jXcq'; // publishable Key, Schutz liegt in RLS
-const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+// Der Standard-Auth-Lock (navigator.locks) kann bei installierter App + offenem Browser-Tab hängen und
+// alle Abfragen blockieren. Für diese Ein-Nutzer-App reicht ein No-Op-Lock.
+const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { lock: async (_name, _timeout, fn) => await fn() } });
+const withTimeout = (promise, ms, label) => Promise.race([promise, new Promise((_, rej) => setTimeout(() => rej(new Error(`${label}: Zeitüberschreitung nach ${ms / 1000} s`)), ms))]);
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -160,13 +163,22 @@ async function previewImport(file) {
     const evs = isTR ? res.events : [];
 
     // vorhandene Hashes für Duplikaterkennung
-    const known = new Set();
-    if (txs.length) {
-      const dates = txs.map(t => t.booking_date).sort();
-      (await fetchAll(() => sb.from('fin_transactions').select('raw_hash').eq('account_id', txAccount).gte('booking_date', dates[0]).lte('booking_date', dates.at(-1)))).forEach(r => known.add(r.raw_hash));
+    // Rein kosmetisch: der Import selbst ignoriert Duplikate per Upsert. Hängt die Abfrage, geht es nach 15 s ohne Vorprüfung weiter.
+    const known = new Set(), knownEv = new Set();
+    let dupNote = '';
+    try {
+      await withTimeout((async () => {
+        if (txs.length) {
+          const dates = txs.map(t => t.booking_date).sort();
+          (await fetchAll(() => sb.from('fin_transactions').select('raw_hash').eq('account_id', txAccount).gte('booking_date', dates[0]).lte('booking_date', dates.at(-1)))).forEach(r => known.add(r.raw_hash));
+        }
+        if (evs.length) (await fetchAll(() => sb.from('fin_depot_events').select('raw_hash').eq('account_id', acc.id))).forEach(r => knownEv.add(r.raw_hash));
+      })(), 15000, 'Duplikatprüfung');
+    } catch (e) {
+      console.error(e);
+      known.clear(); knownEv.clear();
+      dupNote = ` · Vorprüfung auf Duplikate übersprungen (${e.message}) – beim Import werden vorhandene Buchungen automatisch ignoriert`;
     }
-    const knownEv = new Set();
-    if (evs.length) (await fetchAll(() => sb.from('fin_depot_events').select('raw_hash').eq('account_id', acc.id))).forEach(r => knownEv.add(r.raw_hash));
 
     txs.forEach(t => t.dup = known.has(t.raw_hash));
     evs.forEach(e => e.dup = knownEv.has(e.raw_hash));
@@ -175,7 +187,7 @@ async function previewImport(file) {
     const skippedTr = isTR && !txAccount ? res.transactions.length : 0;
 
     out.innerHTML = `<div class="${CARD}">
-      <p class="mb-3 text-sm">Profil: <b>${esc(FinParse.PROFILES[res.profileId].label)}</b> · ${newTx.length} neue Buchungen${evs.length ? `, ${newEv.length} neue Depot-Ereignisse` : ''} · ${txs.length - newTx.length + evs.length - newEv.length} Duplikate übersprungen · ${res.skipped} Zeilen ignoriert (z. B. vorgemerkt)${skippedTr ? ` · ${skippedTr} Verrechnungskonto-Buchungen ohne Zielkonto nicht importiert` : ''}</p>
+      <p class="mb-3 text-sm">Profil: <b>${esc(FinParse.PROFILES[res.profileId].label)}</b> · ${newTx.length} neue Buchungen${evs.length ? `, ${newEv.length} neue Depot-Ereignisse` : ''} · ${txs.length - newTx.length + evs.length - newEv.length} Duplikate übersprungen · ${res.skipped} Zeilen ignoriert (z. B. vorgemerkt)${dupNote}${skippedTr ? ` · ${skippedTr} Verrechnungskonto-Buchungen ohne Zielkonto nicht importiert` : ''}</p>
       <div class="max-h-80 overflow-auto"><table class="w-full text-sm">${txs.slice(0, 200).map(t => `<tr class="border-t border-zinc-800 ${t.dup ? 'opacity-40' : ''}"><td class="py-1 pr-2">${t.booking_date}</td><td class="pr-2">${esc(t.counterparty)}</td><td class="pr-2 text-zinc-500">${esc(t.purpose.slice(0, 60))}</td><td class="text-right ${t.amount < 0 ? '' : 'text-emerald-400'}">${eur(t.amount)}</td><td class="pl-2 text-xs text-zinc-500">${t.dup ? 'Duplikat' : t.is_transfer ? 'Umbuchung' : ''}</td></tr>`).join('')}
         ${evs.slice(0, 200).map(e => `<tr class="border-t border-zinc-800 ${e.dup ? 'opacity-40' : ''}"><td class="py-1 pr-2">${e.event_date}</td><td class="pr-2">${esc(e.name || e.isin)}</td><td class="pr-2 text-zinc-500">${e.kind} ${e.quantity || ''}</td><td class="text-right">${eur(e.amount)}</td><td class="pl-2 text-xs text-zinc-500">${e.dup ? 'Duplikat' : ''}</td></tr>`).join('')}</table></div>
       <button id="imp-go" class="${BTN} mt-3" ${newTx.length + newEv.length ? '' : 'disabled'}>Importieren</button></div>`;
