@@ -1,0 +1,76 @@
+// Ausführen: node test/parse.test.js  (synthetische Beispieldaten, keine echten Kontodaten)
+const assert = require('assert');
+const P = require('../parse.js');
+
+(async () => {
+  assert.strictEqual(P.parseNumber('-1.234,56'), -1234.56);
+  assert.strictEqual(P.parseNumber('12,5 €'), 12.5);
+  assert.strictEqual(P.parseNumber('1,234.56'), 1234.56);
+  assert.strictEqual(P.parseNumber('0.123456'), 0.123456);
+  assert.strictEqual(P.parseDate('05.03.24'), '2024-03-05');
+  assert.strictEqual(P.parseDate('2024-03-05T10:00:00Z'), '2024-03-05');
+
+  const s = P.stripSensitive('Miete März DE89 3704 0044 0532 0130 00 Mandatsreferenz: M123456 Gläubiger-ID DE98ZZZ09999999999');
+  assert.ok(!/DE89|M123456|DE98/.test(s), s);
+  assert.ok(s.startsWith('Miete März'));
+
+  // DKB Giro mit Metazeilen vor der Kopfzeile, zwei identische Kaffee-Buchungen, eine vorgemerkte Zeile
+  const giro = [
+    ['Konto', 'Girokonto DE00 0000 0000 0000 0000 00'], [],
+    ['Buchungsdatum','Wertstellung','Status','Zahlungspflichtige*r','Zahlungsempfänger*in','Verwendungszweck','Umsatztyp','IBAN','Betrag (€)','Gläubiger-ID','Mandatsreferenz','Kundenreferenz'],
+    ['05.03.24','05.03.24','Gebucht','Ich','Cafe Mitte','Kaffee','Ausgang','DE02120300000000202051','-3,50','','',''],
+    ['05.03.24','05.03.24','Gebucht','Ich','Cafe Mitte','Kaffee','Ausgang','DE02120300000000202051','-3,50','','',''],
+    ['06.03.24','06.03.24','Vorgemerkt','Ich','Rewe','Einkauf','Ausgang','','-20,00','','',''],
+    ['01.03.24','01.03.24','Gebucht','Arbeitgeber GmbH','Ich','Gehalt','Eingang','','2.500,00','','',''],
+    ['02.03.24','02.03.24','Gebucht','Ich','Trade Republic Bank GmbH','Sparplan','Ausgang','','-200,00','','',''],
+  ];
+  const g = await P.parseRows(giro);
+  assert.strictEqual(g.profileId, 'dkb_giro');
+  assert.strictEqual(g.transactions.length, 4);
+  assert.strictEqual(g.skipped, 1);
+  assert.strictEqual(g.transactions[0].counterparty, 'Cafe Mitte');
+  assert.strictEqual(g.transactions[2].counterparty, 'Arbeitgeber GmbH');
+  assert.notStrictEqual(g.transactions[0].raw_hash, g.transactions[1].raw_hash, 'identische Buchungen müssen unterscheidbar bleiben');
+  const g2 = await P.parseRows(giro);
+  assert.strictEqual(g2.transactions[0].raw_hash, g.transactions[0].raw_hash, 'Hash muss stabil sein');
+  assert.ok(g.transactions[3].is_transfer, 'TR-Sparplan = Umbuchung');
+  assert.ok(!g.transactions[0].is_transfer);
+
+  // DKB Visa
+  const visa = [
+    ['Belegdatum','Wertstellung','Status','Beschreibung','Umsatztyp','Betrag (€)','Fremdwährungsbetrag'],
+    ['10.03.24','11.03.24','Gebucht','AMAZON EU','Ausgang','-19,99',''],
+  ];
+  const v = await P.parseRows(visa);
+  assert.strictEqual(v.profileId, 'dkb_visa');
+  assert.strictEqual(v.transactions[0].amount, -19.99);
+
+  // Trade Republic: Kauf, Verkauf, Dividende, Übertrag raus, Karte
+  const tr = [
+    ['datetime','date','account_type','category','type','asset_class','name','symbol','shares','price','amount','fee','tax','currency','description','transaction_id'],
+    ['2024-03-05T08:00:00Z','2024-03-05','DEFAULT','TRADING','BUY','FUND','MSCI World','IE00B4L5Y983','2.5','80','-200','1','0','EUR','','a1'],
+    ['2024-04-05T08:00:00Z','2024-04-05','DEFAULT','TRADING','SELL','FUND','MSCI World','IE00B4L5Y983','1','82','82','1','0','EUR','','a2'],
+    ['2024-05-05T08:00:00Z','2024-05-05','DEFAULT','TRADING','DIVIDEND','STOCK','Foo AG','DE0000000001','','','3.2','','0.5','EUR','','a3'],
+    ['2024-06-01T08:00:00Z','2024-06-01','DEFAULT','CASH','CARD_TRANSACTION','','Bäcker','','','','-4.2','','','EUR','Brötchen','a4'],
+  ];
+  const t = await P.parseRows(tr);
+  assert.strictEqual(t.profileId, 'trade_republic');
+  assert.deepStrictEqual(t.events.map(e => [e.kind, e.quantity]), [['buy', 2.5], ['sell', -1], ['dividend', 0]]);
+  assert.strictEqual(t.transactions.length, 1);
+  assert.strictEqual(t.transactions[0].amount, -4.2);
+
+  // Umbuchungen paaren (Giro -> TR-Verrechnung) und Depotübertrag TR -> DKB
+  const pairs = P.pairTransfers([
+    { id: 'a', account_id: 1, booking_date: '2024-03-02', amount: -200 },
+    { id: 'b', account_id: 2, booking_date: '2024-03-04', amount: 200 },
+    { id: 'c', account_id: 1, booking_date: '2024-03-05', amount: -3.5 },
+  ]);
+  assert.deepStrictEqual(pairs, [['a', 'b']]);
+  const dp = P.pairDepotTransfers([
+    { id: 'o', account_id: 'tr', isin: 'X', event_date: '2025-01-10', kind: 'transfer_out', quantity: -10.5 },
+    { id: 'i', account_id: 'dkb', isin: 'X', event_date: '2025-01-17', kind: 'transfer_in', quantity: 10.5 },
+  ]);
+  assert.deepStrictEqual(dp, [['o', 'i']]);
+
+  console.log('alle Tests ok');
+})().catch(e => { console.error(e); process.exit(1); });

@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Finance</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+</head>
+<body class="bg-zinc-950 text-zinc-200 min-h-screen">
+  <div id="app" class="max-w-5xl mx-auto px-4 py-6">
+    <header class="flex items-center justify-between mb-6">
+      <h1 class="text-xl font-semibold text-emerald-400">Finance</h1>
+      <div id="userbox" class="text-sm text-zinc-400"></div>
+    </header>
+
+    <section id="view-login" class="hidden max-w-sm bg-zinc-900 border border-zinc-800 rounded-xl p-5 space-y-3">
+      <input id="email" type="email" placeholder="E-Mail" class="w-full bg-zinc-950 border border-zinc-800 rounded px-3 py-2">
+      <input id="password" type="password" placeholder="Passwort" class="w-full bg-zinc-950 border border-zinc-800 rounded px-3 py-2">
+      <div class="flex gap-2">
+        <button id="btn-login" class="flex-1 bg-emerald-600 hover:bg-emerald-500 rounded px-3 py-2">Anmelden</button>
+        <button id="btn-signup" class="flex-1 border border-zinc-700 hover:bg-zinc-800 rounded px-3 py-2">Registrieren</button>
+      </div>
+      <p id="login-msg" class="text-sm text-amber-400"></p>
+    </section>
+
+    <main id="view-main" class="hidden">
+      <nav class="flex gap-2 mb-5 text-sm" id="tabs">
+        <button data-tab="import" class="tab px-3 py-1.5 rounded-lg">Import</button>
+        <button data-tab="tx" class="tab px-3 py-1.5 rounded-lg">Buchungen</button>
+        <button data-tab="depot" class="tab px-3 py-1.5 rounded-lg">Depot</button>
+        <button data-tab="accounts" class="tab px-3 py-1.5 rounded-lg">Konten</button>
+      </nav>
+      <div id="tab-content"></div>
+    </main>
+    <div id="toast" class="fixed bottom-4 left-1/2 -translate-x-1/2 bg-zinc-800 border border-zinc-700 rounded-lg px-4 py-2 text-sm hidden"></div>
+  </div>
+  <script src="parse.js?v=1"></script>
+  <script src="app.js?v=1"></script>
+</body>
+</html>
