@@ -117,7 +117,7 @@ function renderImport() {
     <div class="${CARD} space-y-3">
       <div class="grid sm:grid-cols-2 gap-2">
         <label class="text-sm text-zinc-400">Zielkonto<select id="imp-acc" class="${INPUT} w-full mt-1">${open.map(a => `<option value="${a.id}">${esc(a.name)}</option>`).join('')}</select></label>
-        <label class="text-sm text-zinc-400">Datei (CSV)<input id="imp-file" type="file" accept=".csv,.txt" class="${INPUT} w-full mt-1"></label>
+        <label class="text-sm text-zinc-400">Datei (CSV)<input id="imp-file" type="file" class="${INPUT} w-full mt-1"></label>
       </div>
       <label class="text-sm text-zinc-400 block">Trade-Republic-Import: Verrechnungskonto für Karten-/Einzahlungsbuchungen
         <select id="imp-cash" class="${INPUT} w-full mt-1"><option value="">(nicht importieren)</option>${open.filter(a => a.type !== 'depot').map(a => `<option value="${a.id}">${esc(a.name)}</option>`).join('')}</select></label>
