@@ -6,7 +6,8 @@ Statische Vanilla-JS-PWA-Basis (kein Build-Tool, Tailwind/PapaParse/supabase-js 
 1. `supabase/schema.sql` im Supabase-SQL-Editor ausführen.
 2. Auth: E-Mail/Passwort aktivieren (Registrierung danach ggf. wieder sperren – Single-User).
 3. Lokal testen: `node test/parse.test.js`; App über einen statischen Server öffnen (z. B. `npx serve .`).
-4. Deployment: GitHub Pages, Branch `main`. Bei Änderungen an `app.js`/`parse.js` die `?v=`-Parameter in `index.html` hochzählen.
+4. Deployment: GitHub Pages, Branch `main`. **Bei jeder Änderung an `app.js`, `parse.js` oder `index.html` beide Versionsstände hochzählen:** die `?v=`-Parameter in `index.html` und `SHELL_CACHE` in `sw.js` – sonst liefert der Browser die alte Datei weiter aus.
+5. Als App installieren: URL im Handy-Browser öffnen → „Zum Startbildschirm hinzufügen“ (Chrome/Android: „App installieren“; iOS Safari: Teilen → „Zum Home-Bildschirm“).
 
 ## Aufbau
 - `parse.js` – Profile (DKB Giro, DKB Visa, Trade Republic), Bereinigung (IBAN/Mandatsreferenzen), Hash, Umbuchungs- und Depotübertrag-Paarung. Ohne DOM, per Node testbar.

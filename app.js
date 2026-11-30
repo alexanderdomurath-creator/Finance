@@ -11,7 +11,7 @@ const INPUT = 'bg-zinc-950 border border-zinc-800 rounded px-3 py-2';
 const BTN = 'bg-emerald-600 hover:bg-emerald-500 rounded px-3 py-2 text-sm';
 
 let accounts = [];
-let currentTab = 'import';
+let currentTab = ['import', 'tx', 'depot', 'accounts'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'import'; // App-Shortcuts (#tx …)
 let pending = null; // Importvorschau
 
 function toast(msg) {
@@ -234,5 +234,7 @@ async function renderDepot() {
     });
   } catch (e) { toast(e.message); }
 }
+
+if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
 
 boot();

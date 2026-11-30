@@ -1,0 +1,59 @@
+// Network-First Service Worker mit Offline-Fallback für die App-Shell.
+// Bei Änderungen an app.js/parse.js/index.html: SHELL_CACHE hochzählen UND ?v= in index.html.
+const SHELL_CACHE = 'finance-shell-v1';
+const SHELL_ASSETS = ['./', './index.html', './app.js', './parse.js', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
+const CDN_ASSETS = [
+  'https://cdn.tailwindcss.com/3.4.17',
+  'https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js',
+  'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js'
+];
+const CDN_HOSTS = ['cdn.tailwindcss.com', 'cdnjs.cloudflare.com', 'cdn.jsdelivr.net'];
+
+const cacheable = (res) => !!res && (res.ok || res.type === 'opaque');
+
+self.addEventListener('install', (event) => {
+  self.skipWaiting();
+  event.waitUntil(
+    caches.open(SHELL_CACHE).then((cache) =>
+      Promise.allSettled([
+        ...SHELL_ASSETS.map((u) => cache.add(u)),
+        ...CDN_ASSETS.map((u) => fetch(u, { mode: 'no-cors' }).then((r) => cacheable(r) && cache.put(u, r)))
+      ])
+    )
+  );
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    caches.keys()
+      .then((keys) => Promise.all(keys.filter((k) => k !== SHELL_CACHE).map((k) => caches.delete(k))))
+      .then(() => self.clients.claim())
+  );
+});
+
+self.addEventListener('fetch', (event) => {
+  const req = event.request;
+  if (req.method !== 'GET') return;
+  const url = new URL(req.url);
+  const isCdn = CDN_HOSTS.includes(url.hostname);
+  // Nur App-Shell und CDN-Bibliotheken – Supabase-Aufrufe (Bankdaten!) werden nie gecacht.
+  if (!isCdn && url.origin !== self.location.origin) return;
+
+  event.respondWith(
+    fetch(req, { cache: 'no-cache' })
+      .then((res) => {
+        if (isCdn ? cacheable(res) : (res && res.ok && res.type === 'basic')) {
+          const clone = res.clone();
+          caches.open(SHELL_CACHE).then((c) => c.put(req, clone)).catch(() => {});
+        }
+        return res;
+      })
+      .catch(() =>
+        caches.match(req, { ignoreSearch: true }).then((cached) => {
+          if (cached) return cached;
+          if (req.mode === 'navigate') return caches.match('./index.html', { ignoreSearch: true });
+          return Response.error();
+        })
+      )
+  );
+});
