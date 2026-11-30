@@ -1,4 +1,4 @@
-// Finance: reine Parser-/Matching-Logik (ohne DOM, ohne Netzwerk) – im Browser global `FinParse`, in Node per require().
+// Stash: reine Parser-/Matching-Logik (ohne DOM, ohne Netzwerk) – im Browser global `FinParse`, in Node per require().
 (function (root) {
   'use strict';
 

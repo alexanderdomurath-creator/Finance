@@ -1,4 +1,4 @@
-// Finance – UI & Supabase. Parser-Logik steht in parse.js (global FinParse).
+// Stash – UI & Supabase. Parser-Logik steht in parse.js (global FinParse).
 const SUPABASE_URL = 'https://odaxtofsxgzptrmwmpge.supabase.co';           // gleiches Projekt wie Fuel & Flow
 const SUPABASE_ANON_KEY = 'sb_publishable_g6QltrJ_o277vLibdAx8AQ_XY74jXcq'; // publishable Key, Schutz liegt in RLS
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);

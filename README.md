@@ -1,4 +1,4 @@
-# Finance
+# Stash
 
 Statische Vanilla-JS-PWA-Basis (kein Build-Tool, Tailwind/PapaParse/supabase-js per CDN), gleiches Supabase-Projekt wie Fuel & Flow.
 
