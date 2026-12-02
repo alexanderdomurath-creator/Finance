@@ -199,28 +199,94 @@ async function commitImport() {
   const p = pending; if (!p) return;
   const btn = $('imp-go');
   btn.disabled = true;
-  // sichtbare Fortschrittszeile direkt am Button (Toast liegt am Handy leicht außerhalb des Bildschirms)
+
   let status = $('imp-status');
-  if (!status) { status = document.createElement('p'); status.id = 'imp-status'; status.className = 'text-sm mt-3'; btn.after(status); }
-  const say = (msg, bad) => { status.textContent = msg; status.className = 'text-sm mt-3 ' + (bad ? 'text-amber-400' : 'text-zinc-300'); };
-  const upsert = (table, chunk, onConflict) => withTimeout(sb.from(table).upsert(chunk, { onConflict, ignoreDuplicates: true }), 30000, 'Speichern in ' + table).then(r => { if (r.error) throw r.error; });
+  if (!status) {
+    status = document.createElement('p');
+    status.id = 'imp-status';
+    status.className = 'text-sm mt-3';
+    btn.after(status);
+  }
+  const say = (msg, bad) => {
+    status.textContent = msg;
+    status.className = 'text-sm mt-3 ' + (bad ? 'text-amber-400' : 'text-zinc-300');
+  };
+
+  // Upsert mit 1x automatischem Retry (fängt Supabase Cold-Starts & kurzzeitige Locks ab)
+  const upsert = async (table, chunk, onConflict) => {
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        const res = await withTimeout(
+          sb.from(table).upsert(chunk, { onConflict, ignoreDuplicates: true }),
+          30000,
+          'Speichern in ' + table
+        );
+        if (res.error) throw res.error;
+        return;
+      } catch (err) {
+        if (attempt === 2) throw err;
+        say(`Verbindung träge – wiederhole Paket in ${table}…`);
+        await new Promise(r => setTimeout(r, 1500));
+      }
+    }
+  };
+
   try {
-    const rows = p.txs.filter(t => !t.dup).map(t => ({ account_id: p.txAccount, booking_date: t.booking_date, amount: t.amount, counterparty: t.counterparty, purpose: t.purpose, raw_hash: t.raw_hash, is_transfer: t.is_transfer }));
-    const STEP = 200;
+    // 1. Vorab im Client nach raw_hash deduplizieren (verhindert Konflikte innerhalb desselben Chunks)
+    const uniqueTxMap = new Map();
+    for (const t of p.txs) {
+      if (!t.dup && !uniqueTxMap.has(t.raw_hash)) {
+        uniqueTxMap.set(t.raw_hash, {
+          account_id: p.txAccount,
+          booking_date: t.booking_date,
+          amount: t.amount,
+          counterparty: t.counterparty,
+          purpose: t.purpose,
+          raw_hash: t.raw_hash,
+          is_transfer: t.is_transfer
+        });
+      }
+    }
+    const rows = [...uniqueTxMap.values()];
+
+    // 2. 100er-Pakete halten einzelne RLS-/Upsert-Transaktionen unter 1 Sekunde
+    const STEP = 100;
     for (let i = 0; i < rows.length; i += STEP) {
       say(`Speichere Buchungen… ${Math.min(i + STEP, rows.length)} / ${rows.length}`);
       await upsert('fin_transactions', rows.slice(i, i + STEP), 'user_id,raw_hash');
     }
+
+    // 3. Depot-Ereignisse ebenfalls vorab deduplizieren & in 100er-Paketen speichern
     const evs = p.evs.filter(e => !e.dup);
     if (evs.length) {
       say('Speichere Wertpapiere…');
-      await upsert('fin_instruments', [...new Map(evs.map(e => [e.isin, { isin: e.isin, name: e.name }])).values()], 'user_id,isin');
-      const erows = evs.map(e => ({ account_id: p.depotId, isin: e.isin, event_date: e.event_date, kind: e.kind, quantity: e.quantity, amount: e.amount, fee: e.fee, tax: e.tax, raw_hash: e.raw_hash }));
+      const instruments = [...new Map(evs.map(e => [e.isin, { isin: e.isin, name: e.name }])).values()];
+      await upsert('fin_instruments', instruments, 'user_id,isin');
+
+      const uniqueEvMap = new Map();
+      for (const e of evs) {
+        if (!uniqueEvMap.has(e.raw_hash)) {
+          uniqueEvMap.set(e.raw_hash, {
+            account_id: p.depotId,
+            isin: e.isin,
+            event_date: e.event_date,
+            kind: e.kind,
+            quantity: e.quantity,
+            amount: e.amount,
+            fee: e.fee,
+            tax: e.tax,
+            raw_hash: e.raw_hash
+          });
+        }
+      }
+      const erows = [...uniqueEvMap.values()];
+
       for (let i = 0; i < erows.length; i += STEP) {
         say(`Speichere Depot-Ereignisse… ${Math.min(i + STEP, erows.length)} / ${erows.length}`);
         await upsert('fin_depot_events', erows.slice(i, i + STEP), 'user_id,raw_hash');
       }
     }
+
     pending = null;
     $('imp-preview').innerHTML = `<div class="${CARD} text-emerald-400">✓ Import abgeschlossen: ${rows.length} Buchungen${evs.length ? `, ${evs.length} Depot-Ereignisse` : ''} verarbeitet (vorhandene wurden automatisch übersprungen). Siehe Tab „Buchungen“.</div>`;
   } catch (e) {
