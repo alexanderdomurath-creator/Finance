@@ -129,6 +129,15 @@ export class JournalController {
           </button>
         </div>
 
+        <div class="flex items-center justify-between gap-4 px-2 pb-2 text-[11px] uppercase tracking-wide text-zinc-500 border-b border-zinc-800">
+          <div class="flex items-center gap-4 min-w-0">
+            <span class="w-[5.5rem] shrink-0">Datum</span>
+            <span class="w-24 shrink-0">Konto</span>
+            <span class="w-36 sm:w-48 shrink-0">Kreditor</span>
+            <span>Verwendungszweck</span>
+          </div>
+          <span class="shrink-0 pr-1">Betrag</span>
+        </div>
         <div class="divide-y divide-zinc-800/80">
           ${this.documents.length ? this.documents.map(doc => this.renderRow(doc)).join('') : '<p class="text-sm text-zinc-500 py-4">Keine Belege für diesen Filter vorhanden.</p>'}
         </div>
@@ -257,20 +266,18 @@ export class JournalController {
     const descPurpose = sepIdx > 0 ? desc.slice(sepIdx + 3).trim() : desc;
     const creditor = doc.fin_merchants?.name || descParty || '';
     const creditorHtml = creditor
-      ? `<span class="text-sm font-semibold text-white truncate">${esc(creditor)}</span>`
-      : '<span class="text-sm font-semibold text-amber-300 truncate">Kreditor unbekannt</span>';
+      ? `<span class="block text-sm font-semibold text-white truncate">${esc(creditor)}</span>`
+      : '<span class="block text-sm font-semibold text-amber-300 truncate">Kreditor unbekannt</span>';
 
     return `
       <div data-doc-id="${esc(doc.id)}" class="doc-row py-3 px-2 flex items-center justify-between gap-4 hover:bg-zinc-800/40 rounded-lg cursor-pointer transition ${isReversed ? 'opacity-50' : ''}">
         <div class="flex items-center gap-4 min-w-0">
           <span class="text-xs font-mono text-zinc-400 shrink-0">${esc(doc.posting_date)}</span>
           <span class="text-xs text-zinc-400 w-24 truncate shrink-0">${esc(this.getAccountName(bankItem.account_id).replace(/^\d+\s/, ''))}</span>
+          <div class="w-36 sm:w-48 shrink-0 min-w-0" title="${esc(creditor)}">${creditorHtml}</div>
           <div class="min-w-0">
-            <div class="flex items-center min-w-0">
-              ${creditorHtml}
-              ${isReversed ? '<span class="ml-2 text-[10px] uppercase bg-red-950 text-red-400 px-1.5 py-0.5 rounded">Storniert</span>' : ''}
-            </div>
             <div class="text-xs text-zinc-400 truncate">${esc(descPurpose)}</div>
+            ${isReversed ? '<span class="text-[10px] uppercase bg-red-950 text-red-400 px-1.5 py-0.5 rounded">Storniert</span>' : ''}
           </div>
         </div>
 
