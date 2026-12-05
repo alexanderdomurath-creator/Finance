@@ -11,6 +11,9 @@ export class JournalController {
     this.documents = [];
     this.activeDoc = null;
     this.filterMode = 'active'; // 'active' | 'unassigned' | 'all'
+    this.costObjects = [];          // fin_cost_objects (leer, solange die Tabelle fehlt)
+    this.costObjectFilter = '';     // '' = alle, 'none' = ohne Kontierung, sonst cost_object_id
+    this.hasCoColumn = true;        // false, falls fin_document_items.cost_object_id noch nicht existiert
     this.bindModalEvents();
   }
 
@@ -29,7 +32,19 @@ export class JournalController {
   async init(containerEl) {
     this.container = containerEl;
     await this.loadAccounts();
+    await this.loadCostObjects();
     await this.refresh();
+  }
+
+  async loadCostObjects() {
+    const { data, error } = await this.sb.from('fin_cost_objects').select('*').order('code');
+    if (error) { console.warn('Kontierungsobjekte nicht verfügbar:', error.message); this.costObjects = []; return; }
+    this.costObjects = data || [];
+  }
+
+  costObjectLabel(id) {
+    const co = this.costObjects.find(c => c.id === id);
+    return co ? co.code : '';
   }
 
   async loadAccounts() {
@@ -42,12 +57,13 @@ export class JournalController {
   }
 
   async refresh() {
+    const coCol = this.hasCoColumn && this.costObjects.length ? ', cost_object_id, accrual_months' : '';
     let query = this.sb
       .from('fin_documents')
       .select(`
         id, doc_date, posting_date, total_amount, status, source, ember_receipt_id,
         fin_merchants ( id, name, default_account_id ),
-        fin_document_items ( id, line_no, account_id, amount, description )
+        fin_document_items ( id, line_no, account_id, amount, description${coCol} )
       `)
       .order('posting_date', { ascending: false })
       .order('created_at', { ascending: false })
@@ -58,9 +74,20 @@ export class JournalController {
     }
 
     const { data, error } = await query;
+    if (error && coCol && /cost_object_id|accrual_months/.test(error.message || '')) {
+      // Migration supabase/co-cost-objects.sql noch nicht eingespielt: ohne CO-Spalten weiterarbeiten
+      this.hasCoColumn = false;
+      return this.refresh();
+    }
     if (error) throw error;
 
     let docs = data || [];
+    if (this.costObjectFilter) {
+      const f = this.costObjectFilter;
+      docs = docs.filter(d => (d.fin_document_items || []).some(i => f === 'none'
+        ? !i.cost_object_id && i.account_id !== '4990' && !this.isPaymentAccount(i.account_id)
+        : i.cost_object_id === f));
+    }
     if (this.filterMode === 'unassigned') {
       docs = docs.filter(d => (d.fin_document_items || []).some(i => i.account_id === '4990'));
     }
@@ -92,6 +119,11 @@ export class JournalController {
               <button data-filter="all" class="filter-btn px-2.5 py-1 rounded ${this.filterMode === 'all' ? 'bg-zinc-700 text-white' : 'text-zinc-400 hover:text-white'}">Inkl. Stornos</button>
             </div>
           </div>
+          ${this.costObjects.length && this.hasCoColumn ? `<select id="co-filter" class="bg-zinc-950 border border-zinc-800 rounded-lg px-2 py-1.5 text-xs text-zinc-300">
+            <option value="">Alle Kontierungen</option>
+            <option value="none" ${this.costObjectFilter === 'none' ? 'selected' : ''}>Ohne Kontierung</option>
+            ${this.costObjects.map(c => `<option value="${esc(c.id)}" ${this.costObjectFilter === c.id ? 'selected' : ''}>${esc(c.code)} – ${esc(c.name)}${c.status === 'CLOSED' ? ' (abgeschlossen)' : ''}</option>`).join('')}
+          </select>` : ''}
           <button id="btn-reconcile-transfers" class="bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium px-4 py-2 rounded-lg transition">
             Umbuchungen abgleichen
           </button>
@@ -108,6 +140,11 @@ export class JournalController {
         this.filterMode = btn.dataset.filter;
         this.refresh().catch(e => this.onNotify('Fehler beim Laden: ' + (e.message || e)));
       });
+    });
+
+    this.container.querySelector('#co-filter')?.addEventListener('change', (e) => {
+      this.costObjectFilter = e.target.value;
+      this.refresh().catch(err => this.onNotify('Fehler beim Laden: ' + (err.message || err)));
     });
 
     this.container.querySelector('#btn-reconcile-transfers')?.addEventListener('click', () => {
@@ -207,9 +244,10 @@ export class JournalController {
       const badgeStyle = ci.account_id === '4990'
         ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
         : 'bg-zinc-800 text-zinc-300 border-zinc-700';
+      const co = ci.cost_object_id ? this.costObjectLabel(ci.cost_object_id) : '';
       return `<span class="inline-flex items-center px-2 py-0.5 rounded text-xs border ${badgeStyle}">
         ${esc(this.getAccountName(ci.account_id))}${counterItems.length > 1 ? ` (${Math.abs(Number(ci.amount)).toFixed(2)} €)` : ''}
-      </span>`;
+      </span>${co ? `<span class="inline-flex items-center px-2 py-0.5 rounded text-xs border bg-sky-500/10 text-sky-300 border-sky-500/30">${esc(co)}</span>` : ''}`;
     }).join(' ');
 
     // Kreditor/Zahlungspartner: Händlerstamm, sonst Teil vor „ – “ aus der Beschreibung
@@ -265,14 +303,14 @@ export class JournalController {
     rowsEl.innerHTML = '';
 
     counterItems.forEach(item => {
-      this.appendSplitRow(item.account_id, Math.abs(Number(item.amount)), item.description || '');
+      this.appendSplitRow(item.account_id, Math.abs(Number(item.amount)), item.description || '', item.cost_object_id || '', item.accrual_months || 1);
     });
 
     this.recalcSplitBalance();
     document.getElementById('doc-modal').classList.remove('hidden');
   }
 
-  appendSplitRow(selectedAccountId = '4100', absAmount = 0, note = '') {
+  appendSplitRow(selectedAccountId = '4100', absAmount = 0, note = '', costObjectId = '', accrualMonths = 1) {
     const rowsEl = document.getElementById('split-rows');
     const row = document.createElement('div');
     row.className = 'split-row grid grid-cols-12 gap-2 items-center bg-zinc-950 p-2 rounded-lg border border-zinc-800';
@@ -282,6 +320,20 @@ export class JournalController {
       .map(a => `<option value="${esc(a.id)}" ${a.id === selectedAccountId ? 'selected' : ''}>${esc(a.id)} – ${esc(a.name)}</option>`)
       .join('');
 
+    // Kontierungsobjekt (nur wenn Migration eingespielt): nicht abgeschlossene Objekte + das bereits gewählte
+    const coOptions = this.costObjects
+      .filter(c => c.status !== 'CLOSED' || c.id === costObjectId)
+      .map(c => `<option value="${esc(c.id)}" ${c.id === costObjectId ? 'selected' : ''}>${esc(c.code)} – ${esc(c.name)}${c.status === 'CLOSED' ? ' (abgeschlossen)' : ''}</option>`)
+      .join('');
+    const coHtml = this.costObjects.length && this.hasCoColumn ? `
+      <select class="split-co col-span-8 bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs text-sky-200">
+        <option value="">Kein Kontierungsobjekt (Kostenstelle / Innenauftrag)</option>
+        ${coOptions}
+      </select>
+      <label class="col-span-4 flex items-center justify-end gap-1.5 text-xs text-zinc-400">auf
+        <input type="number" min="1" step="1" value="${Number(accrualMonths) || 1}" class="split-accrual w-14 bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs font-mono text-right text-white">Monate
+      </label>` : '';
+
     row.innerHTML = `
       <select class="split-account col-span-5 bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs text-white">
         ${optionsHtml}
@@ -289,6 +341,7 @@ export class JournalController {
       <input type="text" placeholder="Notiz (optional)" value="${esc(note)}" class="split-note col-span-4 bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs text-zinc-200">
       <input type="number" step="0.01" min="0.01" value="${absAmount ? absAmount.toFixed(2) : ''}" placeholder="0.00" class="split-amount col-span-2 bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs font-mono text-right text-white">
       <button type="button" class="btn-remove-row col-span-1 text-zinc-500 hover:text-red-400 text-center text-sm">✕</button>
+      ${coHtml}
     `;
 
     row.querySelector('.split-amount').addEventListener('input', () => this.recalcSplitBalance());
@@ -360,7 +413,9 @@ export class JournalController {
         const splits = [...document.querySelectorAll('.split-row')].map(row => ({
           account_id: row.querySelector('.split-account').value,
           amount: sign * Math.abs(parseFloat(row.querySelector('.split-amount').value)),
-          description: row.querySelector('.split-note').value.trim()
+          description: row.querySelector('.split-note').value.trim(),
+          cost_object_id: row.querySelector('.split-co')?.value || null,
+          accrual_months: Math.max(1, parseInt(row.querySelector('.split-accrual')?.value, 10) || 1)
         }));
 
         if (document.getElementById('chk-save-merchant-rule').checked && this.activeDoc.fin_merchants?.id && splits.length === 1) {

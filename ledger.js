@@ -217,7 +217,39 @@ export class LedgerService {
     );
 
     if (error) throw error;
+    await this.applyCostObjects(data, newSplits);
     return data;
+  }
+
+  /**
+   * CO-Kontierung: setzt cost_object_id / accrual_months auf den Positionen eines neuen Belegs.
+   * Positionsreihenfolge = [Bankzeile, ...newSplits] (nach line_no). Ohne Kontierung kein Request.
+   * Ein Fehler (z. B. Spalte fehlt) wird als Hinweis geworfen; die Buchung selbst bleibt bestehen.
+   */
+  async applyCostObjects(docId, splits) {
+    if (!docId || !splits.some(s => s.cost_object_id || (s.accrual_months || 1) > 1)) return;
+    try {
+      const { data: doc, error } = await callWithRetry(
+        () => this.sb.from('fin_documents').select('id, fin_document_items ( id, line_no )').eq('id', docId).single(),
+        { timeoutMs: 12000, retries: 1, label: 'Positionen lesen' }
+      );
+      if (error) throw error;
+      const items = [...(doc?.fin_document_items || [])].sort((a, b) => a.line_no - b.line_no);
+      for (let i = 0; i < splits.length; i++) {
+        const item = items[i + 1]; // Index 0 = Bankzeile
+        const s = splits[i];
+        if (!item || (!s.cost_object_id && !((s.accrual_months || 1) > 1))) continue;
+        const { error: upErr } = await callWithRetry(
+          () => this.sb.from('fin_document_items')
+            .update({ cost_object_id: s.cost_object_id || null, accrual_months: s.accrual_months || 1 })
+            .eq('id', item.id),
+          { timeoutMs: 12000, retries: 1, label: 'Kontierung setzen' }
+        );
+        if (upErr) throw upErr;
+      }
+    } catch (e) {
+      throw new Error('Beleg gebucht, aber Kontierungsobjekt nicht gesetzt: ' + (e.message || e));
+    }
   }
 
   /**

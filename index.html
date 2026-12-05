@@ -29,6 +29,31 @@
     window.addEventListener('error', function (e) { showBootError(e.message || 'Skript konnte nicht geladen werden'); });
     window.addEventListener('unhandledrejection', function (e) { showBootError((e.reason && e.reason.message) || e.reason); });
   </script>
+  <style>
+    :root { color-scheme: dark; }
+    select {
+      -webkit-appearance: none; appearance: none; cursor: pointer;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23a1a1aa' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 8l5 5 5-5'/%3E%3C/svg%3E");
+      background-repeat: no-repeat; background-position: right .5rem center; background-size: 1rem;
+      padding-right: 1.9rem !important;
+      transition: border-color .15s, box-shadow .15s;
+    }
+    select:hover { border-color: #52525b !important; }
+    select:focus { outline: none; border-color: #10b981 !important; box-shadow: 0 0 0 2px rgba(16,185,129,.25); }
+    select option, select optgroup { background-color: #18181b; color: #e4e4e7; padding: .4rem .6rem; }
+    select option:checked { background-color: #065f46; color: #fff; }
+    input:focus, textarea:focus { outline: none; border-color: #10b981 !important; box-shadow: 0 0 0 2px rgba(16,185,129,.25); }
+    details > summary { list-style: none; display: flex; align-items: center; gap: .4rem; user-select: none; transition: color .15s; }
+    details > summary::-webkit-details-marker { display: none; }
+    details > summary::before {
+      content: ""; width: .45rem; height: .45rem; flex: none;
+      border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor;
+      transform: rotate(-45deg); transition: transform .15s;
+    }
+    details[open] > summary::before { transform: rotate(45deg); }
+    details > summary:hover { color: #34d399; }
+    * { scrollbar-width: thin; scrollbar-color: #3f3f46 transparent; }
+  </style>
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
@@ -64,9 +89,9 @@
     </main>
     <div id="toast" class="fixed bottom-4 left-1/2 -translate-x-1/2 bg-zinc-800 border border-zinc-700 rounded-lg px-4 py-2 text-sm hidden"></div>
   </div>
-  <script src="parse.js?v=22"></script>
-  <script src="report.js?v=22"></script>
-  <script type="module" src="app.js?v=22"></script>
+  <script src="parse.js?v=24"></script>
+  <script src="report.js?v=24"></script>
+  <script type="module" src="app.js?v=24"></script>
   
 <!-- Split- & Kategorisierungs-Modal -->
 <div id="doc-modal" class="fixed inset-0 z-50 hidden bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">

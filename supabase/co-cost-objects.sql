@@ -1,0 +1,42 @@
+-- CO-Modul (Controlling), Stufe 1: Kontierungsobjekte (Kostenstellen + Innenaufträge).
+-- Im Supabase SQL-Editor ausführen. Idempotent. Setzt das Hauptbuch-Schema (fin_document_items) voraus.
+-- Die RPC fin_post_document bleibt unverändert: die App setzt cost_object_id nach dem Buchen per UPDATE
+-- auf die Positionen (Voraussetzung: kein Update-Sperr-Trigger auf fin_document_items).
+
+create table if not exists fin_cost_objects (
+  id             uuid primary key default gen_random_uuid(),
+  user_id        uuid not null default auth.uid() references auth.users on delete cascade,
+  code           text not null,                       -- z. B. KST-WOHNEN, IO-2027-UMZUG
+  name           text not null,
+  type           text not null check (type in ('COST_CENTER','INTERNAL_ORDER')),
+  status         text not null default 'ACTIVE' check (status in ('PLANNED','ACTIVE','CLOSED')),
+  monthly_budget numeric(14,2),                       -- Kostenstelle: Soll pro Monat
+  total_budget   numeric(14,2),                       -- Innenauftrag: Gesamtbudget
+  valid_from     date,
+  valid_to       date,
+  created_at     timestamptz not null default now(),
+  unique (user_id, code)
+);
+
+alter table fin_document_items
+  add column if not exists cost_object_id uuid references fin_cost_objects(id) on delete set null,
+  add column if not exists accrual_months int not null default 1 check (accrual_months >= 1);
+
+create index if not exists fin_items_cost_object_idx on fin_document_items (cost_object_id) where cost_object_id is not null;
+
+alter table fin_cost_objects enable row level security;
+drop policy if exists own_rows on fin_cost_objects;
+create policy own_rows on fin_cost_objects for all to authenticated
+  using (user_id = auth.uid()) with check (user_id = auth.uid());
+grant select, insert, update, delete on fin_cost_objects to authenticated;
+
+-- Start-Kostenstellen (Lebensbereiche) und ein Beispiel-Innenauftrag; nur anlegen, wenn noch nicht vorhanden.
+insert into fin_cost_objects (code, name, type, status) values
+  ('KST-WOHNEN',        'Wohnen',          'COST_CENTER',    'ACTIVE'),
+  ('KST-SPORT-FITNESS', 'Sport & Fitness', 'COST_CENTER',    'ACTIVE'),
+  ('KST-MOBILITAET',    'Mobilität',       'COST_CENTER',    'ACTIVE'),
+  ('KST-FREIZEIT',      'Freizeit',        'COST_CENTER',    'ACTIVE'),
+  ('IO-2027-ARGENTINIEN','Argentinien-Reise 2027','INTERNAL_ORDER','PLANNED')
+on conflict (user_id, code) do nothing;
+
+notify pgrst, 'reload schema';

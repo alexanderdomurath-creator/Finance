@@ -13,7 +13,7 @@
   - `parse.js` (UMD / CommonJS) – DOM-freie Parser- und Transfer-Matching-Helfer (`window.FinParse` im Browser, `require('./parse.js')` in Node-Tests).
   - `sw.js` – Network-First Service Worker mit Offline-Fallback für App-Shell & CDN-Assets (**Supabase-Requests werden niemals gecacht**).
 - **Cache-Versionierung (ZWINGEND bei jeder Frontend-Änderung):**
-  Bei Änderungen an HTML/JS-Dateien immer **alle vier Stellen synchron hochzählen** (aktuell `v22`), sonst liefern Browser/PWA veraltete Module aus:
+  Bei Änderungen an HTML/JS-Dateien immer **alle vier Stellen synchron hochzählen** (aktuell `v23`), sonst liefern Browser/PWA veraltete Module aus:
   1. `index.html`: `parse.js?v=...`, `report.js?v=...` und `app.js?v=...`
   2. `app.js`: Imports `./ledger.js?v=...`, `./importer.js?v=...`, `./journalView.js?v=...`, `./dashboard.js?v=...`
   3. `importer.js`: Import `./ledger.js?v=...`
@@ -64,3 +64,7 @@
   5. Mit 4 parallelen Workern, Screen-WakeLock und `AbortController` verbuchen (Pausieren/Fortsetzen ist jederzeit duplikatsicher möglich).
 - **Ember-Kassenbon-Clearing (`1900`):** Passt eine Bankabbuchung zu einem offenen `ember_receipt`-Beleg (`±0,05 €` Betragstoleranz, `±4 Tage` Valuta-Differenz), bucht `clearEmberReceiptWithBank` automatisch `Soll 1900 / Haben Bankkonto` und setzt den Ember-Beleg auf `'cleared'`.
 - **Umbuchungs-Abgleich (`JournalController.reconcileTransfers`):** Findet gegenläufige offene `4990`-Belege auf verschiedenen Zahlungskonten (`±0,01 €`, `±4 Tage`) und bucht sie entweder gegen ein aktives Geldtransit-Konto oder direkt Bank A → Bank B (mit Storno des zweiten Belegs).
+
+## CO-Modul (Controlling)
+- **Kontierungsobjekte:** Tabelle `fin_cost_objects` (Kostenstellen `COST_CENTER` + Innenaufträge `INTERNAL_ORDER`, Status `PLANNED`/`ACTIVE`/`CLOSED`), Migration `supabase/co-cost-objects.sql`. Positionen tragen optional `fin_document_items.cost_object_id` und `accrual_months` (Default 1).
+- **Buchen:** `fin_post_document` bleibt unverändert; `LedgerService.applyCostObjects` setzt die Kontierung nach dem Buchen per UPDATE (Reihenfolge Bankzeile, dann Splits). Fehlt die Migration, blendet `JournalController` die CO-Felder automatisch aus. Abgeschlossene Objekte sind im Split-Editor nicht mehr wählbar.
