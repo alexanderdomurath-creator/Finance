@@ -67,20 +67,28 @@
     const monthsElapsed = monthsBetween(pick(asset, 'purchaseDate', 'purchase_date'), targetDate);
 
     if (model === 'LINEAR_DEPRECIATION') {
-      if (usefulLifeYears <= 0) return round2(purchasePrice);
-      const totalMonths = usefulLifeYears * 12;
+      const totalMonths = (usefulLifeYears > 0 ? usefulLifeYears : 1) * 12;
       if (monthsElapsed >= totalMonths) return round2(residualValue);
       const monthlyDep = (purchasePrice - residualValue) / totalMonths;
       return round2(Math.max(0, Math.max(residualValue, purchasePrice - monthlyDep * monthsElapsed)));
     }
 
     if (model === 'DEGRESSIVE_DEPRECIATION') {
-      const annualRate = usefulLifeYears > 0 ? Math.min(0.5, 2 / usefulLifeYears) : 0.2;
+      const years = usefulLifeYears > 0 ? usefulLifeYears : 5;
+      const annualRate = Math.min(0.30, 2 / years);
       const val = purchasePrice * Math.pow(1 - annualRate, monthsElapsed / 12);
       return round2(Math.max(0, Math.max(residualValue, val)));
     }
 
     return round2(purchasePrice);
+  }
+
+  /** Summiert calculateAssetValue(asset, targetDate) für alle Einträge in assets. */
+  function getTotalAssetsValue(assets, targetDate = new Date()) {
+    const list = Array.isArray(assets) ? assets : [];
+    let total = 0;
+    for (const a of list) total += calculateAssetValue(a, targetDate);
+    return round2(total);
   }
 
   /** Aggregiert Gesamtwert, Kaufwert und Wertverlust über eine Liste von Sachwerten. */
@@ -184,6 +192,7 @@
     VALUATION_MODELS,
     monthsBetween,
     calculateAssetValue,
+    getTotalAssetsValue,
     summarizeAssets,
     warrantyDaysRemaining,
     normalizeAsset,

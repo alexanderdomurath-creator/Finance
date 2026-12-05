@@ -50,7 +50,7 @@ assert.strictEqual(A.calculateAssetValue(kitchen, new Date('2035-06-01T12:00:00Z
 // 3. Kaufdatum in der Zukunft -> 0 Monate Abschreibung
 assert.strictEqual(A.calculateAssetValue(kitchen, new Date('2019-12-01T12:00:00Z')), 10000);
 
-// 4. DEGRESSIVE_DEPRECIATION: 10 Jahre -> 20% p.a., gedeckelt durch residualValue
+// 4. DEGRESSIVE_DEPRECIATION: 10 Jahre -> 20% p.a. (bei 5 Jahren gedeckelt auf 30% p.a.), gedeckelt durch residualValue
 const bike = {
   purchaseDate: '2024-01-01',
   purchasePrice: 4000,
@@ -61,6 +61,17 @@ const bike = {
 assert.strictEqual(A.calculateAssetValue(bike, new Date('2024-01-01T12:00:00Z')), 4000);
 assert.strictEqual(A.calculateAssetValue(bike, new Date('2025-01-01T12:00:00Z')), 3200); // 4000 * 0.8
 assert.strictEqual(A.calculateAssetValue(bike, new Date('2026-01-01T12:00:00Z')), 2560); // 4000 * 0.64
+// 5 Jahre: 2 / 5 = 0.40 -> auf 0.30 (30%) gedeckelt
+assert.strictEqual(
+  A.calculateAssetValue({
+    purchaseDate: '2024-01-01',
+    purchasePrice: 1000,
+    valuationModel: 'DEGRESSIVE_DEPRECIATION',
+    usefulLifeYears: 5,
+    residualValue: 0
+  }, new Date('2025-01-01T12:00:00Z')),
+  700
+);
 // Sehr lange Laufzeit -> durch residualValue gedeckelt
 assert.strictEqual(A.calculateAssetValue(bike, new Date('2050-01-01T12:00:00Z')), 500);
 
@@ -86,7 +97,9 @@ assert.strictEqual(
   0
 );
 
-// 6. summarizeAssets
+// 6. getTotalAssetsValue & summarizeAssets
+assert.strictEqual(A.getTotalAssetsValue([kitchen, bike], new Date('2025-01-15T12:00:00Z')), 8700);
+assert.strictEqual(A.getTotalAssetsValue([]), 0);
 const summary = A.summarizeAssets([kitchen, bike], new Date('2025-01-15T12:00:00Z'));
 assert.strictEqual(summary.count, 2);
 assert.strictEqual(summary.purchaseTotal, 14000);
