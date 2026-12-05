@@ -247,7 +247,9 @@
     const yearQ = String(f.year || '').trim();
     const fromQ = parseDate(f.dateFrom) || String(f.dateFrom || '').trim();
     const toQ = parseDate(f.dateTo) || String(f.dateTo || '').trim();
-    if (!credQ && !purpQ && !amtParsed && !yearQ && !fromQ && !toQ) return docs;
+    const accQ = String(f.account || '').trim();
+    const catQ = String(f.category || '').trim();
+    if (!credQ && !purpQ && !amtParsed && !yearQ && !fromQ && !toQ && !accQ && !catQ) return docs;
 
     return docs.filter(doc => {
       const d = String(doc.posting_date || '').slice(0, 10);
@@ -255,6 +257,13 @@
       if (fromQ && (!d || d < fromQ)) return false;
       if (toQ && (!d || d > toQ)) return false;
       const bankItem = findBankItem ? findBankItem(doc) : ((doc.fin_document_items || [])[0] || {});
+      if (accQ && String(bankItem?.account_id || '') !== accQ) return false;
+      if (catQ) {
+        const hasCat = (doc.fin_document_items || []).some(i =>
+          i !== bankItem && (!bankItem?.id || i.id !== bankItem.id) && String(i.account_id || '') === catQ
+        );
+        if (!hasCat) return false;
+      }
       if (amtParsed && !matchesAmountFilter(doc, bankItem, amtParsed)) return false;
       if (credQ || purpQ) {
         const info = extractCreditorAndPurpose(doc, bankItem);

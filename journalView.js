@@ -1,7 +1,21 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { decodeFileSmart } from './importer.js?v=50';
-import { confirmDialog } from './confirmDialog.js?v=50';
+import { decodeFileSmart } from './importer.js?v=51';
+import { confirmDialog } from './confirmDialog.js?v=51';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v1';
+const DEFAULT_VISIBLE_FILTERS = ['creditor', 'purpose', 'amount', 'year', 'dateFrom', 'dateTo', 'costObject'];
+const FILTER_DEFS = [
+  { key: 'creditor', label: 'Kreditor' },
+  { key: 'purpose', label: 'Verwendungszweck' },
+  { key: 'amount', label: 'Betrag' },
+  { key: 'account', label: 'Konto' },
+  { key: 'category', label: 'Kategorie' },
+  { key: 'costObject', label: 'Kontierung' },
+  { key: 'year', label: 'Jahr' },
+  { key: 'dateFrom', label: 'Datum von' },
+  { key: 'dateTo', label: 'Datum bis' }
+];
 
 // Eigenes Auswahlmenü im App-Design (statt nativem <select>): Button + durchsuchbare Liste.
 // Gibt ein Element zurück, das ein verstecktes <input class="${cls}"> mit dem Wert enthält.
@@ -73,7 +87,9 @@ export class JournalController {
     this.documents = [];
     this.activeDoc = null;
     this.filterMode = 'active'; // 'active' | 'unassigned' | 'all'
-    this.filters = { creditor: '', purpose: '', amount: '', year: '', dateFrom: '', dateTo: '' };
+    this.filters = { creditor: '', purpose: '', amount: '', year: '', dateFrom: '', dateTo: '', account: '', category: '' };
+    this.visibleFilters = this.loadVisibleFilters();
+    this.filterConfigOpen = false;
     this.hasMoreDocs = false;
     this.loadingAll = false;
     this.fetchToken = 0;
@@ -88,6 +104,38 @@ export class JournalController {
     this.showRules = false;
     this.ppPending = null;          // PayPal-/Amazon-Zahlung (code, date), deren Vorschlag gerade im Split-Editor offen ist
     this.bindModalEvents();
+    if (typeof document !== 'undefined') {
+      document.addEventListener('click', (e) => {
+        if (!this.filterConfigOpen || e.target.closest('#filter-config-wrap')) return;
+        this.filterConfigOpen = false;
+        this.container?.querySelector('#filter-config-popover')?.classList.add('hidden');
+      });
+    }
+  }
+
+  loadVisibleFilters() {
+    const valid = new Set(FILTER_DEFS.map(f => f.key));
+    try {
+      const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(FILTER_STORAGE_KEY) : null;
+      if (raw) {
+        const arr = JSON.parse(raw);
+        if (Array.isArray(arr)) return new Set(arr.filter(k => valid.has(k)));
+      }
+    } catch (_) {}
+    return new Set(DEFAULT_VISIBLE_FILTERS);
+  }
+
+  saveVisibleFilters() {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(FILTER_STORAGE_KEY, JSON.stringify([...this.visibleFilters]));
+      }
+    } catch (_) {}
+  }
+
+  availableFilterDefs() {
+    const hasCo = this.costObjects.length > 0 && this.hasCoColumn;
+    return FILTER_DEFS.filter(f => f.key !== 'costObject' || hasCo);
   }
 
   getSummaryIds() {
@@ -161,7 +209,10 @@ export class JournalController {
 
   hasActiveSearch() {
     const f = this.filters;
-    return !!(f.creditor.trim() || f.purpose.trim() || f.amount.trim() || f.year || f.dateFrom || f.dateTo);
+    return !!(
+      f.creditor.trim() || f.purpose.trim() || f.amount.trim() ||
+      f.year || f.dateFrom || f.dateTo || f.account || f.category || this.costObjectFilter
+    );
   }
 
   async fetchDocuments(loadAll = false) {
@@ -266,6 +317,114 @@ export class JournalController {
     ).join('')}`;
   }
 
+  renderAccountOptions() {
+    const accs = this.accounts.filter(a => this.isPaymentAccount(a.id));
+    return `<option value="">Alle Konten</option>${accs.map(a =>
+      `<option value="${esc(a.id)}" ${this.filters.account === a.id ? 'selected' : ''}>${esc(a.id)} ${esc(a.name)}</option>`
+    ).join('')}`;
+  }
+
+  renderCategoryOptions() {
+    const sumIds = this.getSummaryIds();
+    const cats = this.accounts.filter(a => !this.isPaymentAccount(a.id) && !sumIds.has(a.id));
+    return `<option value="">Alle Kategorien</option>${cats.map(a =>
+      `<option value="${esc(a.id)}" ${this.filters.category === a.id ? 'selected' : ''}>${esc(a.id)} ${esc(a.name)}</option>`
+    ).join('')}`;
+  }
+
+  renderCostObjectOptions() {
+    return `<option value="">Alle Kontierungen</option>
+      <option value="none" ${this.costObjectFilter === 'none' ? 'selected' : ''}>Ohne Kontierung</option>
+      ${this.costObjects.map(c => `<option value="${esc(c.id)}" ${this.costObjectFilter === c.id ? 'selected' : ''}>${esc(c.code)} – ${esc(c.name)}${c.status === 'CLOSED' ? ' (abgeschlossen)' : ''}</option>`).join('')}`;
+  }
+
+  renderFilterField(key) {
+    switch (key) {
+      case 'creditor':
+        return `<div>
+          <label for="f-creditor" class="block text-[11px] text-zinc-400 mb-1">Kreditor</label>
+          <input id="f-creditor" type="text" value="${esc(this.filters.creditor)}" placeholder="Name…" class="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-100 placeholder-zinc-500">
+        </div>`;
+      case 'purpose':
+        return `<div>
+          <label for="f-purpose" class="block text-[11px] text-zinc-400 mb-1">Verwendungszweck</label>
+          <input id="f-purpose" type="text" value="${esc(this.filters.purpose)}" placeholder="Verwendungszweck…" class="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-100 placeholder-zinc-500">
+        </div>`;
+      case 'amount':
+        return `<div>
+          <label for="f-amount" class="block text-[11px] text-zinc-400 mb-1">Betrag</label>
+          <input id="f-amount" type="text" inputmode="decimal" value="${esc(this.filters.amount)}" placeholder="49,90 · >50 · 10-50" class="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-100 placeholder-zinc-500">
+        </div>`;
+      case 'account':
+        return `<div>
+          <label for="f-account" class="block text-[11px] text-zinc-400 mb-1">Konto</label>
+          <select id="f-account" class="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-100">${this.renderAccountOptions()}</select>
+        </div>`;
+      case 'category':
+        return `<div>
+          <label for="f-category" class="block text-[11px] text-zinc-400 mb-1">Kategorie</label>
+          <select id="f-category" class="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-100">${this.renderCategoryOptions()}</select>
+        </div>`;
+      case 'costObject':
+        return `<div>
+          <label for="f-cost-object" class="block text-[11px] text-zinc-400 mb-1">Kontierung</label>
+          <select id="f-cost-object" class="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-100">${this.renderCostObjectOptions()}</select>
+        </div>`;
+      case 'year':
+        return `<div>
+          <label for="f-year" class="block text-[11px] text-zinc-400 mb-1">Jahr</label>
+          <select id="f-year" class="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-100">${this.renderYearOptions()}</select>
+        </div>`;
+      case 'dateFrom':
+        return `<div>
+          <label for="f-date-from" class="block text-[11px] text-zinc-400 mb-1">Datum von</label>
+          <input id="f-date-from" type="date" value="${esc(this.filters.dateFrom)}" class="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2 py-1.5 text-xs text-zinc-100">
+        </div>`;
+      case 'dateTo':
+        return `<div>
+          <label for="f-date-to" class="block text-[11px] text-zinc-400 mb-1">Datum bis</label>
+          <input id="f-date-to" type="date" value="${esc(this.filters.dateTo)}" class="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2 py-1.5 text-xs text-zinc-100">
+        </div>`;
+      default:
+        return '';
+    }
+  }
+
+  renderFilterBar() {
+    const defs = this.availableFilterDefs();
+    const activeDefs = defs.filter(f => this.visibleFilters.has(f.key));
+    return `
+      <div class="mb-4 p-3 bg-zinc-950/70 border border-zinc-800 rounded-lg flex flex-wrap items-end gap-2">
+        ${activeDefs.length
+          ? `<div class="flex-1 min-w-0 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 items-end">${activeDefs.map(f => this.renderFilterField(f.key)).join('')}</div>`
+          : '<div class="flex-1 text-xs text-zinc-500 py-1">Keine Filter eingeblendet – über das Zahnrad aktivieren.</div>'}
+        <div id="filter-config-wrap" class="relative flex items-center gap-1.5 shrink-0 ml-auto">
+          <button id="btn-filter-reset" type="button" title="Filter zurücksetzen" class="${this.hasActiveSearch() ? '' : 'hidden '}px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs text-zinc-300 shrink-0">✕</button>
+          <button id="btn-filter-config" type="button" title="Filter anpassen" aria-label="Filter anpassen" class="p-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border ${this.filterConfigOpen ? 'border-emerald-500 text-emerald-400' : 'border-zinc-700 text-zinc-300'} transition shrink-0">
+            <svg class="w-4 h-4" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="10" cy="10" r="2.75"/>
+              <path d="M16.2 12.1a1.3 1.3 0 0 0 .26 1.43l.05.05a1.58 1.58 0 1 1-2.23 2.23l-.05-.05a1.3 1.3 0 0 0-1.43-.26 1.3 1.3 0 0 0-.79 1.19v.14a1.58 1.58 0 1 1-3.16 0v-.07a1.3 1.3 0 0 0-.85-1.19 1.3 1.3 0 0 0-1.43.26l-.05.05a1.58 1.58 0 1 1-2.23-2.23l.05-.05a1.3 1.3 0 0 0 .26-1.43 1.3 1.3 0 0 0-1.19-.79h-.14a1.58 1.58 0 1 1 0-3.16h.07a1.3 1.3 0 0 0 1.19-.85 1.3 1.3 0 0 0-.26-1.43l-.05-.05a1.58 1.58 0 1 1 2.23-2.23l.05.05a1.3 1.3 0 0 0 1.43.26h.06a1.3 1.3 0 0 0 .79-1.19v-.14a1.58 1.58 0 1 1 3.16 0v.07a1.3 1.3 0 0 0 .79 1.19 1.3 1.3 0 0 0 1.43-.26l.05-.05a1.58 1.58 0 1 1 2.23 2.23l-.05.05a1.3 1.3 0 0 0-.26 1.43v.06a1.3 1.3 0 0 0 1.19.79h.14a1.58 1.58 0 1 1 0 3.16h-.07a1.3 1.3 0 0 0-1.19.79z"/>
+            </svg>
+          </button>
+          <div id="filter-config-popover" class="${this.filterConfigOpen ? '' : 'hidden '}absolute right-0 top-full mt-2 w-56 z-40 bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl p-3">
+            <div class="flex items-center justify-between mb-2 pb-1.5 border-b border-zinc-800">
+              <span class="text-xs font-semibold text-zinc-200">Sichtbare Filter</span>
+              <button id="btn-filter-defaults" type="button" class="text-[11px] text-emerald-400 hover:text-emerald-300">Standard</button>
+            </div>
+            <div class="space-y-1.5 max-h-64 overflow-y-auto">
+              ${defs.map(f => `
+                <label class="flex items-center gap-2 px-1.5 py-1 rounded hover:bg-zinc-800/70 cursor-pointer text-xs text-zinc-200">
+                  <input type="checkbox" data-filter-key="${esc(f.key)}" ${this.visibleFilters.has(f.key) ? 'checked' : ''} class="rounded border-zinc-600 bg-zinc-950 text-emerald-500 focus:ring-0">
+                  <span>${esc(f.label)}</span>
+                </label>
+              `).join('')}
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
   countLabel() {
     if (this.loadingAll) return 'Lade alle Belege…';
     if (this.hasActiveSearch() || this.costObjectFilter || this.filterMode === 'unassigned') {
@@ -319,11 +478,6 @@ export class JournalController {
               <button data-filter="all" class="filter-btn px-2.5 py-1 rounded ${this.filterMode === 'all' ? 'bg-zinc-700 text-white' : 'text-zinc-400 hover:text-white'}">Inkl. Stornos</button>
             </div>
           </div>
-          ${this.costObjects.length && this.hasCoColumn ? `<select id="co-filter" class="bg-zinc-950 border border-zinc-800 rounded-lg px-2 py-1.5 text-xs text-zinc-300">
-            <option value="">Alle Kontierungen</option>
-            <option value="none" ${this.costObjectFilter === 'none' ? 'selected' : ''}>Ohne Kontierung</option>
-            ${this.costObjects.map(c => `<option value="${esc(c.id)}" ${this.costObjectFilter === c.id ? 'selected' : ''}>${esc(c.code)} – ${esc(c.name)}${c.status === 'CLOSED' ? ' (abgeschlossen)' : ''}</option>`).join('')}
-          </select>` : ''}
           <div class="flex gap-2">
             ${this.hasRules ? `<button id="btn-rules" class="bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700 text-sm font-medium px-3 py-2 rounded-lg transition">Regeln (${this.rules.length})</button>` : ''}
             <button id="btn-paypal" class="bg-zinc-800 hover:bg-zinc-700 text-sky-300 border border-zinc-700 text-sm font-medium px-4 py-2 rounded-lg transition">
@@ -336,37 +490,7 @@ export class JournalController {
           </div>
           <input id="pp-file" type="file" accept=".csv,text/csv" class="hidden">
         </div>
-        <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 mb-4 p-3 bg-zinc-950/70 border border-zinc-800 rounded-lg items-end">
-          <div>
-            <label for="f-creditor" class="block text-[11px] text-zinc-400 mb-1">Kreditor</label>
-            <input id="f-creditor" type="text" value="${esc(this.filters.creditor)}" placeholder="Name…" class="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-100 placeholder-zinc-500">
-          </div>
-          <div>
-            <label for="f-purpose" class="block text-[11px] text-zinc-400 mb-1">Betreff</label>
-            <input id="f-purpose" type="text" value="${esc(this.filters.purpose)}" placeholder="Verwendungszweck…" class="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-100 placeholder-zinc-500">
-          </div>
-          <div>
-            <label for="f-amount" class="block text-[11px] text-zinc-400 mb-1">Betrag</label>
-            <input id="f-amount" type="text" inputmode="decimal" value="${esc(this.filters.amount)}" placeholder="49,90 · >50 · 10-50" class="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-100 placeholder-zinc-500">
-          </div>
-          <div>
-            <label for="f-year" class="block text-[11px] text-zinc-400 mb-1">Jahr</label>
-            <select id="f-year" class="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-100">
-              ${this.renderYearOptions()}
-            </select>
-          </div>
-          <div>
-            <label for="f-date-from" class="block text-[11px] text-zinc-400 mb-1">Datum von</label>
-            <input id="f-date-from" type="date" value="${esc(this.filters.dateFrom)}" class="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2 py-1.5 text-xs text-zinc-100">
-          </div>
-          <div class="flex gap-1.5 items-end">
-            <div class="flex-1 min-w-0">
-              <label for="f-date-to" class="block text-[11px] text-zinc-400 mb-1">Datum bis</label>
-              <input id="f-date-to" type="date" value="${esc(this.filters.dateTo)}" class="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2 py-1.5 text-xs text-zinc-100">
-            </div>
-            <button id="btn-filter-reset" type="button" title="Filter zurücksetzen" class="${this.hasActiveSearch() ? '' : 'hidden '}px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs text-zinc-300 shrink-0">✕</button>
-          </div>
-        </div>
+        <div id="journal-filter-bar">${this.renderFilterBar()}</div>
         ${this.renderRulesPanel()}
         ${this.mass.open ? '<div id="mass-panel"></div>' : ''}
         ${this.renderPaypalPanel()}
@@ -393,11 +517,6 @@ export class JournalController {
       });
     });
 
-    this.container.querySelector('#co-filter')?.addEventListener('change', (e) => {
-      this.costObjectFilter = e.target.value;
-      this.refresh().catch(err => this.onNotify('Fehler beim Laden: ' + (err.message || err)));
-    });
-
     const ppFile = this.container.querySelector('#pp-file');
     this.container.querySelector('#btn-paypal')?.addEventListener('click', () => ppFile.click());
     ppFile?.addEventListener('change', () => {
@@ -422,6 +541,11 @@ export class JournalController {
       this.reconcileTransfers().catch(e => this.onNotify('Abgleich fehlgeschlagen: ' + (e.message || e)));
     });
 
+    this.bindFilterBar();
+    this.bindRowClicks();
+  }
+
+  bindFilterBar() {
     const onSearchChange = () => {
       this.applyFilters(true);
       if (this.hasActiveSearch() && this.hasMoreDocs) {
@@ -437,20 +561,71 @@ export class JournalController {
     bindSearch('#f-creditor', 'creditor', 'input');
     bindSearch('#f-purpose', 'purpose', 'input');
     bindSearch('#f-amount', 'amount', 'input');
+    bindSearch('#f-account', 'account', 'change');
+    bindSearch('#f-category', 'category', 'change');
     bindSearch('#f-year', 'year', 'change');
     bindSearch('#f-date-from', 'dateFrom', 'change');
     bindSearch('#f-date-to', 'dateTo', 'change');
 
+    this.container.querySelector('#f-cost-object')?.addEventListener('change', (e) => {
+      this.costObjectFilter = e.target.value;
+      onSearchChange();
+    });
+
     this.container.querySelector('#btn-filter-reset')?.addEventListener('click', () => {
-      this.filters = { creditor: '', purpose: '', amount: '', year: '', dateFrom: '', dateTo: '' };
-      ['#f-creditor', '#f-purpose', '#f-amount', '#f-year', '#f-date-from', '#f-date-to'].forEach(sel => {
+      this.filters = { creditor: '', purpose: '', amount: '', year: '', dateFrom: '', dateTo: '', account: '', category: '' };
+      this.costObjectFilter = '';
+      ['#f-creditor', '#f-purpose', '#f-amount', '#f-account', '#f-category', '#f-cost-object', '#f-year', '#f-date-from', '#f-date-to'].forEach(sel => {
         const el = this.container.querySelector(sel);
         if (el) el.value = '';
       });
       this.applyFilters(true);
     });
 
-    this.bindRowClicks();
+    const refreshFilterBar = () => {
+      const bar = this.container.querySelector('#journal-filter-bar');
+      if (!bar) return;
+      bar.innerHTML = this.renderFilterBar();
+      this.bindFilterBar();
+    };
+
+    this.container.querySelector('#btn-filter-config')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.filterConfigOpen = !this.filterConfigOpen;
+      this.container.querySelector('#filter-config-popover')?.classList.toggle('hidden', !this.filterConfigOpen);
+      this.container.querySelector('#btn-filter-config')?.classList.toggle('border-emerald-500', this.filterConfigOpen);
+      this.container.querySelector('#btn-filter-config')?.classList.toggle('text-emerald-400', this.filterConfigOpen);
+    });
+
+    this.container.querySelector('#btn-filter-defaults')?.addEventListener('click', () => {
+      this.visibleFilters = new Set(DEFAULT_VISIBLE_FILTERS);
+      this.saveVisibleFilters();
+      // Versteckte Filter zurücksetzen
+      for (const def of this.availableFilterDefs()) {
+        if (!this.visibleFilters.has(def.key)) {
+          if (def.key === 'costObject') this.costObjectFilter = '';
+          else this.filters[def.key] = '';
+        }
+      }
+      refreshFilterBar();
+      this.applyFilters(true);
+    });
+
+    this.container.querySelectorAll('[data-filter-key]').forEach(cb => {
+      cb.addEventListener('change', () => {
+        const key = cb.dataset.filterKey;
+        if (cb.checked) {
+          this.visibleFilters.add(key);
+        } else {
+          this.visibleFilters.delete(key);
+          if (key === 'costObject') this.costObjectFilter = '';
+          else this.filters[key] = '';
+        }
+        this.saveVisibleFilters();
+        refreshFilterBar();
+        this.applyFilters(true);
+      });
+    });
   }
 
   // --- PayPal-/Amazon-Details: Aktivitätsbericht bzw. Bestellverlauf (CSV) einlesen, offenen 4990-Umsätzen zuordnen, Split-Editor vorbefüllen ---

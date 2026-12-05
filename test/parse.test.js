@@ -116,6 +116,10 @@ const P = require('../parse.js');
   assert.deepStrictEqual(P.filterDocuments(docs, { amount: '25,50' }, findBank).map(d => d.id), ['d3']);
   assert.deepStrictEqual(P.filterDocuments(docs, { amount: '>100' }, findBank).map(d => d.id), ['d2']);
   assert.deepStrictEqual(P.filterDocuments(docs, { amount: '50-100' }, findBank).map(d => d.id), ['d3']);
+  assert.deepStrictEqual(P.filterDocuments(docs, { account: '2110' }, findBank).map(d => d.id), ['d3']);
+  assert.deepStrictEqual(P.filterDocuments(docs, { account: '1010' }, findBank).map(d => d.id), ['d1', 'd2']);
+  assert.deepStrictEqual(P.filterDocuments(docs, { category: '4530' }, findBank).map(d => d.id), ['d3']);
+  assert.deepStrictEqual(P.filterDocuments(docs, { category: '1010' }, findBank).map(d => d.id), []);
 
   console.log('alle Tests ok');
 })().catch(e => { console.error(e); process.exit(1); });
