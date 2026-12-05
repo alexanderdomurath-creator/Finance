@@ -1,0 +1,43 @@
+# Dependencies & Build directories
+node_modules/
+dist/
+build/
+out/
+.next/
+
+# Git & Cache
+.git/
+.cache/
+.tmp/
+tmp/
+temp/
+*.log
+
+# Data Dumps & CSV/JSON Exports
+*.csv
+dumps/
+exports/
+imports/
+data/
+*.sqlite
+*.db
+
+# Media & Binary Assets
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.webp
+*.avif
+*.ico
+*.svg
+*.pdf
+*.zip
+*.gz
+*.tar.gz
+
+# System & Editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

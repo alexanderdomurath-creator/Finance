@@ -28,10 +28,12 @@ export class LedgerService {
   constructor(supabase) {
     this.sb = supabase;
     this.merchantCache = new Map();
+    this.pendingMerchantUpserts = new Map();
   }
 
   clearMerchantCache() {
     this.merchantCache.clear();
+    this.pendingMerchantUpserts.clear();
   }
 
   /**
@@ -48,13 +50,30 @@ export class LedgerService {
 
     if (!uniqueNames.length) return;
 
+    // 1. Alle vorhandenen Händler inkl. gespeicherter default_account_id vorab laden
+    try {
+      const { data } = await callWithRetry(
+        () => this.sb.from('fin_merchants').select('id, name, default_account_id').limit(5000),
+        { timeoutMs: 15000, retries: 2, label: 'Händlerregeln laden', onRetry }
+      );
+      (data || []).forEach(m => {
+        if (m?.name) this.merchantCache.set(m.name.trim().toLowerCase(), m);
+      });
+    } catch (e) {
+      console.warn('Laden fin_merchants übersprungen:', e.message || e);
+    }
+
+    // 2. Nur diejenigen Händler neu anlegen, die noch NICHT im Cache sind
+    const missingNames = uniqueNames.filter(name => !this.merchantCache.has(name.toLowerCase()));
+    if (!missingNames.length) return;
+
     const CHUNK = 100;
-    for (let i = 0; i < uniqueNames.length; i += CHUNK) {
-      const batch = uniqueNames.slice(i, i + CHUNK).map(name => ({ name }));
+    for (let i = 0; i < missingNames.length; i += CHUNK) {
+      const batch = missingNames.slice(i, i + CHUNK).map(name => ({ name }));
       try {
         const { data } = await callWithRetry(
-          () => this.sb.from('fin_merchants').upsert(batch, { onConflict: 'user_id,name', ignoreDuplicates: true }).select(),
-          { timeoutMs: 15000, retries: 1, label: 'Händler anlegen', onRetry }
+          () => this.sb.from('fin_merchants').upsert(batch, { onConflict: 'user_id,name' }).select(),
+          { timeoutMs: 15000, retries: 2, label: 'Händler anlegen', onRetry }
         );
         (data || []).forEach(m => {
           if (m?.name) this.merchantCache.set(m.name.trim().toLowerCase(), m);
@@ -62,19 +81,6 @@ export class LedgerService {
       } catch (e) {
         console.warn('Batch-Upsert fin_merchants übersprungen:', e.message || e);
       }
-    }
-
-    // Alle vorhandenen Händler inkl. gespeicherter default_account_id laden
-    try {
-      const { data } = await callWithRetry(
-        () => this.sb.from('fin_merchants').select('id, name, default_account_id').limit(5000),
-        { timeoutMs: 15000, retries: 1, label: 'Händlerregeln laden', onRetry }
-      );
-      (data || []).forEach(m => {
-        if (m?.name) this.merchantCache.set(m.name.trim().toLowerCase(), m);
-      });
-    } catch (e) {
-      console.warn('Laden fin_merchants übersprungen:', e.message || e);
     }
   }
 
@@ -238,15 +244,34 @@ export class LedgerService {
     if (!cleanName) return null;
     const key = cleanName.toLowerCase();
     if (this.merchantCache.has(key)) return this.merchantCache.get(key);
-    const { data } = await callWithRetry(
-      () => this.sb
-        .from('fin_merchants')
-        .upsert({ name: cleanName }, { onConflict: 'user_id,name' })
-        .select()
-        .single(),
-      { timeoutMs: 12000, retries: 1, label: 'Händler speichern', onRetry }
-    );
-    if (data) this.merchantCache.set(key, data);
-    return data;
+
+    if (this.pendingMerchantUpserts.has(key)) {
+      return await this.pendingMerchantUpserts.get(key);
+    }
+
+    const upsertPromise = (async () => {
+      try {
+        const { data } = await callWithRetry(
+          () => this.sb
+            .from('fin_merchants')
+            .upsert({ name: cleanName }, { onConflict: 'user_id,name' })
+            .select()
+            .single(),
+          { timeoutMs: 15000, retries: 2, label: 'Händler speichern', onRetry }
+        );
+        if (data) {
+          this.merchantCache.set(key, data);
+          return data;
+        }
+      } catch (err) {
+        console.warn(`Händler-Upsert für "${cleanName}" übersprungen (${err.message || err})`);
+      } finally {
+        this.pendingMerchantUpserts.delete(key);
+      }
+      return null;
+    })();
+
+    this.pendingMerchantUpserts.set(key, upsertPromise);
+    return await upsertPromise;
   }
 }
