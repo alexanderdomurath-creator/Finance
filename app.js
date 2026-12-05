@@ -121,25 +121,31 @@ function render() {
   });
   // Dashboard-Daten verwerfen, sobald man den Tab verlässt (Import/Umbuchen ändert das Hauptbuch) → beim Zurückkehren frisch laden
   if (currentTab !== 'dash') dashboard.docs = null;
+  // Frischer Container je Render: ein noch ladender, vorheriger Tab schreibt danach nur in das abgehängte alte Element
+  const old = $('tab-content');
+  const fresh = old.cloneNode(false);
+  old.replaceWith(fresh);
   ({ dash: renderDash, import: renderImport, tx: renderTx, depot: renderDepot, co: renderCo, accounts: renderAccounts })[currentTab]();
 }
 
 // ----- Kontierung (Kostenstellen & Innenaufträge) -----
 async function renderCo() {
+  const root = $('tab-content');
   try {
-    await costObjects.init($('tab-content'));
+    await costObjects.init(root);
   } catch (e) {
-    $('tab-content').innerHTML = `<div class="${CARD} text-amber-400 text-sm">Kontierung laden fehlgeschlagen: ${esc(e.message || e)}</div>`;
+    root.innerHTML = `<div class="${CARD} text-amber-400 text-sm">Kontierung laden fehlgeschlagen: ${esc(e.message || e)}</div>`;
   }
 }
 
 // ----- Übersicht (Dashboard & Reporting) -----
 async function renderDash() {
+  const root = $('tab-content');
   try {
-    await dashboard.init($('tab-content'), accounts);
+    await dashboard.init(root, accounts);
   } catch (e) {
     console.error('Dashboard laden fehlgeschlagen', e);
-    $('tab-content').innerHTML = `<div class="${CARD} text-amber-400 text-sm">Übersicht laden fehlgeschlagen: ${esc(e.message || e)}</div>`;
+    root.innerHTML = `<div class="${CARD} text-amber-400 text-sm">Übersicht laden fehlgeschlagen: ${esc(e.message || e)}</div>`;
   }
 }
 
@@ -730,18 +736,20 @@ async function runImport() {
 
 // ----- Buchungen (Journal & Split-Editor) -----
 async function renderTx() {
-  $('tab-content').innerHTML = `<div class="${CARD} text-sm text-zinc-400">Lade Journal…</div>`;
+  const root = $('tab-content');
+  root.innerHTML = `<div class="${CARD} text-sm text-zinc-400">Lade Journal…</div>`;
   try {
-    await journal.init($('tab-content'));
+    await journal.init(root);
   } catch (e) {
     console.error('Journal laden fehlgeschlagen', e);
-    $('tab-content').innerHTML = `<div class="${CARD} text-amber-400 text-sm">Journal laden fehlgeschlagen: ${esc(e.message || e)}</div>`;
+    root.innerHTML = `<div class="${CARD} text-amber-400 text-sm">Journal laden fehlgeschlagen: ${esc(e.message || e)}</div>`;
   }
 }
 
 // ----- Depot -----
 async function renderDepot() {
-  $('tab-content').innerHTML = `<div class="${CARD} text-sm text-zinc-400">Lade Depot…</div>`;
+  const root = $('tab-content');
+  root.innerHTML = `<div class="${CARD} text-sm text-zinc-400">Lade Depot…</div>`;
   try {
     const [events, inst, prices] = await Promise.all([
       fetchAll(() => sb.from('fin_depot_events').select('id,account_id,isin,event_date,kind,quantity,amount')),
@@ -761,7 +769,7 @@ async function renderDepot() {
     });
     const rows = Object.entries(byIsin).filter(([, h]) => Math.abs(h.qty) > 1e-6);
     const total = rows.reduce((s, [isin, h]) => s + (latest[isin] ? h.qty * +latest[isin].price : 0), 0);
-    $('tab-content').innerHTML = `<div class="${CARD}">
+    root.innerHTML = `<div class="${CARD}">
       <div class="flex justify-between mb-3"><h2 class="font-medium">Bestände (alle Depots)</h2><span class="text-sm text-zinc-400">Marktwert: <b class="text-zinc-200">${eur(total)}</b></span></div>
       <table class="w-full text-sm"><tr class="text-zinc-500 text-left"><th>Wertpapier</th><th class="text-right">Stück</th><th class="text-right">Investiert</th><th class="text-right">Kurs (€)</th></tr>
       ${rows.map(([isin, h]) => `<tr class="border-t border-zinc-800"><td class="py-1">${esc(name(isin))}<div class="text-xs text-zinc-500">${esc(isin)}</div></td><td class="text-right">${h.qty.toFixed(4)}</td><td class="text-right">${eur(h.invested)}</td>
@@ -777,9 +785,9 @@ async function renderDepot() {
   } catch (e) {
     const msg = String(e.message || e);
     if (/does not exist|schema cache/i.test(msg)) {
-      $('tab-content').innerHTML = `<div class="${CARD} text-sm text-zinc-400">Depot-Tabellen (<code class="text-zinc-300">fin_depot_events</code>) sind im aktuellen Hauptbuch-Schema nicht aktiv.</div>`;
+      root.innerHTML = `<div class="${CARD} text-sm text-zinc-400">Depot-Tabellen (<code class="text-zinc-300">fin_depot_events</code>) sind im aktuellen Hauptbuch-Schema nicht aktiv.</div>`;
     } else {
-      $('tab-content').innerHTML = `<div class="${CARD} text-amber-400 text-sm">${esc(msg)}</div>`;
+      root.innerHTML = `<div class="${CARD} text-amber-400 text-sm">${esc(msg)}</div>`;
     }
   }
 }
@@ -829,7 +837,8 @@ async function seedKostenarten() {
 
 // ----- Kontenrahmen (fin_accounts & Salden) -----
 async function renderAccounts() {
-  $('tab-content').innerHTML = `<div class="${CARD} text-sm text-zinc-400">Lade Kontenrahmen & Salden…</div>`;
+  const root = $('tab-content');
+  root.innerHTML = `<div class="${CARD} text-sm text-zinc-400">Lade Kontenrahmen & Salden…</div>`;
 
   const balances = new Map();
   try {
@@ -853,7 +862,7 @@ async function renderAccounts() {
   const parentOpts = '<option value="">(kein Oberkonto)</option>' +
     accounts.map(a => `<option value="${esc(a.id)}">${esc(a.id)} – ${esc(a.name)}</option>`).join('');
 
-  $('tab-content').innerHTML = `
+  root.innerHTML = `
     <div class="${CARD} mb-4">
       <div class="flex justify-between items-center gap-3">
         <div>
