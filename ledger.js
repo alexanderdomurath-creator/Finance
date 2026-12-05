@@ -210,7 +210,9 @@ export class LedgerService {
       () => this.sb.rpc('fin_reverse_document', { p_doc_id: origDocId }),
       { timeoutMs: 12000, retries: 1, label: 'Beleg stornieren' }
     );
-    if (revErr) throw revErr;
+    // Bereits storniert = Rest eines früheren Versuchs (Storno lief durch, Neubuchung nicht): einfach weiter zum Neubuchen
+    if (revErr && !/bereits storniert|already reversed/i.test(revErr.message || '')) throw revErr;
+    if (revErr) diag.add('Beleg war bereits storniert – buche neu: ' + origDocId);
 
     const items = [
       {

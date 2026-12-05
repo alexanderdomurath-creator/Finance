@@ -808,6 +808,7 @@ const KOSTENARTEN = [
   { id: '4350', name: 'Wohnung', parent: '4300' },
   { id: '4410', name: 'Auto', parent: '4400' },
   { id: '4420', name: 'Transport', parent: '4400' },
+  { id: '4430', name: 'Unterkunft / Hotels', parent: '4400' },
   { id: '4510', name: 'Essen', parent: '4500' },
   { id: '4520', name: 'Feiern', parent: '4500' },
   { id: '4540', name: 'Sport', parent: '4500' },
