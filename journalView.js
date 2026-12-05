@@ -28,21 +28,28 @@ function makePicker({ cls, options, value, placeholder = 'Auswählen…', wrapCl
     e.stopPropagation();
     if (openPicker && openPicker.btn === btn) { closePicker(); return; }
     closePicker();
+    // Vollbild-Overlay: alle Optionen als mehrspaltiges Raster, damit kaum gescrollt werden muss
     const panel = document.createElement('div');
-    panel.className = 'fixed z-[70] bg-zinc-900 border border-zinc-700 rounded-lg shadow-2xl flex flex-col overflow-hidden';
-    panel.innerHTML = `<input type="text" placeholder="Suchen…" class="m-2 mb-1 bg-zinc-950 border border-zinc-800 rounded px-2 py-1.5 text-xs text-white placeholder-zinc-500">
-      <div class="overflow-y-auto overscroll-contain py-1 flex-1"></div>`;
-    const list = panel.lastElementChild, search = panel.firstElementChild;
+    panel.className = 'fixed inset-0 z-[70] bg-black/70 backdrop-blur-sm flex items-center justify-center p-2 sm:p-6';
+    panel.innerHTML = `<div class="bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl w-full max-w-5xl flex flex-col overflow-hidden" style="max-height:96vh;max-height:96dvh">
+        <div class="flex items-center gap-2 p-2 sm:p-3 border-b border-zinc-800">
+          <input type="text" placeholder="Suchen…" class="flex-1 min-w-0 bg-zinc-950 border border-zinc-800 rounded px-3 py-2 text-sm text-white placeholder-zinc-500">
+          <button type="button" data-close class="shrink-0 px-3 py-2 text-sm rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300">Schließen</button>
+        </div>
+        <div class="overflow-y-auto overscroll-contain p-2 sm:p-3 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-1.5 content-start"></div>
+      </div>`;
+    const search = panel.querySelector('input'), list = panel.lastElementChild.lastElementChild;
     const fill = (q = '') => {
       const f = q.trim().toLowerCase();
       const items = options.filter(o => !f || o.label.toLowerCase().includes(f));
-      list.innerHTML = items.length ? items.map(o => `<button type="button" data-v="${esc(o.value)}" class="w-full text-left px-3 py-2 text-xs truncate hover:bg-zinc-800 ${o.value === input.value ? 'bg-emerald-900/50 text-white' : 'text-zinc-200'}">${esc(o.label)}</button>`).join('')
-        : '<div class="px-3 py-2 text-xs text-zinc-500">Keine Treffer</div>';
+      list.innerHTML = items.length ? items.map(o => `<button type="button" data-v="${esc(o.value)}" title="${esc(o.label)}" class="text-left px-2.5 py-2 text-xs rounded-md border ${o.value === input.value ? 'bg-emerald-900/50 border-emerald-700 text-white' : 'bg-zinc-950 border-zinc-800 text-zinc-200 hover:bg-zinc-800'}"><span class="block truncate">${esc(o.label)}</span></button>`).join('')
+        : '<div class="col-span-full px-3 py-2 text-xs text-zinc-500">Keine Treffer</div>';
     };
     fill();
     search.addEventListener('input', () => fill(search.value));
     panel.addEventListener('click', ev => {
       ev.stopPropagation();
+      if (ev.target === panel || ev.target.closest('[data-close]')) { closePicker(); return; }
       const b = ev.target.closest('[data-v]');
       if (!b) return;
       input.value = b.dataset.v; render();
@@ -50,29 +57,8 @@ function makePicker({ cls, options, value, placeholder = 'Auswählen…', wrapCl
       closePicker();
     });
     document.body.appendChild(panel);
-    // Position: unter dem Button, bei Platzmangel darüber; auf Viewport begrenzt
-    const r = btn.getBoundingClientRect();
-    const vw = window.innerWidth, vh = window.innerHeight;
-    const w = Math.min(Math.max(r.width, 260), vw - 16);
-    const left = Math.max(8, Math.min(r.left, vw - w - 8));
-    const below = vh - r.bottom - 8, above = r.top - 8;
-    const down = below >= 220 || below >= above;
-    panel.style.width = w + 'px';
-    panel.style.left = left + 'px';
-    panel.style.maxHeight = Math.min(320, down ? below : above) + 'px';
-    if (down) panel.style.top = (r.bottom + 4) + 'px'; else panel.style.bottom = (vh - r.top + 4) + 'px';
     if (window.matchMedia('(hover: hover)').matches) search.focus();
-    const onOutside = ev => { if (!panel.contains(ev.target)) closePicker(); };
-    const onScroll = ev => { if (!panel.contains(ev.target)) closePicker(); };
-    document.addEventListener('click', onOutside);
-    window.addEventListener('scroll', onScroll, true);
-    window.addEventListener('resize', closePicker);
-    openPicker = { btn, close() {
-      panel.remove();
-      document.removeEventListener('click', onOutside);
-      window.removeEventListener('scroll', onScroll, true);
-      window.removeEventListener('resize', closePicker);
-    } };
+    openPicker = { btn, close() { panel.remove(); } };
   });
   return wrap;
 }
@@ -88,6 +74,7 @@ export class JournalController {
     this.filterMode = 'active'; // 'active' | 'unassigned' | 'all'
     this.costObjects = [];          // fin_cost_objects (leer, solange die Tabelle fehlt)
     this.costObjectFilter = '';     // '' = alle, 'none' = ohne Kontierung, sonst cost_object_id
+    this.coAvailable = false;       // true, sobald fin_cost_objects lesbar ist (auch ohne Einträge)
     this.hasCoColumn = true;        // false, falls fin_document_items.cost_object_id noch nicht existiert
     this.ppResult = null;           // PayPal-Abgleich: { matches: [{ payment, doc, ambiguous }], unmatched, skipped, foreignCurrency }
     this.ppPending = null;          // PayPal-Zahlung (code, date), deren Vorschlag gerade im Split-Editor offen ist
@@ -115,8 +102,27 @@ export class JournalController {
 
   async loadCostObjects() {
     const { data, error } = await this.sb.from('fin_cost_objects').select('*').order('code');
-    if (error) { console.warn('Kontierungsobjekte nicht verfügbar:', error.message); this.costObjects = []; return; }
+    if (error) { console.warn('Kontierungsobjekte nicht verfügbar:', error.message); this.costObjects = []; this.coAvailable = false; return; }
     this.costObjects = data || [];
+    this.coAvailable = true;
+  }
+
+  /** Legt direkt aus dem Split-Editor ein Kontierungsobjekt an (Status ACTIVE, sofort bebuchbar). */
+  async createCostObject({ type, code, name, budget }) {
+    code = String(code || '').trim().toUpperCase();
+    name = String(name || '').trim();
+    if (!/^[A-Z0-9][A-Z0-9_-]{1,39}$/.test(code)) throw new Error('Code: 2–40 Zeichen, nur A–Z, 0–9, „-“ und „_“.');
+    if (!name) throw new Error('Bitte eine Bezeichnung eingeben.');
+    const isCC = type === 'COST_CENTER';
+    const b = parseFloat(String(budget ?? '').replace(',', '.'));
+    const { data, error } = await this.sb.from('fin_cost_objects').insert({
+      code, name, type, status: 'ACTIVE',
+      monthly_budget: isCC && Number.isFinite(b) ? b : null,
+      total_budget: !isCC && Number.isFinite(b) ? b : null
+    }).select().single();
+    if (error) throw new Error(error.code === '23505' ? `Code ${code} existiert bereits.` : (error.message || error));
+    this.costObjects = [...this.costObjects, data].sort((a, b2) => a.code.localeCompare(b2.code));
+    return data;
   }
 
   costObjectLabel(id) {
@@ -134,7 +140,7 @@ export class JournalController {
   }
 
   async refresh() {
-    const coCol = this.hasCoColumn && this.costObjects.length ? ', cost_object_id, accrual_months' : '';
+    const coCol = this.hasCoColumn && this.coAvailable ? ', cost_object_id, accrual_months' : '';
     let query = this.sb
       .from('fin_documents')
       .select(`
@@ -494,7 +500,7 @@ export class JournalController {
   appendSplitRow(selectedAccountId = '4100', absAmount = 0, note = '', costObjectId = '', accrualMonths = 1) {
     const rowsEl = document.getElementById('split-rows');
     const row = document.createElement('div');
-    row.className = 'split-row grid grid-cols-12 gap-2 items-center bg-zinc-950 p-2 rounded-lg border border-zinc-800';
+    row.className = 'split-row grid grid-cols-12 gap-2 items-center min-w-0 bg-zinc-950 p-2 rounded-lg border border-zinc-800';
 
     const accOptions = this.accounts
       .filter(a => !SUMMARY_ACCOUNTS.has(a.id))
@@ -504,20 +510,60 @@ export class JournalController {
     const coOptions = [{ value: '', label: 'Kein Kontierungsobjekt' }].concat(this.costObjects
       .filter(c => c.status !== 'CLOSED' || c.id === costObjectId)
       .map(c => ({ value: c.id, label: `${c.code} – ${c.name}${c.status === 'CLOSED' ? ' (abgeschlossen)' : ''}` })));
-    const withCo = this.costObjects.length && this.hasCoColumn;
+    const withCo = this.coAvailable && this.hasCoColumn;
+    const newCoCls = 'bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs text-white min-w-0';
 
     row.innerHTML = `
       <div class="acc-slot col-span-12 sm:col-span-5"></div>
-      <input type="text" placeholder="Notiz (optional)" value="${esc(note)}" class="split-note col-span-7 sm:col-span-4 bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs text-zinc-200">
-      <input type="number" step="0.01" min="0.01" value="${absAmount ? absAmount.toFixed(2) : ''}" placeholder="0.00" class="split-amount col-span-4 sm:col-span-2 bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs font-mono text-right text-white">
-      <button type="button" class="btn-remove-row col-span-1 text-zinc-500 hover:text-red-400 text-center text-sm">✕</button>
-      ${withCo ? `<div class="co-slot col-span-12 sm:col-span-8"></div>
+      <input type="text" placeholder="Notiz (optional)" value="${esc(note)}" class="split-note col-span-7 sm:col-span-4 min-w-0 w-full bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs text-zinc-200">
+      <input type="number" step="0.01" min="0.01" value="${absAmount ? absAmount.toFixed(2) : ''}" placeholder="0.00" class="split-amount col-span-4 sm:col-span-2 min-w-0 w-full bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs font-mono text-right text-white">
+      <button type="button" class="btn-remove-row col-span-1 min-w-0 text-zinc-500 hover:text-red-400 text-center text-sm">✕</button>
+      ${withCo ? `<div class="co-slot col-span-12 sm:col-span-8 flex gap-1.5 min-w-0"><button type="button" class="btn-new-co order-last shrink-0 px-2.5 py-1.5 text-xs rounded border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-emerald-400" title="Kostenstelle oder Innenauftrag neu anlegen">+ Neu</button></div>
       <label class="col-span-12 sm:col-span-4 flex items-center sm:justify-end gap-1.5 text-xs text-zinc-400">auf
         <input type="number" min="1" step="1" value="${Number(accrualMonths) || 1}" class="split-accrual w-14 bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs font-mono text-right text-white">Monate
-      </label>` : ''}
+      </label>
+      <div class="new-co hidden col-span-12 grid grid-cols-6 gap-1.5 border border-zinc-800 rounded-lg p-2 bg-zinc-900/60">
+        <select class="nc-type ${newCoCls} col-span-3 sm:col-span-2"><option value="COST_CENTER">Kostenstelle</option><option value="INTERNAL_ORDER">Innenauftrag</option></select>
+        <input class="nc-code ${newCoCls} col-span-3 sm:col-span-2 font-mono uppercase" placeholder="Code, z. B. IO-2027-UMZUG">
+        <input class="nc-budget ${newCoCls} col-span-6 sm:col-span-2" inputmode="decimal" placeholder="Budget € (optional)">
+        <input class="nc-name ${newCoCls} col-span-6" placeholder="Bezeichnung">
+        <div class="col-span-6 flex justify-end gap-1.5">
+          <button type="button" class="nc-cancel px-2.5 py-1.5 text-xs rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300">Abbrechen</button>
+          <button type="button" class="nc-save px-2.5 py-1.5 text-xs rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium">Anlegen &amp; wählen</button>
+        </div>
+      </div>` : ''}
     `;
     row.querySelector('.acc-slot').replaceWith(makePicker({ cls: 'split-account', options: accOptions, value: selectedAccountId, wrapCls: 'col-span-12 sm:col-span-5 min-w-0', btnCls: 'text-xs text-white' }));
-    if (withCo) row.querySelector('.co-slot').replaceWith(makePicker({ cls: 'split-co', options: coOptions, value: costObjectId, wrapCls: 'col-span-12 sm:col-span-8 min-w-0', btnCls: 'text-xs text-sky-200' }));
+    if (withCo) {
+      const slot = row.querySelector('.co-slot');
+      const mountPicker = (value) => {
+        slot.querySelector('.co-wrap')?.remove();
+        slot.prepend(makePicker({ cls: 'split-co', options: coOptions, value, wrapCls: 'co-wrap flex-1 min-w-0', btnCls: 'text-xs text-sky-200' }));
+      };
+      mountPicker(costObjectId);
+      row._coOptions = coOptions;
+      const form = row.querySelector('.new-co');
+      const q = sel => form.querySelector(sel);
+      row.querySelector('.btn-new-co').addEventListener('click', () => { form.classList.toggle('hidden'); if (!form.classList.contains('hidden')) q('.nc-code').focus(); });
+      q('.nc-cancel').addEventListener('click', () => form.classList.add('hidden'));
+      q('.nc-save').addEventListener('click', async () => {
+        const btn = q('.nc-save');
+        btn.disabled = true;
+        try {
+          const co = await this.createCostObject({ type: q('.nc-type').value, code: q('.nc-code').value, name: q('.nc-name').value, budget: q('.nc-budget').value });
+          const opt = { value: co.id, label: `${co.code} – ${co.name}` };
+          // Neue Option in alle Zeilen aufnehmen, in dieser Zeile direkt auswählen
+          document.querySelectorAll('.split-row').forEach(r => r._coOptions?.push(opt));
+          mountPicker(co.id);
+          form.classList.add('hidden');
+          ['.nc-code', '.nc-name', '.nc-budget'].forEach(sel => { q(sel).value = ''; });
+          this.onNotify(`${co.type === 'COST_CENTER' ? 'Kostenstelle' : 'Innenauftrag'} ${co.code} angelegt`);
+          this.renderList(); // Filter-Dropdown der Belegliste aktualisieren
+        } catch (e) {
+          this.onNotify(e.message || String(e));
+        } finally { btn.disabled = false; }
+      });
+    }
 
     row.querySelector('.split-amount').addEventListener('input', () => this.recalcSplitBalance());
     row.querySelector('.btn-remove-row').addEventListener('click', () => {

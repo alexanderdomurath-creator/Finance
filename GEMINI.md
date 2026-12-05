@@ -15,7 +15,7 @@
   - `paypal.js` (UMD / CommonJS) – DOM-freier PayPal-Aktivitätsbericht (`window.FinPayPal`): `parseRows` (Zahlungen mit Positionen, Warenkorb-Kindzeilen, ohne Umrechnung/Ausstehendes/Fremdwährung) und `matchPayments` (offene 4990-Bankumsätze, Betrag ±0,01 €, ±5 Tage, „PayPal“ im Text bevorzugt). Im Journal per Button „PayPal-Details“: Treffer-Liste, „Aufteilen“ öffnet den Split-Editor mit vorbefüllten Positionen (Konto bewusst leer). Spaltennamen aus dem Gedächtnis – mit echter Datei prüfen.
   - `sw.js` – Network-First Service Worker mit Offline-Fallback für App-Shell & CDN-Assets (**Supabase-Requests werden niemals gecacht**).
 - **Cache-Versionierung (ZWINGEND bei jeder Frontend-Änderung):**
-  Bei Änderungen an HTML/JS-Dateien immer **alle vier Stellen synchron hochzählen** (aktuell `v30`), sonst liefern Browser/PWA veraltete Module aus:
+  Bei Änderungen an HTML/JS-Dateien immer **alle vier Stellen synchron hochzählen** (aktuell `v31`), sonst liefern Browser/PWA veraltete Module aus:
   1. `index.html`: `parse.js?v=...`, `report.js?v=...` und `app.js?v=...`
   2. `app.js`: Imports `./ledger.js?v=...`, `./importer.js?v=...`, `./journalView.js?v=...`, `./dashboard.js?v=...`
   3. `importer.js`: Import `./ledger.js?v=...`
@@ -69,4 +69,4 @@
 
 ## CO-Modul (Controlling)
 - **Kontierungsobjekte:** Tabelle `fin_cost_objects` (Kostenstellen `COST_CENTER` + Innenaufträge `INTERNAL_ORDER`, Status `PLANNED`/`ACTIVE`/`CLOSED`), Migration `supabase/co-cost-objects.sql`. Positionen tragen optional `fin_document_items.cost_object_id` und `accrual_months` (Default 1).
-- **Buchen:** `fin_post_document` bleibt unverändert; `LedgerService.applyCostObjects` setzt die Kontierung nach dem Buchen per UPDATE (Reihenfolge Bankzeile, dann Splits). Fehlt die Migration, blendet `JournalController` die CO-Felder automatisch aus. Abgeschlossene Objekte sind im Split-Editor nicht mehr wählbar.
+- **Buchen:** `fin_post_document` bleibt unverändert; `LedgerService.applyCostObjects` setzt die Kontierung nach dem Buchen per UPDATE (Reihenfolge Bankzeile, dann Splits). Fehlt die Migration, blendet `JournalController` die CO-Felder automatisch aus. Abgeschlossene Objekte sind im Split-Editor nicht mehr wählbar. Neue Objekte lassen sich direkt im Split-Editor über „+ Neu“ anlegen (`JournalController.createCostObject`, Status ACTIVE, wird sofort gewählt); die CO-Felder erscheinen auch bei noch leerer Tabelle.
