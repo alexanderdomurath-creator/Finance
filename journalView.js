@@ -1,6 +1,6 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { decodeFileSmart } from './importer.js?v=57';
-import { confirmDialog } from './confirmDialog.js?v=57';
+import { decodeFileSmart } from './importer.js?v=58';
+import { confirmDialog } from './confirmDialog.js?v=58';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v1';
@@ -21,17 +21,29 @@ const FILTER_DEFS = [
 // Gibt ein Element zurück, das ein verstecktes <input class="${cls}"> mit dem Wert enthält.
 let openPicker = null;
 function closePicker() { if (openPicker) { openPicker.close(); openPicker = null; } }
-function makePicker({ cls, options, value, placeholder = 'Auswählen…', wrapCls = '', btnCls = '' }) {
+function makePicker({ cls, options, value, placeholder = 'Auswählen…', wrapCls = '', btnCls = '', multi = false }) {
   const wrap = document.createElement('div');
   wrap.className = wrapCls;
   const input = document.createElement('input');
-  input.type = 'hidden'; input.className = cls; input.value = value || '';
+  input.type = 'hidden'; input.className = cls;
+  const selected = new Set(multi ? (Array.isArray(value) ? value : []) : []);
+  input.value = multi ? [...selected].join(',') : (value || '');
+  wrap.getValues = () => [...selected];
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.className = 'w-full flex items-center justify-between gap-2 bg-zinc-900 border border-zinc-700 hover:border-zinc-500 rounded px-2 py-1.5 text-left transition ' + btnCls;
   const labelOf = v => (options.find(o => o.value === v) || {}).label;
   const render = () => {
-    const l = labelOf(input.value);
+    let l = '';
+    if (multi) {
+      if (selected.size === 1) l = labelOf([...selected][0]) || '';
+      else if (selected.size > 1) {
+        const preview = [...selected].slice(0, 2).map(labelOf).filter(Boolean).join(', ');
+        l = `${selected.size} gewählt${preview ? ` (${preview}${selected.size > 2 ? ', …' : ''})` : ''}`;
+      }
+    } else {
+      l = labelOf(input.value) || '';
+    }
     btn.innerHTML = `<span class="truncate ${l ? '' : 'text-zinc-500'}">${esc(l || placeholder)}</span>
       <svg class="w-3.5 h-3.5 shrink-0 text-zinc-400" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8l5 5 5-5"/></svg>`;
   };
@@ -42,37 +54,63 @@ function makePicker({ cls, options, value, placeholder = 'Auswählen…', wrapCl
     e.stopPropagation();
     if (openPicker && openPicker.btn === btn) { closePicker(); return; }
     closePicker();
+    let dirty = false;
     // Vollbild-Overlay: alle Optionen als mehrspaltiges Raster, damit kaum gescrollt werden muss
     const panel = document.createElement('div');
     panel.className = 'fixed inset-0 z-[70] bg-black/70 backdrop-blur-sm flex items-center justify-center p-2 sm:p-6';
     panel.innerHTML = `<div class="bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl w-full max-w-5xl flex flex-col overflow-hidden" style="max-height:96vh;max-height:96dvh">
-        <div class="flex items-center gap-2 p-2 sm:p-3 border-b border-zinc-800">
-          <input type="text" placeholder="Suchen…" class="flex-1 min-w-0 bg-zinc-950 border border-zinc-800 rounded px-3 py-2 text-sm text-white placeholder-zinc-500">
-          <button type="button" data-close class="shrink-0 px-3 py-2 text-sm rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300">Schließen</button>
+        <div class="flex flex-wrap items-center gap-2 p-2 sm:p-3 border-b border-zinc-800">
+          <input type="text" placeholder="Suchen…" class="flex-1 min-w-[10rem] bg-zinc-950 border border-zinc-800 rounded px-3 py-2 text-sm text-white placeholder-zinc-500">
+          ${multi ? `<button type="button" data-select-all class="shrink-0 px-2.5 py-2 text-xs rounded bg-emerald-700 hover:bg-emerald-600 text-white">Alle Treffer</button>
+          <button type="button" data-clear class="shrink-0 px-2.5 py-2 text-xs rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300">Leeren</button>` : ''}
+          <button type="button" data-close class="shrink-0 px-3 py-2 text-sm rounded ${multi ? 'bg-sky-700 hover:bg-sky-600 text-white font-medium' : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-300'}">${multi ? 'Fertig' : 'Schließen'}</button>
         </div>
         <div class="overflow-y-auto overscroll-contain p-2 sm:p-3 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-1.5 content-start"></div>
       </div>`;
     const search = panel.querySelector('input'), list = panel.lastElementChild.lastElementChild;
+    let visibleItems = [];
     const fill = (q = '') => {
       const f = q.trim().toLowerCase();
-      const items = options.filter(o => !f || o.label.toLowerCase().includes(f));
-      list.innerHTML = items.length ? items.map(o => `<button type="button" data-v="${esc(o.value)}" title="${esc(o.label)}" class="text-left px-2.5 py-2 text-xs rounded-md border ${o.value === input.value ? 'bg-emerald-900/50 border-emerald-700 text-white' : 'bg-zinc-950 border-zinc-800 text-zinc-200 hover:bg-zinc-800'}"><span class="block truncate">${esc(o.label)}</span></button>`).join('')
-        : '<div class="col-span-full px-3 py-2 text-xs text-zinc-500">Keine Treffer</div>';
+      visibleItems = options.filter(o => !f || o.label.toLowerCase().includes(f));
+      list.innerHTML = visibleItems.length ? visibleItems.map(o => {
+        const active = multi ? selected.has(o.value) : o.value === input.value;
+        return `<button type="button" data-v="${esc(o.value)}" title="${esc(o.label)}" class="text-left px-2.5 py-2 text-xs rounded-md border ${active ? 'bg-emerald-900/50 border-emerald-700 text-white' : 'bg-zinc-950 border-zinc-800 text-zinc-200 hover:bg-zinc-800'}"><span class="block truncate">${esc(o.label)}</span></button>`;
+      }).join('') : '<div class="col-span-full px-3 py-2 text-xs text-zinc-500">Keine Treffer</div>';
     };
     fill();
     search.addEventListener('input', () => fill(search.value));
+    const finishMulti = () => {
+      if (multi && dirty) {
+        input.value = [...selected].join(',');
+        render();
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      panel.remove();
+    };
     panel.addEventListener('click', ev => {
       ev.stopPropagation();
       if (ev.target === panel || ev.target.closest('[data-close]')) { closePicker(); return; }
+      if (multi && ev.target.closest('[data-select-all]')) {
+        visibleItems.forEach(o => { if (o.value) selected.add(o.value); });
+        dirty = true; fill(search.value); render(); return;
+      }
+      if (multi && ev.target.closest('[data-clear]')) {
+        selected.clear(); dirty = true; fill(search.value); render(); return;
+      }
       const b = ev.target.closest('[data-v]');
       if (!b) return;
+      if (multi) {
+        const v = b.dataset.v;
+        if (selected.has(v)) selected.delete(v); else selected.add(v);
+        dirty = true; fill(search.value); render(); return;
+      }
       input.value = b.dataset.v; render();
       input.dispatchEvent(new Event('change', { bubbles: true }));
       closePicker();
     });
     document.body.appendChild(panel);
     if (window.matchMedia('(hover: hover)').matches) search.focus();
-    openPicker = { btn, close() { panel.remove(); } };
+    openPicker = { btn, close: multi ? finishMulti : () => panel.remove() };
   });
   return wrap;
 }
@@ -95,7 +133,7 @@ export class JournalController {
     this.fetchToken = 0;
     this.costObjects = [];          // fin_cost_objects (leer, solange die Tabelle fehlt)
     this.costObjectFilter = '';     // '' = alle, 'none' = ohne Kontierung, sonst cost_object_id
-    this.mass = { open: false, merchants: null, merchantId: '', purposeFilter: '', accountId: '', coId: '', accrual: 1, overwrite: false, setDefault: false, preview: null, token: 0 };
+    this.mass = { open: false, merchants: null, merchantIds: [], purposeFilter: '', accountId: '', coId: '', accrual: 1, overwrite: false, setDefault: false, preview: null, token: 0 };
     this.coAvailable = false;       // true, sobald fin_cost_objects lesbar ist (auch ohne Einträge)
     this.hasCoColumn = true;        // false, falls fin_document_items.cost_object_id noch nicht existiert
     this.ppResult = null;           // PayPal-/Amazon-Abgleich: { label, matches: [{ payment, doc, ambiguous }], unmatched, skipped, foreignCurrency }
@@ -779,19 +817,23 @@ export class JournalController {
     this.mass.merchants = data || [];
   }
 
-  /** Gegenpositionen (nicht stornierter Belege) nach Händler und/oder Verwendungszweck inkl. Bankzeile je Beleg. */
-  async fetchMassItems({ merchantId, purposeFilter }) {
+  /** Gegenpositionen (nicht stornierter Belege) nach Händler(n) und/oder Verwendungszweck inkl. Bankzeile je Beleg. */
+  async fetchMassItems({ merchantIds, purposeFilter }) {
     const coCol = this.hasCoColumn ? ', cost_object_id, accrual_months' : '';
+    const mIds = (merchantIds || []).filter(Boolean);
     const q = String(purposeFilter || '').trim().toLowerCase();
     const docs = [];
-    if (merchantId) {
-      for (let from = 0; ; from += 500) {
-        const { data, error } = await this.sb.from('fin_documents')
-          .select(`id, fin_document_items ( id, line_no, account_id, amount, description${coCol} )`)
-          .eq('merchant_id', merchantId).neq('status', 'reversed').order('id').range(from, from + 499);
-        if (error) throw error;
-        docs.push(...(data || []));
-        if (!data || data.length < 500) break;
+    if (mIds.length) {
+      for (let i = 0; i < mIds.length; i += 100) {
+        const chunk = mIds.slice(i, i + 100);
+        for (let from = 0; ; from += 500) {
+          const { data, error } = await this.sb.from('fin_documents')
+            .select(`id, fin_document_items ( id, line_no, account_id, amount, description${coCol} )`)
+            .in('merchant_id', chunk).neq('status', 'reversed').order('id').range(from, from + 499);
+          if (error) throw error;
+          docs.push(...(data || []));
+          if (!data || data.length < 500) break;
+        }
       }
     } else if (q.length >= 2) {
       const { data: matchRows, error: mErr } = await this.sb.from('fin_document_items')
@@ -870,7 +912,7 @@ export class JournalController {
         : [];
       return { acc, co };
     };
-    const hasSource = () => Boolean(m.merchantId || m.purposeFilter.trim().length >= 2);
+    const hasSource = () => Boolean(m.merchantIds.length || m.purposeFilter.trim().length >= 2);
     const updatePreview = () => {
       const el = q('#mass-preview'), btn = q('#mass-apply');
       const p = m.preview;
@@ -907,7 +949,7 @@ export class JournalController {
       updatePreview();
       if (!hasSource()) return;
       try {
-        const r = await this.fetchMassItems({ merchantId: m.merchantId, purposeFilter: m.purposeFilter });
+        const r = await this.fetchMassItems({ merchantIds: m.merchantIds, purposeFilter: m.purposeFilter });
         if (token === m.token) { m.preview = r; updatePreview(); }
       } catch (e) {
         if (token === m.token) { m.preview = { error: 'Laden fehlgeschlagen: ' + (e.message || e), items: [], docs: 0, docsById: new Map() }; updatePreview(); }
@@ -941,10 +983,10 @@ export class JournalController {
 
     const mountMerchants = () => {
       const opts = (m.merchants || []).map(x => ({ value: x.id, label: x.name }));
-      const p = makePicker({ cls: 'mass-merchant', options: [{ value: '', label: 'Alle Händler (optional)…' }, ...opts], value: m.merchantId, wrapCls: 'col-span-12 sm:col-span-6 min-w-0', btnCls: 'text-xs text-white' });
+      const p = makePicker({ cls: 'mass-merchant', options: opts, value: m.merchantIds, placeholder: 'Alle Händler (optional)…', wrapCls: 'col-span-12 sm:col-span-6 min-w-0', btnCls: 'text-xs text-white', multi: true });
       host.querySelector('#mass-m, .mass-m-wrap')?.replaceWith(p);
       p.classList.add('mass-m-wrap');
-      p.addEventListener('change', e => { m.merchantId = e.target.value; loadPreview(); });
+      p.addEventListener('change', () => { m.merchantIds = p.getValues(); loadPreview(); });
     };
     this.loadMassMerchants().then(mountMerchants).catch(e => { q('#mass-preview').textContent = 'Händler laden fehlgeschlagen: ' + (e.message || e); });
     if (hasSource()) loadPreview(); else updatePreview();
@@ -955,9 +997,11 @@ export class JournalController {
       const hasTarget = Boolean(m.accountId || (withCo && m.coId));
       if (!hasSource() || !hasTarget || !(t.acc.length || t.co.length || m.setDefault)) return;
       const co = (withCo && m.coId) ? this.costObjects.find(c => c.id === m.coId) : null;
-      const mname = m.merchantId ? (m.merchants.find(x => x.id === m.merchantId)?.name || '') : '';
+      const mLabel = m.merchantIds.length === 1
+        ? `„${m.merchants.find(x => x.id === m.merchantIds[0])?.name || ''}“`
+        : (m.merchantIds.length > 1 ? `${m.merchantIds.length} Händler` : '');
       const pq = m.purposeFilter.trim();
-      const srcLabel = [mname && `„${mname}“`, pq && `Verwendungszweck „${pq}“`].filter(Boolean).join(' + ');
+      const srcLabel = [mLabel, pq && `Verwendungszweck „${pq}“`].filter(Boolean).join(' + ');
       const msgParts = [];
       if (m.accountId) {
         const accDocs = new Set(t.acc.map(i => i.docId)).size;
@@ -1012,12 +1056,12 @@ export class JournalController {
             } else {
               this.onNotify('Hinweis: Regel nicht gespeichert (Tabelle fin_category_rules fehlt).');
             }
-          } else if (!pq && m.merchantId) {
+          } else if (!pq && m.merchantIds.length) {
             const patch = {};
             if (m.accountId) patch.default_account_id = m.accountId;
             if (co) patch.default_cost_object_id = m.coId;
             if (Object.keys(patch).length) {
-              const { error: dErr } = await this.sb.from('fin_merchants').update(patch).eq('id', m.merchantId);
+              const { error: dErr } = await this.sb.from('fin_merchants').update(patch).in('id', m.merchantIds);
               if (dErr) throw new Error('Standard nicht gespeichert: ' + dErr.message);
               ruleSavedNote = ', als Standard gemerkt';
             }
@@ -1028,7 +1072,7 @@ export class JournalController {
         if (m.accountId) doneParts.push(`${t.acc.length} Position(en) → Konto ${m.accountId}`);
         if (co) doneParts.push(`${t.co.length} Position(en) → ${co.code}`);
         this.onNotify(`${doneParts.join(', ')} zugeordnet${ruleSavedNote}`);
-        m.preview = null; m.merchantId = ''; m.purposeFilter = '';
+        m.preview = null; m.merchantIds = []; m.purposeFilter = '';
         await this.refresh();
       } catch (e) {
         this.onNotify('Zuordnung fehlgeschlagen: ' + (e.message || e));
