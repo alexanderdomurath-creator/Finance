@@ -29,11 +29,15 @@ export class LedgerService {
     this.sb = supabase;
     this.merchantCache = new Map();
     this.pendingMerchantUpserts = new Map();
+    // Notausgang: Hängen Händler-Schreibzugriffe (Zeitüberschreitung), werden sie für den Rest des Imports
+    // übersprungen – sonst blockiert jede Zeile ~45 s. Gebucht wird dann ohne Händlerverknüpfung.
+    this.merchantWritesFailed = false;
   }
 
   clearMerchantCache() {
     this.merchantCache.clear();
     this.pendingMerchantUpserts.clear();
+    this.merchantWritesFailed = false;
   }
 
   /**
@@ -80,6 +84,8 @@ export class LedgerService {
         });
       } catch (e) {
         console.warn('Batch-Upsert fin_merchants übersprungen:', e.message || e);
+        this.merchantWritesFailed = true;
+        return;
       }
     }
   }
@@ -244,6 +250,7 @@ export class LedgerService {
     if (!cleanName) return null;
     const key = cleanName.toLowerCase();
     if (this.merchantCache.has(key)) return this.merchantCache.get(key);
+    if (this.merchantWritesFailed) return null;
 
     if (this.pendingMerchantUpserts.has(key)) {
       return await this.pendingMerchantUpserts.get(key);
@@ -265,6 +272,7 @@ export class LedgerService {
         }
       } catch (err) {
         console.warn(`Händler-Upsert für "${cleanName}" übersprungen (${err.message || err})`);
+        this.merchantWritesFailed = true;
       } finally {
         this.pendingMerchantUpserts.delete(key);
       }
