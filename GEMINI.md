@@ -1,0 +1,64 @@
+# Projektregeln: Stash
+
+## Architektur & Stack
+- **Statische Vanilla-JS-PWA ohne Build-Tool** (kein Bundler, kein Transpiler, kein `npm`-Build).
+- **Dateien im Projekt-Root:**
+  - `index.html` – App-Shell, Boot-Fehleranzeige mit Cache-Notausgang (`resetApp()`), Split-/Kategorisierungs-Modal; lädt Tailwind CSS (`3.4.17`), PapaParse (`5.4.1`) und `@supabase/supabase-js` (`2.45.4`) per CDN.
+  - `app.js` (ES-Modul) – Auth, Tab-Routing (`#import`, `#tx`, `#depot`, `#accounts`), CSV-Dropzone & Live-Verbuchungsmonitor, Depot-Ansicht, Kontenrahmen-Verwaltung.
+  - `ledger.js` (ES-Modul) – `LedgerService` (Hauptbuch-Buchungen, Storno-&-Neu-Splits, Ember-Clearing, Händler-Batching) sowie `callWithRetry` (Timeout + automatische Retries).
+  - `importer.js` (ES-Modul) – `BankImporter` & `BANK_PROFILES` (`dkb_giro`, `dkb_visa`, `tr_csv`), Encoding-Erkennung (`UTF-8` / `windows-1252`), Datenschutz-Bereinigung, Vorab-Hash-Abgleich und parallelisierte Verbuchung.
+  - `journalView.js` (ES-Modul) – `JournalController` (Belegliste, Filter `Aktiv` / `Klärung 4990` / `Inkl. Stornos`, automatischer Umbuchungs-Abgleich, Split-Editor-Modal).
+  - `parse.js` (UMD / CommonJS) – DOM-freie Parser- und Transfer-Matching-Helfer (`window.FinParse` im Browser, `require('./parse.js')` in Node-Tests).
+  - `sw.js` – Network-First Service Worker mit Offline-Fallback für App-Shell & CDN-Assets (**Supabase-Requests werden niemals gecacht**).
+- **Cache-Versionierung (ZWINGEND bei jeder Frontend-Änderung):**
+  Bei Änderungen an HTML/JS-Dateien immer **alle vier Stellen synchron hochzählen** (aktuell `v11`), sonst liefern Browser/PWA veraltete Module aus:
+  1. `index.html`: `parse.js?v=...` und `app.js?v=...`
+  2. `app.js`: Imports `./ledger.js?v=...`, `./importer.js?v=...`, `./journalView.js?v=...`
+  3. `importer.js`: Import `./ledger.js?v=...`
+  4. `sw.js`: `SHELL_CACHE = 'finance-shell-v...'` (neue lokale Dateien zusätzlich in `SHELL_ASSETS` eintragen)
+- **UI & Sicherheit:**
+  - UI-Texte sind durchgehend auf **Deutsch**, Farbschema ist Tailwind Dark (`zinc-950`/`zinc-900`, Akzent `emerald`, Klärung/Warnung `amber`).
+  - Alle dynamischen Werte in HTML-Templates zwingend mit `esc(...)` escapen.
+  - Vor jedem Upload werden SEPA-Metatags auf `SVWZ+` reduziert und IBANs im Verwendungszweck maskiert (`[IBAN]`).
+
+## Hosting, Git & Prüfung
+- **GitHub-Repository:** `alexanderdomurath-creator/Finance`, Branch `main`
+- **Deployment:** GitHub Pages (automatisches Deployment von `main`)
+- **Pflicht-Check vor jedem Commit:**
+  ```powershell
+  node --check app.js; node --check ledger.js; node --check importer.js; node --check journalView.js; node --check sw.js; node test/parse.test.js
+  ```
+
+## Shell & Umgebung
+- **Betriebssystem / Shell:** Windows PowerShell 5.1
+- **Befehlsketten:** Befehle immer mit `;` verketten, **niemals** `&&` oder `||` verwenden.
+
+## Supabase & Hauptbuch-Datenmodell (Doppelte Buchführung)
+- **Supabase-Projekt:** `https://odaxtofsxgzptrmwmpge.supabase.co` (identisches Projekt wie *Ember / Fuel & Flow*; strikte RLS über `user_id = auth.uid()`).
+- **Auth-Lock & Netzwerk-Schutz:**
+  - `createClient` nutzt einen No-Op-Auth-Lock (`lock: async (_n, _t, fn) => await fn()`), da `navigator.locks` bei installierter PWA + offenem Tab hängen bleiben kann.
+  - Alle kritischen Datenbank-/RPC-Aufrufe laufen über `callWithRetry` (`12–15 s` Timeout + Retries), damit mobile Verbindungsabbrüche nie endlos blockieren.
+- **Kern-Tabellen & Kontenlogik im Hauptbuch:**
+  - `fin_accounts`: Kontenrahmen mit Text-ID (`id` z. B. `'1010'`, `name`, `account_class`, `parent_id`, `is_active` – **keine** `created_at`-Spalte; Abfragen immer nach `id` sortieren).
+    - Sammel-/Oberkonten (`1000`, `1100`, `2000`, `2100`): nicht direkt bebuchen.
+    - Zahlungskonten: `1010` (DKB Giro), `1110` (Trade Republic Verrechnung), `2110` (DKB Visa) bzw. aktive Konten mit `/^(10|11|12|21)\d{2}$/` (außer `1900`).
+    - `1900`: Verrechnungskonto für vorerfasste Kassenbons aus *Ember*.
+    - `4990`: Klärungskonto für noch nicht kategorisierte Bankumsätze (`status = 'open'`).
+  - `fin_merchants`: Händlerstamm (`id`, `user_id`, `name`, `default_account_id`, Unique `user_id,name`). Ist `default_account_id` gesetzt, bucht der Import direkt darauf (`status = 'cleared'`) statt auf `4990`.
+  - `fin_documents` & `fin_document_items`: Ausgeglichene Belege (Summe aller Positionen je Beleg = `0.00`; **Soll = positiv, Haben = negativ**).
+    - Bankeingang (`+100 €`): Bankkonto `+100`, Ertrags-/Gegenkonto `-100`.
+    - Bankausgang (`-50 €`): Aufwands-/Klärungskonto `+50`, Bankkonto `-50`.
+  - **Unveränderbarkeit / Storno-Prinzip:** Gebuchte Belege werden nie überschrieben oder gelöscht. Umklassifizierungen und Splits laufen immer über `reclassifyOrSplitDocument`:
+    1. Ursprungsbeleg per RPC `fin_reverse_document(p_doc_id)` stornieren (`status = 'reversed'`; dessen `raw_hash` bleibt als Duplikatsperre für künftige CSV-Importe erhalten!).
+    2. Neuen ausgeglichenen Beleg per RPC `fin_post_document(...)` mit `p_raw_hash: null` und `p_status: 'cleared'` anlegen.
+- **Hinweis zu Alt-/Depot-Schema:** `supabase/schema.sql` enthält noch Definitionen der ursprünglichen Tabellen inkl. Depot (`fin_depot_events`, `fin_instruments`, `fin_prices`). `renderDepot()` behandelt fehlende Depot-Tabellen im Hauptbuch-Schema defensiv ohne Absturz.
+
+## CSV-Import & Ember-Integration
+- **Import-Pipeline (`BankImporter.importCsvFile`):**
+  1. CSV strikt prüfen (`.csv`), Profil & Headerzeile automatisch erkennen, `0,00 €`- und `Vorgemerkt`-Zeilen ausfiltern.
+  2. Deterministischen `raw_hash` je Zeile lokal berechnen (`tx.ref` oder `bankAccountId|postingDate|amount|counterparty|purpose#tageszähler`).
+  3. Bereits gebuchte `raw_hash`-Werte im Datumsbereich vorab gesammelt aus `fin_documents` laden (bekannte Umsätze werden lokal in `0 ms` übersprungen).
+  4. Offene *Ember*-Bons (`source = 'ember_receipt'`, `status = 'open'`) laden und neue Händlernamen in 100er-Paketen (`preloadMerchants`) vorab anlegen/cachen.
+  5. Mit 4 parallelen Workern, Screen-WakeLock und `AbortController` verbuchen (Pausieren/Fortsetzen ist jederzeit duplikatsicher möglich).
+- **Ember-Kassenbon-Clearing (`1900`):** Passt eine Bankabbuchung zu einem offenen `ember_receipt`-Beleg (`±0,05 €` Betragstoleranz, `±4 Tage` Valuta-Differenz), bucht `clearEmberReceiptWithBank` automatisch `Soll 1900 / Haben Bankkonto` und setzt den Ember-Beleg auf `'cleared'`.
+- **Umbuchungs-Abgleich (`JournalController.reconcileTransfers`):** Findet gegenläufige offene `4990`-Belege auf verschiedenen Zahlungskonten (`±0,01 €`, `±4 Tage`) und bucht sie entweder gegen ein aktives Geldtransit-Konto oder direkt Bank A → Bank B (mit Storno des zweiten Belegs).
