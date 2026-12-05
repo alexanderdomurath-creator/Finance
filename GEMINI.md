@@ -17,7 +17,7 @@
   - `rules.js` (UMD / CommonJS) – Stichwortregeln (`window.FinRules`): `suggest` (Konto-Vorschlag je PayPal-/Amazon-Position; gelernte Wörter = ganzes Wort ≥ 4 Zeichen, manuelle Regeln = Teilstring mit 10-fachem Gewicht, Gleichstand → kein Vorschlag) und `learn` (Upsert-Zeilen aus bestätigten Splits). Tabelle `fin_category_rules` (Migration `supabase/category-rules.sql`; fehlt sie, bleibt das Konto wie bisher leer und der Button „Regeln“ ist ausgeblendet). Gelernt wird nur beim Buchen einer PayPal-/Amazon-Aufteilung, nie für 4990. Verwaltung im Journal über „Regeln (n)".
   - `sw.js` – Network-First Service Worker mit Offline-Fallback für App-Shell & CDN-Assets (**Supabase-Requests werden niemals gecacht**).
 - **Cache-Versionierung (ZWINGEND bei jeder Frontend-Änderung):**
-  Bei Änderungen an HTML/JS-Dateien immer **alle vier Stellen synchron hochzählen** (aktuell `v34`), sonst liefern Browser/PWA veraltete Module aus:
+  Bei Änderungen an HTML/JS-Dateien immer **alle vier Stellen synchron hochzählen** (aktuell `v35`), sonst liefern Browser/PWA veraltete Module aus:
   1. `index.html`: `parse.js?v=...`, `report.js?v=...` und `app.js?v=...`
   2. `app.js`: Imports `./ledger.js?v=...`, `./importer.js?v=...`, `./journalView.js?v=...`, `./dashboard.js?v=...`
   3. `importer.js`: Import `./ledger.js?v=...`
@@ -71,4 +71,4 @@
 
 ## CO-Modul (Controlling)
 - **Kontierungsobjekte:** Tabelle `fin_cost_objects` (Kostenstellen `COST_CENTER` + Innenaufträge `INTERNAL_ORDER`, Status `PLANNED`/`ACTIVE`/`CLOSED`), Migration `supabase/co-cost-objects.sql`. Positionen tragen optional `fin_document_items.cost_object_id` und `accrual_months` (Default 1).
-- **Buchen:** `fin_post_document` bleibt unverändert; `LedgerService.applyCostObjects` setzt die Kontierung nach dem Buchen per UPDATE (Reihenfolge Bankzeile, dann Splits). Fehlt die Migration, blendet `JournalController` die CO-Felder automatisch aus. Abgeschlossene Objekte sind im Split-Editor nicht mehr wählbar. Neue Objekte lassen sich direkt im Split-Editor über „+ Neu“ anlegen (`JournalController.createCostObject`, Status ACTIVE, wird sofort gewählt); die CO-Felder erscheinen auch bei noch leerer Tabelle.
+- **Buchen:** `fin_post_document` bleibt unverändert; `LedgerService.applyCostObjects` setzt die Kontierung nach dem Buchen per UPDATE (Reihenfolge Bankzeile, dann Splits). Fehlt die Migration, blendet `JournalController` die CO-Felder automatisch aus. Abgeschlossene Objekte sind im Split-Editor nicht mehr wählbar. Massenzuordnung (Button „Massenzuordnung“ in der Belegliste): alle Aufwandspositionen eines Händlers per UPDATE einem Objekt zuordnen (optional `accrual_months`, überschreiben nur auf Wunsch; Beträge/Konten bleiben unverändert, kein Storno). Neue Objekte lassen sich direkt im Split-Editor über „+ Neu“ anlegen (`JournalController.createCostObject`, Status ACTIVE, wird sofort gewählt); die CO-Felder erscheinen auch bei noch leerer Tabelle.

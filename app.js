@@ -1,9 +1,9 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
-import { LedgerService, diag } from './ledger.js?v=34';
-import { BankImporter, BANK_PROFILES } from './importer.js?v=34';
-import { JournalController } from './journalView.js?v=34';
-import { DashboardController } from './dashboard.js?v=34';
-import { CostObjectController } from './costObjects.js?v=34';
+import { LedgerService, diag } from './ledger.js?v=35';
+import { BankImporter, BANK_PROFILES } from './importer.js?v=35';
+import { JournalController } from './journalView.js?v=35';
+import { DashboardController } from './dashboard.js?v=35';
+import { CostObjectController } from './costObjects.js?v=35';
 
 const SUPABASE_URL = 'https://odaxtofsxgzptrmwmpge.supabase.co';           // gleiches Projekt wie Fuel & Flow
 const SUPABASE_ANON_KEY = 'sb_publishable_g6QltrJ_o277vLibdAx8AQ_XY74jXcq'; // publishable Key, Schutz liegt in RLS

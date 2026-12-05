@@ -74,6 +74,7 @@ export class JournalController {
     this.filterMode = 'active'; // 'active' | 'unassigned' | 'all'
     this.costObjects = [];          // fin_cost_objects (leer, solange die Tabelle fehlt)
     this.costObjectFilter = '';     // '' = alle, 'none' = ohne Kontierung, sonst cost_object_id
+    this.mass = { open: false, merchants: null, merchantId: '', coId: '', accrual: 1, overwrite: false, preview: null, token: 0 };
     this.coAvailable = false;       // true, sobald fin_cost_objects lesbar ist (auch ohne Einträge)
     this.hasCoColumn = true;        // false, falls fin_document_items.cost_object_id noch nicht existiert
     this.ppResult = null;           // PayPal-/Amazon-Abgleich: { label, matches: [{ payment, doc, ambiguous }], unmatched, skipped, foreignCurrency }
@@ -216,6 +217,7 @@ export class JournalController {
             <button id="btn-paypal" class="bg-zinc-800 hover:bg-zinc-700 text-sky-300 border border-zinc-700 text-sm font-medium px-4 py-2 rounded-lg transition">
               PayPal-/Amazon-Details
             </button>
+            ${this.coAvailable && this.hasCoColumn && this.costObjects.length ? `<button id="btn-mass" class="bg-zinc-800 hover:bg-zinc-700 ${this.mass.open ? 'text-white border-sky-600' : 'text-sky-300 border-zinc-700'} border text-sm font-medium px-3 py-2 rounded-lg transition">Massenzuordnung</button>` : ''}
             <button id="btn-reconcile-transfers" class="bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium px-4 py-2 rounded-lg transition">
               Umbuchungen abgleichen
             </button>
@@ -223,6 +225,7 @@ export class JournalController {
           <input id="pp-file" type="file" accept=".csv,text/csv" class="hidden">
         </div>
         ${this.renderRulesPanel()}
+        ${this.mass.open ? '<div id="mass-panel"></div>' : ''}
         ${this.renderPaypalPanel()}
 
         <div class="flex items-center justify-between gap-2 sm:gap-4 px-2 pb-2 text-[11px] uppercase tracking-wide text-zinc-500 border-b border-zinc-800">
@@ -265,6 +268,12 @@ export class JournalController {
       const m = this.ppResult?.matches.find(x => x.payment.code === btn.dataset.code && x.payment.date === btn.dataset.date);
       if (m) this.openModal(m.doc, m.payment);
     }));
+
+    this.container.querySelector('#btn-mass')?.addEventListener('click', () => {
+      this.mass.open = !this.mass.open;
+      this.renderList();
+    });
+    if (this.mass.open) this.mountMassPanel();
 
     this.container.querySelector('#btn-reconcile-transfers')?.addEventListener('click', () => {
       this.reconcileTransfers().catch(e => this.onNotify('Abgleich fehlgeschlagen: ' + (e.message || e)));
@@ -419,6 +428,132 @@ export class JournalController {
         <ul class="mt-1 space-y-0.5">${r.unmatched.map(p => `<li>${esc(p.date)} · ${esc(p.description || p.name)} · ${eur(p.amount)}</li>`).join('')}</ul></details>` : ''}
       <p class="mt-2 text-[11px] text-zinc-500">Nicht berücksichtigt: ${r.skipped} Zeilen (Umrechnung, Ausstehendes, Storniertes, Einbehalte …)${r.foreignCurrency ? `, ${r.foreignCurrency} Zahlung(en) in Fremdwährung` : ''}.</p>
     </div>`;
+  }
+
+  // ---------- Massenzuordnung: alle Aufwandspositionen eines Händlers einem Kontierungsobjekt zuordnen ----------
+  async loadMassMerchants() {
+    if (this.mass.merchants) return;
+    const { data, error } = await this.sb.from('fin_merchants').select('id, name').order('name').limit(5000);
+    if (error) throw error;
+    this.mass.merchants = data || [];
+  }
+
+  /** Aufwandspositionen (nicht stornierter Belege) eines Händlers; Kontoart über report.js (account_class, sonst Ziffer). */
+  async fetchMerchantExpenseItems(merchantId) {
+    const R = window.FinReport;
+    const items = [];
+    for (let from = 0; ; from += 500) {
+      const { data, error } = await this.sb.from('fin_documents')
+        .select('id, fin_document_items ( id, account_id, amount, cost_object_id )')
+        .eq('merchant_id', merchantId).neq('status', 'reversed').order('id').range(from, from + 499);
+      if (error) throw error;
+      for (const d of data || []) {
+        for (const it of d.fin_document_items || []) {
+          const acc = this.accounts.find(a => String(a.id) === String(it.account_id)) || { id: it.account_id };
+          if (R.classify(acc) === 'expense') items.push({ ...it, docId: d.id });
+        }
+      }
+      if (!data || data.length < 500) break;
+    }
+    return { items, docs: new Set(items.map(i => i.docId)).size };
+  }
+
+  mountMassPanel() {
+    const host = this.container.querySelector('#mass-panel');
+    if (!host) return;
+    const m = this.mass;
+    const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
+    host.className = 'mb-4 p-3 rounded-lg border border-sky-900/60 bg-sky-950/20 space-y-2';
+    host.innerHTML = `
+      <div class="flex justify-between items-center gap-2">
+        <span class="text-sm font-medium text-sky-200">Massenzuordnung nach Händler</span>
+        <button type="button" id="mass-close" class="text-xs text-zinc-400 hover:text-white">Schließen</button>
+      </div>
+      <div class="grid grid-cols-12 gap-2 items-center">
+        <div id="mass-m" class="col-span-12 sm:col-span-5 min-w-0"></div>
+        <div id="mass-c" class="col-span-12 sm:col-span-5 min-w-0"></div>
+        <label class="col-span-12 sm:col-span-2 flex items-center sm:justify-end gap-1.5 text-xs text-zinc-400">auf
+          <input id="mass-accrual" type="number" min="1" step="1" value="${Number(m.accrual) || 1}" class="w-14 bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs font-mono text-right text-white">Mon.
+        </label>
+      </div>
+      <label class="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer"><input id="mass-overwrite" type="checkbox" class="rounded bg-zinc-800 border-zinc-700 text-emerald-500" ${m.overwrite ? 'checked' : ''}>Bereits kontierte Positionen überschreiben</label>
+      <div id="mass-preview" class="text-xs text-zinc-400"></div>
+      <div class="flex justify-end"><button type="button" id="mass-apply" class="px-3 py-1.5 text-xs rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium disabled:opacity-40 disabled:cursor-not-allowed" disabled>Zuordnen</button></div>`;
+    const q = sel => host.querySelector(sel);
+
+    const targets = () => {
+      const p = m.preview;
+      if (!p) return [];
+      return m.overwrite ? p.items.filter(i => i.cost_object_id !== m.coId) : p.items.filter(i => !i.cost_object_id);
+    };
+    const updatePreview = () => {
+      const el = q('#mass-preview'), btn = q('#mass-apply');
+      const p = m.preview;
+      btn.disabled = true;
+      if (!m.merchantId) { el.textContent = 'Händler und Kontierungsobjekt wählen.'; return; }
+      if (!p) { el.textContent = 'Lade Positionen…'; return; }
+      if (p.error) { el.innerHTML = `<span class="text-amber-400">${esc(p.error)}</span>`; return; }
+      const coded = p.items.filter(i => i.cost_object_id).length, t = targets();
+      const sum = t.reduce((a, i) => a + Number(i.amount || 0), 0);
+      el.innerHTML = `${p.items.length} Aufwandsposition${p.items.length === 1 ? '' : 'en'} in ${p.docs} Beleg${p.docs === 1 ? '' : 'en'}, davon ${coded} bereits kontiert. <b class="text-zinc-200">${t.length} werden zugeordnet (${eur(sum)})</b>.`;
+      btn.disabled = !m.coId || !t.length;
+    };
+    const loadPreview = async () => {
+      const token = ++m.token;
+      m.preview = null;
+      updatePreview();
+      if (!m.merchantId) return;
+      try {
+        const r = await this.fetchMerchantExpenseItems(m.merchantId);
+        if (token === m.token) { m.preview = r; updatePreview(); }
+      } catch (e) {
+        if (token === m.token) { m.preview = { error: 'Laden fehlgeschlagen: ' + (e.message || e), items: [], docs: 0 }; updatePreview(); }
+      }
+    };
+
+    q('#mass-close').addEventListener('click', () => { m.open = false; this.renderList(); });
+    q('#mass-accrual').addEventListener('input', e => { m.accrual = Math.max(1, parseInt(e.target.value, 10) || 1); });
+    q('#mass-overwrite').addEventListener('change', e => { m.overwrite = e.target.checked; updatePreview(); });
+
+    const coOpts = [{ value: '', label: 'Kontierungsobjekt wählen…' }].concat(this.costObjects.filter(c => c.status !== 'CLOSED').map(c => ({ value: c.id, label: `${c.code} – ${c.name}` })));
+    const cPicker = makePicker({ cls: 'mass-co', options: coOpts, value: m.coId, wrapCls: 'min-w-0', btnCls: 'text-xs text-sky-200' });
+    q('#mass-c').replaceWith(cPicker);
+    cPicker.addEventListener('change', e => { m.coId = e.target.value; updatePreview(); });
+
+    const mountMerchants = () => {
+      const opts = (m.merchants || []).map(x => ({ value: x.id, label: x.name }));
+      const p = makePicker({ cls: 'mass-merchant', options: [{ value: '', label: 'Händler wählen…' }, ...opts], value: m.merchantId, wrapCls: 'col-span-12 sm:col-span-5 min-w-0', btnCls: 'text-xs text-white' });
+      host.querySelector('#mass-m, .mass-m-wrap')?.replaceWith(p);
+      p.classList.add('mass-m-wrap');
+      p.addEventListener('change', e => { m.merchantId = e.target.value; loadPreview(); });
+    };
+    this.loadMassMerchants().then(mountMerchants).catch(e => { q('#mass-preview').textContent = 'Händler laden fehlgeschlagen: ' + (e.message || e); });
+    if (m.merchantId) loadPreview(); else updatePreview();
+
+    q('#mass-apply').addEventListener('click', async () => {
+      const btn = q('#mass-apply');
+      const t = targets();
+      if (!t.length || !m.coId) return;
+      const co = this.costObjects.find(c => c.id === m.coId);
+      const mname = m.merchants.find(x => x.id === m.merchantId)?.name || '';
+      if (!confirm(`${t.length} Position(en) von „${mname}“ → ${co.code}${m.accrual > 1 ? `, verteilt auf ${m.accrual} Monate` : ''} zuordnen?`)) return;
+      btn.disabled = true;
+      try {
+        const ids = t.map(i => i.id);
+        for (let i = 0; i < ids.length; i += 100) {
+          const { error } = await this.sb.from('fin_document_items')
+            .update({ cost_object_id: m.coId, accrual_months: m.accrual })
+            .in('id', ids.slice(i, i + 100));
+          if (error) throw error;
+        }
+        this.onNotify(`${ids.length} Position(en) → ${co.code} zugeordnet`);
+        m.preview = null; m.merchantId = '';
+        await this.refresh();
+      } catch (e) {
+        this.onNotify('Zuordnung fehlgeschlagen: ' + (e.message || e));
+        btn.disabled = false;
+      }
+    });
   }
 
   async reconcileTransfers() {
