@@ -29,6 +29,7 @@ export class DashboardController {
     try { this.collapsed = new Set(JSON.parse(localStorage.getItem('stash_dash_collapsed_v1') || '[]')); }
     catch { this.collapsed = new Set(); }
     this.hasCo = true; // false, solange die CO-Migration fehlt
+    this.coFilter = { q: '', type: 'all', status: 'all', budget: 'all' };
     this.accounts = [];
     this.loadedAt = null;
   }
@@ -93,7 +94,7 @@ export class DashboardController {
   }
 
   collapsibleCard(key, titleHtml, bodyHtml, { rightHtml = '', cardClass = CARD } = {}) {
-    return `<details data-sec-key="${esc(key)}" ${this.isOpen(key) ? 'open' : ''} class="group/sec ${cardClass}">
+    return `<details data-sec-key="${esc(key)}" ${this.isOpen(key) ? 'open' : ''} class="group/sec scroll-mt-16 ${cardClass}">
       <summary class="list-none [&::-webkit-details-marker]:hidden cursor-pointer select-none flex flex-wrap items-center justify-between gap-2">
         <div class="flex items-center gap-2 min-w-0">
           <span class="text-zinc-500 group-open/sec:rotate-90 transition-transform inline-block text-sm leading-none">›</span>
@@ -127,6 +128,17 @@ export class DashboardController {
     const series = R.monthlySeries(docs, map, seriesFrom, range.toMonth);
     const canNav = ['month', 'quarter', 'year'].includes(this.kind);
     const atEnd = canNav && R.periodRange(this.kind, R.shiftAnchor(this.kind, this.anchor, 1)).fromMonth > nowMonth();
+    const coCardHtml = this.costObjectCard(docs, map, range);
+    const anchors = [
+      ['sec:db', 'Deckungsbeitrag'],
+      ['sec:chart', 'Monatschart'],
+      ...(coCardHtml ? [['sec:co', 'Kontierung']] : []),
+      ['sec:cat', 'Kostenarten'],
+      ['sec:merchants', 'Top-Händler'],
+      ['sec:income', 'Einnahmen'],
+      ['sec:accounts', 'Kontostände'],
+      ['sec:export', 'Reporting']
+    ];
 
     this.el.innerHTML = `
       <div class="space-y-4">
@@ -158,6 +170,14 @@ export class DashboardController {
           <b>${clearing.count} Beleg${clearing.count === 1 ? '' : 'e'}</b> warten auf Zuordnung (Konto 4990, ${eur(clearing.sum)}) – ohne Zuordnung sind Kategorien unvollständig. <span class="underline">Jetzt klären →</span>
         </button>` : ''}
 
+        <nav aria-label="Sektionen der Übersicht" class="sticky top-2 z-20 flex items-center gap-1.5 bg-zinc-950/90 backdrop-blur border border-zinc-800 rounded-xl px-2.5 py-2 shadow-lg">
+          <span class="text-[11px] uppercase tracking-wider text-zinc-500 shrink-0 hidden sm:inline mr-1">Sektionen</span>
+          <div class="flex items-center gap-1.5 overflow-x-auto flex-1 min-w-0">
+            ${anchors.map(([k, label]) => `<button type="button" data-anchor-sec="${k}" class="px-2.5 py-1 rounded-lg text-xs whitespace-nowrap bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 hover:border-zinc-700 text-zinc-300 hover:text-white transition-colors shrink-0">${label}</button>`).join('')}
+          </div>
+          <button type="button" id="dash-scroll-top" title="Nach oben" aria-label="Nach oben" class="px-2 py-1 rounded-lg text-xs bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-400 hover:text-white transition-colors shrink-0">↑</button>
+        </nav>
+
         <div class="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
           ${this.tile('Einnahmen', eur(cur.income), 'text-emerald-400', this.delta(cur.income, old?.income, true))}
           ${this.tile('Ausgaben', eur(cur.expense), 'text-zinc-100', this.delta(cur.expense, old?.expense, false))}
@@ -179,7 +199,7 @@ export class DashboardController {
           }
         )}
 
-        ${this.costObjectCard(docs, map, range)}
+        ${coCardHtml}
 
         <div class="grid lg:grid-cols-2 gap-4 items-start">
           ${this.collapsibleCard('sec:cat', '<h3 class="font-medium text-zinc-100">Ausgaben nach Kostenart</h3>', this.categoryList(cur, old))}
@@ -225,6 +245,20 @@ export class DashboardController {
     this.el.querySelectorAll('details[data-sec-key]').forEach(d => {
       d.addEventListener('toggle', () => this.toggleSection(d.dataset.secKey, d.open));
     });
+    this.el.querySelectorAll('[data-anchor-sec]').forEach(b => b.onclick = () => {
+      const key = b.dataset.anchorSec;
+      const target = this.el.querySelector(`details[data-sec-key="${key}"]`);
+      if (!target) return;
+      if (!target.open) {
+        target.open = true;
+        this.toggleSection(key, true);
+      }
+      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+    this.el.querySelector('#dash-scroll-top')?.addEventListener('click', () => {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+    this.bindCoFilters();
     this.bindChartTooltips();
     this.el.querySelector('#dash-csv-docs').onclick = () => this.download(`stash-belege-${range.from}_${range.to}.csv`, R.documentsCsv(docs, map, range));
   }
@@ -339,15 +373,16 @@ export class DashboardController {
 
   /** Soll/Ist je Kostenstelle (Monatsbudget × Monate) und Innenauftrag (Gesamt-Ist vs. Gesamtbudget). */
   costObjectCard(docs, map, range) {
-    if (!this.hasCo || !this.costObjects.length) return '';
+    if (!this.hasCo || !this.costObjects.length) { this._coCtx = null; return ''; }
     this.coRange = range;
     const rep = R.costObjectReport(docs, map, this.costObjects, range);
-    if (!rep.rows.length) return '';
+    if (!rep.rows.length) { this._coCtx = null; return ''; }
     const byId = new Map(this.costObjects.map(c => [c.id, c]));
     // Monatsverlauf: immer die letzten 12 Monate bis zum Ende des gewählten Zeitraums
     const trendTo = range.toMonth, trendFrom = R.addMonths(trendTo, -11);
     const trend = new Map(R.costObjectReport(docs, map, this.costObjects, { fromMonth: trendFrom, toMonth: trendTo }).rows.map(r => [r.id, r]));
     const trendMonths = R.monthRange(trendFrom, trendTo);
+    this._coCtx = { rep, byId, trend, trendMonths };
 
     const ccs = rep.rows.filter(r => r.type === 'COST_CENTER');
     const ios = rep.rows.filter(r => r.type === 'INTERNAL_ORDER');
@@ -359,6 +394,101 @@ export class DashboardController {
     const ccIstSum = budgetedCC.reduce((s, r) => s + r.ist, 0);
     const ccBudSum = budgetedCC.reduce((s, r) => s + r.budget, 0);
     const overCount = rep.rows.filter(r => r.diff != null && r.diff < 0).length;
+    const f = this.coFilter;
+    const selCls = 'bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-200';
+
+    const budgetBadge = overCount
+      ? `<span class="text-[11px] px-2 py-0.5 rounded-full bg-red-950/60 border border-red-900/60 text-red-300">${overCount} über Budget</span>`
+      : '<span class="text-[11px] px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-300">Alle im Budget</span>';
+
+    return this.collapsibleCard(
+      'sec:co',
+      '<h3 class="font-medium text-zinc-100">Soll/Ist je Kontierungsobjekt</h3>',
+      `<div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5 mb-4">
+        ${this.tile('Kontiert (Zeitraum)', eur(codedPeriod), 'text-zinc-100', codedShare != null ? `${pct(codedShare)} der Ausgaben` : 'keine Ausgaben')}
+        ${this.tile('Budget-Auslastung', budgetedCC.length ? `${pct(ccBudSum ? ccIstSum / ccBudSum : 0)}` : '–', budgetedCC.length && ccIstSum > ccBudSum ? 'text-red-400' : 'text-emerald-400', budgetedCC.length ? `${eur0(ccIstSum)} / ${eur0(ccBudSum)}` : 'kein Kostenstellen-Budget')}
+        ${this.tile('Ohne Kontierung', eur(rep.uncoded), rep.uncoded > 0 ? 'text-amber-400' : 'text-emerald-400', rep.uncoded > 0 ? 'im Zeitraum offen' : 'alles kontiert')}
+      </div>
+      <div class="flex flex-wrap items-center gap-2 mb-4 p-2.5 rounded-xl bg-zinc-950/60 border border-zinc-800/80">
+        <input id="co-filter-q" type="search" value="${esc(f.q)}" placeholder="Suchen (Code, Name)…" class="flex-1 min-w-[10rem] bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-200 placeholder-zinc-500">
+        <select id="co-filter-type" aria-label="Typ filtern" class="${selCls}">
+          <option value="all" ${f.type === 'all' ? 'selected' : ''}>Alle Typen</option>
+          <option value="COST_CENTER" ${f.type === 'COST_CENTER' ? 'selected' : ''}>Kostenstellen</option>
+          <option value="INTERNAL_ORDER" ${f.type === 'INTERNAL_ORDER' ? 'selected' : ''}>Innenaufträge</option>
+        </select>
+        <select id="co-filter-status" aria-label="Status filtern" class="${selCls}">
+          <option value="all" ${f.status === 'all' ? 'selected' : ''}>Alle Status</option>
+          <option value="ACTIVE" ${f.status === 'ACTIVE' ? 'selected' : ''}>Aktiv</option>
+          <option value="PLANNED" ${f.status === 'PLANNED' ? 'selected' : ''}>Geplant</option>
+          <option value="CLOSED" ${f.status === 'CLOSED' ? 'selected' : ''}>Abgeschlossen</option>
+        </select>
+        <select id="co-filter-budget" aria-label="Budget filtern" class="${selCls}">
+          <option value="all" ${f.budget === 'all' ? 'selected' : ''}>Alle Budgets</option>
+          <option value="over" ${f.budget === 'over' ? 'selected' : ''}>Über Budget</option>
+          <option value="under" ${f.budget === 'under' ? 'selected' : ''}>Im Budget</option>
+          <option value="with_budget" ${f.budget === 'with_budget' ? 'selected' : ''}>Mit Budget</option>
+          <option value="no_budget" ${f.budget === 'no_budget' ? 'selected' : ''}>Ohne Budget</option>
+          <option value="booked" ${f.budget === 'booked' ? 'selected' : ''}>Mit Ist &gt; 0</option>
+        </select>
+        <div id="co-filter-meta" class="flex items-center gap-2 text-xs text-zinc-400 ml-auto">${this.renderCoMeta()}</div>
+      </div>
+      <div id="co-filter-results">${this.renderCoResults()}</div>
+      <p class="text-[11px] text-zinc-500 mt-3">Aufwandspositionen periodengerecht ab Buchungsmonat verteilt („auf n Monate“). Zugeordnete Innenaufträge fließen automatisch in ihre Kostenstelle ein; stornierte Belege zählen nie.</p>`,
+      { rightHtml: budgetBadge }
+    );
+  }
+
+  hasActiveCoFilter() {
+    const f = this.coFilter;
+    return !!(f.q.trim() || f.type !== 'all' || f.status !== 'all' || f.budget !== 'all');
+  }
+
+  filteredCoRows() {
+    if (!this._coCtx) return [];
+    const { rep, byId } = this._coCtx;
+    const f = this.coFilter;
+    const q = f.q.trim().toLowerCase();
+    return rep.rows.filter(r => {
+      if (f.type !== 'all' && r.type !== f.type) return false;
+      if (f.status !== 'all' && r.status !== f.status) return false;
+      if (f.budget === 'over' && !(r.diff != null && r.diff < 0)) return false;
+      if (f.budget === 'under' && !(r.diff != null && r.diff >= 0)) return false;
+      if (f.budget === 'with_budget' && r.budget == null) return false;
+      if (f.budget === 'no_budget' && r.budget != null) return false;
+      if (f.budget === 'booked' && !(Math.abs(r.ist) >= 0.005 || Math.abs(r.istPeriod) >= 0.005)) return false;
+      if (q) {
+        const parent = r.parentId ? byId.get(r.parentId) : null;
+        const hit = (r.code || '').toLowerCase().includes(q)
+          || (r.name || '').toLowerCase().includes(q)
+          || (parent && ((parent.code || '').toLowerCase().includes(q) || (parent.name || '').toLowerCase().includes(q)))
+          || (r.children || []).some(k => (k.code || '').toLowerCase().includes(q) || (k.name || '').toLowerCase().includes(q));
+        if (!hit) return false;
+      }
+      return true;
+    });
+  }
+
+  renderCoMeta() {
+    if (!this._coCtx) return '';
+    const total = this._coCtx.rep.rows.length;
+    const shown = this.filteredCoRows().length;
+    const active = this.hasActiveCoFilter();
+    return `<span>${active ? `${shown} von ${total}` : `${total} Objekte`}</span>` +
+      (active ? '<button type="button" data-co-reset class="px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700 transition-colors">Zurücksetzen</button>' : '');
+  }
+
+  renderCoResults() {
+    if (!this._coCtx) return '';
+    const { byId, trend, trendMonths } = this._coCtx;
+    const rows = this.filteredCoRows();
+    if (!rows.length) {
+      return `<div class="text-sm text-zinc-400 py-6 text-center bg-zinc-950/40 border border-zinc-800/80 rounded-xl">
+        Keine Kontierungsobjekte passend zum Filter.
+        <button type="button" data-co-reset class="ml-2 text-emerald-400 hover:underline">Filter zurücksetzen</button>
+      </div>`;
+    }
+    const ccs = rows.filter(r => r.type === 'COST_CENTER');
+    const ios = rows.filter(r => r.type === 'INTERNAL_ORDER');
 
     const statusBadge = s => s === 'PLANNED'
       ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-300 border border-zinc-700 shrink-0">Geplant</span>'
@@ -515,23 +645,44 @@ export class DashboardController {
       </details>`;
     };
 
-    const budgetBadge = overCount
-      ? `<span class="text-[11px] px-2 py-0.5 rounded-full bg-red-950/60 border border-red-900/60 text-red-300">${overCount} über Budget</span>`
-      : '<span class="text-[11px] px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-300">Alle im Budget</span>';
+    return `${group(ccs, 'Kostenstellen', 'Zeitraum vs. Monatsbudget (bzw. Kalenderjahr)', 'co:cc')}
+      ${group(ios, 'Innenaufträge', 'Gesamt-Ist vs. Gesamtbudget', 'co:io')}`;
+  }
 
-    return this.collapsibleCard(
-      'sec:co',
-      '<h3 class="font-medium text-zinc-100">Soll/Ist je Kontierungsobjekt</h3>',
-      `<div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5 mb-4">
-        ${this.tile('Kontiert (Zeitraum)', eur(codedPeriod), 'text-zinc-100', codedShare != null ? `${pct(codedShare)} der Ausgaben` : 'keine Ausgaben')}
-        ${this.tile('Budget-Auslastung', budgetedCC.length ? `${pct(ccBudSum ? ccIstSum / ccBudSum : 0)}` : '–', budgetedCC.length && ccIstSum > ccBudSum ? 'text-red-400' : 'text-emerald-400', budgetedCC.length ? `${eur0(ccIstSum)} / ${eur0(ccBudSum)}` : 'kein Kostenstellen-Budget')}
-        ${this.tile('Ohne Kontierung', eur(rep.uncoded), rep.uncoded > 0 ? 'text-amber-400' : 'text-emerald-400', rep.uncoded > 0 ? 'im Zeitraum offen' : 'alles kontiert')}
-      </div>
-      ${group(ccs, 'Kostenstellen', 'Zeitraum vs. Monatsbudget (bzw. Kalenderjahr)', 'co:cc')}
-      ${group(ios, 'Innenaufträge', 'Gesamt-Ist vs. Gesamtbudget', 'co:io')}
-      <p class="text-[11px] text-zinc-500 mt-3">Aufwandspositionen periodengerecht ab Buchungsmonat verteilt („auf n Monate“). Zugeordnete Innenaufträge fließen automatisch in ihre Kostenstelle ein; stornierte Belege zählen nie.</p>`,
-      { rightHtml: budgetBadge }
-    );
+  bindCoFilters() {
+    const qEl = this.el.querySelector('#co-filter-q');
+    const typeEl = this.el.querySelector('#co-filter-type');
+    const statusEl = this.el.querySelector('#co-filter-status');
+    const budgetEl = this.el.querySelector('#co-filter-budget');
+    const resultsEl = this.el.querySelector('#co-filter-results');
+    const metaEl = this.el.querySelector('#co-filter-meta');
+    if (!resultsEl || !metaEl) return;
+
+    const refresh = () => {
+      resultsEl.innerHTML = this.renderCoResults();
+      metaEl.innerHTML = this.renderCoMeta();
+      resultsEl.querySelectorAll('[data-drill-co]').forEach(b => b.onclick = e => { e.preventDefault(); e.stopPropagation(); this.drillCo(b.dataset.drillCo, b.dataset.drillMode); });
+      resultsEl.querySelectorAll('details[data-sec-key]').forEach(d => {
+        d.addEventListener('toggle', () => this.toggleSection(d.dataset.secKey, d.open));
+      });
+      this.el.querySelectorAll('[data-co-reset]').forEach(b => b.onclick = reset);
+      this.bindChartTooltips();
+    };
+
+    const reset = () => {
+      this.coFilter = { q: '', type: 'all', status: 'all', budget: 'all' };
+      if (qEl) qEl.value = '';
+      if (typeEl) typeEl.value = 'all';
+      if (statusEl) statusEl.value = 'all';
+      if (budgetEl) budgetEl.value = 'all';
+      refresh();
+    };
+
+    qEl?.addEventListener('input', () => { this.coFilter.q = qEl.value; refresh(); });
+    typeEl?.addEventListener('change', () => { this.coFilter.type = typeEl.value; refresh(); });
+    statusEl?.addEventListener('change', () => { this.coFilter.status = statusEl.value; refresh(); });
+    budgetEl?.addEventListener('change', () => { this.coFilter.budget = budgetEl.value; refresh(); });
+    this.el.querySelectorAll('[data-co-reset]').forEach(b => b.onclick = reset);
   }
 
   categoryList(cur, old) {
