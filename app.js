@@ -1,8 +1,8 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
-import { LedgerService, diag } from './ledger.js?v=19';
-import { BankImporter, BANK_PROFILES } from './importer.js?v=19';
-import { JournalController } from './journalView.js?v=19';
-import { DashboardController } from './dashboard.js?v=19';
+import { LedgerService, diag } from './ledger.js?v=20';
+import { BankImporter, BANK_PROFILES } from './importer.js?v=20';
+import { JournalController } from './journalView.js?v=20';
+import { DashboardController } from './dashboard.js?v=20';
 
 const SUPABASE_URL = 'https://odaxtofsxgzptrmwmpge.supabase.co';           // gleiches Projekt wie Fuel & Flow
 const SUPABASE_ANON_KEY = 'sb_publishable_g6QltrJ_o277vLibdAx8AQ_XY74jXcq'; // publishable Key, Schutz liegt in RLS
@@ -782,7 +782,7 @@ const DB_GROUPS = [
   { id: '4030', name: 'DB III – Sparen & Spenden' }
 ];
 const KOSTENARTEN = [
-  { name: 'Lohn/Gehalt/Reisekosten', nr: 1, db: 1, cls: 'income', id: '3100' },
+  { name: 'Lohn/Gehalt/Reisekosten', nr: 1, db: 1, cls: 'revenue', id: '3000' },
   { name: 'Lebensmittel', nr: 4, db: 2 }, { name: 'Feiern', nr: 12, db: 2 },
   { name: 'Strom/Gas', nr: 3, db: 1 }, { name: 'Vape', nr: 13, db: 2 },
   { name: 'Sparen', nr: null, db: 3 }, { name: 'Essen', nr: 5, db: 2 },
@@ -795,7 +795,7 @@ const KOSTENARTEN = [
   { name: 'Lily & Marli', nr: 18, db: 2 }, { name: 'Wohnung', nr: 10, db: 2 },
   { name: 'GEZ', nr: 3, db: 1 }, { name: 'Versicherungen', nr: 17, db: 1 }
 ];
-// Kontonummern 4101… in Listenreihenfolge (Lohn als Ertrag 3100).
+// Kontonummern 4101… in Listenreihenfolge (Lohn = vorhandenes Ertragskonto 3000).
 KOSTENARTEN.filter(k => !k.id).forEach((k, i) => { k.id = String(4101 + i); });
 
 async function seedKostenarten() {
@@ -804,12 +804,20 @@ async function seedKostenarten() {
     ...DB_GROUPS.map(g => ({ id: g.id, name: g.name, account_class: 'expense', parent_id: null, is_active: true })),
     ...KOSTENARTEN.map(k => ({ id: k.id, name: k.name, account_class: k.cls || 'expense', parent_id: DB_GROUPS[k.db - 1].id, is_active: true }))
   ].filter(r => !have.has(r.id));
-  if (!rows.length) return toast('Alle Kostenarten sind bereits angelegt.');
-  const { error } = await sb.from('fin_accounts').insert(rows);
-  if (error) throw error;
+  // Vorhandene Ertragskonten (3000 Gehalt) nur der DB-Stufe zuordnen, wenn sie noch kein Oberkonto haben.
+  const reparent = KOSTENARTEN.filter(k => have.has(k.id) && /^3/.test(k.id) && !accounts.find(a => String(a.id) === k.id)?.parent_id);
+  if (!rows.length && !reparent.length) return toast('Alle Kostenarten sind bereits angelegt.');
+  if (rows.length) {
+    const { error } = await sb.from('fin_accounts').insert(rows);
+    if (error) throw error;
+  }
+  for (const k of reparent) {
+    const { error } = await sb.from('fin_accounts').update({ parent_id: DB_GROUPS[k.db - 1].id }).eq('id', k.id);
+    if (error) throw error;
+  }
   await loadAccounts();
   renderAccounts();
-  toast(`${rows.length} Konten für Kostenarten angelegt`);
+  toast(`${rows.length} Konten angelegt, ${reparent.length} zugeordnet`);
 }
 
 // ----- Kontenrahmen (fin_accounts & Salden) -----
@@ -843,7 +851,7 @@ async function renderAccounts() {
       <div class="flex justify-between items-center gap-3">
         <div>
           <h2 class="font-medium">Kostenarten (DB I–III)</h2>
-          <p class="text-xs text-zinc-500">Legt ${KOSTENARTEN.length} Kostenarten (4101–4122, Lohn 3100) unter den Oberkonten 4010/4020/4030 an. Bestehende Nummern werden übersprungen.</p>
+          <p class="text-xs text-zinc-500">Legt ${KOSTENARTEN.length} Kostenarten (4101–4122, Lohn über vorhandenes Konto 3000) unter den Oberkonten 4010/4020/4030 an. Bestehende Nummern werden übersprungen.</p>
         </div>
         <button id="acc-seed" class="${BTN}">Kostenarten anlegen</button>
       </div>
