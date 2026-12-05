@@ -1,7 +1,7 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
-import { LedgerService, diag } from './ledger.js?v=15';
-import { BankImporter, BANK_PROFILES } from './importer.js?v=15';
-import { JournalController } from './journalView.js?v=15';
+import { LedgerService, diag } from './ledger.js?v=16';
+import { BankImporter, BANK_PROFILES } from './importer.js?v=16';
+import { JournalController } from './journalView.js?v=16';
 
 const SUPABASE_URL = 'https://odaxtofsxgzptrmwmpge.supabase.co';           // gleiches Projekt wie Fuel & Flow
 const SUPABASE_ANON_KEY = 'sb_publishable_g6QltrJ_o277vLibdAx8AQ_XY74jXcq'; // publishable Key, Schutz liegt in RLS
@@ -508,6 +508,36 @@ async function runImport() {
         diag.add(`Ping Auth-Server #${i}: FEHLER ${e.message || e} (${Math.round(performance.now() - t)} ms)`);
       }
     }
+    // Trennt Supabase-Client (Session/Token) von Netz/Datenbank: gleiche Abfragen einmal direkt per fetch
+    let token = null;
+    const tS = performance.now();
+    try {
+      const s = await Promise.race([sb.auth.getSession(), new Promise((_, rej) => setTimeout(() => rej(new Error('Timeout 10 s')), 10000))]);
+      token = s?.data?.session?.access_token || null;
+      const exp = s?.data?.session?.expires_at;
+      diag.add(`getSession: ${token ? 'Token da' : 'KEIN Token'}${exp ? ` · läuft in ${Math.round(exp - Date.now() / 1000)} s ab` : ''} (${Math.round(performance.now() - tS)} ms)`);
+    } catch (e) {
+      diag.add(`getSession: FEHLER ${e.message || e} (${Math.round(performance.now() - tS)} ms)`);
+    }
+    const raw = async (name, path) => {
+      const t = performance.now();
+      const ctrl = new AbortController();
+      const killer = setTimeout(() => ctrl.abort(), 20000);
+      try {
+        const r = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
+          headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${token || SUPABASE_ANON_KEY}` },
+          cache: 'no-store', signal: ctrl.signal
+        });
+        const body = await r.text();
+        diag.add(`Direkt ${name}: HTTP ${r.status}, ${(body.length / 1024).toFixed(1)} KB (${Math.round(performance.now() - t)} ms)`);
+      } catch (e) {
+        diag.add(`Direkt ${name}: FEHLER ${e.name === 'AbortError' ? 'Timeout 20 s' : (e.message || e)} (${Math.round(performance.now() - t)} ms)`);
+      } finally { clearTimeout(killer); }
+    };
+    await raw('fin_accounts', 'fin_accounts?select=id&limit=5');
+    await raw('fin_documents (1 Zeile)', 'fin_documents?select=id&limit=1');
+    await raw('fin_documents raw_hash (1000)', 'fin_documents?select=raw_hash&raw_hash=not.is.null&limit=1000');
+    await raw('fin_merchants (5000)', 'fin_merchants?select=id,name,default_account_id&limit=5000');
   })();
 
   const unlockControls = () => {
