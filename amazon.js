@@ -33,8 +33,42 @@
       const cells = rows[i].map(clean);
       if (COLS.order.some(c => cells.includes(c)) && COLS.product.some(c => cells.includes(c)) &&
           (COLS.total.some(c => cells.includes(c)) || cells.includes('Unit Price'))) return i;
+      const lc = cells.map(c => c.toLowerCase());
+      if (lc.includes('order id') && lc.includes('items') && lc.includes('total')) return i;
     }
     return -1;
+  }
+
+  // Format der Browser-Erweiterung „Amazon Order History Reporter“: eine Zeile je Bestellung
+  // (order id, items, date, total, payments …). Keine Einzelpreise → bei mehreren Artikeln bleiben die Beträge leer (unsplit).
+  // Bankdatum aus „payments“ („Visa …: 2025-11-26: €27.41; “), sonst Bestelldatum.
+  function parseReporter(rows, hi) {
+    const header = rows[hi].map(h => clean(h).toLowerCase());
+    const col = n => header.indexOf(n);
+    let skipped = 0;
+    const payments = [];
+    for (const r of rows.slice(hi + 1)) {
+      if (!r.some(c => String(c).trim() !== '')) continue;
+      const get = n => (col(n) >= 0 && r[col(n)] != null ? String(r[col(n)]).trim() : '');
+      const orderId = get('order id');
+      const total = P.parseNumber(get('total'));
+      const orderDate = P.parseDate(get('date'));
+      if (!orderId || isNaN(total) || total <= 0 || !orderDate) { skipped++; continue; }
+      const m = /(\d{4}-\d{2}-\d{2}):\s*€?\s*([\d.,]+)/.exec(get('payments'));
+      const date = m && Math.abs(P.parseNumber(m[2]) - total) < 0.01 ? m[1] : orderDate;
+      const items = get('items').split(/;\s*/).map(s => P.stripSensitive(s).slice(0, 100)).filter(Boolean);
+      if (!items.length) items.push('Amazon-Bestellung');
+      const amount = -Number(total.toFixed(2));
+      const single = items.length === 1;
+      payments.push({
+        code: orderId, orderId, date, name: 'Amazon', type: 'Amazon-Bestellung', amount,
+        description: items.join(' · ').slice(0, 200),
+        positions: items.map(d => ({ amount: single ? amount : 0, description: d })),
+        shipments: 1, unsplit: !single
+      });
+    }
+    payments.sort((a, b) => a.date.localeCompare(b.date));
+    return { payments, skipped, foreignCurrency: 0 };
   }
 
   // Liefert { payments[], skipped, foreignCurrency }. Eine Zahlung = eine Lieferung (Bestellnummer + Versanddatum),
@@ -42,6 +76,8 @@
   function parseRows(rows) {
     const hi = findHeader(rows);
     if (hi < 0) throw new Error('Kein Amazon-Bestellverlauf erkannt (Spalten „Order ID“ / „Product Name“ fehlen).');
+    const lc = rows[hi].map(c => clean(c).toLowerCase());
+    if (lc.includes('items') && !lc.includes('product name')) return parseReporter(rows, hi);
     const header = rows[hi].map(clean);
     const objs = rows.slice(hi + 1)
       .filter(r => r.some(c => String(c).trim() !== ''))

@@ -1,5 +1,5 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { decodeFileSmart } from './importer.js?v=34';
+import { decodeFileSmart } from './importer.js?v=35';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const SUMMARY_ACCOUNTS = new Set(['1000', '1100', '2000', '2100']);
 
@@ -719,7 +719,8 @@ export class JournalController {
         this.appendSplitRow(acc, Math.abs(p.amount), p.description || '');
       });
       document.getElementById('modal-meta').textContent += ` · ${this.ppResult?.label || 'Händler'}-Vorschlag` +
-        (this.hasRules ? ` · Konto per Regel: ${hits}/${paypalPayment.positions.length}` : '');
+        (this.hasRules ? ` · Konto per Regel: ${hits}/${paypalPayment.positions.length}` : '') +
+        (paypalPayment.unsplit ? ' · Beträge je Artikel bitte selbst eintragen' : '');
     } else {
       counterItems.forEach(item => {
         this.appendSplitRow(item.account_id, Math.abs(Number(item.amount)), item.description || '', item.cost_object_id || '', item.accrual_months || 1);

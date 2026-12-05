@@ -38,3 +38,27 @@ assert.strictEqual(m.matches[0].payment.positions.length, 3);
 assert.deepStrictEqual(m.unmatched.map(p => p.orderId), ['444-4']);
 
 console.log('amazon: alle Tests ok');
+
+// Format der Browser-Erweiterung „Order History Reporter“ (eine Zeile je Bestellung)
+(() => {
+  const rows = [
+    ['order id','order url','items','to','date','total','shipping','shipping_refund','gift','VAT','refund','payments','invoice'],
+    ['306-0000001-0000001','https://x','Gesichtscreme 52 ml; ','Max','2025-12-13','15.80','0','','','2.52','','Visa •••• 1234: 2025-12-15: €15.80; ',''],
+    ['306-0000002-0000002','https://x','Reiniger 460 ml; Creme SPF 30; ','Max','2025-11-26','27.41','0','','','4.37','','',''],
+    ['306-0000003-0000003','https://x','Nichts; ','Max','2025-11-20','0','0','','','0','','',''],
+  ];
+  assert.ok(A.findHeader(rows) === 0);
+  const r = A.parseRows(rows);
+  assert.strictEqual(r.skipped, 1);
+  assert.deepStrictEqual(r.payments.map(p => [p.orderId, p.date, p.amount, p.unsplit]),
+    [['306-0000002-0000002', '2025-11-26', -27.41, true], ['306-0000001-0000001', '2025-12-15', -15.8, false]]);
+  assert.deepStrictEqual(r.payments[0].positions.map(p => [p.amount, p.description]), [[0, 'Reiniger 460 ml'], [0, 'Creme SPF 30']]);
+  assert.strictEqual(r.payments[1].positions[0].amount, -15.8);
+  const docs = [
+    { id: 'a', posting_date: '2025-12-16', amount: -15.8, text: 'AMAZON PAYMENTS EUROPE' },
+    { id: 'b', posting_date: '2025-11-27', amount: -27.41, text: 'Amazon' },
+  ];
+  const m = A.matchPayments(r.payments, docs);
+  assert.deepStrictEqual(m.matches.map(x => [x.payment.orderId, x.docId]), [['306-0000002-0000002', 'b'], ['306-0000001-0000001', 'a']]);
+  console.log('amazon (Reporter): alle Tests ok');
+})();
