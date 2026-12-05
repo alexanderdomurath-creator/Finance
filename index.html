@@ -90,13 +90,13 @@
     </main>
     <div id="toast" class="fixed bottom-4 left-1/2 -translate-x-1/2 bg-zinc-800 border border-zinc-700 rounded-lg px-4 py-2 text-sm hidden"></div>
   </div>
-  <script src="parse.js?v=27"></script>
-  <script src="report.js?v=27"></script>
-  <script type="module" src="app.js?v=27"></script>
+  <script src="parse.js?v=28"></script>
+  <script src="report.js?v=28"></script>
+  <script type="module" src="app.js?v=28"></script>
   
 <!-- Split- & Kategorisierungs-Modal -->
-<div id="doc-modal" class="fixed inset-0 z-50 hidden bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-  <div class="bg-zinc-900 border border-zinc-800 rounded-xl w-full max-w-2xl p-6 text-zinc-100 shadow-2xl">
+<div id="doc-modal" class="fixed inset-0 z-50 hidden bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4">
+  <div class="bg-zinc-900 border border-zinc-800 rounded-t-xl sm:rounded-xl w-full max-w-2xl max-h-[92dvh] overflow-y-auto overscroll-contain p-4 sm:p-6 text-zinc-100 shadow-2xl">
     <div class="flex justify-between items-start mb-4">
       <div>
         <h3 id="modal-merchant" class="text-lg font-semibold text-white">Händlername</h3>
@@ -116,7 +116,7 @@
       </button>
     </div>
 
-    <div id="split-rows" class="space-y-2 max-h-64 overflow-y-auto pr-1"></div>
+    <div id="split-rows" class="space-y-2"></div>
 
     <!-- Live-Restbetrag & Händler-Regel -->
     <div class="mt-4 pt-3 border-t border-zinc-800 flex flex-wrap justify-between items-center gap-3 text-sm">
@@ -130,7 +130,7 @@
     </div>
 
     <!-- Aktionen -->
-    <div class="mt-6 flex justify-between items-center">
+    <div class="mt-6 flex flex-wrap justify-between items-center gap-2 sticky bottom-0 bg-zinc-900 pt-3 -mb-1">
       <button type="button" id="btn-reverse-only" class="text-xs text-red-400 hover:text-red-300 px-3 py-2 rounded-lg border border-red-900/50 bg-red-950/30">
         Beleg stornieren
       </button>

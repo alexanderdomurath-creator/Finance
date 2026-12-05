@@ -2,6 +2,80 @@
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const SUMMARY_ACCOUNTS = new Set(['1000', '1100', '2000', '2100']);
 
+// Eigenes Auswahlmenü im App-Design (statt nativem <select>): Button + durchsuchbare Liste.
+// Gibt ein Element zurück, das ein verstecktes <input class="${cls}"> mit dem Wert enthält.
+let openPicker = null;
+function closePicker() { if (openPicker) { openPicker.close(); openPicker = null; } }
+function makePicker({ cls, options, value, placeholder = 'Auswählen…', wrapCls = '', btnCls = '' }) {
+  const wrap = document.createElement('div');
+  wrap.className = wrapCls;
+  const input = document.createElement('input');
+  input.type = 'hidden'; input.className = cls; input.value = value || '';
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'w-full flex items-center justify-between gap-2 bg-zinc-900 border border-zinc-700 hover:border-zinc-500 rounded px-2 py-1.5 text-left transition ' + btnCls;
+  const labelOf = v => (options.find(o => o.value === v) || {}).label;
+  const render = () => {
+    const l = labelOf(input.value);
+    btn.innerHTML = `<span class="truncate ${l ? '' : 'text-zinc-500'}">${esc(l || placeholder)}</span>
+      <svg class="w-3.5 h-3.5 shrink-0 text-zinc-400" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8l5 5 5-5"/></svg>`;
+  };
+  render();
+  wrap.append(input, btn);
+
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (openPicker && openPicker.btn === btn) { closePicker(); return; }
+    closePicker();
+    const panel = document.createElement('div');
+    panel.className = 'fixed z-[70] bg-zinc-900 border border-zinc-700 rounded-lg shadow-2xl flex flex-col overflow-hidden';
+    panel.innerHTML = `<input type="text" placeholder="Suchen…" class="m-2 mb-1 bg-zinc-950 border border-zinc-800 rounded px-2 py-1.5 text-xs text-white placeholder-zinc-500">
+      <div class="overflow-y-auto overscroll-contain py-1 flex-1"></div>`;
+    const list = panel.lastElementChild, search = panel.firstElementChild;
+    const fill = (q = '') => {
+      const f = q.trim().toLowerCase();
+      const items = options.filter(o => !f || o.label.toLowerCase().includes(f));
+      list.innerHTML = items.length ? items.map(o => `<button type="button" data-v="${esc(o.value)}" class="w-full text-left px-3 py-2 text-xs truncate hover:bg-zinc-800 ${o.value === input.value ? 'bg-emerald-900/50 text-white' : 'text-zinc-200'}">${esc(o.label)}</button>`).join('')
+        : '<div class="px-3 py-2 text-xs text-zinc-500">Keine Treffer</div>';
+    };
+    fill();
+    search.addEventListener('input', () => fill(search.value));
+    panel.addEventListener('click', ev => {
+      ev.stopPropagation();
+      const b = ev.target.closest('[data-v]');
+      if (!b) return;
+      input.value = b.dataset.v; render();
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      closePicker();
+    });
+    document.body.appendChild(panel);
+    // Position: unter dem Button, bei Platzmangel darüber; auf Viewport begrenzt
+    const r = btn.getBoundingClientRect();
+    const vw = window.innerWidth, vh = window.innerHeight;
+    const w = Math.min(Math.max(r.width, 260), vw - 16);
+    const left = Math.max(8, Math.min(r.left, vw - w - 8));
+    const below = vh - r.bottom - 8, above = r.top - 8;
+    const down = below >= 220 || below >= above;
+    panel.style.width = w + 'px';
+    panel.style.left = left + 'px';
+    panel.style.maxHeight = Math.min(320, down ? below : above) + 'px';
+    if (down) panel.style.top = (r.bottom + 4) + 'px'; else panel.style.bottom = (vh - r.top + 4) + 'px';
+    if (window.matchMedia('(hover: hover)').matches) search.focus();
+    const onOutside = ev => { if (!panel.contains(ev.target)) closePicker(); };
+    const onScroll = ev => { if (!panel.contains(ev.target)) closePicker(); };
+    document.addEventListener('click', onOutside);
+    window.addEventListener('scroll', onScroll, true);
+    window.addEventListener('resize', closePicker);
+    openPicker = { btn, close() {
+      panel.remove();
+      document.removeEventListener('click', onOutside);
+      window.removeEventListener('scroll', onScroll, true);
+      window.removeEventListener('resize', closePicker);
+    } };
+  });
+  return wrap;
+}
+
 export class JournalController {
   constructor(supabase, ledgerService, onNotify = null) {
     this.sb = supabase;
@@ -317,6 +391,7 @@ export class JournalController {
     });
 
     this.recalcSplitBalance();
+    closePicker();
     document.getElementById('doc-modal').classList.remove('hidden');
   }
 
@@ -325,34 +400,28 @@ export class JournalController {
     const row = document.createElement('div');
     row.className = 'split-row grid grid-cols-12 gap-2 items-center bg-zinc-950 p-2 rounded-lg border border-zinc-800';
 
-    const optionsHtml = this.accounts
+    const accOptions = this.accounts
       .filter(a => !SUMMARY_ACCOUNTS.has(a.id))
-      .map(a => `<option value="${esc(a.id)}" ${a.id === selectedAccountId ? 'selected' : ''}>${esc(a.id)} – ${esc(a.name)}</option>`)
-      .join('');
+      .map(a => ({ value: a.id, label: `${a.id} – ${a.name}` }));
 
     // Kontierungsobjekt (nur wenn Migration eingespielt): nicht abgeschlossene Objekte + das bereits gewählte
-    const coOptions = this.costObjects
+    const coOptions = [{ value: '', label: 'Kein Kontierungsobjekt' }].concat(this.costObjects
       .filter(c => c.status !== 'CLOSED' || c.id === costObjectId)
-      .map(c => `<option value="${esc(c.id)}" ${c.id === costObjectId ? 'selected' : ''}>${esc(c.code)} – ${esc(c.name)}${c.status === 'CLOSED' ? ' (abgeschlossen)' : ''}</option>`)
-      .join('');
-    const coHtml = this.costObjects.length && this.hasCoColumn ? `
-      <select class="split-co col-span-8 bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs text-sky-200">
-        <option value="">Kein Kontierungsobjekt (Kostenstelle / Innenauftrag)</option>
-        ${coOptions}
-      </select>
-      <label class="col-span-4 flex items-center justify-end gap-1.5 text-xs text-zinc-400">auf
-        <input type="number" min="1" step="1" value="${Number(accrualMonths) || 1}" class="split-accrual w-14 bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs font-mono text-right text-white">Monate
-      </label>` : '';
+      .map(c => ({ value: c.id, label: `${c.code} – ${c.name}${c.status === 'CLOSED' ? ' (abgeschlossen)' : ''}` })));
+    const withCo = this.costObjects.length && this.hasCoColumn;
 
     row.innerHTML = `
-      <select class="split-account col-span-5 bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs text-white">
-        ${optionsHtml}
-      </select>
-      <input type="text" placeholder="Notiz (optional)" value="${esc(note)}" class="split-note col-span-4 bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs text-zinc-200">
-      <input type="number" step="0.01" min="0.01" value="${absAmount ? absAmount.toFixed(2) : ''}" placeholder="0.00" class="split-amount col-span-2 bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs font-mono text-right text-white">
+      <div class="acc-slot col-span-12 sm:col-span-5"></div>
+      <input type="text" placeholder="Notiz (optional)" value="${esc(note)}" class="split-note col-span-7 sm:col-span-4 bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs text-zinc-200">
+      <input type="number" step="0.01" min="0.01" value="${absAmount ? absAmount.toFixed(2) : ''}" placeholder="0.00" class="split-amount col-span-4 sm:col-span-2 bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs font-mono text-right text-white">
       <button type="button" class="btn-remove-row col-span-1 text-zinc-500 hover:text-red-400 text-center text-sm">✕</button>
-      ${coHtml}
+      ${withCo ? `<div class="co-slot col-span-12 sm:col-span-8"></div>
+      <label class="col-span-12 sm:col-span-4 flex items-center sm:justify-end gap-1.5 text-xs text-zinc-400">auf
+        <input type="number" min="1" step="1" value="${Number(accrualMonths) || 1}" class="split-accrual w-14 bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs font-mono text-right text-white">Monate
+      </label>` : ''}
     `;
+    row.querySelector('.acc-slot').replaceWith(makePicker({ cls: 'split-account', options: accOptions, value: selectedAccountId, wrapCls: 'col-span-12 sm:col-span-5 min-w-0', btnCls: 'text-xs text-white' }));
+    if (withCo) row.querySelector('.co-slot').replaceWith(makePicker({ cls: 'split-co', options: coOptions, value: costObjectId, wrapCls: 'col-span-12 sm:col-span-8 min-w-0', btnCls: 'text-xs text-sky-200' }));
 
     row.querySelector('.split-amount').addEventListener('input', () => this.recalcSplitBalance());
     row.querySelector('.btn-remove-row').addEventListener('click', () => {
