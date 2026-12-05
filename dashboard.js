@@ -1,4 +1,5 @@
 // dashboard.js – Dashboard & Reporting für Stash (liest nur, bucht nichts). Rechenlogik: report.js (window.FinReport).
+import { showDrilldown } from './drilldown.js?v=45';
 const R = window.FinReport;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
@@ -173,6 +174,7 @@ export class DashboardController {
 
     this.el.querySelectorAll('[data-kind]').forEach(b => b.onclick = () => this.setPeriod(b.dataset.kind));
     this.el.querySelectorAll('[data-nav]').forEach(b => b.onclick = () => { this.anchor = R.shiftAnchor(this.kind, this.anchor, Number(b.dataset.nav)); this.render(); });
+    this.el.querySelectorAll('[data-drill-co]').forEach(b => b.onclick = e => { e.preventDefault(); e.stopPropagation(); this.drillCo(b.dataset.drillCo, b.dataset.drillMode); });
     this.el.querySelector('#dash-clearing')?.addEventListener('click', () => this.onNavigate('tx', 'unassigned'));
     this.el.querySelector('#dash-reload').onclick = () => this.reload().catch(e => this.toast('Laden fehlgeschlagen: ' + (e.message || e)));
     this.el.querySelector('#dash-csv-matrix').onclick = () => {
@@ -181,6 +183,24 @@ export class DashboardController {
       this.download(`stash-monatsbericht-${range.from}_${range.to}.csv`, R.monthMatrixCsv(mx));
     };
     this.el.querySelector('#dash-csv-docs').onclick = () => this.download(`stash-belege-${range.from}_${range.to}.csv`, R.documentsCsv(docs, map, range));
+  }
+
+  /** Belege hinter dem Ist eines Kontierungsobjekts; Kostenstelle inkl. ihrer Innenaufträge, Zeitraum wie in der Auswertung. */
+  drillCo(id, mode) {
+    const co = this.costObjects.find(c => c.id === id);
+    if (!co) return;
+    const range = this.coRange;
+    let ids = [id], period = range;
+    if (mode === 'cc') {
+      ids = [id, ...this.costObjects.filter(c => c.parent_cost_object_id === id).map(c => c.id)];
+      if (co.annual_budget != null && co.annual_budget !== '') period = { fromMonth: range.toMonth.slice(0, 4) + '-01', toMonth: range.toMonth };
+    } else if (mode === 'io') period = null; // Innenauftrag: Gesamt-Ist
+    const sub = !period ? 'Gesamt, alle Zeiten' : `${R.monthLabel(period.fromMonth)}${period.fromMonth === period.toMonth ? '' : ' – ' + R.monthLabel(period.toMonth)}`;
+    showDrilldown(this.sb, {
+      title: `${co.code} · ${co.name}`,
+      subtitle: `Aufwandsbelege · ${sub}${ids.length > 1 ? ' · inkl. Innenaufträge' : ''}`,
+      costObjectIds: ids, accounts: R.accountMap(this.accounts), range: period
+    });
   }
 
   tile(label, value, cls, sub) {
@@ -250,6 +270,7 @@ export class DashboardController {
   /** Soll/Ist je Kostenstelle (Monatsbudget × Monate) und Innenauftrag (Gesamt-Ist vs. Gesamtbudget). */
   costObjectCard(docs, map, range) {
     if (!this.hasCo || !this.costObjects.length) return '';
+    this.coRange = range;
     const rep = R.costObjectReport(docs, map, this.costObjects, range);
     if (!rep.rows.length) return '';
     // Monatsverlauf: immer die letzten 12 Monate bis zum Ende des gewählten Zeitraums
@@ -274,7 +295,7 @@ export class DashboardController {
           <span class="font-mono shrink-0">${eur(r.ist)}${r.budget != null ? ` <span class="text-xs text-zinc-500">/ ${eur(r.budget)}</span>` : ''}</span>
         </div>
         ${bar(r)}
-        <div class="text-[11px] mt-0.5 flex justify-between gap-2"><span>${diffTxt}${r.ratio != null ? ` <span class="text-zinc-500">· ${pct(r.ratio)}</span>` : ''}</span>${r.annual ? yearNote : isIO ? `<span class="text-zinc-500">gesamt${r.istPeriod !== r.ist ? ', im Zeitraum ' + eur(r.istPeriod) : ''}</span>` : ''}</div>
+        <div class="text-[11px] mt-0.5 flex justify-between gap-2"><span>${diffTxt} <button type="button" data-drill-co="${esc(r.id)}" data-drill-mode="${isIO ? 'io' : 'cc'}" class="ml-1 underline text-zinc-400 hover:text-zinc-100">Belege</button>${r.ratio != null ? ` <span class="text-zinc-500">· ${pct(r.ratio)}</span>` : ''}</span>${r.annual ? yearNote : isIO ? `<span class="text-zinc-500">gesamt${r.istPeriod !== r.ist ? ', im Zeitraum ' + eur(r.istPeriod) : ''}</span>` : ''}</div>
         ${isIO ? '' : drill(r)}
         ${isIO ? '' : trendChart(r)}
       </div>`;
@@ -287,7 +308,7 @@ export class DashboardController {
         <div class="mt-1 pl-3 border-l border-zinc-800 space-y-0.5 text-xs text-zinc-400">
           ${li('direkt auf der Kostenstelle', r.ownPeriod)}
           ${r.children.map(k => `<details>
-            <summary class="cursor-pointer hover:text-zinc-200 flex justify-between gap-2"><span class="truncate"><span class="font-mono text-zinc-500">${esc(k.code)}</span> · ${esc(k.name)}</span><span class="font-mono shrink-0">${eur(k.istPeriod)}</span></summary>
+            <summary class="cursor-pointer hover:text-zinc-200 flex justify-between gap-2"><span class="truncate"><span class="font-mono text-zinc-500">${esc(k.code)}</span> · ${esc(k.name)} <button type="button" data-drill-co="${esc(k.id)}" data-drill-mode="child" class="ml-1 underline text-zinc-500 hover:text-zinc-100">Belege</button></span><span class="font-mono shrink-0">${eur(k.istPeriod)}</span></summary>
             <div class="pl-3 border-l border-zinc-800 space-y-0.5 my-0.5">
               ${li('<span class="text-zinc-300">Gesamt</span>', k.ist)}
               ${(k.accounts || []).map(a => li(`<span class="font-mono text-zinc-500">${esc(a.id)}</span> ${esc(a.name)}`, a.ist)).join('')}

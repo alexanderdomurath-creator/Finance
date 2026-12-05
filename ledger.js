@@ -241,6 +241,11 @@ export class LedgerService {
     );
 
     if (error) throw error;
+    // Bon-Positionen (Amber) wandern auf den neuen Beleg; nicht kritisch (Tabelle optional)
+    if (origDoc.source === 'ember_receipt') {
+      const { error: lErr } = await this.sb.from('fin_receipt_lines').update({ document_id: data }).eq('document_id', origDocId);
+      if (lErr) diag.add('Bon-Positionen nicht umgehängt: ' + (lErr.message || lErr));
+    }
     await this.applyCostObjects(data, newSplits);
     return data;
   }

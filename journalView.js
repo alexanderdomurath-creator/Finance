@@ -737,6 +737,45 @@ export class JournalController {
     this.recalcSplitBalance();
     closePicker();
     document.getElementById('doc-modal').classList.remove('hidden');
+    this.loadReceiptLines(doc);
+  }
+
+  /** Kassenbon-Positionen (aus Amber) schreibgeschützt über dem Split-Editor anzeigen. Fehlt die Tabelle, bleibt der Bereich ausgeblendet. */
+  async loadReceiptLines(doc) {
+    const el = document.getElementById('receipt-lines');
+    if (!el) return;
+    el.classList.add('hidden');
+    el.innerHTML = '';
+    if (doc.source !== 'ember_receipt' || this.hasReceiptLines === false) return;
+    el.innerHTML = '<p class="text-xs text-zinc-500">Lade Bon-Positionen …</p>';
+    el.classList.remove('hidden');
+    const { data, error } = await this.sb.from('fin_receipt_lines')
+      .select('line_no, raw_name, name, quantity, unit, total_price, category')
+      .eq('document_id', doc.id).order('line_no');
+    if (this.activeDoc !== doc) return; // Dialog wurde inzwischen gewechselt/geschlossen
+    if (error) {
+      if (/fin_receipt_lines|relation|schema cache/i.test(error.message || '')) this.hasReceiptLines = false; // Migration fehlt
+      el.classList.add('hidden');
+      return;
+    }
+    if (!data.length) {
+      el.innerHTML = '<p class="text-xs text-zinc-500">Keine Bon-Positionen vorhanden (in Amber unter „Ins Finance-Modul buchen“ nachtragen).</p>';
+      return;
+    }
+    const num = v => Number(v).toFixed(2).replace('.', ',');
+    const sum = data.reduce((s, l) => s + (Number(l.total_price) || 0), 0);
+    el.innerHTML = `
+      <div class="mb-2 flex justify-between items-center">
+        <span class="text-xs font-medium uppercase tracking-wider text-zinc-400">Kassenbon (${data.length} Positionen)</span>
+        <span class="text-xs font-mono text-zinc-400">${num(sum)} €</span>
+      </div>
+      <div class="rounded-lg border border-zinc-800 divide-y divide-zinc-800 max-h-56 overflow-y-auto">
+        ${data.map(l => `
+          <div class="flex items-baseline justify-between gap-3 px-2 py-1.5 text-xs">
+            <span class="min-w-0 truncate text-zinc-200" title="${esc(l.raw_name || '')}">${esc(l.name || l.raw_name || '–')}${l.category ? ` <span class="text-zinc-500">· ${esc(l.category)}</span>` : ''}</span>
+            <span class="shrink-0 font-mono ${Number(l.total_price) < 0 ? 'text-emerald-400' : 'text-zinc-300'}">${l.quantity && Number(l.quantity) !== 1 ? `${esc(String(Number(l.quantity)))}${l.unit ? ' ' + esc(l.unit) : ''} · ` : ''}${num(l.total_price)} €</span>
+          </div>`).join('')}
+      </div>`;
   }
 
   appendSplitRow(selectedAccountId = '4100', absAmount = 0, note = '', costObjectId = '', accrualMonths = 1) {

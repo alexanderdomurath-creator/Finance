@@ -1,9 +1,10 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
-import { LedgerService, diag } from './ledger.js?v=42';
-import { BankImporter, BANK_PROFILES } from './importer.js?v=42';
-import { JournalController } from './journalView.js?v=42';
-import { DashboardController } from './dashboard.js?v=42';
-import { CostObjectController } from './costObjects.js?v=42';
+import { LedgerService, diag } from './ledger.js?v=45';
+import { BankImporter, BANK_PROFILES } from './importer.js?v=45';
+import { JournalController } from './journalView.js?v=45';
+import { DashboardController } from './dashboard.js?v=45';
+import { CostObjectController } from './costObjects.js?v=45';
+import { showDrilldown } from './drilldown.js?v=45';
 
 const SUPABASE_URL = 'https://odaxtofsxgzptrmwmpge.supabase.co';           // gleiches Projekt wie Fuel & Flow
 const SUPABASE_ANON_KEY = 'sb_publishable_g6QltrJ_o277vLibdAx8AQ_XY74jXcq'; // publishable Key, Schutz liegt in RLS
@@ -940,7 +941,7 @@ async function renderAccounts() {
             const amtCell = v => `<td class="py-2 pr-3 text-right font-mono ${v < 0.005 ? 'text-zinc-600' : 'text-zinc-400'}">${eur(v)}</td>`;
             const active = a.is_active !== false;
             return `<tr class="border-t border-zinc-800 ${active ? '' : 'opacity-45'}">
-              <td class="py-2 pr-3 font-mono text-xs text-zinc-300">${esc(a.id)}</td>
+              <td class="py-2 pr-3 font-mono text-xs"><button data-drill-acc="${esc(a.id)}" class="text-zinc-300 underline decoration-dotted hover:text-emerald-400" title="Belege anzeigen">${esc(a.id)}</button></td>
               <td class="py-2 pr-3">${esc(a.name)}${a.parent_id ? ` <span class="text-xs text-zinc-500">(↳ ${esc(a.parent_id)})</span>` : ''}</td>
               <td class="py-2 pr-3 text-xs text-zinc-400">${esc(CLS_LABEL[window.FinReport.classify(a)] || a.account_class || '')}</td>
               ${amtCell(dr)}${amtCell(cr)}
@@ -985,6 +986,20 @@ async function renderAccounts() {
       if ($('acc-add')) $('acc-add').disabled = false;
     }
   };
+
+  document.querySelectorAll('[data-drill-acc]').forEach(btn => {
+    btn.onclick = () => {
+      const acc = accounts.find(x => String(x.id) === btn.dataset.drillAcc);
+      if (!acc) return;
+      const ids = [], stack = [acc.id], seen = new Set();
+      while (stack.length) { const id = stack.pop(); if (seen.has(id)) continue; seen.add(id); ids.push(id); stack.push(...(childrenOf.get(id) || [])); }
+      showDrilldown(sb, {
+        title: `${acc.id} – ${acc.name}`,
+        subtitle: ids.length > 1 ? `Belegpositionen inkl. ${ids.length - 1} Unterkonto/-konten · Saldo ${eur(creditNature(acc) ? -(rolled.get(acc.id) || 0) : (rolled.get(acc.id) || 0))}` : `Belegpositionen · Saldo ${eur(creditNature(acc) ? -(rolled.get(acc.id) || 0) : (rolled.get(acc.id) || 0))}`,
+        accountIds: ids, accounts: window.FinReport.accountMap(accounts), creditNature: creditNature(acc)
+      }).catch(e => toast('Drilldown fehlgeschlagen: ' + (e.message || e)));
+    };
+  });
 
   document.querySelectorAll('[data-toggle-acc]').forEach(btn => {
     btn.onclick = async () => {
