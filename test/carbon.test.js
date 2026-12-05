@@ -58,4 +58,55 @@ assert.strictEqual(sum.kgPer1000Income, 200);
 assert.strictEqual(sum.byCostObject[0].code, 'IO-2027-ARGENTINIEN');
 assert.strictEqual(sum.byCostObject[0].kgPerEur, 2.5);
 
+// 6. Bank-Import-Regeln (Phase 2)
+const bankCos = [
+  { id: 'w1', code: '1000-WOHNEN', type: 'COST_CENTER', status: 'ACTIVE', default_sector: 'housing' },
+  { id: 'm1', code: '1200-MOBILITAET', type: 'COST_CENTER', status: 'ACTIVE', default_sector: 'mobility' }
+];
+const dbTx = C.matchBankTransactionCarbon(
+  { postingDate: '2026-06-01', amount: -100, counterparty: 'DB Vertrieb GmbH', purpose: 'ICE Ticket', rawHash: 'h1' },
+  { costObjects: bankCos }
+);
+assert.strictEqual(dbTx.activity_type, 'train_ticket');
+assert.strictEqual(dbTx.status, 'verified');
+assert.strictEqual(dbTx.co2e_kg, 18);
+assert.strictEqual(dbTx.cost_object_id, 'm1');
+assert.strictEqual(dbTx.source_ref_id, 'h1');
+
+const gasTx = C.matchBankTransactionCarbon(
+  { postingDate: '2026-06-02', amount: -110, counterparty: 'Stadtwerke', purpose: 'Gasabschlag Juni', rawHash: 'h2' },
+  { costObjects: bankCos, tariffs: { gasCtPerKwh: 11.0 } }
+);
+assert.strictEqual(gasTx.activity_type, 'heating_gas');
+assert.strictEqual(gasTx.quantity, 1000);
+assert.strictEqual(gasTx.co2e_kg, 201);
+assert.strictEqual(gasTx.status, 'estimated');
+assert.strictEqual(gasTx.cost_object_id, 'w1');
+
+const sixtTx = C.matchBankTransactionCarbon(
+  { postingDate: '2026-06-03', amount: -180, counterparty: 'Sixt Autovermietung', purpose: 'Mietwagen', rawHash: 'h3' },
+  { costObjects: bankCos, tariffs: { carRentalEstimatedKm: 300 } }
+);
+assert.strictEqual(sixtTx.activity_type, 'car_petrol');
+assert.strictEqual(sixtTx.quantity, 300);
+assert.strictEqual(sixtTx.status, 'estimated');
+
+assert.strictEqual(
+  C.matchBankTransactionCarbon({ postingDate: '2026-06-04', amount: 50, counterparty: 'DB Vertrieb GmbH', purpose: 'Erstattung' }, { costObjects: bankCos }),
+  null
+);
+
+// 7. Reconciliation-Differenz (Abschläge vs. Zählerstand)
+const rec = C.calcReconciliationDiff({
+  estimatedEntries: [{ quantity: 1000, co2e_kg: 201 }, { quantity: 1000, co2e_kg: 201 }],
+  actualQuantity: 2500,
+  category: 'heating_gas',
+  unit: 'kwh',
+  date: '2026-12-01'
+});
+assert.strictEqual(rec.estimatedQty, 2000);
+assert.strictEqual(rec.actualCo2eKg, 502.5);
+assert.strictEqual(rec.diffQty, 500);
+assert.strictEqual(rec.diffKg, 100.5);
+
 console.log('carbon.test.js: alle Tests bestanden');

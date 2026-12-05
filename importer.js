@@ -1,5 +1,5 @@
 // importer.js – CSV-Parser & Hauptbuch-Belegbuchung
-import { callWithRetry } from './ledger.js?v=66';
+import { callWithRetry } from './ledger.js?v=67';
 
 export const BANK_PROFILES = {
   dkb_giro: {
@@ -192,6 +192,7 @@ export class BankImporter {
       autoCategorized: 0,
       unassigned4990: 0,
       clearedEmber: 0,
+      carbonBooked: 0,
       skippedDuplicates: 0,
       ignoredZero: preview.ignoredZero,
       skippedInvalid: preview.skippedInvalid,
@@ -231,6 +232,9 @@ export class BankImporter {
       .map(p => p.tx.counterparty);
     if (newMerchantNames.length && typeof this.ledger.preloadMerchants === 'function') {
       await this.ledger.preloadMerchants(newMerchantNames, notifyRetry);
+    }
+    if (typeof this.ledger.preloadCarbonContext === 'function') {
+      await this.ledger.preloadCarbonContext();
     }
 
     emit({
@@ -339,6 +343,10 @@ export class BankImporter {
             } else {
               stats.autoCategorized++;
               outcome = 'booked_rule';
+            }
+            if (typeof this.ledger.postCarbonForBankTx === 'function') {
+              const cRes = await this.ledger.postCarbonForBankTx(tx, rawHash);
+              if (cRes && !cRes.skipped) stats.carbonBooked++;
             }
           }
         }

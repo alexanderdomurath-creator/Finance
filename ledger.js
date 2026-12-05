@@ -58,6 +58,10 @@ export class LedgerService {
     // Notausgang: Hängen Händler-Schreibzugriffe (Zeitüberschreitung), werden sie für den Rest des Imports
     // übersprungen – sonst blockiert jede Zeile ~45 s. Gebucht wird dann ohne Händlerverknüpfung.
     this.merchantWritesFailed = false;
+    this.carbonAvailable = false;
+    this.carbonFactors = [];
+    this.carbonCostObjects = [];
+    this.carbonTariffs = {};
   }
 
   clearMerchantCache() {
@@ -65,6 +69,56 @@ export class LedgerService {
     this.manualRules = [];
     this.pendingMerchantUpserts.clear();
     this.merchantWritesFailed = false;
+  }
+
+  async preloadCarbonContext() {
+    this.carbonAvailable = false;
+    if (!globalThis.FinCarbon) return;
+    try {
+      if (typeof localStorage !== 'undefined') {
+        const raw = localStorage.getItem('stash_carbon_tariffs_v1');
+        if (raw) this.carbonTariffs = JSON.parse(raw) || {};
+      }
+    } catch {}
+    try {
+      const [facRes, coRes, probeRes] = await Promise.all([
+        this.sb.from('emission_factors').select('*').order('valid_from', { ascending: false }),
+        this.sb.from('fin_cost_objects').select('id, code, type, status, default_sector').order('code'),
+        this.sb.from('carbon_ledger').select('id').limit(1)
+      ]);
+      if (probeRes.error) return; // Tabelle noch nicht migriert -> still überspringen
+      this.carbonFactors = facRes.data || [];
+      this.carbonCostObjects = coRes.data || [];
+      this.carbonAvailable = true;
+    } catch (e) {
+      diag.add('CO2e-Kontext laden übersprungen: ' + (e.message || e));
+    }
+  }
+
+  async postCarbonForBankTx(tx, rawHash, preferredCostObjectId = null) {
+    if (!this.carbonAvailable || !globalThis.FinCarbon) return null;
+    try {
+      const entry = globalThis.FinCarbon.matchBankTransactionCarbon(
+        { ...tx, rawHash },
+        {
+          costObjects: this.carbonCostObjects,
+          factors: this.carbonFactors,
+          tariffs: this.carbonTariffs,
+          preferredCostObjectId
+        }
+      );
+      if (!entry) return null;
+      const { error } = await this.sb.from('carbon_ledger').insert(entry);
+      if (error) {
+        if (error.code === '23505') return { skipped: true }; // Dublettenschutz via source_ref_id
+        diag.add('CO2e-Buchung fehlgeschlagen: ' + (error.message || error));
+        return null;
+      }
+      return entry;
+    } catch (e) {
+      diag.add('CO2e-Buchung übersprungen: ' + (e.message || e));
+      return null;
+    }
   }
 
   /**

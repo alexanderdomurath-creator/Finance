@@ -1,5 +1,5 @@
 // carbonView.js – Tab „CO₂e“: Manueller CO₂e-Rechner (IATA-Flug, Auto, Energie), CO-PA-Auswertung & Ledger
-import { confirmDialog } from './confirmDialog.js?v=66';
+import { confirmDialog } from './confirmDialog.js?v=67';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const numFmt = (n, d = 1) => Number(n || 0).toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -8,6 +8,16 @@ const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', cur
 const CARD = 'bg-zinc-900 border border-zinc-800 rounded-xl p-4';
 const INPUT = 'bg-zinc-950 border border-zinc-800 rounded px-3 py-2 text-sm text-white w-full';
 const BTN = 'bg-emerald-600 hover:bg-emerald-500 rounded px-3 py-2 text-sm text-white font-medium disabled:opacity-40 disabled:cursor-not-allowed';
+
+const TARIFF_STORAGE_KEY = 'stash_carbon_tariffs_v1';
+const readTariffs = () => {
+  try {
+    const raw = localStorage.getItem(TARIFF_STORAGE_KEY);
+    return raw ? { ...window.FinCarbon.DEFAULT_TARIFFS, ...JSON.parse(raw) } : { ...window.FinCarbon.DEFAULT_TARIFFS };
+  } catch {
+    return { ...(window.FinCarbon?.DEFAULT_TARIFFS || { gasCtPerKwh: 11, electricityCtPerKwh: 32, carRentalEstimatedKm: 250 }) };
+  }
+};
 
 const MODES = {
   flight: 'Flug (IATA)',
@@ -44,6 +54,7 @@ export class CarbonController {
     this.mode = 'flight';
     this.filterStatus = 'all'; // 'all' | 'estimated'
     this.year = new Date().getFullYear();
+    this.reconcileId = null;
   }
 
   async init(containerEl) {
@@ -224,31 +235,44 @@ export class CarbonController {
             <button type="button" data-c-filter="estimated" class="px-2.5 py-1 rounded border ${this.filterStatus === 'estimated' ? 'bg-amber-600 border-amber-500 text-white' : 'bg-zinc-950 border-zinc-800 text-zinc-300'}">Nur Schätzungen (${sum.estimatedCount})</button>
           </div>
         </div>
+        ${this.renderTariffSettings()}
+        ${this.filterStatus === 'estimated' && sum.estimatedCount > 0 ? this.renderAnnualReconciliation() : ''}
         ${visibleEntries.length ? `
           <div class="divide-y divide-zinc-800/80 text-sm">
             ${visibleEntries.slice(0, 100).map(e => {
               const co = coById.get(e.cost_object_id);
               const isEst = e.status === 'estimated';
               const isOff = e.is_offset_or_feedin || Number(e.co2e_kg) < 0;
+              const showRec = this.reconcileId === e.id;
               return `
-                <div class="py-2.5 flex flex-wrap items-center justify-between gap-2">
-                  <div class="min-w-0">
-                    <div class="flex flex-wrap items-center gap-2">
-                      <span class="font-mono text-xs text-zinc-400">${esc(e.booking_date)}</span>
-                      <span class="font-mono text-xs text-white">${esc(co?.code || '–')}</span>
-                      <span class="px-1.5 py-0.5 rounded text-[10px] border ${isEst ? 'bg-amber-500/15 text-amber-300 border-amber-500/30' : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'}">${isEst ? 'estimated' : 'verified'}</span>
-                      <span class="text-xs text-zinc-400">${esc(C.SECTORS[e.sector] || e.sector)}</span>
+                <div class="py-2.5">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div class="min-w-0">
+                      <div class="flex flex-wrap items-center gap-2">
+                        <span class="font-mono text-xs text-zinc-400">${esc(e.booking_date)}</span>
+                        <span class="font-mono text-xs text-white">${esc(co?.code || '–')}</span>
+                        <span class="px-1.5 py-0.5 rounded text-[10px] border ${isEst ? 'bg-amber-500/15 text-amber-300 border-amber-500/30' : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'}">${isEst ? 'estimated' : 'verified'}</span>
+                        <span class="text-xs text-zinc-400">${esc(C.SECTORS[e.sector] || e.sector)}</span>
+                      </div>
+                      <div class="text-xs text-zinc-300 mt-0.5">
+                        <span class="font-mono">${esc(e.activity_type)}</span> · ${numFmt(e.quantity, 2)} ${esc(e.unit)}
+                        ${e.notes ? `<span class="text-zinc-500"> · ${esc(e.notes)}</span>` : ''}
+                      </div>
                     </div>
-                    <div class="text-xs text-zinc-300 mt-0.5">
-                      <span class="font-mono">${esc(e.activity_type)}</span> · ${numFmt(e.quantity, 2)} ${esc(e.unit)}
-                      ${e.notes ? `<span class="text-zinc-500"> · ${esc(e.notes)}</span>` : ''}
+                    <div class="flex items-center gap-2 shrink-0">
+                      <span class="font-mono text-sm font-medium ${isOff ? 'text-emerald-400' : 'text-zinc-100'}">${numFmt(e.co2e_kg, 2)} kg</span>
+                      ${isEst ? `<button type="button" data-c-reconcile="${esc(e.id)}" class="text-xs px-2 py-1 rounded border border-amber-700 bg-amber-950/40 hover:bg-amber-900/50 text-amber-300">Abgleichen</button>` : ''}
+                      ${isEst ? `<button type="button" data-c-verify="${esc(e.id)}" class="text-xs px-2 py-1 rounded border border-emerald-700 bg-emerald-950/50 hover:bg-emerald-900/60 text-emerald-300">Verifizieren</button>` : ''}
+                      <button type="button" data-c-del="${esc(e.id)}" class="text-xs px-2 py-1 rounded border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-red-300">Löschen</button>
                     </div>
                   </div>
-                  <div class="flex items-center gap-2 shrink-0">
-                    <span class="font-mono text-sm font-medium ${isOff ? 'text-emerald-400' : 'text-zinc-100'}">${numFmt(e.co2e_kg, 2)} kg</span>
-                    ${isEst ? `<button type="button" data-c-verify="${esc(e.id)}" class="text-xs px-2 py-1 rounded border border-emerald-700 bg-emerald-950/50 hover:bg-emerald-900/60 text-emerald-300">Verifizieren</button>` : ''}
-                    <button type="button" data-c-del="${esc(e.id)}" class="text-xs px-2 py-1 rounded border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-red-300">Löschen</button>
-                  </div>
+                  ${showRec ? `
+                    <div class="mt-2 p-2.5 rounded-lg bg-zinc-950 border border-zinc-800 flex flex-wrap items-center gap-2 text-xs">
+                      <span class="text-zinc-400">Echte Menge (${esc(e.unit)}):</span>
+                      <input id="c-rec-qty" inputmode="decimal" class="bg-zinc-900 border border-zinc-700 rounded px-2 py-1 text-white w-28" value="${esc(e.quantity)}">
+                      <button type="button" data-c-rec-save="${esc(e.id)}" class="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white">Übernehmen &amp; verifizieren</button>
+                      <button type="button" data-c-rec-cancel class="px-2 py-1 rounded bg-zinc-800 text-zinc-300">Abbrechen</button>
+                    </div>` : ''}
                 </div>`;
             }).join('')}
           </div>` : '<p class="text-xs text-zinc-500">Keine Einträge für diesen Filter.</p>'}
@@ -403,6 +427,46 @@ export class CarbonController {
     }
   }
 
+  renderTariffSettings() {
+    const t = readTariffs();
+    return `
+      <details class="mb-3 rounded-lg border border-zinc-800 bg-zinc-950/70 px-3 py-2 text-xs">
+        <summary class="cursor-pointer text-zinc-400 hover:text-zinc-200">Bank-Import-Tarife &amp; Schätzwerte (Gas ${numFmt(t.gasCtPerKwh, 1)} ct/kWh · Strom ${numFmt(t.electricityCtPerKwh, 1)} ct/kWh · Mietwagen ${t.carRentalEstimatedKm} km)</summary>
+        <div class="grid grid-cols-1 sm:grid-cols-4 gap-2 mt-2.5 pt-2 border-t border-zinc-800/80">
+          <label class="text-zinc-400">Gas Arbeitspreis (ct/kWh)
+            <input id="c-tar-gas" inputmode="decimal" class="${INPUT} mt-1" value="${esc(t.gasCtPerKwh)}">
+          </label>
+          <label class="text-zinc-400">Strom Arbeitspreis (ct/kWh)
+            <input id="c-tar-elec" inputmode="decimal" class="${INPUT} mt-1" value="${esc(t.electricityCtPerKwh)}">
+          </label>
+          <label class="text-zinc-400">Mietwagen Schätzung (km)
+            <input id="c-tar-car" inputmode="numeric" class="${INPUT} mt-1" value="${esc(t.carRentalEstimatedKm)}">
+          </label>
+          <div class="flex items-end">
+            <button type="button" id="c-tar-save" class="${BTN} w-full">Tarife speichern</button>
+          </div>
+        </div>
+      </details>`;
+  }
+
+  renderAnnualReconciliation() {
+    const estEnergy = this.entries.filter(e => e.status === 'estimated' && (e.activity_type === 'heating_gas' || e.activity_type === 'electricity_mix'));
+    if (!estEnergy.length) return '';
+    return `
+      <div class="mb-3 p-3 rounded-lg border border-amber-500/30 bg-amber-500/5 text-xs">
+        <div class="font-medium text-amber-300 mb-2">Jahresabrechnung / Zählerstand-Abgleich (Sammel-Reconciliation)</div>
+        <div class="grid grid-cols-1 sm:grid-cols-4 gap-2">
+          <select id="c-ann-act" class="${INPUT}">
+            <option value="heating_gas">Gas (heating_gas)</option>
+            <option value="electricity_mix">Strom (electricity_mix)</option>
+          </select>
+          <input id="c-ann-kwh" inputmode="decimal" class="${INPUT}" placeholder="Echter Jahresverbrauch (kWh)">
+          <input id="c-ann-date" type="date" class="${INPUT}" value="${new Date().toISOString().slice(0, 10)}">
+          <button type="button" id="c-ann-run" class="${BTN}">Abschläge abgleichen</button>
+        </div>
+      </div>`;
+  }
+
   bind() {
     this.container.querySelectorAll('[data-c-mode]').forEach(b => {
       b.onclick = () => { this.mode = b.dataset.cMode; this.render(); };
@@ -417,12 +481,99 @@ export class CarbonController {
     this.container.querySelector('#c-save')?.addEventListener('click', () => {
       this.save().catch(e => this.onNotify('Speichern fehlgeschlagen: ' + (e.message || e)));
     });
+    this.container.querySelector('#c-tar-save')?.addEventListener('click', () => this.saveTariffs());
+    this.container.querySelector('#c-ann-run')?.addEventListener('click', () => {
+      this.runAnnualReconciliation().catch(e => this.onNotify('Abgleich fehlgeschlagen: ' + (e.message || e)));
+    });
+    this.container.querySelectorAll('[data-c-reconcile]').forEach(b => {
+      b.onclick = () => { this.reconcileId = this.reconcileId === b.dataset.cReconcile ? null : b.dataset.cReconcile; this.render(); };
+    });
+    this.container.querySelector('[data-c-rec-cancel]')?.addEventListener('click', () => { this.reconcileId = null; this.render(); });
+    this.container.querySelectorAll('[data-c-rec-save]').forEach(b => {
+      b.onclick = () => this.reconcileOne(b.dataset.cRecSave).catch(e => this.onNotify('Abgleich fehlgeschlagen: ' + (e.message || e)));
+    });
     this.container.querySelectorAll('[data-c-verify]').forEach(b => {
       b.onclick = () => this.verify(b.dataset.cVerify).catch(e => this.onNotify('Verifizieren fehlgeschlagen: ' + (e.message || e)));
     });
     this.container.querySelectorAll('[data-c-del]').forEach(b => {
       b.onclick = () => this.remove(b.dataset.cDel).catch(e => this.onNotify('Löschen fehlgeschlagen: ' + (e.message || e)));
     });
+  }
+
+  saveTariffs() {
+    const num = (id, def) => {
+      const v = parseFloat(String(this.container.querySelector('#' + id)?.value || '').replace(',', '.'));
+      return Number.isFinite(v) && v > 0 ? v : def;
+    };
+    const next = {
+      gasCtPerKwh: num('c-tar-gas', 11.0),
+      electricityCtPerKwh: num('c-tar-elec', 32.0),
+      carRentalEstimatedKm: Math.round(num('c-tar-car', 250))
+    };
+    localStorage.setItem(TARIFF_STORAGE_KEY, JSON.stringify(next));
+    this.render();
+    this.onNotify('Bank-Import-Tarife gespeichert');
+  }
+
+  async reconcileOne(id) {
+    const entry = this.entries.find(e => e.id === id);
+    if (!entry) return;
+    const raw = this.container.querySelector('#c-rec-qty')?.value;
+    const qty = parseFloat(String(raw || '').replace(',', '.'));
+    if (!Number.isFinite(qty) || qty <= 0) return this.onNotify('Bitte eine gültige Menge > 0 eingeben.');
+    const res = window.FinCarbon.calcActivity({
+      category: entry.activity_type,
+      unit: entry.unit,
+      quantity: qty,
+      date: entry.booking_date,
+      factors: this.factors
+    });
+    const { error } = await this.sb.from('carbon_ledger')
+      .update({ quantity: qty, co2e_kg: res.co2eKg, status: 'verified' })
+      .eq('id', id);
+    if (error) throw error;
+    this.reconcileId = null;
+    await this.load();
+    this.render();
+    this.onNotify(`Abgeglichen auf ${numFmt(qty, 1)} ${entry.unit} (${numFmt(res.co2eKg, 1)} kg CO₂e)`);
+  }
+
+  async runAnnualReconciliation() {
+    const act = this.container.querySelector('#c-ann-act')?.value;
+    const kwh = parseFloat(String(this.container.querySelector('#c-ann-kwh')?.value || '').replace(',', '.'));
+    const date = this.container.querySelector('#c-ann-date')?.value || new Date().toISOString().slice(0, 10);
+    const est = this.entries.filter(e => e.status === 'estimated' && e.activity_type === act);
+    if (!est.length) return this.onNotify(`Keine offenen Schätzungen für ${act} vorhanden.`);
+    const diff = window.FinCarbon.calcReconciliationDiff({
+      estimatedEntries: est,
+      actualQuantity: kwh,
+      category: act,
+      unit: 'kwh',
+      date,
+      factors: this.factors
+    });
+    const ids = est.map(e => e.id);
+    const { error: updErr } = await this.sb.from('carbon_ledger').update({ status: 'verified' }).in('id', ids);
+    if (updErr) throw updErr;
+    if (Math.abs(diff.diffKg) >= 0.01) {
+      const { error: insErr } = await this.sb.from('carbon_ledger').insert({
+        booking_date: date,
+        sector: 'housing',
+        cost_object_id: est[0].cost_object_id,
+        activity_type: act,
+        quantity: diff.diffQty,
+        unit: 'kwh',
+        co2e_kg: diff.diffKg,
+        is_offset_or_feedin: diff.diffKg < 0,
+        status: 'verified',
+        source_system: 'reconciliation',
+        notes: `Jahresabrechnung ${act}: Ist ${numFmt(kwh, 0)} kWh vs. Abschläge ${numFmt(diff.estimatedQty, 0)} kWh`
+      });
+      if (insErr) throw insErr;
+    }
+    await this.load();
+    this.render();
+    this.onNotify(`Reconciliation abgeschlossen (${est.length} Abschläge, Differenz ${numFmt(diff.diffKg, 1)} kg CO₂e)`);
   }
 
   async save() {

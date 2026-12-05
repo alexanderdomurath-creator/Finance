@@ -318,6 +318,151 @@
     };
   }
 
+  const DEFAULT_TARIFFS = {
+    gasCtPerKwh: 11.0,
+    electricityCtPerKwh: 32.0,
+    carRentalEstimatedKm: 250
+  };
+
+  function pickCostObjectForSector(costObjects, sector, preferredId = null) {
+    const active = (costObjects || []).filter(o => o.status !== 'CLOSED' && o.type !== 'PROFIT_CENTER');
+    if (preferredId && active.some(o => o.id === preferredId)) return preferredId;
+    const bySector = active.find(o => o.type === 'COST_CENTER' && o.default_sector === sector);
+    if (bySector) return bySector.id;
+    const fallback = active.find(o => o.type === 'COST_CENTER');
+    return fallback ? fallback.id : null;
+  }
+
+  /**
+   * Regelbasierter Bank-Import-Parser für Phase 2:
+   * - DB Vertrieb / Bahn / ÖPNV -> train_ticket (eur, verified)
+   * - Energieversorger (Gas/Strom) -> heating_gas / electricity_mix (kwh über Arbeitspreis, estimated)
+   * - Mietwagen / Carsharing -> car_petrol (km Schätzung, estimated zur Nachpflege)
+   */
+  function matchBankTransactionCarbon(tx, { costObjects = [], factors = [], tariffs = {}, preferredCostObjectId = null } = {}) {
+    const amount = Number(tx?.amount || 0);
+    if (amount >= 0) return null; // Nur Ausgaben
+
+    const absEur = r2(Math.abs(amount));
+    const date = tx.postingDate || tx.docDate || new Date().toISOString().slice(0, 10);
+    const text = `${tx.counterparty || ''} ${tx.purpose || ''}`.trim();
+    const cfg = { ...DEFAULT_TARIFFS, ...tariffs };
+
+    // 1. DB Vertrieb / Bahn / ÖPNV
+    if (/(\bdb\s*vertrieb\b|deutsche\s*bahn|\bdb\s*fernverkehr|\bdb\s*regio|\bdeutschlandticket\b|\bhvv\b|\brmv\b|\bmvg\b|\bbvg\b|\bgvh\b|\büstra\b)/i.test(text)) {
+      const costObjectId = pickCostObjectForSector(costObjects, 'mobility', preferredCostObjectId);
+      if (!costObjectId) return null;
+      const factor = resolveFactor(factors, 'train_ticket', 'eur', date) ?? 0.18;
+      return {
+        booking_date: date,
+        sector: 'mobility',
+        cost_object_id: costObjectId,
+        activity_type: 'train_ticket',
+        quantity: absEur,
+        unit: 'eur',
+        co2e_kg: r4(absEur * factor),
+        is_offset_or_feedin: false,
+        status: 'verified',
+        source_system: 'finance_import',
+        source_ref_id: tx.rawHash || null,
+        notes: `Auto-Import Bahn/ÖPNV: ${(tx.counterparty || '').trim()}`
+      };
+    }
+
+    // 2a. Gasabschlag / Erdgas
+    if (/(\bgasabschlag\b|\berdgas\b|\bgasversorgung\b|\bgaslieferung\b|(stadtwerke|enercity|vattenfall|e\.on|eon|maingau).*\bgas\b|\bgas\b.*(abschlag|stadtwerke|enercity|vattenfall|e\.on|eon|maingau))/i.test(text)) {
+      const costObjectId = pickCostObjectForSector(costObjects, 'housing', preferredCostObjectId);
+      if (!costObjectId) return null;
+      const eurPerKwh = Math.max(0.01, Number(cfg.gasCtPerKwh) / 100);
+      const kwh = r2(absEur / eurPerKwh);
+      const factor = resolveFactor(factors, 'heating_gas', 'kwh', date) ?? 0.201;
+      return {
+        booking_date: date,
+        sector: 'housing',
+        cost_object_id: costObjectId,
+        activity_type: 'heating_gas',
+        quantity: kwh,
+        unit: 'kwh',
+        co2e_kg: r4(kwh * factor),
+        is_offset_or_feedin: false,
+        status: 'estimated',
+        source_system: 'finance_import',
+        source_ref_id: tx.rawHash || null,
+        notes: `Abschlag Gas (${absEur.toFixed(2)} € @ ${cfg.gasCtPerKwh} ct/kWh)`
+      };
+    }
+
+    // 2b. Stromabschlag / Stromversorger
+    if (/(\bstromabschlag\b|\bstromlieferung\b|\benercity\b|\blichtblick\b|\btibber\b|\bnaturstrom\b|\bvattenfall\b|\be\.on\b|\beon\b|\bstadtwerke\b|\brwe\b|\byello\b|\bmaingau\b|\bstrom\b.*abschlag)/i.test(text)) {
+      const costObjectId = pickCostObjectForSector(costObjects, 'housing', preferredCostObjectId);
+      if (!costObjectId) return null;
+      const eurPerKwh = Math.max(0.01, Number(cfg.electricityCtPerKwh) / 100);
+      const kwh = r2(absEur / eurPerKwh);
+      const factor = resolveFactor(factors, 'electricity_mix', 'kwh', date) ?? 0.38;
+      return {
+        booking_date: date,
+        sector: 'housing',
+        cost_object_id: costObjectId,
+        activity_type: 'electricity_mix',
+        quantity: kwh,
+        unit: 'kwh',
+        co2e_kg: r4(kwh * factor),
+        is_offset_or_feedin: false,
+        status: 'estimated',
+        source_system: 'finance_import',
+        source_ref_id: tx.rawHash || null,
+        notes: `Abschlag Strom (${absEur.toFixed(2)} € @ ${cfg.electricityCtPerKwh} ct/kWh)`
+      };
+    }
+
+    // 3. Mietwagen / Carsharing
+    if (/(\bsixt\b|\beuropcar\b|\bhertz\b|\bavis\b|\bbudget\b|\benterprise\b|\bmiles\b|\bshare\s*now\b|\bflinkster\b|\bcambio\b|\bstadtmobil\b)/i.test(text)) {
+      const costObjectId = pickCostObjectForSector(costObjects, 'mobility', preferredCostObjectId);
+      if (!costObjectId) return null;
+      const km = Math.max(1, Number(cfg.carRentalEstimatedKm) || 250);
+      const factor = resolveFactor(factors, 'car_petrol', 'km', date) ?? 0.166;
+      return {
+        booking_date: date,
+        sector: 'mobility',
+        cost_object_id: costObjectId,
+        activity_type: 'car_petrol',
+        quantity: km,
+        unit: 'km',
+        co2e_kg: r4(km * factor),
+        is_offset_or_feedin: false,
+        status: 'estimated',
+        source_system: 'finance_import',
+        source_ref_id: tx.rawHash || null,
+        notes: `Mietwagen/Carsharing Schätzung (${(tx.counterparty || '').trim()}) – km pflegen`
+      };
+    }
+
+    return null;
+  }
+
+  /**
+   * Reconciliation-Differenz zwischen geschätzten Abschlägen und echtem Zählerstand/km.
+   */
+  function calcReconciliationDiff({ estimatedEntries = [], actualQuantity, category, unit, date, factors = [] }) {
+    const q = Number(actualQuantity);
+    if (!Number.isFinite(q) || q < 0) throw new Error('Echte Menge muss >= 0 sein.');
+    const factor = resolveFactor(factors, category, unit, date);
+    if (factor == null) throw new Error(`Kein Emissionsfaktor für ${category} (${unit}) gefunden.`);
+    const estimatedQty = r2(estimatedEntries.reduce((s, e) => s + Number(e.quantity || 0), 0));
+    const estimatedCo2eKg = r4(estimatedEntries.reduce((s, e) => s + Number(e.co2e_kg || 0), 0));
+    const actualCo2eKg = r4(q * factor);
+    const diffKg = r4(actualCo2eKg - estimatedCo2eKg);
+    return {
+      estimatedQty,
+      estimatedCo2eKg,
+      actualQuantity: q,
+      actualCo2eKg,
+      diffQty: r2(q - estimatedQty),
+      diffKg,
+      factor
+    };
+  }
+
   const api = {
     DE_AVG_TONS,
     TARGET_15C_TONS,
@@ -328,13 +473,16 @@
     CABIN_LABELS,
     SECTORS,
     DEFAULT_FACTORS,
+    DEFAULT_TARIFFS,
     AIRPORTS,
     haversineKm,
     findAirport,
     resolveFactor,
     calcFlight,
     calcActivity,
-    summarizeCarbon
+    summarizeCarbon,
+    matchBankTransactionCarbon,
+    calcReconciliationDiff
   };
 
   if (typeof module === 'object' && module.exports) module.exports = api;
