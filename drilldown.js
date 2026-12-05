@@ -90,7 +90,7 @@ export async function showDrilldown(sb, opts) {
       <table class="w-full text-sm">
         <thead><tr class="text-left text-xs text-zinc-500">
           <th class="pb-2 pr-3 font-normal">Datum</th><th class="pb-2 pr-3 font-normal">Händler / Text</th>
-          ${isCo ? '<th class="pb-2 pr-3 font-normal">Konto</th>' : ''}
+          <th class="pb-2 pr-3 font-normal">Konto</th>
           <th class="pb-2 pr-3 font-normal text-right">${showShare ? 'Beleg' : 'Betrag'}</th>
           ${showShare ? '<th class="pb-2 font-normal text-right">im Zeitraum</th>' : ''}
         </tr></thead>
@@ -98,19 +98,18 @@ export async function showDrilldown(sb, opts) {
           const m = r.d.fin_merchants?.name || '';
           const txt = r.it.description || '';
           const tag = r.d.source === 'ember_receipt' ? ' <span class="text-[10px] uppercase bg-sky-500/15 text-sky-300 px-1.5 py-0.5 rounded">Kassenbon</span>' : '';
-          const acc = isCo ? `<td class="py-1.5 pr-3 text-xs text-zinc-400 whitespace-nowrap"><span class="font-mono text-zinc-500">${esc(r.it.account_id)}</span> ${esc(accName(r.it.account_id))}</td>` : '';
+          const acc = `<td class="py-1.5 pr-3 text-xs text-zinc-400 whitespace-nowrap"><span class="font-mono text-zinc-500">${esc(r.it.account_id)}</span> ${esc(accName(r.it.account_id))}</td>`;
           const accrual = isCo && r.n > 1 ? ` <span class="text-[10px] text-zinc-500">auf ${r.n} Monate</span>` : '';
-          const own = !isCo && opts.accounts && r.it.account_id !== opts.accountIds[0] ? ` <span class="text-[10px] text-zinc-500">${esc(r.it.account_id)}</span>` : '';
           return `<tr class="border-t border-zinc-800/80 align-top">
             <td class="py-1.5 pr-3 text-xs text-zinc-400 whitespace-nowrap">${esc(dateDe(r.d.posting_date))}</td>
-            <td class="py-1.5 pr-3 min-w-0"><div class="text-zinc-200 truncate max-w-[18rem]">${esc(m || txt || '–')}${tag}${own}</div>${m && txt ? `<div class="text-xs text-zinc-500 truncate max-w-[18rem]">${esc(txt)}</div>` : ''}</td>
+            <td class="py-1.5 pr-3 min-w-0"><div class="text-zinc-200 truncate max-w-[18rem]">${esc(m || txt || '–')}${tag}</div>${m && txt ? `<div class="text-xs text-zinc-500 truncate max-w-[18rem]">${esc(txt)}</div>` : ''}</td>
             ${acc}
             <td class="py-1.5 pr-3 text-right font-mono whitespace-nowrap ${r.amt < 0 ? 'text-emerald-400' : 'text-zinc-200'}">${eur(r.amt)}${accrual}</td>
             ${showShare ? `<td class="py-1.5 text-right font-mono whitespace-nowrap ${r.share < 0 ? 'text-emerald-400' : 'text-zinc-200'}">${eur(r.share)}</td>` : ''}
           </tr>`;
         }).join('')}</tbody>
         <tfoot><tr class="border-t border-zinc-700 font-semibold">
-          <td class="pt-2 pr-3" colspan="${isCo ? 3 : 2}">${rows.length} Position${rows.length === 1 ? '' : 'en'}</td>
+          <td class="pt-2 pr-3" colspan="3">${rows.length} Position${rows.length === 1 ? '' : 'en'}</td>
           ${showShare ? '<td></td>' : ''}
           <td class="pt-2 text-right font-mono" ${showShare ? '' : 'colspan="1"'}>${eur(sum)}</td>
           ${showShare ? '' : ''}
