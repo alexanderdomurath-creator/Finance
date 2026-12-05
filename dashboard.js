@@ -286,7 +286,12 @@ export class DashboardController {
       return `<details class="mt-1.5"><summary class="text-[11px] text-zinc-500 cursor-pointer hover:text-zinc-300">davon ${r.children.length} Innenauftrag${r.children.length === 1 ? '' : 'äge'} (${eur(r.childPeriod)} im Zeitraum)</summary>
         <div class="mt-1 pl-3 border-l border-zinc-800 space-y-0.5 text-xs text-zinc-400">
           ${li('direkt auf der Kostenstelle', r.ownPeriod)}
-          ${r.children.map(k => li(`<span class="font-mono text-zinc-500">${esc(k.code)}</span> ${esc(k.name)}`, k.istPeriod)).join('')}
+          ${r.children.map(k => `<details>
+            <summary class="cursor-pointer hover:text-zinc-200 flex justify-between gap-2"><span class="truncate"><span class="font-mono text-zinc-500">${esc(k.code)}</span> · ${esc(k.name)}</span><span class="font-mono shrink-0">${eur(k.istPeriod)}</span></summary>
+            <div class="pl-3 border-l border-zinc-800 space-y-0.5 my-0.5">
+              ${li('<span class="text-zinc-300">Gesamt</span>', k.ist)}
+              ${(k.accounts || []).map(a => li(`<span class="font-mono text-zinc-500">${esc(a.id)}</span> ${esc(a.name)}`, a.ist)).join('')}
+            </div></details>`).join('')}
         </div></details>`;
     };
     const trendChart = r => {

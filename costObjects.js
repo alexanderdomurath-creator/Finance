@@ -1,5 +1,5 @@
 // costObjects.js – Stammdatenpflege für Kostenstellen & Innenaufträge (Tab „Kontierung“)
-import { confirmDialog } from './confirmDialog.js?v=41';
+import { confirmDialog } from './confirmDialog.js?v=42';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
 const CARD = 'bg-zinc-900 border border-zinc-800 rounded-xl p-4';
@@ -71,7 +71,7 @@ export class CostObjectController {
     this.hasParent = this.objects.some(o => 'parent_cost_object_id' in o);
     const curType = e?.type || 'COST_CENTER';
     const hasKids = e ? this.objects.some(o => o.parent_cost_object_id === e.id) : false;
-    const parentOpts = '<option value="">Keine Kostenstelle (Drilldown)</option>' + this.objects
+    const parentOpts = '<option value="">Kostenstelle wählen (Pflicht)</option>' + this.objects
       .filter(o => o.type === 'COST_CENTER' && (o.status !== 'CLOSED' || o.id === e?.parent_cost_object_id))
       .map(o => `<option value="${esc(o.id)}" ${e?.parent_cost_object_id === o.id ? 'selected' : ''}>${esc(o.code)} – ${esc(o.name)}</option>`).join('');
     const statusOpts = Object.entries(STATUS).map(([k, v]) => `<option value="${k}" ${(e?.status || 'ACTIVE') === k ? 'selected' : ''}>${v.label}</option>`).join('');
@@ -81,10 +81,10 @@ export class CostObjectController {
         <h2 class="font-medium mb-3">${e ? `Bearbeiten: ${esc(e.code)}` : 'Neues Kontierungsobjekt'}</h2>
         <div class="grid grid-cols-2 sm:grid-cols-6 gap-2">
           <select id="co-type" class="${INPUT} sm:col-span-2" ${e && (used || hasKids) ? 'disabled' : ''}>${typeOpts}</select>
-          <input id="co-code" class="${INPUT} sm:col-span-2 font-mono uppercase" placeholder="Code (z. B. KST-WOHNEN)" value="${esc(e?.code || '')}" ${e && used ? 'disabled title="Code ist bereits bebucht"' : ''}>
+          <input id="co-code" class="${INPUT} sm:col-span-2 font-mono uppercase" placeholder="${curType === 'INTERNAL_ORDER' ? 'Nummer wird automatisch vergeben' : 'Code (z. B. 1000-WOHNEN)'}" value="${esc(e?.code || '')}" ${(e && used) || curType === 'INTERNAL_ORDER' ? `disabled title="${curType === 'INTERNAL_ORDER' ? 'Auftragsnummer wird von der Datenbank vergeben' : 'Code ist bereits bebucht'}"` : ''}>
           <select id="co-status" class="${INPUT} sm:col-span-2">${statusOpts}</select>
           <input id="co-name" class="${INPUT} col-span-2 sm:col-span-6" placeholder="Bezeichnung" value="${esc(e?.name || '')}">
-          ${this.hasParent ? `<label id="co-parent-wrap" class="text-xs text-zinc-400 col-span-2 sm:col-span-6 ${curType === 'INTERNAL_ORDER' ? '' : 'hidden'}">Zugehörige Kostenstelle (Innenauftrag wird dort mit ausgewertet)<select id="co-parent" class="${INPUT} mt-1">${parentOpts}</select></label>` : ''}
+          ${this.hasParent ? `<label id="co-parent-wrap" class="text-xs text-zinc-400 col-span-2 sm:col-span-6 ${curType === 'INTERNAL_ORDER' ? '' : 'hidden'}">Kostenstelle (Pflicht; der Innenauftrag ist statistischer Drilldown dieser Kostenstelle)<select id="co-parent" class="${INPUT} mt-1">${parentOpts}</select></label>` : ''}
           <input id="co-monthly" inputmode="decimal" class="${INPUT} sm:col-span-3" placeholder="Monatsbudget € (Kostenstelle)" value="${e?.monthly_budget ?? ''}">
           ${this.hasAnnual ? `<input id="co-annual" inputmode="decimal" class="${INPUT} col-span-2 sm:col-span-6 ${curType === 'COST_CENTER' ? '' : 'hidden'}" title="Ersetzt in der Auswertung das Monatsbudget: Ist im Kalenderjahr vs. Jahresbudget" placeholder="Jahresbudget € (Kostenstelle, optional – ersetzt das Monatsbudget, z. B. für Reisen)" value="${e?.annual_budget ?? ''}">` : ''}
           <input id="co-total" inputmode="decimal" class="${INPUT} sm:col-span-3" placeholder="Gesamtbudget € (Innenauftrag)" value="${e?.total_budget ?? ''}">
@@ -149,6 +149,10 @@ export class CostObjectController {
     $('co-type').addEventListener('change', () => {
       $('co-parent-wrap')?.classList.toggle('hidden', $('co-type').value !== 'INTERNAL_ORDER');
       $('co-annual')?.classList.toggle('hidden', $('co-type').value !== 'COST_CENTER');
+      // Innenaufträge: Nummer vergibt die Datenbank, das Codefeld ist dann gesperrt
+      const io = $('co-type').value === 'INTERNAL_ORDER', code = $('co-code');
+      if (!this.objects.some(o => o.id === this.editId)) { code.disabled = io; if (io) code.value = ''; }
+      code.placeholder = io ? 'Nummer wird automatisch vergeben' : 'Code (z. B. 1000-WOHNEN)';
     });
     $('co-save').onclick = () => this.save().catch(e => this.onNotify('Speichern fehlgeschlagen: ' + (e.message || e)));
     $('co-cancel')?.addEventListener('click', () => { this.editId = null; this.render(); });
@@ -165,32 +169,36 @@ export class CostObjectController {
     const v = id => this.container.querySelector('#' + id).value.trim();
     const e = this.objects.find(o => o.id === this.editId) || null;
     const locked = e && ((this.usage.get(e.id) || 0) > 0 || this.objects.some(o => o.parent_cost_object_id === e.id));
-    const code = locked ? e.code : v('co-code').toUpperCase();
     const type = locked ? e.type : v('co-type');
+    // Neuer Innenauftrag: Nummer vergibt die Datenbank (supabase/co-internal-order-numbers.sql); bestehende behalten ihren Code
+    const autoNumber = type === 'INTERNAL_ORDER' && !e;
+    const code = e ? (locked || type === 'INTERNAL_ORDER' ? e.code : v('co-code').toUpperCase()) : v('co-code').toUpperCase();
     const name = v('co-name');
-    if (!CODE_RE.test(code)) return this.onNotify('Code: 2–40 Zeichen, nur A–Z, 0–9, „-“ und „_“.');
+    if (!autoNumber && !CODE_RE.test(code)) return this.onNotify('Code: 2–40 Zeichen, nur A–Z, 0–9, „-“ und „_“.');
     if (!name) return this.onNotify('Bitte eine Bezeichnung eingeben.');
     const from = v('co-from') || null, to = v('co-to') || null;
     if (from && to && to < from) return this.onNotify('„Gültig bis“ liegt vor „Gültig ab“.');
+    if (type === 'INTERNAL_ORDER' && this.hasParent && !v('co-parent')) return this.onNotify('Bitte eine Kostenstelle für den Innenauftrag wählen.');
     const payload = {
-      code, name, type, status: v('co-status'),
+      ...(autoNumber ? {} : { code }), name, type, status: v('co-status'),
       monthly_budget: type === 'COST_CENTER' ? numOrNull(v('co-monthly')) : null,
       total_budget: type === 'INTERNAL_ORDER' ? numOrNull(v('co-total')) : null,
       valid_from: from, valid_to: to
     };
     if (this.hasAnnual) payload.annual_budget = type === 'COST_CENTER' ? numOrNull(v('co-annual')) : null;
     if (this.hasParent) payload.parent_cost_object_id = type === 'INTERNAL_ORDER' ? (v('co-parent') || null) : null;
-    const q = e ? this.sb.from('fin_cost_objects').update(payload).eq('id', e.id)
-                : this.sb.from('fin_cost_objects').insert(payload);
-    const { error } = await q;
+    const q = e ? this.sb.from('fin_cost_objects').update(payload).eq('id', e.id).select().single()
+                : this.sb.from('fin_cost_objects').insert(payload).select().single();
+    const { data: saved, error } = await q;
     if (error) {
       if (error.code === '23505') return this.onNotify(`Code ${code} existiert bereits.`);
+      if (autoNumber && error.code === '23502') return this.onNotify('Auftragsnummer fehlt: bitte supabase/co-internal-order-numbers.sql im Supabase SQL-Editor ausführen.');
       throw error;
     }
     this.editId = null;
     await this.load();
     this.render();
-    this.onNotify(`${TYPES[type]} ${code} gespeichert`);
+    this.onNotify(type === 'INTERNAL_ORDER' ? `Innenauftrag ${saved?.code || code} · ${name} gespeichert` : `${TYPES[type]} ${code} gespeichert`);
   }
 
   async setStatus(id, status) {

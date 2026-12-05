@@ -160,6 +160,9 @@ assert.strictEqual(rk.childPeriod, 600);
 assert.strictEqual(rk.ist, 620);                  // direkt + Innenauftrag, nicht doppelt
 assert.strictEqual(rk.byMonth['2026-11'], 620);
 assert.strictEqual(rk.children.length, 1);
+assert.strictEqual(rk.children[0].ist, 1500);     // Gesamtsumme je Innenauftrag
+assert.deepStrictEqual(rk.children[0].accounts, [{ id: '4500', name: 'Freizeit', ist: 1500 }]); // Kostenarten
+assert.deepStrictEqual(ri.accounts.map(x => x.id), ['4500']);
 assert.strictEqual(ri.ist, 1500);                 // Innenauftrag: Gesamt-Ist
 assert.strictEqual(ri.istPeriod, 600);
 

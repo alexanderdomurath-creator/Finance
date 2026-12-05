@@ -306,7 +306,7 @@
     const map = accounts instanceof Map ? accounts : accountMap(accounts);
     const months = monthRange(range.fromMonth, range.toMonth);
     const inPeriod = new Set(months);
-    const byObj = new Map((objects || []).map(o => [o.id, { total: 0, period: 0, byMonth: {}, all: {}, count: 0 }]));
+    const byObj = new Map((objects || []).map(o => [o.id, { total: 0, period: 0, byMonth: {}, all: {}, byAcc: {}, count: 0 }]));
     let uncoded = 0;
     for (const d of live(docs)) {
       for (const it of d.fin_document_items || []) {
@@ -320,6 +320,7 @@
           const m = addMonths(start, i);
           if (agg) {
             agg.total += p;
+            agg.byAcc[it.account_id] = r2((agg.byAcc[it.account_id] || 0) + p);
             agg.all[m] = r2((agg.all[m] || 0) + p);
             if (inPeriod.has(m)) { agg.period += p; agg.byMonth[m] = r2((agg.byMonth[m] || 0) + p); }
           } else if (inPeriod.has(m)) uncoded += p;
@@ -340,7 +341,10 @@
       const isCC = o.type === 'COST_CENTER';
       const budget = isCC ? (o.monthly_budget == null ? null : r2(Number(o.monthly_budget) * validMonths.length))
                           : (o.total_budget == null ? null : r2(Number(o.total_budget)));
-      const kids = (children.get(o.id) || []).map(k => ({ id: k.id, code: k.code, name: k.name, status: k.status, istPeriod: r2(byObj.get(k.id).period), ist: r2(byObj.get(k.id).total) }));
+      // Kostenarten (Gesamt, absteigend) je Objekt – für den Drilldown Kostenstelle -> Innenauftrag -> Kostenart
+      const accountsOf = agg => Object.entries(agg.byAcc).map(([id, v]) => ({ id, name: accInfo(map, id).name, ist: r2(v) }))
+        .filter(x => Math.abs(x.ist) >= 0.005).sort((x, y) => y.ist - x.ist);
+      const kids = (children.get(o.id) || []).map(k => ({ id: k.id, code: k.code, name: k.name, status: k.status, istPeriod: r2(byObj.get(k.id).period), ist: r2(byObj.get(k.id).total), accounts: accountsOf(byObj.get(k.id)) }));
       const byMonth = { ...a.byMonth };
       for (const k of children.get(o.id) || []) for (const [m, v] of Object.entries(byObj.get(k.id).byMonth)) byMonth[m] = r2((byMonth[m] || 0) + v);
       // Jahresbudget (nur Kostenstelle): Ist = Kalenderjahr bis Ende des Zeitraums (inkl. Innenaufträge) gegen das volle Jahresbudget
@@ -357,7 +361,7 @@
       const bud = annual != null ? annual : budget;
       return {
         id: o.id, code: o.code, name: o.name, type: o.type, status: o.status, parentId: o.parent_cost_object_id || null,
-        ist, istPeriod, ownPeriod, childPeriod, children: kids, budget: bud, diff: bud == null ? null : r2(bud - ist),
+        ist, istPeriod, ownPeriod, childPeriod, children: kids, accounts: accountsOf(a), budget: bud, diff: bud == null ? null : r2(bud - ist),
         ratio: bud ? ist / bud : null, annual: annual != null, year: range.toMonth.slice(0, 4), count: a.count, byMonth
       };
     }).filter(r => r.status !== 'CLOSED' || r.ist !== 0 || r.istPeriod !== 0)

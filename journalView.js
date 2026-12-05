@@ -1,6 +1,6 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { decodeFileSmart } from './importer.js?v=41';
-import { confirmDialog } from './confirmDialog.js?v=41';
+import { decodeFileSmart } from './importer.js?v=42';
+import { confirmDialog } from './confirmDialog.js?v=42';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const SUMMARY_ACCOUNTS = new Set(['1000', '1100', '2000', '2100']);
 
@@ -115,26 +115,31 @@ export class JournalController {
 
   /** Legt direkt aus dem Split-Editor ein Kontierungsobjekt an (Status ACTIVE, sofort bebuchbar). */
   async createCostObject({ type, code, name, budget, parentId }) {
+    const isCC = type === 'COST_CENTER';
     code = String(code || '').trim().toUpperCase();
     name = String(name || '').trim();
-    if (!/^[A-Z0-9][A-Z0-9_-]{1,39}$/.test(code)) throw new Error('Code: 2–40 Zeichen, nur A–Z, 0–9, „-“ und „_“.');
+    // Innenaufträge: Nummer (ab 10001) vergibt die Datenbank, Kostenstelle ist Pflicht
+    if (!isCC && !parentId) throw new Error('Bitte eine Kostenstelle für den Innenauftrag wählen.');
+    if (isCC && !/^[A-Z0-9][A-Z0-9_-]{1,39}$/.test(code)) throw new Error('Code: 2–40 Zeichen, nur A–Z, 0–9, „-“ und „_“.');
     if (!name) throw new Error('Bitte eine Bezeichnung eingeben.');
-    const isCC = type === 'COST_CENTER';
     const b = parseFloat(String(budget ?? '').replace(',', '.'));
     const { data, error } = await this.sb.from('fin_cost_objects').insert({
-      code, name, type, status: 'ACTIVE',
+      ...(isCC ? { code } : {}), name, type, status: 'ACTIVE',
       monthly_budget: isCC && Number.isFinite(b) ? b : null,
       total_budget: !isCC && Number.isFinite(b) ? b : null,
       ...(!isCC && parentId ? { parent_cost_object_id: parentId } : {})
     }).select().single();
-    if (error) throw new Error(error.code === '23505' ? `Code ${code} existiert bereits.` : (error.message || error));
+    if (error) throw new Error(error.code === '23505' ? `Code ${code} existiert bereits.`
+      : error.code === '23502' ? 'Auftragsnummer fehlt: bitte supabase/co-internal-order-numbers.sql im Supabase SQL-Editor ausführen.'
+      : (error.message || error));
     this.costObjects = [...this.costObjects, data].sort((a, b2) => a.code.localeCompare(b2.code));
     return data;
   }
 
   costObjectLabel(id) {
     const co = this.costObjects.find(c => c.id === id);
-    return co ? co.code : '';
+    if (!co) return '';
+    return co.type === 'INTERNAL_ORDER' ? `${co.code} · ${co.name}` : co.code;
   }
 
   async loadAccounts() {
@@ -743,10 +748,6 @@ export class JournalController {
       .filter(a => !SUMMARY_ACCOUNTS.has(a.id))
       .map(a => ({ value: a.id, label: `${a.id} – ${a.name}` }));
 
-    // Kontierungsobjekt (nur wenn Migration eingespielt): nicht abgeschlossene Objekte + das bereits gewählte
-    const coOptions = [{ value: '', label: 'Kein Kontierungsobjekt' }].concat(this.costObjects
-      .filter(c => c.status !== 'CLOSED' || c.id === costObjectId)
-      .map(c => ({ value: c.id, label: `${c.code} – ${c.name}${c.status === 'CLOSED' ? ' (abgeschlossen)' : ''}` })));
     const withCo = this.coAvailable && this.hasCoColumn;
     const newCoCls = 'bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs text-white min-w-0';
 
@@ -755,16 +756,16 @@ export class JournalController {
       <input type="text" placeholder="Notiz (optional)" value="${esc(note)}" class="split-note col-span-7 sm:col-span-4 min-w-0 w-full bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs text-zinc-200">
       <input type="number" step="0.01" min="0.01" value="${absAmount ? absAmount.toFixed(2) : ''}" placeholder="0.00" class="split-amount col-span-4 sm:col-span-2 min-w-0 w-full bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs font-mono text-right text-white">
       <button type="button" class="btn-remove-row col-span-1 min-w-0 text-zinc-500 hover:text-red-400 text-center text-sm">✕</button>
-      ${withCo ? `<div class="co-slot col-span-12 sm:col-span-8 flex gap-1.5 min-w-0"><button type="button" class="btn-new-co order-last shrink-0 px-2.5 py-1.5 text-xs rounded border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-emerald-400" title="Kostenstelle oder Innenauftrag neu anlegen">+ Neu</button></div>
+      ${withCo ? `<div class="co-slot col-span-12 sm:col-span-8 flex flex-col sm:flex-row gap-1.5 min-w-0"><button type="button" class="btn-new-co order-last shrink-0 px-2.5 py-1.5 text-xs rounded border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-emerald-400" title="Kostenstelle oder Innenauftrag neu anlegen">+ Neu</button></div>
       <label class="col-span-12 sm:col-span-4 flex items-center sm:justify-end gap-1.5 text-xs text-zinc-400">auf
         <input type="number" min="1" step="1" value="${Number(accrualMonths) || 1}" class="split-accrual w-14 bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs font-mono text-right text-white">Monate
       </label>
       <div class="new-co hidden col-span-12 grid grid-cols-6 gap-1.5 border border-zinc-800 rounded-lg p-2 bg-zinc-900/60">
-        <select class="nc-type ${newCoCls} col-span-3 sm:col-span-2"><option value="COST_CENTER">Kostenstelle</option><option value="INTERNAL_ORDER">Innenauftrag</option></select>
-        <input class="nc-code ${newCoCls} col-span-3 sm:col-span-2 font-mono uppercase" placeholder="Code, z. B. IO-2027-UMZUG">
+        <select class="nc-type ${newCoCls} col-span-3 sm:col-span-2"><option value="INTERNAL_ORDER">Innenauftrag</option><option value="COST_CENTER">Kostenstelle</option></select>
+        <input class="nc-code ${newCoCls} col-span-3 sm:col-span-2 font-mono uppercase" placeholder="Nummer wird automatisch vergeben" disabled>
         <input class="nc-budget ${newCoCls} col-span-6 sm:col-span-2" inputmode="decimal" placeholder="Budget € (optional)">
         <input class="nc-name ${newCoCls} col-span-6" placeholder="Bezeichnung">
-        <select class="nc-parent ${newCoCls} col-span-6 hidden"><option value="">Zugehörige Kostenstelle (optional)</option>${this.costObjects.filter(c => c.type === 'COST_CENTER' && c.status !== 'CLOSED').map(c => `<option value="${esc(c.id)}">${esc(c.code)} – ${esc(c.name)}</option>`).join('')}</select>
+        <select class="nc-parent ${newCoCls} col-span-6"><option value="">Kostenstelle wählen (Pflicht)</option>${this.costObjects.filter(c => c.type === 'COST_CENTER' && c.status !== 'CLOSED').map(c => `<option value="${esc(c.id)}">${esc(c.code)} – ${esc(c.name)}</option>`).join('')}</select>
         <div class="col-span-6 flex justify-end gap-1.5">
           <button type="button" class="nc-cancel px-2.5 py-1.5 text-xs rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300">Abbrechen</button>
           <button type="button" class="nc-save px-2.5 py-1.5 text-xs rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium">Anlegen &amp; wählen</button>
@@ -774,29 +775,70 @@ export class JournalController {
     row.querySelector('.acc-slot').replaceWith(makePicker({ cls: 'split-account', options: accOptions, value: selectedAccountId, wrapCls: 'col-span-12 sm:col-span-5 min-w-0', btnCls: 'text-xs text-white' }));
     if (withCo) {
       const slot = row.querySelector('.co-slot');
-      const mountPicker = (value) => {
-        slot.querySelector('.co-wrap')?.remove();
-        slot.prepend(makePicker({ cls: 'split-co', options: coOptions, value, wrapCls: 'co-wrap flex-1 min-w-0', btnCls: 'text-xs text-sky-200' }));
+      // Kostenstelle bleibt das primäre Kontierungsobjekt; der Innenauftrag ist ein statistischer Drilldown darunter.
+      // Gespeichert wird weiterhin ein Objekt je Position: Innenauftrag, sonst Kostenstelle (siehe btn-save-splits).
+      const byId = id => this.costObjects.find(c => c.id === id);
+      const state = { cc: '', io: '' };
+      const cur = byId(costObjectId);
+      if (cur?.type === 'INTERNAL_ORDER') { state.io = cur.id; state.cc = cur.parent_cost_object_id || ''; } else state.cc = costObjectId || '';
+      const mountPickers = () => {
+        slot.querySelector('.cc-wrap')?.remove();
+        slot.querySelector('.io-wrap')?.remove();
+        const closedTag = c => c.status === 'CLOSED' ? ' (abgeschlossen)' : '';
+        const ccOpts = [{ value: '', label: 'Keine Kostenstelle' }].concat(this.costObjects
+          .filter(c => c.type === 'COST_CENTER' && (c.status !== 'CLOSED' || c.id === state.cc))
+          .map(c => ({ value: c.id, label: `${c.code} – ${c.name}${closedTag(c)}` })));
+        // Auto-Filter: nur offene Innenaufträge der gewählten Kostenstelle (ohne Kostenstelle: alle offenen)
+        const ioOpts = [{ value: '', label: 'Kein Innenauftrag' }].concat(this.costObjects
+          .filter(c => c.type === 'INTERNAL_ORDER' && (c.status !== 'CLOSED' || c.id === state.io) && (!state.cc || c.parent_cost_object_id === state.cc || c.id === state.io))
+          .map(c => ({ value: c.id, label: `${c.code} · ${c.name}${closedTag(c)}` })));
+        const ccP = makePicker({ cls: 'split-cc', options: ccOpts, value: state.cc, wrapCls: 'cc-wrap flex-1 min-w-0', btnCls: 'text-xs text-sky-200' });
+        const ioP = makePicker({ cls: 'split-io', options: ioOpts, value: state.io, wrapCls: 'io-wrap flex-1 min-w-0', btnCls: 'text-xs text-sky-200' });
+        ccP.querySelector('input').addEventListener('change', ev => {
+          state.cc = ev.target.value;
+          if (state.io && state.cc && byId(state.io)?.parent_cost_object_id !== state.cc) state.io = ''; // passt nicht mehr zur Kostenstelle
+          mountPickers();
+        });
+        // Auto-Fill: Innenauftrag setzt (bzw. korrigiert) die Kostenstelle
+        ioP.querySelector('input').addEventListener('change', ev => {
+          state.io = ev.target.value;
+          if (state.io) state.cc = byId(state.io)?.parent_cost_object_id || '';
+          mountPickers();
+        });
+        slot.prepend(ioP);
+        slot.prepend(ccP);
+        const np = row.querySelector('.nc-parent');
+        if (np) {
+          const keep = np.value;
+          np.innerHTML = '<option value="">Kostenstelle wählen (Pflicht)</option>' + this.costObjects.filter(c => c.type === 'COST_CENTER' && c.status !== 'CLOSED')
+            .map(c => `<option value="${esc(c.id)}">${esc(c.code)} – ${esc(c.name)}</option>`).join('');
+          np.value = keep || state.cc || '';
+        }
       };
-      mountPicker(costObjectId);
-      row._coOptions = coOptions;
+      row._refreshCo = mountPickers;
+      mountPickers();
       const form = row.querySelector('.new-co');
       const q = sel => form.querySelector(sel);
-      row.querySelector('.btn-new-co').addEventListener('click', () => { form.classList.toggle('hidden'); if (!form.classList.contains('hidden')) q('.nc-code').focus(); });
-      q('.nc-type').addEventListener('change', () => q('.nc-parent').classList.toggle('hidden', q('.nc-type').value !== 'INTERNAL_ORDER'));
+      row.querySelector('.btn-new-co').addEventListener('click', () => { form.classList.toggle('hidden'); if (!form.classList.contains('hidden')) q('.nc-name').focus(); });
+      q('.nc-type').addEventListener('change', () => {
+        const io = q('.nc-type').value === 'INTERNAL_ORDER';
+        q('.nc-parent').classList.toggle('hidden', !io);   // Kostenstellen haben keine Oberkostenstelle
+        q('.nc-code').disabled = io;
+        q('.nc-code').placeholder = io ? 'Nummer wird automatisch vergeben' : 'Code, z. B. 1000-WOHNEN';
+        if (io) q('.nc-code').value = '';
+      });
       q('.nc-cancel').addEventListener('click', () => form.classList.add('hidden'));
       q('.nc-save').addEventListener('click', async () => {
         const btn = q('.nc-save');
         btn.disabled = true;
         try {
           const co = await this.createCostObject({ type: q('.nc-type').value, code: q('.nc-code').value, name: q('.nc-name').value, budget: q('.nc-budget').value, parentId: q('.nc-parent').value });
-          const opt = { value: co.id, label: `${co.code} – ${co.name}` };
-          // Neue Option in alle Zeilen aufnehmen, in dieser Zeile direkt auswählen
-          document.querySelectorAll('.split-row').forEach(r => r._coOptions?.push(opt));
-          mountPicker(co.id);
+          // In dieser Zeile direkt auswählen, in allen Zeilen die neue Option aufnehmen
+          if (co.type === 'INTERNAL_ORDER') { state.io = co.id; state.cc = co.parent_cost_object_id || ''; } else { state.cc = co.id; state.io = ''; }
+          document.querySelectorAll('.split-row').forEach(r => r._refreshCo?.());
           form.classList.add('hidden');
           ['.nc-code', '.nc-name', '.nc-budget'].forEach(sel => { q(sel).value = ''; });
-          this.onNotify(`${co.type === 'COST_CENTER' ? 'Kostenstelle' : 'Innenauftrag'} ${co.code} angelegt`);
+          this.onNotify(co.type === 'COST_CENTER' ? `Kostenstelle ${co.code} angelegt` : `Innenauftrag ${co.code} · ${co.name} angelegt`);
           this.renderList(); // Filter-Dropdown der Belegliste aktualisieren
         } catch (e) {
           this.onNotify(e.message || String(e));
@@ -874,7 +916,8 @@ export class JournalController {
           account_id: row.querySelector('.split-account').value,
           amount: sign * Math.abs(parseFloat(row.querySelector('.split-amount').value)),
           description: row.querySelector('.split-note').value.trim(),
-          cost_object_id: row.querySelector('.split-co')?.value || null,
+          // Innenauftrag hat Vorrang (Kostenstelle ergibt sich über parent_cost_object_id), sonst Kostenstelle
+          cost_object_id: row.querySelector('.split-io')?.value || row.querySelector('.split-cc')?.value || null,
           accrual_months: Math.max(1, parseInt(row.querySelector('.split-accrual')?.value, 10) || 1)
         }));
 
