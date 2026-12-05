@@ -1,5 +1,6 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { decodeFileSmart } from './importer.js?v=35';
+import { decodeFileSmart } from './importer.js?v=37';
+import { confirmDialog } from './confirmDialog.js?v=37';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const SUMMARY_ACCOUNTS = new Set(['1000', '1100', '2000', '2100']);
 
@@ -538,7 +539,7 @@ export class JournalController {
       if ((!t.length && !m.setDefault) || !m.coId) return;
       const co = this.costObjects.find(c => c.id === m.coId);
       const mname = m.merchants.find(x => x.id === m.merchantId)?.name || '';
-      if (!confirm(`${t.length} Position(en) von „${mname}“ → ${co.code}${m.accrual > 1 ? `, verteilt auf ${m.accrual} Monate` : ''} zuordnen${m.setDefault ? ' und als Händler-Standard merken' : ''}?`)) return;
+      if (!await confirmDialog({ title: 'Massenzuordnung', message: `${t.length} Position(en) von „${mname}“ → ${co.code}${m.accrual > 1 ? `, verteilt auf ${m.accrual} Monate` : ''} zuordnen${m.setDefault ? ' und als Händler-Standard merken' : ''}?`, confirmLabel: 'Zuordnen' })) return;
       btn.disabled = true;
       try {
         const ids = t.map(i => i.id);
@@ -847,7 +848,7 @@ export class JournalController {
     });
 
     document.getElementById('btn-reverse-only')?.addEventListener('click', async () => {
-      if (!confirm('Diesen Beleg wirklich stornieren?')) return;
+      if (!await confirmDialog({ title: 'Beleg stornieren?', message: 'Der Beleg wird storniert und zählt danach in keiner Auswertung mehr. Der Vorgang bleibt als Storno nachvollziehbar.', confirmLabel: 'Stornieren', danger: true })) return;
       try {
         const { error } = await this.sb.rpc('fin_reverse_document', { p_doc_id: this.activeDoc.id });
         if (error) throw error;

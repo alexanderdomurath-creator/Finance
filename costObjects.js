@@ -1,4 +1,5 @@
 // costObjects.js – Stammdatenpflege für Kostenstellen & Innenaufträge (Tab „Kontierung“)
+import { confirmDialog } from './confirmDialog.js?v=37';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
 const CARD = 'bg-zinc-900 border border-zinc-800 rounded-xl p-4';
@@ -184,7 +185,9 @@ export class CostObjectController {
 
   async remove(id) {
     const o = this.objects.find(x => x.id === id);
-    if (!o || !confirm(`${o.code} wirklich löschen?`)) return;
+    if (!o) return;
+    if (!await confirmDialog({ title: `${o.code} löschen?`, message: `${o.name}
+Das Objekt wird dauerhaft entfernt. Das kann nicht rückgängig gemacht werden.`, confirmLabel: 'Löschen', danger: true })) return;
     // Frische Prüfung direkt vor dem Löschen: bebuchte Objekte nie löschen (nur abschließen)
     const { count, error: cErr } = await this.sb.from('fin_document_items')
       .select('id', { count: 'exact', head: true }).eq('cost_object_id', id);
