@@ -1,6 +1,6 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { decodeFileSmart } from './importer.js?v=61';
-import { confirmDialog } from './confirmDialog.js?v=61';
+import { decodeFileSmart } from './importer.js?v=62';
+import { confirmDialog } from './confirmDialog.js?v=62';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v1';
@@ -72,10 +72,24 @@ function makePicker({ cls, options, value, placeholder = 'Auswählen…', wrapCl
     const fill = (q = '') => {
       const f = q.trim().toLowerCase();
       visibleItems = options.filter(o => !f || o.label.toLowerCase().includes(f));
-      list.innerHTML = visibleItems.length ? visibleItems.map(o => {
+      if (!visibleItems.length) { list.innerHTML = '<div class="col-span-full px-3 py-2 text-xs text-zinc-500">Keine Treffer</div>'; return; }
+      const renderBtn = o => {
         const active = multi ? selected.has(o.value) : o.value === input.value;
         return `<button type="button" data-v="${esc(o.value)}" title="${esc(o.label)}" class="text-left px-2.5 py-2 text-xs rounded-md border ${active ? 'bg-emerald-900/50 border-emerald-700 text-white' : 'bg-zinc-950 border-zinc-800 text-zinc-200 hover:bg-zinc-800'}"><span class="block truncate">${esc(o.label)}</span></button>`;
-      }).join('') : '<div class="col-span-full px-3 py-2 text-xs text-zinc-500">Keine Treffer</div>';
+      };
+      if (!visibleItems.some(o => o.group)) { list.innerHTML = visibleItems.map(renderBtn).join(''); return; }
+      const groups = new Map();
+      const ungrouped = [];
+      for (const o of visibleItems) {
+        if (!o.group) ungrouped.push(o);
+        else (groups.get(o.group) || groups.set(o.group, []).get(o.group)).push(o);
+      }
+      const chunks = ungrouped.map(renderBtn);
+      for (const [g, items] of groups) {
+        chunks.push(`<div class="col-span-full text-[11px] font-semibold uppercase tracking-wider text-sky-300/90 mt-2 first:mt-0 pb-1 border-b border-zinc-800">${esc(g)} (${items.length})</div>`);
+        chunks.push(...items.map(renderBtn));
+      }
+      list.innerHTML = chunks.join('');
     };
     fill();
     search.addEventListener('input', () => fill(search.value));
@@ -370,9 +384,15 @@ export class JournalController {
   }
 
   renderCostObjectOptions() {
+    const opt = c => `<option value="${esc(c.id)}" ${this.costObjectFilter === c.id ? 'selected' : ''}>${esc(c.code)} – ${esc(c.name)}${c.status === 'CLOSED' ? ' (abgeschlossen)' : ''}</option>`;
+    const ccs = this.costObjects.filter(c => c.type === 'COST_CENTER');
+    const ios = this.costObjects.filter(c => c.type === 'INTERNAL_ORDER');
+    const rest = this.costObjects.filter(c => c.type !== 'COST_CENTER' && c.type !== 'INTERNAL_ORDER');
     return `<option value="">Alle Kontierungen</option>
       <option value="none" ${this.costObjectFilter === 'none' ? 'selected' : ''}>Ohne Kontierung</option>
-      ${this.costObjects.map(c => `<option value="${esc(c.id)}" ${this.costObjectFilter === c.id ? 'selected' : ''}>${esc(c.code)} – ${esc(c.name)}${c.status === 'CLOSED' ? ' (abgeschlossen)' : ''}</option>`).join('')}`;
+      ${ccs.length ? `<optgroup label="Kostenstellen">${ccs.map(opt).join('')}</optgroup>` : ''}
+      ${ios.length ? `<optgroup label="Innenaufträge">${ios.map(opt).join('')}</optgroup>` : ''}
+      ${rest.map(opt).join('')}`;
   }
 
   renderFilterField(key) {
@@ -984,7 +1004,11 @@ export class JournalController {
     aPicker.addEventListener('change', e => { m.accountId = e.target.value; updatePreview(); });
 
     if (withCo) {
-      const coOpts = [{ value: '', label: 'Kontierungsobjekt (optional)…' }].concat(this.costObjects.filter(c => c.status !== 'CLOSED').map(c => ({ value: c.id, label: `${c.code} – ${c.name}` })));
+      const openCo = this.costObjects.filter(c => c.status !== 'CLOSED');
+      const coOpts = [{ value: '', label: 'Kontierungsobjekt (optional)…' }]
+        .concat(openCo.filter(c => c.type === 'COST_CENTER').map(c => ({ value: c.id, label: `${c.code} – ${c.name}`, group: 'Kostenstellen' })))
+        .concat(openCo.filter(c => c.type === 'INTERNAL_ORDER').map(c => ({ value: c.id, label: `${c.code} – ${c.name}`, group: 'Innenaufträge' })))
+        .concat(openCo.filter(c => c.type !== 'COST_CENTER' && c.type !== 'INTERNAL_ORDER').map(c => ({ value: c.id, label: `${c.code} – ${c.name}`, group: 'Sonstige' })));
       const cPicker = makePicker({ cls: 'mass-co', options: coOpts, value: m.coId, wrapCls: 'col-span-12 sm:col-span-4 min-w-0', btnCls: 'text-xs text-sky-200' });
       q('#mass-c').replaceWith(cPicker);
       cPicker.addEventListener('change', e => { m.coId = e.target.value; updatePreview(); });
