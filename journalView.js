@@ -1,13 +1,29 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const SUMMARY_ACCOUNTS = new Set(['1000', '1100', '2000', '2100']);
+
 export class JournalController {
-  constructor(supabase, ledgerService) {
+  constructor(supabase, ledgerService, onNotify = null) {
     this.sb = supabase;
     this.ledger = ledgerService;
+    this.onNotify = onNotify || ((msg) => console.log(msg));
     this.accounts = [];
     this.documents = [];
     this.activeDoc = null;
     this.filterMode = 'active'; // 'active' | 'unassigned' | 'all'
     this.bindModalEvents();
+  }
+
+  isPaymentAccount(accountId) {
+    const id = String(accountId || '');
+    if (SUMMARY_ACCOUNTS.has(id) || id === '1900') return false;
+    if (['1010', '1020', '1110', '1200', '2110'].includes(id)) return true;
+    return /^(10|11|12|21)\d{2}$/.test(id);
+  }
+
+  findBankItem(doc) {
+    const items = doc.fin_document_items || [];
+    return items.find(i => this.isPaymentAccount(i.account_id)) || items[0] || { id: '', account_id: '', amount: 0, description: '' };
   }
 
   async init(containerEl) {
@@ -19,11 +35,10 @@ export class JournalController {
   async loadAccounts() {
     const { data, error } = await this.sb
       .from('fin_accounts')
-      .select('id, name, account_class, parent_id')
-      .eq('is_active', true)
+      .select('*')
       .order('id');
     if (error) throw error;
-    this.accounts = data || [];
+    this.accounts = (data || []).filter(a => a.is_active !== false);
   }
 
   async refresh() {
@@ -47,7 +62,7 @@ export class JournalController {
 
     let docs = data || [];
     if (this.filterMode === 'unassigned') {
-      docs = docs.filter(d => d.fin_document_items.some(i => i.account_id === '4990'));
+      docs = docs.filter(d => (d.fin_document_items || []).some(i => i.account_id === '4990'));
     }
 
     this.documents = docs;
@@ -61,7 +76,7 @@ export class JournalController {
 
   renderList() {
     const unassignedCount = this.documents.filter(d =>
-      d.status !== 'reversed' && d.fin_document_items.some(i => i.account_id === '4990')
+      d.status !== 'reversed' && (d.fin_document_items || []).some(i => i.account_id === '4990')
     ).length;
 
     this.container.innerHTML = `
@@ -83,7 +98,7 @@ export class JournalController {
         </div>
 
         <div class="divide-y divide-zinc-800/80">
-          ${this.documents.map(doc => this.renderRow(doc)).join('')}
+          ${this.documents.length ? this.documents.map(doc => this.renderRow(doc)).join('') : '<p class="text-sm text-zinc-500 py-4">Keine Belege für diesen Filter vorhanden.</p>'}
         </div>
       </div>
     `;
@@ -91,27 +106,99 @@ export class JournalController {
     this.container.querySelectorAll('.filter-btn').forEach(btn => {
       btn.addEventListener('click', () => {
         this.filterMode = btn.dataset.filter;
-        this.refresh();
+        this.refresh().catch(e => this.onNotify('Fehler beim Laden: ' + (e.message || e)));
       });
+    });
+
+    this.container.querySelector('#btn-reconcile-transfers')?.addEventListener('click', () => {
+      this.reconcileTransfers().catch(e => this.onNotify('Abgleich fehlgeschlagen: ' + (e.message || e)));
     });
 
     this.container.querySelectorAll('.doc-row').forEach(row => {
       row.addEventListener('click', () => {
-        const doc = this.documents.find(d => d.id === row.dataset.docId);
+        const doc = this.documents.find(d => String(d.id) === row.dataset.docId);
         if (doc && doc.status !== 'reversed') this.openModal(doc);
       });
     });
   }
 
+  async reconcileTransfers() {
+    const btn = this.container.querySelector('#btn-reconcile-transfers');
+    if (btn) btn.disabled = true;
+    try {
+      const { data, error } = await this.sb
+        .from('fin_documents')
+        .select('id, posting_date, status, fin_document_items ( id, account_id, amount, description )')
+        .neq('status', 'reversed')
+        .order('posting_date', { ascending: true });
+      if (error) throw error;
+
+      // Nur noch offene Klärungsbelege (4990) mit genau 1 Bank- und 1 Klärungszeile betrachten
+      const openDocs = (data || []).filter(d => {
+        const items = d.fin_document_items || [];
+        return items.length === 2 && items.some(i => i.account_id === '4990') && items.some(i => this.isPaymentAccount(i.account_id));
+      }).map(d => ({ doc: d, bank: this.findBankItem(d) }));
+
+      const outs = openDocs.filter(x => Number(x.bank.amount) < 0);
+      const ins = openDocs.filter(x => Number(x.bank.amount) > 0);
+      const usedIn = new Set();
+      const pairs = [];
+      const maxDiffMs = 4 * 86400000;
+
+      for (const o of outs) {
+        const oTime = Date.parse(o.doc.posting_date + 'T00:00:00Z');
+        const match = ins.find(i =>
+          !usedIn.has(i.doc.id) &&
+          i.bank.account_id !== o.bank.account_id &&
+          Math.abs(Number(i.bank.amount) + Number(o.bank.amount)) <= 0.01 &&
+          Math.abs(Date.parse(i.doc.posting_date + 'T00:00:00Z') - oTime) <= maxDiffMs
+        );
+        if (match) {
+          usedIn.add(match.doc.id);
+          pairs.push([o, match]);
+        }
+      }
+
+      if (!pairs.length) {
+        this.onNotify('Keine offenen Umbuchungspaare auf 4990 gefunden.');
+        return;
+      }
+
+      const transitAcc = this.accounts.find(a => a.id !== '1900' && /transit|geldtransit|umbuch/i.test(a.name || ''));
+
+      for (const [outLeg, inLeg] of pairs) {
+        const outAmt = Number(outLeg.bank.amount); // negativ
+        const inAmt = Number(inLeg.bank.amount);   // positiv
+        if (transitAcc) {
+          await this.ledger.reclassifyOrSplitDocument(outLeg.doc.id, outLeg.bank.account_id, outAmt, [
+            { account_id: transitAcc.id, amount: Math.abs(outAmt), description: `Umbuchung → ${this.getAccountName(inLeg.bank.account_id)}` }
+          ]);
+          await this.ledger.reclassifyOrSplitDocument(inLeg.doc.id, inLeg.bank.account_id, inAmt, [
+            { account_id: transitAcc.id, amount: -Math.abs(inAmt), description: `Umbuchung ← ${this.getAccountName(outLeg.bank.account_id)}` }
+          ]);
+        } else {
+          // Direktbuchung Bank A -> Bank B; Gegenbeleg stornieren (raw_hash bleibt als Duplikatsperre erhalten)
+          await this.ledger.reclassifyOrSplitDocument(outLeg.doc.id, outLeg.bank.account_id, outAmt, [
+            { account_id: inLeg.bank.account_id, amount: Math.abs(outAmt), description: `Umbuchung auf ${this.getAccountName(inLeg.bank.account_id)}` }
+          ]);
+          const { error: revErr } = await this.sb.rpc('fin_reverse_document', { p_doc_id: inLeg.doc.id });
+          if (revErr) throw revErr;
+        }
+      }
+
+      this.onNotify(`${pairs.length} Umbuchungspaar(e) abgeglichen.`);
+      await this.refresh();
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
   renderRow(doc) {
-    // Bank-/Bestandskonto (1010, 1020, 1110, 1200) vs. Gegenkonten trennen
-    const bankItem = doc.fin_document_items.find(i => ['1010', '1020', '1110', '1200'].includes(i.account_id))
-      || doc.fin_document_items[0];
-    const counterItems = doc.fin_document_items.filter(i => i.id !== bankItem.id);
+    const bankItem = this.findBankItem(doc);
+    const counterItems = (doc.fin_document_items || []).filter(i => i.id !== bankItem.id);
 
     const isReversed = doc.status === 'reversed';
-    const isUnassigned = counterItems.some(i => i.account_id === '4990');
-    const displayAmount = bankItem.amount;
+    const displayAmount = Number(bankItem.amount) || 0;
     const amountColor = isReversed
       ? 'text-zinc-500 line-through'
       : displayAmount >= 0 ? 'text-emerald-400' : 'text-zinc-100';
@@ -121,21 +208,21 @@ export class JournalController {
         ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
         : 'bg-zinc-800 text-zinc-300 border-zinc-700';
       return `<span class="inline-flex items-center px-2 py-0.5 rounded text-xs border ${badgeStyle}">
-        ${this.getAccountName(ci.account_id)}${counterItems.length > 1 ? ` (${Math.abs(ci.amount).toFixed(2)} €)` : ''}
+        ${esc(this.getAccountName(ci.account_id))}${counterItems.length > 1 ? ` (${Math.abs(Number(ci.amount)).toFixed(2)} €)` : ''}
       </span>`;
     }).join(' ');
 
     return `
-      <div data-doc-id="${doc.id}" class="doc-row py-3 px-2 flex items-center justify-between gap-4 hover:bg-zinc-800/40 rounded-lg cursor-pointer transition ${isReversed ? 'opacity-50' : ''}">
+      <div data-doc-id="${esc(doc.id)}" class="doc-row py-3 px-2 flex items-center justify-between gap-4 hover:bg-zinc-800/40 rounded-lg cursor-pointer transition ${isReversed ? 'opacity-50' : ''}">
         <div class="flex items-center gap-4 min-w-0">
-          <span class="text-xs font-mono text-zinc-400 shrink-0">${doc.posting_date}</span>
-          <span class="text-xs text-zinc-400 w-24 truncate shrink-0">${this.getAccountName(bankItem.account_id).replace(/^\d+\s/, '')}</span>
+          <span class="text-xs font-mono text-zinc-400 shrink-0">${esc(doc.posting_date)}</span>
+          <span class="text-xs text-zinc-400 w-24 truncate shrink-0">${esc(this.getAccountName(bankItem.account_id).replace(/^\d+\s/, ''))}</span>
           <div class="min-w-0">
             <div class="text-sm font-medium text-white truncate">
-              ${doc.fin_merchants?.name || bankItem.description || 'Buchung'}
+              ${esc(doc.fin_merchants?.name || bankItem.description || 'Buchung')}
               ${isReversed ? '<span class="ml-2 text-[10px] uppercase bg-red-950 text-red-400 px-1.5 py-0.5 rounded">Storniert</span>' : ''}
             </div>
-            <div class="text-xs text-zinc-400 truncate">${bankItem.description || ''}</div>
+            <div class="text-xs text-zinc-400 truncate">${esc(bankItem.description || '')}</div>
           </div>
         </div>
 
@@ -153,24 +240,22 @@ export class JournalController {
 
   openModal(doc) {
     this.activeDoc = doc;
-    const bankItem = doc.fin_document_items.find(i => ['1010', '1020', '1110', '1200'].includes(i.account_id))
-      || doc.fin_document_items[0];
-    const counterItems = doc.fin_document_items.filter(i => i.id !== bankItem.id);
+    const bankItem = this.findBankItem(doc);
+    const counterItems = (doc.fin_document_items || []).filter(i => i.id !== bankItem.id);
 
     this.activeBankItem = bankItem;
+    const bankAmt = Number(bankItem.amount) || 0;
 
     document.getElementById('modal-merchant').textContent = doc.fin_merchants?.name || 'Beleg aufteilen / kategorisieren';
     document.getElementById('modal-meta').textContent = `${doc.posting_date} · ${this.getAccountName(bankItem.account_id)} · Quelle: ${doc.source}`;
-    document.getElementById('modal-total').textContent = `${bankItem.amount >= 0 ? '+' : ''}${bankItem.amount.toFixed(2).replace('.', ',')} €`;
+    document.getElementById('modal-total').textContent = `${bankAmt >= 0 ? '+' : ''}${bankAmt.toFixed(2).replace('.', ',')} €`;
     document.getElementById('chk-save-merchant-rule').checked = false;
 
     const rowsEl = document.getElementById('split-rows');
     rowsEl.innerHTML = '';
 
     counterItems.forEach(item => {
-      // Gegenpositionen haben das umgekehrte Vorzeichen zur Bankbewegung
-      // Im UI zeigen wir den Betrag positiv (als absoluten Teilbetrag) für intuitive Eingabe
-      this.appendSplitRow(item.account_id, Math.abs(item.amount), item.description || '');
+      this.appendSplitRow(item.account_id, Math.abs(Number(item.amount)), item.description || '');
     });
 
     this.recalcSplitBalance();
@@ -183,15 +268,15 @@ export class JournalController {
     row.className = 'split-row grid grid-cols-12 gap-2 items-center bg-zinc-950 p-2 rounded-lg border border-zinc-800';
 
     const optionsHtml = this.accounts
-      .filter(a => !['1000', '1100', '2000', '2100'].includes(a.id)) // Keine reinen Sammelkonten
-      .map(a => `<option value="${a.id}" ${a.id === selectedAccountId ? 'selected' : ''}>${a.id} – ${a.name}</option>`)
+      .filter(a => !SUMMARY_ACCOUNTS.has(a.id))
+      .map(a => `<option value="${esc(a.id)}" ${a.id === selectedAccountId ? 'selected' : ''}>${esc(a.id)} – ${esc(a.name)}</option>`)
       .join('');
 
     row.innerHTML = `
       <select class="split-account col-span-5 bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs text-white">
         ${optionsHtml}
       </select>
-      <input type="text" placeholder="Notiz (optional)" value="${note}" class="split-note col-span-4 bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs text-zinc-200">
+      <input type="text" placeholder="Notiz (optional)" value="${esc(note)}" class="split-note col-span-4 bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs text-zinc-200">
       <input type="number" step="0.01" min="0.01" value="${absAmount ? absAmount.toFixed(2) : ''}" placeholder="0.00" class="split-amount col-span-2 bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs font-mono text-right text-white">
       <button type="button" class="btn-remove-row col-span-1 text-zinc-500 hover:text-red-400 text-center text-sm">✕</button>
     `;
@@ -208,7 +293,7 @@ export class JournalController {
   }
 
   recalcSplitBalance() {
-    const targetAbs = Math.abs(this.activeBankItem.amount);
+    const targetAbs = Math.abs(Number(this.activeBankItem.amount) || 0);
     const inputs = [...document.querySelectorAll('.split-amount')];
     const sum = inputs.reduce((acc, inp) => acc + (parseFloat(inp.value) || 0), 0);
     const diff = Number((targetAbs - sum).toFixed(2));
@@ -233,51 +318,62 @@ export class JournalController {
     });
 
     document.getElementById('btn-add-split')?.addEventListener('click', () => {
-      // Restbetrag automatisch in die neue Zeile eintragen
-      const targetAbs = Math.abs(this.activeBankItem.amount);
+      const targetAbs = Math.abs(Number(this.activeBankItem.amount) || 0);
       const currentSum = [...document.querySelectorAll('.split-amount')]
         .reduce((acc, inp) => acc + (parseFloat(inp.value) || 0), 0);
       const rest = Math.max(0, Number((targetAbs - currentSum).toFixed(2)));
-      this.appendSplitRow('4200', rest, '');
+      const fallbackAcc = this.accounts.find(a => a.id === '4200')?.id || this.accounts.find(a => !SUMMARY_ACCOUNTS.has(a.id))?.id || '4990';
+      this.appendSplitRow(fallbackAcc, rest, '');
       this.recalcSplitBalance();
     });
 
     document.getElementById('btn-reverse-only')?.addEventListener('click', async () => {
       if (!confirm('Diesen Beleg wirklich stornieren?')) return;
-      await this.sb.rpc('fin_reverse_document', { p_doc_id: this.activeDoc.id });
-      document.getElementById('doc-modal').classList.add('hidden');
-      await this.refresh();
+      try {
+        const { error } = await this.sb.rpc('fin_reverse_document', { p_doc_id: this.activeDoc.id });
+        if (error) throw error;
+        document.getElementById('doc-modal').classList.add('hidden');
+        this.onNotify('Beleg storniert.');
+        await this.refresh();
+      } catch (e) {
+        this.onNotify('Storno fehlgeschlagen: ' + (e.message || e));
+      }
     });
 
     document.getElementById('btn-save-splits')?.addEventListener('click', async () => {
-      // Vorzeichen der Gegenpositionen muss entgegengesetzt zur Bankbewegung sein:
-      // Bankabbuchung (-50) -> Gegenpositionen positiv (+30, +20)
-      // Bankeingang (+100) -> Gegenpositionen negativ (-100)
-      const sign = this.activeBankItem.amount < 0 ? 1 : -1;
+      const saveBtn = document.getElementById('btn-save-splits');
+      saveBtn.disabled = true;
+      try {
+        const bankAmt = Number(this.activeBankItem.amount) || 0;
+        const sign = bankAmt < 0 ? 1 : -1;
 
-      const splits = [...document.querySelectorAll('.split-row')].map(row => ({
-        account_id: row.querySelector('.split-account').value,
-        amount: sign * Math.abs(parseFloat(row.querySelector('.split-amount').value)),
-        description: row.querySelector('.split-note').value.trim()
-      }));
+        const splits = [...document.querySelectorAll('.split-row')].map(row => ({
+          account_id: row.querySelector('.split-account').value,
+          amount: sign * Math.abs(parseFloat(row.querySelector('.split-amount').value)),
+          description: row.querySelector('.split-note').value.trim()
+        }));
 
-      // Optional Händler-Standardkonto speichern (wenn nicht gesplittet)
-      if (document.getElementById('chk-save-merchant-rule').checked && this.activeDoc.fin_merchants?.id && splits.length === 1) {
-        await this.sb
-          .from('fin_merchants')
-          .update({ default_account_id: splits[0].account_id })
-          .eq('id', this.activeDoc.fin_merchants.id);
+        if (document.getElementById('chk-save-merchant-rule').checked && this.activeDoc.fin_merchants?.id && splits.length === 1) {
+          await this.sb
+            .from('fin_merchants')
+            .update({ default_account_id: splits[0].account_id })
+            .eq('id', this.activeDoc.fin_merchants.id);
+        }
+
+        await this.ledger.reclassifyOrSplitDocument(
+          this.activeDoc.id,
+          this.activeBankItem.account_id,
+          bankAmt,
+          splits
+        );
+
+        document.getElementById('doc-modal').classList.add('hidden');
+        this.onNotify('Beleg umgebucht.');
+        await this.refresh();
+      } catch (e) {
+        this.onNotify('Buchen fehlgeschlagen: ' + (e.message || e));
+        saveBtn.disabled = false;
       }
-
-      await this.ledger.reclassifyOrSplitDocument(
-        this.activeDoc.id,
-        this.activeBankItem.account_id,
-        this.activeBankItem.amount,
-        splits
-      );
-
-      document.getElementById('doc-modal').classList.add('hidden');
-      await this.refresh();
     });
   }
 }

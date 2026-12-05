@@ -66,13 +66,21 @@ export class LedgerService {
    * splits: Array von { account_id, amount, description } (Vorzeichen wie Bankbewegung oder als Soll/Haben)
    */
   async reclassifyOrSplitDocument(origDocId, bankAccountId, bankAmount, newSplits) {
-    // 1. Alten Beleg sauber stornieren
+    // 1. Ursprungsbeleg lesen, bevor storniert wird
+    const { data: origDoc, error: origErr } = await this.sb
+      .from('fin_documents')
+      .select('doc_date, posting_date, merchant_id, source, ember_receipt_id')
+      .eq('id', origDocId)
+      .single();
+    if (origErr) throw origErr;
+
+    // 2. Alten Beleg sauber stornieren
     const { error: revErr } = await this.sb.rpc('fin_reverse_document', {
       p_doc_id: origDocId
     });
     if (revErr) throw revErr;
 
-    // 2. Neuen Split-Beleg aufbauen (Bankseite + Gegenpositionen)
+    // 3. Neuen Split-Beleg aufbauen (Bankseite + Gegenpositionen)
     const items = [
       {
         account_id: bankAccountId,
@@ -85,12 +93,6 @@ export class LedgerService {
         description: s.description || ''
       }))
     ];
-
-    const { data: origDoc } = await this.sb
-      .from('fin_documents')
-      .select('doc_date, posting_date, merchant_id, source, ember_receipt_id')
-      .eq('id', origDocId)
-      .single();
 
     const { data, error } = await this.sb.rpc('fin_post_document', {
       p_doc_date: origDoc.doc_date,
@@ -157,6 +159,7 @@ export class LedgerService {
   async upsertMerchant(name) {
     if (!name) return null;
     const cleanName = name.trim();
+    if (!cleanName) return null;
     const { data } = await this.sb
       .from('fin_merchants')
       .upsert({ name: cleanName }, { onConflict: 'user_id,name' })

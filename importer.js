@@ -1,42 +1,81 @@
 // importer.js – CSV-Parser & Hauptbuch-Belegbuchung
 export const BANK_PROFILES = {
   dkb_giro: {
+    label: 'DKB Girokonto',
     accountId: '1010',
     delimiter: ';',
-    skipRows: 4, // DKB Header-Metazeilen überspringen (ggf. an aktuelles DKB-Layout anpassen)
-    mapRow: (row) => ({
-      docDate: parseGermanDate(row['Belegdatum'] || row['Buchungsdatum']),
-      postingDate: parseGermanDate(row['Buchungsdatum']),
-      amount: parseGermanFloat(row['Betrag (€)'] || row['Betrag']),
-      counterparty: (row['Zahlungsempfänger*in'] || row['Auftraggeber / Begünstigter'] || '').trim(),
-      purpose: sanitizePurpose(row['Verwendungszweck'] || '')
-    })
+    headerKeys: ['Buchungsdatum', 'Betrag (€)'],
+    skipRows: 4, // Fallback, falls keine Kopfzeile automatisch erkannt wird
+    mapRow: (row) => {
+      if (/vorgemerkt/i.test(row['Status'] || '')) return null;
+      const amount = parseGermanFloat(row['Betrag (€)'] || row['Betrag']);
+      const cp = amount < 0
+        ? (row['Zahlungsempfänger*in'] || row['Auftraggeber / Begünstigter'] || '')
+        : (row['Zahlungspflichtige*r'] || row['Zahlungsempfänger*in'] || row['Auftraggeber / Begünstigter'] || '');
+      return {
+        docDate: parseGermanDate(row['Wertstellung'] || row['Belegdatum'] || row['Buchungsdatum']),
+        postingDate: parseGermanDate(row['Buchungsdatum']),
+        amount,
+        counterparty: cp.trim(),
+        purpose: sanitizePurpose(row['Verwendungszweck'] || '')
+      };
+    }
   },
   dkb_visa: {
+    label: 'DKB Visa-Kreditkarte',
     accountId: '2110',
     delimiter: ';',
+    headerKeys: ['Belegdatum', 'Beschreibung'],
     skipRows: 4,
-    mapRow: (row) => ({
-      docDate: parseGermanDate(row['Belegdatum']),
-      postingDate: parseGermanDate(row['Wertstellung'] || row['Belegdatum']),
-      amount: parseGermanFloat(row['Betrag (€)'] || row['Betrag']),
-      counterparty: (row['Beschreibung'] || row['Umsatzbeschreibung'] || '').trim(),
-      purpose: sanitizePurpose(row['Beschreibung'] || '')
-    })
+    mapRow: (row) => {
+      if (/vorgemerkt/i.test(row['Status'] || '')) return null;
+      return {
+        docDate: parseGermanDate(row['Belegdatum']),
+        postingDate: parseGermanDate(row['Wertstellung'] || row['Belegdatum']),
+        amount: parseGermanFloat(row['Betrag (€)'] || row['Betrag']),
+        counterparty: (row['Beschreibung'] || row['Umsatzbeschreibung'] || '').trim(),
+        purpose: sanitizePurpose(row['Beschreibung'] || '')
+      };
+    }
   },
   tr_csv: {
+    label: 'Trade Republic (CSV)',
     accountId: '1110',
     delimiter: ',',
+    headerKeys: ['Date', 'Amount'],
+    altHeaderKeys: ['date', 'amount'],
     skipRows: 0,
-    mapRow: (row) => ({
-      docDate: row['Date']?.slice(0, 10),
-      postingDate: row['Date']?.slice(0, 10),
-      amount: parseFloat(row['Amount']),
-      counterparty: (row['Title'] || row['Type'] || 'Trade Republic').trim(),
-      purpose: sanitizePurpose(row['Note'] || row['Type'] || '')
-    })
+    mapRow: (row) => {
+      const rawDate = row['Date'] || row['date'] || row['datetime'] || '';
+      const rawAmount = row['Amount'] ?? row['amount'] ?? '';
+      return {
+        docDate: parseGermanDate(rawDate),
+        postingDate: parseGermanDate(rawDate),
+        amount: typeof rawAmount === 'number' ? rawAmount : parseFloat(String(rawAmount).replace(',', '.')),
+        counterparty: (row['Title'] || row['name'] || row['Type'] || row['type'] || 'Trade Republic').trim(),
+        purpose: sanitizePurpose(row['Note'] || row['description'] || row['Type'] || row['type'] || ''),
+        ref: row['transaction_id'] ? `tr:${row['transaction_id']}` : null
+      };
+    }
   }
 };
+
+export function detectBankProfileFromText(text) {
+  const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/).slice(0, 30);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (line.includes('Buchungsdatum') && (line.includes('Zahlungsempfänger') || line.includes('Auftraggeber'))) {
+      return { profileKey: 'dkb_giro', headerLineIndex: i, delimiter: ';' };
+    }
+    if (line.includes('Belegdatum') && line.includes('Beschreibung')) {
+      return { profileKey: 'dkb_visa', headerLineIndex: i, delimiter: ';' };
+    }
+    if ((/\bDate\b/.test(line) && /\bAmount\b/.test(line)) || (/\bdate\b/.test(line) && /\bamount\b/.test(line))) {
+      return { profileKey: 'tr_csv', headerLineIndex: i, delimiter: line.includes(';') ? ';' : ',' };
+    }
+  }
+  return null;
+}
 
 export class BankImporter {
   constructor(supabase, ledgerService) {
@@ -45,42 +84,78 @@ export class BankImporter {
   }
 
   /**
-   * Hauptfunktion: CSV einlesen, gegen 1900-Bons prüfen und als Belege buchen
+   * Vorschau ohne DB-Schreibzugriff
    */
-  async importCsvFile(file, profileKey) {
+  async previewCsvFile(file, forcedProfileKey = '') {
+    const rawText = (await decodeFileSmart(file)).replace(/^\uFEFF/, '');
+    const detected = detectBankProfileFromText(rawText);
+    const profileKey = forcedProfileKey || detected?.profileKey;
     const profile = BANK_PROFILES[profileKey];
-    if (!profile) throw new Error(`Unbekanntes Bankprofil: ${profileKey}`);
+    if (!profile) throw new Error('CSV-Format nicht erkannt – bitte Bankprofil manuell wählen.');
 
-    const text = await decodeFileSmart(file);
-    const cleanedText = text.split(/\r?\n/).slice(profile.skipRows).join('\n');
+    const skip = detected && (!forcedProfileKey || detected.profileKey === forcedProfileKey)
+      ? detected.headerLineIndex
+      : profile.skipRows;
+    const delimiter = detected?.delimiter || profile.delimiter;
+    const cleanedText = rawText.split(/\r?\n/).slice(skip).join('\n');
 
     const parsed = Papa.parse(cleanedText, {
       header: true,
-      delimiter: profile.delimiter,
+      delimiter,
       skipEmptyLines: true
     });
 
-    const stats = { booked: 0, clearedEmber: 0, skippedDuplicates: 0, ignoredZero: 0 };
+    const rows = [];
+    let ignoredZero = 0;
+    let skippedInvalid = 0;
+
+    for (const rawRow of parsed.data) {
+      const tx = profile.mapRow(rawRow);
+      if (!tx || !tx.postingDate || isNaN(tx.amount)) {
+        skippedInvalid++;
+        continue;
+      }
+      if (tx.amount === 0) {
+        ignoredZero++;
+        continue;
+      }
+      rows.push(tx);
+    }
+
+    return { profileKey, profile, rows, ignoredZero, skippedInvalid };
+  }
+
+  /**
+   * Hauptfunktion: CSV einlesen, gegen 1900-Bons prüfen und als Belege buchen
+   */
+  async importCsvFile(file, profileKey, { bankAccountId, onProgress } = {}) {
+    const preview = await this.previewCsvFile(file, profileKey);
+    const targetBankAccountId = bankAccountId || preview.profile.accountId;
+
+    const stats = {
+      booked: 0,
+      clearedEmber: 0,
+      skippedDuplicates: 0,
+      ignoredZero: preview.ignoredZero,
+      skippedInvalid: preview.skippedInvalid,
+      total: preview.rows.length
+    };
     const dailyCounters = new Map();
 
     // Offene ember-Kassenbons (Konto 1900) einmalig vorladen
     const openEmberDocs = await this.fetchOpenEmberReceipts();
 
-    for (const rawRow of parsed.data) {
-      const tx = profile.mapRow(rawRow);
-      if (!tx.postingDate || isNaN(tx.amount)) continue;
-
-      // 0,00 € Info-Buchungen (z. B. DKB Rechnungsabschluss) überspringen
-      if (tx.amount === 0) {
-        stats.ignoredZero++;
-        continue;
+    for (let idx = 0; idx < preview.rows.length; idx++) {
+      const tx = preview.rows[idx];
+      if (onProgress && (idx % 5 === 0 || idx === preview.rows.length - 1)) {
+        onProgress(idx + 1, preview.rows.length);
       }
 
       // Deterministischer Hash inkl. Tageszähler bei identischen Mehrfachbuchungen
-      const baseKey = `${profile.accountId}|${tx.postingDate}|${tx.amount.toFixed(2)}|${tx.counterparty}|${tx.purpose}`;
+      const baseKey = tx.ref || `${targetBankAccountId}|${tx.postingDate}|${tx.amount.toFixed(2)}|${tx.counterparty}|${tx.purpose}`;
       const count = (dailyCounters.get(baseKey) || 0) + 1;
       dailyCounters.set(baseKey, count);
-      const rawHash = await sha256(`${baseKey}#${count}`);
+      const rawHash = await sha256(tx.ref ? baseKey : `${baseKey}#${count}`);
 
       // 1. Prüfen: Passt ein offener ember-Kassenbon auf Konto 1900? (Nur bei Abbuchungen)
       const matchedReceipt = tx.amount < 0
@@ -91,14 +166,14 @@ export class BankImporter {
         try {
           await this.ledger.clearEmberReceiptWithBank({
             emberDocId: matchedReceipt.id,
-            bankAccountId: profile.accountId,
+            bankAccountId: targetBankAccountId,
             bankAmount: tx.amount,
             postingDate: tx.postingDate,
             rawHash
           });
           // Aus Kandidatenliste entfernen, damit ein Bon nicht doppelt gematcht wird
-          const idx = openEmberDocs.indexOf(matchedReceipt);
-          if (idx > -1) openEmberDocs.splice(idx, 1);
+          const mIdx = openEmberDocs.indexOf(matchedReceipt);
+          if (mIdx > -1) openEmberDocs.splice(mIdx, 1);
           stats.clearedEmber++;
         } catch (err) {
           if (err.code === '23505') stats.skippedDuplicates++;
@@ -111,7 +186,7 @@ export class BankImporter {
       const res = await this.ledger.postBankTransaction({
         docDate: tx.docDate || tx.postingDate,
         postingDate: tx.postingDate,
-        bankAccountId: profile.accountId,
+        bankAccountId: targetBankAccountId,
         amount: tx.amount,
         counterparty: tx.counterparty,
         purpose: tx.purpose,
@@ -159,7 +234,17 @@ export class BankImporter {
 // --- Hilfsfunktionen (Encoding, Datenschutz, Datum, Hash) ---
 
 async function decodeFileSmart(file) {
-  const buffer = await file.arrayBuffer();
+  let buffer;
+  try {
+    buffer = await file.arrayBuffer();
+  } catch {
+    buffer = await new Promise((res, rej) => {
+      const r = new FileReader();
+      r.onload = () => res(r.result);
+      r.onerror = () => rej(new Error('Datei konnte nicht gelesen werden – bitte zuerst auf das Gerät herunterladen.'));
+      r.readAsArrayBuffer(file);
+    });
+  }
   try {
     return new TextDecoder('utf-8', { fatal: true }).decode(buffer);
   } catch {
