@@ -1,6 +1,6 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { decodeFileSmart } from './importer.js?v=60';
-import { confirmDialog } from './confirmDialog.js?v=60';
+import { decodeFileSmart } from './importer.js?v=61';
+import { confirmDialog } from './confirmDialog.js?v=61';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v1';
@@ -891,6 +891,15 @@ export class JournalController {
       <label class="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer"><input id="mass-overwrite" type="checkbox" class="rounded bg-zinc-800 border-zinc-700 text-emerald-500" ${m.overwrite ? 'checked' : ''}>Bereits zugeordnete / kontierte Positionen überschreiben</label>
       <label class="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer"><input id="mass-default" type="checkbox" class="rounded bg-zinc-800 border-zinc-700 text-emerald-500" ${m.setDefault ? 'checked' : ''}>Als Standard / Regel für künftige Importe merken</label>
       <div id="mass-preview" class="text-xs text-zinc-400"></div>
+      <div id="mass-progress" class="hidden space-y-1">
+        <div class="flex justify-between text-[11px] text-zinc-400">
+          <span id="mass-progress-label">Wird zugeordnet…</span>
+          <span id="mass-progress-pct" class="font-mono">0 %</span>
+        </div>
+        <div class="w-full h-2 bg-zinc-900 border border-zinc-800 rounded-full overflow-hidden">
+          <div id="mass-progress-bar" class="h-full bg-emerald-500 transition-all duration-150" style="width: 0%"></div>
+        </div>
+      </div>
       <div class="flex justify-end"><button type="button" id="mass-apply" class="px-3 py-1.5 text-xs rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium disabled:opacity-40 disabled:cursor-not-allowed" disabled>Zuordnen</button></div>`;
     const q = sel => host.querySelector(sel);
 
@@ -1016,14 +1025,31 @@ export class JournalController {
         confirmLabel: 'Zuordnen'
       })) return;
       btn.disabled = true;
+      btn.textContent = 'Wird zugeordnet…';
+      const progWrap = q('#mass-progress'), progLabel = q('#mass-progress-label'), progPct = q('#mass-progress-pct'), progBar = q('#mass-progress-bar');
       try {
         const accTargetIds = new Set(t.acc.map(i => i.id));
         const coTargetIds = new Set(t.co.map(i => i.id));
         const reclassifiedDocIds = new Set(t.acc.map(i => i.docId));
+        const remainingCoIds = t.co.filter(i => !reclassifiedDocIds.has(i.docId)).map(i => i.id);
+        const coBatches = Math.ceil(remainingCoIds.length / 100);
+        const totalSteps = Math.max(1, reclassifiedDocIds.size + coBatches + (m.setDefault ? 1 : 0));
+        let doneSteps = 0;
+        const setProgress = (label) => {
+          const pct = Math.min(100, Math.round((doneSteps / totalSteps) * 100));
+          progLabel.textContent = label;
+          progPct.textContent = `${pct} %`;
+          progBar.style.width = `${pct}%`;
+        };
+        progWrap.classList.remove('hidden');
+        setProgress('Starte Zuordnung…');
 
+        let docIdx = 0;
         for (const docId of reclassifiedDocIds) {
           const docInfo = m.preview.docsById.get(docId);
-          if (!docInfo) continue;
+          docIdx++;
+          if (!docInfo) { doneSteps++; continue; }
+          setProgress(`Beleg ${docIdx} von ${reclassifiedDocIds.size} umbuchen…`);
           const newSplits = docInfo.counterItems.map(i => ({
             account_id: accTargetIds.has(i.id) ? m.accountId : i.account_id,
             amount: Number(i.amount),
@@ -1037,18 +1063,23 @@ export class JournalController {
             Number(docInfo.bankItem.amount),
             newSplits
           );
+          doneSteps++;
+          setProgress(`Beleg ${docIdx} von ${reclassifiedDocIds.size} umgebucht`);
         }
 
-        const remainingCoIds = t.co.filter(i => !reclassifiedDocIds.has(i.docId)).map(i => i.id);
         for (let i = 0; i < remainingCoIds.length; i += 100) {
+          setProgress(`Kontierung aktualisieren (${Math.min(i + 100, remainingCoIds.length)}/${remainingCoIds.length})…`);
           const { error } = await this.sb.from('fin_document_items')
             .update({ cost_object_id: m.coId, accrual_months: m.accrual })
             .in('id', remainingCoIds.slice(i, i + 100));
           if (error) throw error;
+          doneSteps++;
+          setProgress('Kontierung aktualisiert');
         }
 
         let ruleSavedNote = '';
         if (m.setDefault) {
+          setProgress('Standard / Regel speichern…');
           if (pq && m.accountId) {
             if (this.hasRules) {
               await this.saveRuleRows([{ keyword: pq, account_id: m.accountId, hits: 1, source: 'manual' }]);
@@ -1066,7 +1097,10 @@ export class JournalController {
               ruleSavedNote = ', als Standard gemerkt';
             }
           }
+          doneSteps++;
         }
+        doneSteps = totalSteps;
+        setProgress('Abgeschlossen');
 
         const doneParts = [];
         if (m.accountId) doneParts.push(`${t.acc.length} Position(en) → Konto ${m.accountId}`);
@@ -1075,6 +1109,8 @@ export class JournalController {
         m.preview = null; m.merchantIds = []; m.purposeFilter = '';
         await this.refresh();
       } catch (e) {
+        progWrap.classList.add('hidden');
+        btn.textContent = 'Zuordnen';
         this.onNotify('Zuordnung fehlgeschlagen: ' + (e.message || e));
         btn.disabled = false;
       }
