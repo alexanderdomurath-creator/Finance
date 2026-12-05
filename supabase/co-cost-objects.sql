@@ -35,12 +35,18 @@ alter table fin_merchants
   add column if not exists default_cost_object_id uuid references fin_cost_objects(id) on delete set null;
 
 -- Start-Kostenstellen (Lebensbereiche) und ein Beispiel-Innenauftrag; nur anlegen, wenn noch nicht vorhanden.
-insert into fin_cost_objects (code, name, type, status) values
-  ('KST-WOHNEN',        'Wohnen',          'COST_CENTER',    'ACTIVE'),
-  ('KST-SPORT-FITNESS', 'Sport & Fitness', 'COST_CENTER',    'ACTIVE'),
-  ('KST-MOBILITAET',    'Mobilität',       'COST_CENTER',    'ACTIVE'),
-  ('KST-FREIZEIT',      'Freizeit',        'COST_CENTER',    'ACTIVE'),
-  ('IO-2027-ARGENTINIEN','Argentinien-Reise 2027','INTERNAL_ORDER','PLANNED')
+-- Im SQL-Editor ist auth.uid() leer (läuft als postgres): user_id kommt daher aus auth.users.
+-- Nur bei genau einem Nutzer (Ein-Nutzer-App); sonst werden keine Startdaten angelegt (dann in der App unter „Kontierung“ anlegen).
+insert into fin_cost_objects (user_id, code, name, type, status)
+select u.id, v.code, v.name, v.type, v.status
+from (select id from auth.users where (select count(*) from auth.users) = 1) u
+cross join (values
+  ('KST-WOHNEN',         'Wohnen',                 'COST_CENTER',    'ACTIVE'),
+  ('KST-SPORT-FITNESS',  'Sport & Fitness',        'COST_CENTER',    'ACTIVE'),
+  ('KST-MOBILITAET',     'Mobilität',              'COST_CENTER',    'ACTIVE'),
+  ('KST-FREIZEIT',       'Freizeit',               'COST_CENTER',    'ACTIVE'),
+  ('IO-2027-ARGENTINIEN','Argentinien-Reise 2027', 'INTERNAL_ORDER', 'PLANNED')
+) as v(code, name, type, status)
 on conflict (user_id, code) do nothing;
 
 notify pgrst, 'reload schema';
