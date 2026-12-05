@@ -1,0 +1,265 @@
+// Stash: reine Auswertungslogik für Dashboard & Reporting (ohne DOM, ohne Netzwerk) – im Browser global `FinReport`, in Node per require().
+// Eingabe: Hauptbuch-Belege { posting_date, status, fin_merchants:{name}, fin_document_items:[{account_id, amount}] }
+// (Soll = positiv, Haben = negativ). Stornierte Belege (status 'reversed') zählen nie.
+(function (root) {
+  'use strict';
+
+  const CLEARING_ACCOUNT = '4990';   // Klärungskonto: noch nicht kategorisierte Umsätze
+  const EMBER_ACCOUNT = '1900';      // Verrechnung vorerfasster Kassenbons
+
+  const r2 = n => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+  const pad = n => String(n).padStart(2, '0');
+
+  // ---------- Konten ----------
+  /** Kontoart aus account_class, sonst aus der ersten Ziffer (1 Aktiva, 2 Passiva, 3 Ertrag, 4+ Aufwand). */
+  function classify(acc) {
+    const c = String(acc?.account_class || '').toLowerCase();
+    if (/income|revenue|ertrag|erlös/.test(c)) return 'income';
+    if (/expense|aufwand/.test(c)) return 'expense';
+    if (/liab|passiv|verbindl/.test(c)) return 'liability';
+    if (/asset|aktiv|vermög/.test(c)) return 'asset';
+    if (/equity|eigenkap/.test(c)) return 'equity';
+    const d = String(acc?.id || '')[0];
+    if (d === '1') return 'asset';
+    if (d === '2') return 'liability';
+    if (d === '3') return 'income';
+    if (d >= '4' && d <= '9') return 'expense';
+    return 'other';
+  }
+
+  function accountMap(accounts) {
+    const m = new Map();
+    for (const a of accounts || []) m.set(String(a.id), { id: String(a.id), name: a.name || String(a.id), cls: classify(a), parent: a.parent_id || null });
+    return m;
+  }
+
+  function accInfo(map, id) {
+    id = String(id);
+    return map.get(id) || { id, name: id, cls: classify({ id }), parent: null };
+  }
+
+  // ---------- Zeiträume (alles als 'YYYY-MM-DD' / 'YYYY-MM', keine Zeitzonen-Fallen) ----------
+  const monthKey = d => String(d).slice(0, 7);
+
+  function addMonths(ym, n) {
+    const [y, m] = ym.split('-').map(Number);
+    const t = y * 12 + (m - 1) + n;
+    return `${Math.floor(t / 12)}-${pad((t % 12) + 1)}`;
+  }
+
+  function monthEnd(ym) {
+    const [y, m] = ym.split('-').map(Number);
+    return `${ym}-${pad(new Date(Date.UTC(y, m, 0)).getUTCDate())}`;
+  }
+
+  function monthRange(from, to) { // beide inklusive
+    const out = [];
+    for (let m = from; m <= to; m = addMonths(m, 1)) out.push(m);
+    return out;
+  }
+
+  const MONTH_NAMES = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
+  const monthLabel = ym => `${MONTH_NAMES[Number(ym.slice(5, 7)) - 1]} ${ym.slice(0, 4)}`;
+  const monthShort = ym => `${MONTH_NAMES[Number(ym.slice(5, 7)) - 1].slice(0, 3)}`;
+
+  /**
+   * kind: 'month' | 'quarter' | 'year' | 'last12' | 'all'; anchor: 'YYYY-MM' (bei last12 = letzter Monat).
+   * Liefert { kind, anchor, from, to, label, fromMonth, toMonth } (from/to inklusive) – bei 'all' ohne feste Grenzen.
+   */
+  function periodRange(kind, anchor, minDate) {
+    const y = anchor.slice(0, 4);
+    if (kind === 'month') return { kind, anchor, from: `${anchor}-01`, to: monthEnd(anchor), label: monthLabel(anchor), fromMonth: anchor, toMonth: anchor };
+    if (kind === 'quarter') {
+      const q = Math.floor((Number(anchor.slice(5, 7)) - 1) / 3);
+      const fm = `${y}-${pad(q * 3 + 1)}`, tm = addMonths(fm, 2);
+      return { kind, anchor, from: `${fm}-01`, to: monthEnd(tm), label: `Q${q + 1} ${y}`, fromMonth: fm, toMonth: tm };
+    }
+    if (kind === 'year') return { kind, anchor, from: `${y}-01-01`, to: `${y}-12-31`, label: y, fromMonth: `${y}-01`, toMonth: `${y}-12` };
+    if (kind === 'last12') {
+      const fm = addMonths(anchor, -11);
+      return { kind, anchor, from: `${fm}-01`, to: monthEnd(anchor), label: `Letzte 12 Monate (bis ${monthLabel(anchor)})`, fromMonth: fm, toMonth: anchor };
+    }
+    const fm = minDate ? monthKey(minDate) : anchor;
+    return { kind: 'all', anchor, from: minDate || `${anchor}-01`, to: monthEnd(anchor), label: 'Gesamter Zeitraum', fromMonth: fm, toMonth: anchor };
+  }
+
+  /** Vergleichszeitraum gleicher Länge direkt davor (für „Gesamt“ nicht sinnvoll → null). */
+  function previousRange(range) {
+    if (range.kind === 'all') return null;
+    const len = monthRange(range.fromMonth, range.toMonth).length;
+    return periodRange(range.kind === 'last12' ? 'last12' : range.kind, addMonths(range.kind === 'month' || range.kind === 'last12' ? range.anchor : range.fromMonth, -len));
+  }
+
+  /** Verschiebt den Anker (für ‹ ›). */
+  function shiftAnchor(kind, anchor, dir) {
+    const step = { month: 1, quarter: 3, year: 12 }[kind];
+    return step ? addMonths(anchor, dir * step) : anchor;
+  }
+
+  // ---------- Auswertung ----------
+  const live = docs => (docs || []).filter(d => d && d.status !== 'reversed');
+  const inRange = (d, range) => d.posting_date >= range.from && d.posting_date <= range.to;
+
+  /**
+   * Kennzahlen eines Zeitraums: Einnahmen (Ertragskonten, Haben), Ausgaben (Aufwandskonten, Soll, inkl. Klärungskonto),
+   * davon ungeklärt, Saldo, Sparquote, Verteilung nach Konto und Händler.
+   */
+  function summarize(docs, accounts, range) {
+    const map = accounts instanceof Map ? accounts : accountMap(accounts);
+    let income = 0, expense = 0, unclear = 0, unclearCount = 0;
+    const cat = new Map(), inc = new Map(), mer = new Map();
+    let count = 0;
+    for (const d of live(docs)) {
+      if (!inRange(d, range)) continue;
+      count++;
+      const merchant = d.fin_merchants?.name || '(ohne Händler)';
+      let docUnclear = false;
+      for (const it of d.fin_document_items || []) {
+        const a = accInfo(map, it.account_id), amt = Number(it.amount) || 0;
+        if (a.cls === 'expense') {
+          expense += amt;
+          const c = cat.get(a.id) || { id: a.id, name: a.name, amount: 0, count: 0 };
+          c.amount += amt; c.count++; cat.set(a.id, c);
+          const m = mer.get(merchant) || { name: merchant, amount: 0, count: 0 };
+          m.amount += amt; m.count++; mer.set(merchant, m);
+          if (a.id === CLEARING_ACCOUNT) { unclear += amt; docUnclear = true; }
+        } else if (a.cls === 'income') {
+          income -= amt;
+          const c = inc.get(a.id) || { id: a.id, name: a.name, amount: 0, count: 0 };
+          c.amount -= amt; c.count++; inc.set(a.id, c);
+        }
+      }
+      if (docUnclear) unclearCount++;
+    }
+    const sortDesc = m => [...m.values()].map(x => ({ ...x, amount: r2(x.amount) })).filter(x => Math.abs(x.amount) >= 0.005).sort((a, b) => b.amount - a.amount);
+    income = r2(income); expense = r2(expense);
+    const net = r2(income - expense);
+    return {
+      income, expense, net, docCount: count,
+      unclear: r2(unclear), unclearCount,
+      savingsRate: income > 0 ? net / income : null,
+      byCategory: sortDesc(cat), incomeByCategory: sortDesc(inc), byMerchant: sortDesc(mer)
+    };
+  }
+
+  /** Einnahmen/Ausgaben je Monat von `fromMonth` bis `toMonth` (inklusive, lückenlos). */
+  function monthlySeries(docs, accounts, fromMonth, toMonth) {
+    const map = accounts instanceof Map ? accounts : accountMap(accounts);
+    const rows = new Map(monthRange(fromMonth, toMonth).map(m => [m, { month: m, income: 0, expense: 0 }]));
+    for (const d of live(docs)) {
+      const row = rows.get(monthKey(d.posting_date));
+      if (!row) continue;
+      for (const it of d.fin_document_items || []) {
+        const a = accInfo(map, it.account_id), amt = Number(it.amount) || 0;
+        if (a.cls === 'expense') row.expense += amt; else if (a.cls === 'income') row.income -= amt;
+      }
+    }
+    return [...rows.values()].map(r => ({ ...r, income: r2(r.income), expense: r2(r.expense), net: r2(r.income - r.expense) }));
+  }
+
+  /** Kontensalden über alle aktiven Belege: { id → Summe }. */
+  function balances(docs) {
+    const b = new Map();
+    for (const d of live(docs)) for (const it of d.fin_document_items || []) {
+      b.set(String(it.account_id), (b.get(String(it.account_id)) || 0) + (Number(it.amount) || 0));
+    }
+    for (const [k, v] of b) b.set(k, r2(v));
+    return b;
+  }
+
+  /**
+   * Nettovermögen aus dem Hauptbuch: Summe der Aktiv- und Passivkonten (Kartenschuld ist negativ).
+   * Offene, noch nicht von der Bank abgebuchte Kassenbons (1900, negativ) zählen als Verbindlichkeit mit.
+   */
+  function netWorth(docs, accounts) {
+    const map = accounts instanceof Map ? accounts : accountMap(accounts);
+    let assets = 0, liabilities = 0;
+    for (const [id, v] of balances(docs)) {
+      const a = accInfo(map, id);
+      if (a.cls === 'asset') assets += v; else if (a.cls === 'liability') liabilities += v;
+    }
+    return { assets: r2(assets), liabilities: r2(liabilities), net: r2(assets + liabilities) };
+  }
+
+  /** Offene Klärungsfälle (alle Zeiträume): Anzahl Belege und Summe auf 4990. */
+  function openClearing(docs) {
+    let count = 0, sum = 0;
+    for (const d of live(docs)) {
+      let s = 0, hit = false;
+      for (const it of d.fin_document_items || []) if (String(it.account_id) === CLEARING_ACCOUNT) { s += Number(it.amount) || 0; hit = true; }
+      if (hit) { count++; sum += s; }
+    }
+    return { count, sum: r2(sum) };
+  }
+
+  /** Konto × Monat-Matrix (Aufwand positiv, Ertrag positiv) für den Monatsbericht. */
+  function monthMatrix(docs, accounts, range) {
+    const map = accounts instanceof Map ? accounts : accountMap(accounts);
+    const months = monthRange(range.fromMonth, range.toMonth);
+    const rows = new Map();
+    for (const d of live(docs)) {
+      if (!inRange(d, range)) continue;
+      const m = monthKey(d.posting_date);
+      for (const it of d.fin_document_items || []) {
+        const a = accInfo(map, it.account_id);
+        if (a.cls !== 'expense' && a.cls !== 'income') continue;
+        const amt = (Number(it.amount) || 0) * (a.cls === 'income' ? -1 : 1);
+        const r = rows.get(a.id) || { id: a.id, name: a.name, cls: a.cls, byMonth: {}, total: 0 };
+        r.byMonth[m] = (r.byMonth[m] || 0) + amt; r.total += amt; rows.set(a.id, r);
+      }
+    }
+    const list = [...rows.values()].map(r => {
+      for (const k of Object.keys(r.byMonth)) r.byMonth[k] = r2(r.byMonth[k]);
+      r.total = r2(r.total); return r;
+    }).sort((a, b) => (a.cls === b.cls ? a.id.localeCompare(b.id) : a.cls === 'income' ? -1 : 1));
+    return { months, rows: list };
+  }
+
+  // ---------- Export ----------
+  const csvCell = v => {
+    let s = String(v ?? '');
+    if (/^[=+\-@\t\r]/.test(s) && isNaN(Number(s.replace(',', '.')))) s = "'" + s; // Formel-Injektion in Excel verhindern
+    return /[;"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const num = n => String(r2(n)).replace('.', ',');
+
+  /** Deutsches CSV (Semikolon, Dezimalkomma) – öffnet direkt in Excel. */
+  function toCsv(rows) {
+    return '﻿' + rows.map(r => r.map(csvCell).join(';')).join('\r\n');
+  }
+
+  function monthMatrixCsv(matrix) {
+    const head = ['Konto', 'Bezeichnung', 'Art', ...matrix.months, 'Summe'];
+    const body = matrix.rows.map(r => [r.id, r.name, r.cls === 'income' ? 'Ertrag' : 'Aufwand', ...matrix.months.map(m => num(r.byMonth[m] || 0)), num(r.total)]);
+    const sum = cls => matrix.months.map(m => matrix.rows.filter(r => r.cls === cls).reduce((s, r) => s + (r.byMonth[m] || 0), 0));
+    const inc = sum('income'), exp = sum('expense');
+    return toCsv([
+      head, ...body,
+      ['', 'Einnahmen gesamt', '', ...inc.map(num), num(inc.reduce((a, b) => a + b, 0))],
+      ['', 'Ausgaben gesamt', '', ...exp.map(num), num(exp.reduce((a, b) => a + b, 0))],
+      ['', 'Saldo', '', ...inc.map((v, i) => num(v - exp[i])), num(inc.reduce((a, b) => a + b, 0) - exp.reduce((a, b) => a + b, 0))]
+    ]);
+  }
+
+  /** Belegliste des Zeitraums: eine Zeile je Beleg mit Händler, Betrag und Gegenkonten. */
+  function documentsCsv(docs, accounts, range) {
+    const map = accounts instanceof Map ? accounts : accountMap(accounts);
+    const rows = [['Buchungsdatum', 'Händler', 'Betrag', 'Status', 'Quelle', 'Konten (Betrag)']];
+    const list = live(docs).filter(d => inRange(d, range)).sort((a, b) => a.posting_date.localeCompare(b.posting_date));
+    for (const d of list) {
+      const pnl = (d.fin_document_items || []).filter(i => ['expense', 'income'].includes(accInfo(map, i.account_id).cls));
+      const sign = pnl.reduce((s, i) => s + (accInfo(map, i.account_id).cls === 'income' ? -i.amount : i.amount), 0);
+      rows.push([
+        d.posting_date, d.fin_merchants?.name || '', num(pnl.length ? sign : d.total_amount || 0), d.status || '', d.source || '',
+        (d.fin_document_items || []).map(i => `${i.account_id} ${accInfo(map, i.account_id).name}: ${num(i.amount)}`).join(' | ')
+      ]);
+    }
+    return toCsv(rows);
+  }
+
+  const api = {
+    CLEARING_ACCOUNT, EMBER_ACCOUNT, classify, accountMap, periodRange, previousRange, shiftAnchor, addMonths, monthRange, monthLabel, monthShort,
+    summarize, monthlySeries, balances, netWorth, openClearing, monthMatrix, toCsv, monthMatrixCsv, documentsCsv
+  };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.FinReport = api;
+})(typeof window !== 'undefined' ? window : globalThis);

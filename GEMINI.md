@@ -8,12 +8,14 @@
   - `ledger.js` (ES-Modul) – `LedgerService` (Hauptbuch-Buchungen, Storno-&-Neu-Splits, Ember-Clearing, Händler-Batching) sowie `callWithRetry` (Timeout + automatische Retries).
   - `importer.js` (ES-Modul) – `BankImporter` & `BANK_PROFILES` (`dkb_giro`, `dkb_visa`, `tr_csv`), Encoding-Erkennung (`UTF-8` / `windows-1252`), Datenschutz-Bereinigung, Vorab-Hash-Abgleich und parallelisierte Verbuchung.
   - `journalView.js` (ES-Modul) – `JournalController` (Belegliste, Filter `Aktiv` / `Klärung 4990` / `Inkl. Stornos`, automatischer Umbuchungs-Abgleich, Split-Editor-Modal).
+  - `dashboard.js` (ES-Modul) – `DashboardController` (Tab „Übersicht“, Standard-Tab `#dash`: Zeitraum Monat/Quartal/Jahr/12 Monate/Gesamt, KPIs, Monatschart als Inline-SVG, Ausgaben nach Konto mit Vorperioden-Vergleich, Top-Händler, Kontostände, CSV-Export). Liest nur, bucht nichts; lädt alle aktiven Belege einmal und verwirft den Cache beim Verlassen des Tabs.
+  - `report.js` (UMD / CommonJS) – DOM-freie Auswertung (`window.FinReport`, in Node per `require`): `summarize`, `monthlySeries`, `netWorth`, `openClearing`, `monthMatrix`, CSV-Builder. Einnahmen = Ertragskonten (Haben), Ausgaben = Aufwandskonten (Soll, inkl. 4990 als „ungeklärt“); Kontoart aus `account_class`, sonst erste Kontoziffer. Umbuchungen zwischen Zahlungskonten zählen nie als Einnahme/Ausgabe, Stornos nie.
   - `parse.js` (UMD / CommonJS) – DOM-freie Parser- und Transfer-Matching-Helfer (`window.FinParse` im Browser, `require('./parse.js')` in Node-Tests).
   - `sw.js` – Network-First Service Worker mit Offline-Fallback für App-Shell & CDN-Assets (**Supabase-Requests werden niemals gecacht**).
 - **Cache-Versionierung (ZWINGEND bei jeder Frontend-Änderung):**
-  Bei Änderungen an HTML/JS-Dateien immer **alle vier Stellen synchron hochzählen** (aktuell `v12`), sonst liefern Browser/PWA veraltete Module aus:
-  1. `index.html`: `parse.js?v=...` und `app.js?v=...`
-  2. `app.js`: Imports `./ledger.js?v=...`, `./importer.js?v=...`, `./journalView.js?v=...`
+  Bei Änderungen an HTML/JS-Dateien immer **alle vier Stellen synchron hochzählen** (aktuell `v18`), sonst liefern Browser/PWA veraltete Module aus:
+  1. `index.html`: `parse.js?v=...`, `report.js?v=...` und `app.js?v=...`
+  2. `app.js`: Imports `./ledger.js?v=...`, `./importer.js?v=...`, `./journalView.js?v=...`, `./dashboard.js?v=...`
   3. `importer.js`: Import `./ledger.js?v=...`
   4. `sw.js`: `SHELL_CACHE = 'finance-shell-v...'` (neue lokale Dateien zusätzlich in `SHELL_ASSETS` eintragen)
 - **UI & Sicherheit:**
@@ -26,7 +28,7 @@
 - **Deployment:** GitHub Pages (automatisches Deployment von `main`)
 - **Pflicht-Check vor jedem Commit:**
   ```powershell
-  node --check app.js; node --check ledger.js; node --check importer.js; node --check journalView.js; node --check sw.js; node test/parse.test.js
+  node --check app.js; node --check ledger.js; node --check importer.js; node --check journalView.js; node --check dashboard.js; node --check sw.js; node test/parse.test.js; node test/report.test.js
   ```
 
 ## Shell & Umgebung

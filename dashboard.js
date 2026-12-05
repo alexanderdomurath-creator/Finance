@@ -1,0 +1,250 @@
+// dashboard.js – Dashboard & Reporting für Stash (liest nur, bucht nichts). Rechenlogik: report.js (window.FinReport).
+const R = window.FinReport;
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
+const eur0 = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
+const pct = n => (n * 100).toLocaleString('de-DE', { maximumFractionDigits: 0 }) + ' %';
+const CARD = 'bg-zinc-900 border border-zinc-800 rounded-xl p-4';
+const TILE = 'bg-zinc-950 border border-zinc-800 rounded-lg p-3';
+const SEG_ON = 'bg-emerald-600 text-white', SEG_OFF = 'text-zinc-400 hover:text-white';
+const KINDS = [['month', 'Monat'], ['quarter', 'Quartal'], ['year', 'Jahr'], ['last12', '12 Monate'], ['all', 'Gesamt']];
+const PAYMENT_ID = /^(10|11|12|21)\d{2}$/;
+
+const nowMonth = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
+
+export class DashboardController {
+  /** onNavigate(tab, filterMode) springt z. B. ins Journal mit Filter „Klärung 4990“. */
+  constructor(supabase, toast, onNavigate) {
+    this.sb = supabase;
+    this.toast = toast;
+    this.onNavigate = onNavigate || (() => {});
+    this.kind = 'month';
+    this.anchor = nowMonth();
+    this.docs = null;
+    this.accounts = [];
+    this.loadedAt = null;
+  }
+
+  async init(el, accounts) {
+    this.el = el;
+    this.accounts = accounts || [];
+    if (!this.docs) await this.load();
+    this.render();
+  }
+
+  async load() {
+    this.el.innerHTML = `<div class="${CARD} text-sm text-zinc-400">Lade Hauptbuch…</div>`;
+    const out = [];
+    for (let from = 0; ; from += 1000) {
+      const { data, error } = await this.sb
+        .from('fin_documents')
+        .select('id, posting_date, status, total_amount, source, fin_merchants ( name ), fin_document_items ( account_id, amount )')
+        .neq('status', 'reversed')
+        .order('posting_date', { ascending: false })
+        .order('id')
+        .range(from, from + 999);
+      if (error) throw error;
+      out.push(...data);
+      if (data.length < 1000) break;
+    }
+    this.docs = out;
+    this.loadedAt = new Date();
+  }
+
+  async reload() {
+    this.docs = null;
+    await this.init(this.el, this.accounts);
+  }
+
+  setPeriod(kind) {
+    this.kind = kind;
+    const cur = nowMonth();
+    if (kind === 'last12' || kind === 'all') this.anchor = cur;
+    else if (this.anchor > cur) this.anchor = cur;
+    this.render();
+  }
+
+  // ---------- Darstellung ----------
+  render() {
+    const docs = this.docs || [];
+    const map = R.accountMap(this.accounts);
+    const minDate = docs.length ? docs.reduce((m, d) => (d.posting_date < m ? d.posting_date : m), docs[0].posting_date) : null;
+    const range = R.periodRange(this.kind, this.anchor, minDate);
+    const prev = R.previousRange(range);
+    const cur = R.summarize(docs, map, range);
+    const old = prev ? R.summarize(docs, map, prev) : null;
+    const clearing = R.openClearing(docs);
+    const nw = R.netWorth(docs, map);
+    const bal = R.balances(docs);
+    const seriesFrom = range.kind === 'all' ? R.addMonths(range.toMonth, -Math.min(35, Math.max(11, R.monthRange(range.fromMonth, range.toMonth).length - 1))) : range.kind === 'last12' ? range.fromMonth : R.addMonths(range.toMonth, -11);
+    const series = R.monthlySeries(docs, map, seriesFrom, range.toMonth);
+    const canNav = ['month', 'quarter', 'year'].includes(this.kind);
+    const atEnd = canNav && R.periodRange(this.kind, R.shiftAnchor(this.kind, this.anchor, 1)).fromMonth > nowMonth();
+
+    this.el.innerHTML = `
+      <div class="space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="flex items-center gap-2">
+            ${canNav ? `<button data-nav="-1" class="px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-800 hover:bg-zinc-800" aria-label="Zurück">‹</button>` : ''}
+            <h2 class="text-base font-medium text-zinc-100 min-w-[8rem] text-center">${esc(range.label)}</h2>
+            ${canNav ? `<button data-nav="1" ${atEnd ? 'disabled' : ''} class="px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 disabled:opacity-30" aria-label="Weiter">›</button>` : ''}
+          </div>
+          <div class="flex bg-zinc-950 p-1 rounded-lg border border-zinc-800 text-xs">
+            ${KINDS.map(([k, l]) => `<button data-kind="${k}" class="px-2.5 py-1 rounded ${this.kind === k ? SEG_ON : SEG_OFF}">${l}</button>`).join('')}
+          </div>
+        </div>
+
+        ${clearing.count ? `
+        <button id="dash-clearing" class="w-full text-left bg-amber-500/10 border border-amber-500/30 text-amber-300 rounded-xl px-4 py-3 text-sm hover:bg-amber-500/15">
+          <b>${clearing.count} Beleg${clearing.count === 1 ? '' : 'e'}</b> warten auf Zuordnung (Konto 4990, ${eur(clearing.sum)}) – ohne Zuordnung sind Kategorien unvollständig. <span class="underline">Jetzt klären →</span>
+        </button>` : ''}
+
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+          ${this.tile('Einnahmen', eur(cur.income), 'text-emerald-400', this.delta(cur.income, old?.income, true))}
+          ${this.tile('Ausgaben', eur(cur.expense), 'text-zinc-100', this.delta(cur.expense, old?.expense, false))}
+          ${this.tile('Saldo', (cur.net > 0 ? '+' : '') + eur(cur.net), cur.net >= 0 ? 'text-emerald-400' : 'text-amber-400', cur.savingsRate == null ? 'keine Einnahmen' : `Sparquote ${pct(cur.savingsRate)}`)}
+          ${this.tile('Nettovermögen', eur(nw.net), nw.net >= 0 ? 'text-zinc-100' : 'text-amber-400', `Konten ${eur0(nw.assets)} · Schulden ${eur0(nw.liabilities)}`)}
+        </div>
+
+        <div class="${CARD}">
+          <div class="flex flex-wrap items-baseline justify-between gap-2 mb-2">
+            <h3 class="font-medium text-zinc-100">Einnahmen &amp; Ausgaben je Monat</h3>
+            <div class="flex gap-3 text-xs text-zinc-400">
+              <span class="flex items-center gap-1"><i class="inline-block w-2.5 h-2.5 rounded-sm bg-emerald-500"></i>Einnahmen</span>
+              <span class="flex items-center gap-1"><i class="inline-block w-2.5 h-2.5 rounded-sm bg-zinc-400"></i>Ausgaben</span>
+            </div>
+          </div>
+          ${this.chart(series, range)}
+        </div>
+
+        <div class="grid lg:grid-cols-2 gap-4">
+          <div class="${CARD}">
+            <h3 class="font-medium text-zinc-100 mb-3">Ausgaben nach Konto</h3>
+            ${this.categoryList(cur, old)}
+          </div>
+          <div class="space-y-4">
+            <div class="${CARD}">
+              <h3 class="font-medium text-zinc-100 mb-3">Top-Händler</h3>
+              ${this.merchantList(cur)}
+            </div>
+            <div class="${CARD}">
+              <h3 class="font-medium text-zinc-100 mb-3">Einnahmequellen</h3>
+              ${this.simpleList(cur.incomeByCategory, 'Keine Einnahmen im Zeitraum.')}
+            </div>
+          </div>
+        </div>
+
+        <div class="${CARD}">
+          <h3 class="font-medium text-zinc-100 mb-3">Kontostände (alle Belege bis heute)</h3>
+          ${this.accountList(map, bal)}
+        </div>
+
+        <div class="${CARD}">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 class="font-medium text-zinc-100">Reporting</h3>
+              <p class="text-xs text-zinc-400">Export für den gewählten Zeitraum (${esc(range.label)}) – CSV mit Semikolon, öffnet direkt in Excel. Stornierte Belege sind nie enthalten.</p>
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <button id="dash-csv-matrix" class="px-3 py-2 text-sm rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700">Monatsbericht (Konto × Monat)</button>
+              <button id="dash-csv-docs" class="px-3 py-2 text-sm rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700">Belegliste</button>
+            </div>
+          </div>
+          <p class="text-xs text-zinc-500 mt-3">${docs.length} aktive Belege geladen${this.loadedAt ? ` · Stand ${this.loadedAt.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} Uhr` : ''} · <button id="dash-reload" class="underline hover:text-zinc-300">Neu laden</button></p>
+        </div>
+      </div>`;
+
+    this.el.querySelectorAll('[data-kind]').forEach(b => b.onclick = () => this.setPeriod(b.dataset.kind));
+    this.el.querySelectorAll('[data-nav]').forEach(b => b.onclick = () => { this.anchor = R.shiftAnchor(this.kind, this.anchor, Number(b.dataset.nav)); this.render(); });
+    this.el.querySelector('#dash-clearing')?.addEventListener('click', () => this.onNavigate('tx', 'unassigned'));
+    this.el.querySelector('#dash-reload').onclick = () => this.reload().catch(e => this.toast('Laden fehlgeschlagen: ' + (e.message || e)));
+    this.el.querySelector('#dash-csv-matrix').onclick = () => {
+      const mx = R.monthMatrix(docs, map, range);
+      if (!mx.rows.length) return this.toast('Keine Buchungen im Zeitraum.');
+      this.download(`stash-monatsbericht-${range.from}_${range.to}.csv`, R.monthMatrixCsv(mx));
+    };
+    this.el.querySelector('#dash-csv-docs').onclick = () => this.download(`stash-belege-${range.from}_${range.to}.csv`, R.documentsCsv(docs, map, range));
+  }
+
+  tile(label, value, cls, sub) {
+    return `<div class="${TILE}"><div class="text-[11px] uppercase tracking-wider text-zinc-500">${label}</div>
+      <div class="text-lg font-mono font-semibold ${cls} mt-0.5 truncate">${value}</div>
+      <div class="text-[11px] text-zinc-500 truncate">${sub || '&nbsp;'}</div></div>`;
+  }
+
+  /** Veränderung zur Vorperiode; `upGood`: ob ein Anstieg positiv ist (Einnahmen) oder nicht (Ausgaben). */
+  delta(now, before, upGood) {
+    if (before == null) return 'kein Vergleich';
+    const d = now - before;
+    if (Math.abs(d) < 0.005) return 'wie Vorperiode';
+    const good = (d > 0) === upGood;
+    return `<span class="${good ? 'text-emerald-400' : 'text-amber-400'}">${d > 0 ? '▲' : '▼'} ${eur0(Math.abs(d))}</span> zur Vorperiode`;
+  }
+
+  chart(series, range) {
+    const max = Math.max(1, ...series.map(s => Math.max(s.income, s.expense)));
+    const W = 640, H = 190, pl = 8, pr = 8, pt = 8, pb = 24;
+    const bw = (W - pl - pr) / series.length;
+    const y = v => pt + (H - pt - pb) * (1 - Math.max(0, v) / max);
+    const inRange = m => m >= range.fromMonth && m <= range.toMonth;
+    const bars = series.map((s, i) => {
+      const x = pl + i * bw, w = Math.max(2, bw * 0.34), o = inRange(s.month) ? 1 : 0.35;
+      const tip = `${R.monthLabel(s.month)}: Einnahmen ${eur(s.income)}, Ausgaben ${eur(s.expense)}, Saldo ${eur(s.net)}`;
+      return `<g opacity="${o}"><title>${esc(tip)}</title>
+        <rect x="${(x + bw / 2 - w - 1).toFixed(1)}" y="${y(s.income).toFixed(1)}" width="${w.toFixed(1)}" height="${(H - pb - y(s.income)).toFixed(1)}" rx="2" fill="#10b981"/>
+        <rect x="${(x + bw / 2 + 1).toFixed(1)}" y="${y(s.expense).toFixed(1)}" width="${w.toFixed(1)}" height="${(H - pb - y(s.expense)).toFixed(1)}" rx="2" fill="#a1a1aa"/>
+        <text x="${(x + bw / 2).toFixed(1)}" y="${H - 8}" text-anchor="middle" font-size="${series.length > 18 ? 8 : 10}" fill="#71717a">${R.monthShort(s.month)}${s.month.endsWith('-01') || i === 0 ? ' ' + s.month.slice(2, 4) : ''}</text></g>`;
+    }).join('');
+    const gridV = [0.5, 1].map(f => `<line x1="${pl}" x2="${W - pr}" y1="${y(max * f).toFixed(1)}" y2="${y(max * f).toFixed(1)}" stroke="#27272a" stroke-dasharray="3 3"/>
+      <text x="${W - pr}" y="${(y(max * f) - 3).toFixed(1)}" text-anchor="end" font-size="9" fill="#52525b">${eur0(max * f)}</text>`).join('');
+    const total = series.reduce((a, s) => a + s.expense, 0) + series.reduce((a, s) => a + s.income, 0);
+    return total === 0
+      ? '<p class="text-sm text-zinc-500 py-6 text-center">Noch keine Buchungen im Zeitraum.</p>'
+      : `<svg viewBox="0 0 ${W} ${H}" class="w-full h-auto" role="img" aria-label="Balkendiagramm Einnahmen und Ausgaben je Monat">${gridV}<line x1="${pl}" x2="${W - pr}" y1="${H - pb}" y2="${H - pb}" stroke="#3f3f46"/>${bars}</svg>`;
+  }
+
+  categoryList(cur, old) {
+    const rows = cur.byCategory.filter(c => c.amount > 0);
+    if (!rows.length) return '<p class="text-sm text-zinc-500">Keine Ausgaben im Zeitraum.</p>';
+    const oldMap = new Map((old?.byCategory || []).map(c => [c.id, c.amount]));
+    const total = rows.reduce((s, c) => s + c.amount, 0), max = rows[0].amount;
+    return `<div class="space-y-2.5">${rows.slice(0, 15).map(c => {
+      const unclear = c.id === R.CLEARING_ACCOUNT, before = oldMap.get(c.id);
+      const d = old && before != null && before > 0 ? (c.amount - before) / before : null;
+      return `<div>
+        <div class="flex justify-between gap-2 text-sm">
+          <span class="truncate ${unclear ? 'text-amber-300' : 'text-zinc-200'}"><span class="font-mono text-xs text-zinc-500">${esc(c.id)}</span> ${unclear ? 'Ungeklärt' : esc(c.name)}</span>
+          <span class="font-mono shrink-0">${eur(c.amount)} <span class="text-xs text-zinc-500">${pct(c.amount / total)}</span></span>
+        </div>
+        <div class="h-1.5 mt-1 bg-zinc-950 rounded-full overflow-hidden"><div class="h-full ${unclear ? 'bg-amber-500' : 'bg-emerald-500'}" style="width:${Math.max(2, (c.amount / max) * 100).toFixed(1)}%"></div></div>
+        ${d != null && Math.abs(d) >= 0.1 ? `<div class="text-[11px] mt-0.5 ${d > 0 ? 'text-amber-400' : 'text-emerald-400'}">${d > 0 ? '▲' : '▼'} ${pct(Math.abs(d))} zur Vorperiode</div>` : ''}
+      </div>`;
+    }).join('')}${rows.length > 15 ? `<p class="text-xs text-zinc-500">+ ${rows.length - 15} weitere Konten (vollständig im Monatsbericht)</p>` : ''}</div>`;
+  }
+
+  merchantList(cur) {
+    const rows = cur.byMerchant.filter(m => m.amount > 0).slice(0, 8);
+    if (!rows.length) return '<p class="text-sm text-zinc-500">Keine Ausgaben im Zeitraum.</p>';
+    return `<div class="divide-y divide-zinc-800/80">${rows.map(m => `<div class="flex justify-between gap-2 py-1.5 text-sm"><span class="truncate text-zinc-200">${esc(m.name)} <span class="text-xs text-zinc-500">${m.count}×</span></span><span class="font-mono shrink-0">${eur(m.amount)}</span></div>`).join('')}</div>`;
+  }
+
+  simpleList(rows, empty) {
+    if (!rows.length) return `<p class="text-sm text-zinc-500">${empty}</p>`;
+    return `<div class="divide-y divide-zinc-800/80">${rows.map(c => `<div class="flex justify-between gap-2 py-1.5 text-sm"><span class="truncate text-zinc-200"><span class="font-mono text-xs text-zinc-500">${esc(c.id)}</span> ${esc(c.name)}</span><span class="font-mono shrink-0 text-emerald-400">${eur(c.amount)}</span></div>`).join('')}</div>`;
+  }
+
+  accountList(map, bal) {
+    const rows = [...bal.entries()].filter(([id]) => PAYMENT_ID.test(id) || id === R.EMBER_ACCOUNT)
+      .map(([id, v]) => ({ id, v, name: map.get(id)?.name || id })).filter(r => Math.abs(r.v) >= 0.005).sort((a, b) => a.id.localeCompare(b.id));
+    if (!rows.length) return '<p class="text-sm text-zinc-500">Keine Kontostände vorhanden.</p>';
+    return `<div class="grid sm:grid-cols-2 gap-x-6 divide-y sm:divide-y-0 divide-zinc-800/80">${rows.map(r => `<div class="flex justify-between gap-2 py-1.5 text-sm"><span class="truncate text-zinc-200"><span class="font-mono text-xs text-zinc-500">${esc(r.id)}</span> ${esc(r.name)}${r.id === R.EMBER_ACCOUNT ? ' <span class="text-xs text-zinc-500">(offene Bons)</span>' : ''}</span><span class="font-mono shrink-0 ${r.v < 0 ? 'text-amber-400' : 'text-zinc-100'}">${eur(r.v)}</span></div>`).join('')}</div>
+      <p class="text-xs text-zinc-500 mt-2">Salden entstehen nur aus importierten Belegen – Anfangsbestände vor dem ersten Import fehlen, falls nicht gebucht.</p>`;
+  }
+
+  download(name, csv) {
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    const a = Object.assign(document.createElement('a'), { href: url, download: name });
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  }
+}
