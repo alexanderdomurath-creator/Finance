@@ -96,21 +96,21 @@
   }
 
   // docs: [{ id, posting_date, amount (Bankseite, mit Vorzeichen), text (Händler + Verwendungszweck) }]
-  // Greedy: je Zahlung der beste noch freie Bankumsatz (gleiches Vorzeichen, Betrag ±0,01 €, ≤ maxDays Tage; Treffer des Parameters hint (Standard „PayPal“) im Text bevorzugt).
+  // Greedy: je Zahlung der beste noch freie Bankumsatz (gleiches Vorzeichen, Betrag ±0,01 €, ≤ maxDays Tage, und hint-Treffer im Text).
   // ambiguous = es gab mehrere gleichwertige Kandidaten → Nutzer prüft selbst.
   function matchPayments(payments, docs, maxDays = 5, hint = /paypal/i) {
     const used = new Set();
     const matches = [], unmatched = [];
-    const score = d => hint.test(d.text || '') ? 0 : 1;
     for (const p of [...payments].sort((a, b) => a.date.localeCompare(b.date))) {
       const cands = docs
-        .filter(d => !used.has(d.id) && Math.sign(d.amount) === Math.sign(p.amount) &&
+        .filter(d => !used.has(d.id) && (!hint || hint.test(d.text || '')) &&
+          Math.sign(d.amount) === Math.sign(p.amount) &&
           Math.abs(d.amount - p.amount) <= 0.01 && dayDiff(d.posting_date, p.date) <= maxDays)
-        .sort((a, b) => score(a) - score(b) || dayDiff(a.posting_date, p.date) - dayDiff(b.posting_date, p.date));
+        .sort((a, b) => dayDiff(a.posting_date, p.date) - dayDiff(b.posting_date, p.date));
       if (!cands.length) { unmatched.push(p); continue; }
       used.add(cands[0].id);
       const best = cands[0];
-      const ambiguous = cands.length > 1 && score(cands[1]) === score(best) &&
+      const ambiguous = cands.length > 1 &&
         dayDiff(cands[1].posting_date, p.date) === dayDiff(best.posting_date, p.date);
       matches.push({ payment: p, docId: best.id, ambiguous });
     }

@@ -35,4 +35,12 @@ const m = PP.matchPayments(r.payments, docs);
 assert.deepStrictEqual(m.matches.map(x => [x.payment.code, x.docId, x.ambiguous]), [['T1', 'd1', false], ['T6', 'd4', false]]);
 assert.deepStrictEqual(m.unmatched.map(p => p.code), ['T2']); // d3 liegt > 5 Tage entfernt
 
+// Fremder Händler ohne "PayPal" im Text (z. B. McDonald's -4,99 €) darf eine -5,00 € PayPal-Zahlung nicht matchen
+const mNoHint = PP.matchPayments(
+  [{ code: 'T9', date: '2026-03-24', amount: -5.00, positions: [{ amount: -5.00, description: 'mensa' }] }],
+  [{ id: 'mcd', posting_date: '2026-03-24', amount: -4.99, text: "McDonald's" }]
+);
+assert.strictEqual(mNoHint.matches.length, 0);
+assert.strictEqual(mNoHint.unmatched.length, 1);
+
 console.log('paypal: alle Tests ok');
