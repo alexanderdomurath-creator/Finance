@@ -1,6 +1,6 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { decodeFileSmart } from './importer.js?v=55';
-import { confirmDialog } from './confirmDialog.js?v=55';
+import { decodeFileSmart } from './importer.js?v=56';
+import { confirmDialog } from './confirmDialog.js?v=56';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v1';
@@ -95,7 +95,7 @@ export class JournalController {
     this.fetchToken = 0;
     this.costObjects = [];          // fin_cost_objects (leer, solange die Tabelle fehlt)
     this.costObjectFilter = '';     // '' = alle, 'none' = ohne Kontierung, sonst cost_object_id
-    this.mass = { open: false, merchants: null, merchantId: '', accountId: '', coId: '', accrual: 1, overwrite: false, setDefault: false, preview: null, token: 0 };
+    this.mass = { open: false, merchants: null, merchantId: '', purposeFilter: '', accountId: '', coId: '', accrual: 1, overwrite: false, setDefault: false, preview: null, token: 0 };
     this.coAvailable = false;       // true, sobald fin_cost_objects lesbar ist (auch ohne Einträge)
     this.hasCoColumn = true;        // false, falls fin_document_items.cost_object_id noch nicht existiert
     this.ppResult = null;           // PayPal-/Amazon-Abgleich: { label, matches: [{ payment, doc, ambiguous }], unmatched, skipped, foreignCurrency }
@@ -779,25 +779,48 @@ export class JournalController {
     this.mass.merchants = data || [];
   }
 
-  /** Gegenpositionen (nicht stornierter Belege) eines Händlers inkl. Bankzeile je Beleg für Konto-Umbuchungen. */
-  async fetchMerchantItems(merchantId) {
+  /** Gegenpositionen (nicht stornierter Belege) nach Händler und/oder Verwendungszweck inkl. Bankzeile je Beleg. */
+  async fetchMassItems({ merchantId, purposeFilter }) {
     const coCol = this.hasCoColumn ? ', cost_object_id, accrual_months' : '';
+    const q = String(purposeFilter || '').trim().toLowerCase();
+    const docs = [];
+    if (merchantId) {
+      for (let from = 0; ; from += 500) {
+        const { data, error } = await this.sb.from('fin_documents')
+          .select(`id, fin_document_items ( id, line_no, account_id, amount, description${coCol} )`)
+          .eq('merchant_id', merchantId).neq('status', 'reversed').order('id').range(from, from + 499);
+        if (error) throw error;
+        docs.push(...(data || []));
+        if (!data || data.length < 500) break;
+      }
+    } else if (q.length >= 2) {
+      const { data: matchRows, error: mErr } = await this.sb.from('fin_document_items')
+        .select('document_id').ilike('description', `%${q}%`).limit(5000);
+      if (mErr) throw mErr;
+      const docIds = [...new Set((matchRows || []).map(r => r.document_id).filter(Boolean))];
+      for (let i = 0; i < docIds.length; i += 200) {
+        const { data, error } = await this.sb.from('fin_documents')
+          .select(`id, fin_document_items ( id, line_no, account_id, amount, description${coCol} )`)
+          .in('id', docIds.slice(i, i + 200)).neq('status', 'reversed');
+        if (error) throw error;
+        docs.push(...(data || []));
+      }
+    }
+
     const items = [];
     const docsById = new Map();
-    for (let from = 0; ; from += 500) {
-      const { data, error } = await this.sb.from('fin_documents')
-        .select(`id, fin_document_items ( id, line_no, account_id, amount, description${coCol} )`)
-        .eq('merchant_id', merchantId).neq('status', 'reversed').order('id').range(from, from + 499);
-      if (error) throw error;
-      for (const d of data || []) {
-        const docItems = [...(d.fin_document_items || [])].sort((a, b) => (a.line_no || 0) - (b.line_no || 0));
-        const bankItem = this.findBankItem({ fin_document_items: docItems });
-        const counterItems = docItems.filter(i => i.id !== bankItem.id);
-        if (!counterItems.length) continue;
-        docsById.set(d.id, { id: d.id, bankItem, counterItems });
-        for (const it of counterItems) items.push({ ...it, docId: d.id });
-      }
-      if (!data || data.length < 500) break;
+    for (const d of docs) {
+      const docItems = [...(d.fin_document_items || [])].sort((a, b) => (a.line_no || 0) - (b.line_no || 0));
+      const bankItem = this.findBankItem({ fin_document_items: docItems });
+      const counterItems = docItems.filter(i => i.id !== bankItem.id);
+      if (!counterItems.length) continue;
+      const bankDesc = (bankItem.description || '').toLowerCase();
+      const matched = q
+        ? counterItems.filter(i => (i.description || '').toLowerCase().includes(q) || bankDesc.includes(q))
+        : counterItems;
+      if (!matched.length) continue;
+      docsById.set(d.id, { id: d.id, bankItem, counterItems });
+      for (const it of matched) items.push({ ...it, docId: d.id });
     }
     return { items, docs: docsById.size, docsById };
   }
@@ -811,19 +834,20 @@ export class JournalController {
     host.className = 'mb-4 p-3 rounded-lg border border-sky-900/60 bg-sky-950/20 space-y-2';
     host.innerHTML = `
       <div class="flex justify-between items-center gap-2">
-        <span class="text-sm font-medium text-sky-200">Massenzuordnung nach Händler</span>
+        <span class="text-sm font-medium text-sky-200">Massenzuordnung nach Händler / Verwendungszweck</span>
         <button type="button" id="mass-close" class="text-xs text-zinc-400 hover:text-white">Schließen</button>
       </div>
       <div class="grid grid-cols-12 gap-2 items-center">
         <div id="mass-m" class="col-span-12 sm:col-span-6 min-w-0"></div>
-        <div id="mass-a" class="col-span-12 sm:col-span-6 min-w-0"></div>
-        ${withCo ? `<div id="mass-c" class="col-span-12 sm:col-span-9 min-w-0"></div>
-        <label class="col-span-12 sm:col-span-3 flex items-center sm:justify-end gap-1.5 text-xs text-zinc-400">auf
+        <input id="mass-purpose" type="text" value="${esc(m.purposeFilter)}" placeholder="Verwendungszweck enthält… (optional)" class="col-span-12 sm:col-span-6 bg-zinc-900 border border-zinc-700 rounded px-2.5 py-1.5 text-xs text-white placeholder-zinc-500">
+        <div id="mass-a" class="col-span-12 ${withCo ? 'sm:col-span-6' : ''} min-w-0"></div>
+        ${withCo ? `<div id="mass-c" class="col-span-12 sm:col-span-4 min-w-0"></div>
+        <label class="col-span-12 sm:col-span-2 flex items-center sm:justify-end gap-1.5 text-xs text-zinc-400">auf
           <input id="mass-accrual" type="number" min="1" step="1" value="${Number(m.accrual) || 1}" class="w-14 bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs font-mono text-right text-white">Mon.
         </label>` : ''}
       </div>
       <label class="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer"><input id="mass-overwrite" type="checkbox" class="rounded bg-zinc-800 border-zinc-700 text-emerald-500" ${m.overwrite ? 'checked' : ''}>Bereits zugeordnete / kontierte Positionen überschreiben</label>
-      <label class="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer"><input id="mass-default" type="checkbox" class="rounded bg-zinc-800 border-zinc-700 text-emerald-500" ${m.setDefault ? 'checked' : ''}>Als Standard für künftige Importe dieses Händlers merken</label>
+      <label class="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer"><input id="mass-default" type="checkbox" class="rounded bg-zinc-800 border-zinc-700 text-emerald-500" ${m.setDefault ? 'checked' : ''}>Als Standard / Regel für künftige Importe merken</label>
       <div id="mass-preview" class="text-xs text-zinc-400"></div>
       <div class="flex justify-end"><button type="button" id="mass-apply" class="px-3 py-1.5 text-xs rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium disabled:opacity-40 disabled:cursor-not-allowed" disabled>Zuordnen</button></div>`;
     const q = sel => host.querySelector(sel);
@@ -846,13 +870,16 @@ export class JournalController {
         : [];
       return { acc, co };
     };
+    const hasSource = () => Boolean(m.merchantId || m.purposeFilter.trim().length >= 2);
     const updatePreview = () => {
       const el = q('#mass-preview'), btn = q('#mass-apply');
       const p = m.preview;
       btn.disabled = true;
       const hasTarget = Boolean(m.accountId || (withCo && m.coId));
-      if (!m.merchantId || !hasTarget) {
-        el.textContent = withCo ? 'Händler sowie Konto und/oder Kontierungsobjekt wählen.' : 'Händler und Konto wählen.';
+      if (!hasSource() || !hasTarget) {
+        el.textContent = withCo
+          ? 'Händler und/oder Verwendungszweck (min. 2 Zeichen) sowie Konto und/oder Kontierungsobjekt wählen.'
+          : 'Händler und/oder Verwendungszweck (min. 2 Zeichen) sowie Konto wählen.';
         return;
       }
       if (!p) { el.textContent = 'Lade Positionen…'; return; }
@@ -878,16 +905,22 @@ export class JournalController {
       const token = ++m.token;
       m.preview = null;
       updatePreview();
-      if (!m.merchantId) return;
+      if (!hasSource()) return;
       try {
-        const r = await this.fetchMerchantItems(m.merchantId);
+        const r = await this.fetchMassItems({ merchantId: m.merchantId, purposeFilter: m.purposeFilter });
         if (token === m.token) { m.preview = r; updatePreview(); }
       } catch (e) {
         if (token === m.token) { m.preview = { error: 'Laden fehlgeschlagen: ' + (e.message || e), items: [], docs: 0, docsById: new Map() }; updatePreview(); }
       }
     };
 
+    let purposeTimer = null;
     q('#mass-close').addEventListener('click', () => { m.open = false; this.renderList(); });
+    q('#mass-purpose').addEventListener('input', e => {
+      m.purposeFilter = e.target.value;
+      clearTimeout(purposeTimer);
+      purposeTimer = setTimeout(() => loadPreview(), 250);
+    });
     q('#mass-accrual')?.addEventListener('input', e => { m.accrual = Math.max(1, parseInt(e.target.value, 10) || 1); });
     q('#mass-overwrite').addEventListener('change', e => { m.overwrite = e.target.checked; updatePreview(); });
     q('#mass-default').addEventListener('change', e => { m.setDefault = e.target.checked; updatePreview(); });
@@ -895,34 +928,36 @@ export class JournalController {
     const summaryIds = this.getSummaryIds();
     const accOpts = [{ value: '', label: withCo ? 'Konto wählen (optional)…' : 'Konto wählen…' }]
       .concat(this.accounts.filter(a => !summaryIds.has(a.id)).map(a => ({ value: a.id, label: `${a.id} – ${a.name}` })));
-    const aPicker = makePicker({ cls: 'mass-account', options: accOpts, value: m.accountId, wrapCls: 'col-span-12 sm:col-span-6 min-w-0', btnCls: 'text-xs text-white' });
+    const aPicker = makePicker({ cls: 'mass-account', options: accOpts, value: m.accountId, wrapCls: `col-span-12 ${withCo ? 'sm:col-span-6' : ''} min-w-0`, btnCls: 'text-xs text-white' });
     q('#mass-a').replaceWith(aPicker);
     aPicker.addEventListener('change', e => { m.accountId = e.target.value; updatePreview(); });
 
     if (withCo) {
       const coOpts = [{ value: '', label: 'Kontierungsobjekt (optional)…' }].concat(this.costObjects.filter(c => c.status !== 'CLOSED').map(c => ({ value: c.id, label: `${c.code} – ${c.name}` })));
-      const cPicker = makePicker({ cls: 'mass-co', options: coOpts, value: m.coId, wrapCls: 'col-span-12 sm:col-span-9 min-w-0', btnCls: 'text-xs text-sky-200' });
+      const cPicker = makePicker({ cls: 'mass-co', options: coOpts, value: m.coId, wrapCls: 'col-span-12 sm:col-span-4 min-w-0', btnCls: 'text-xs text-sky-200' });
       q('#mass-c').replaceWith(cPicker);
       cPicker.addEventListener('change', e => { m.coId = e.target.value; updatePreview(); });
     }
 
     const mountMerchants = () => {
       const opts = (m.merchants || []).map(x => ({ value: x.id, label: x.name }));
-      const p = makePicker({ cls: 'mass-merchant', options: [{ value: '', label: 'Händler wählen…' }, ...opts], value: m.merchantId, wrapCls: 'col-span-12 sm:col-span-6 min-w-0', btnCls: 'text-xs text-white' });
+      const p = makePicker({ cls: 'mass-merchant', options: [{ value: '', label: 'Alle Händler (optional)…' }, ...opts], value: m.merchantId, wrapCls: 'col-span-12 sm:col-span-6 min-w-0', btnCls: 'text-xs text-white' });
       host.querySelector('#mass-m, .mass-m-wrap')?.replaceWith(p);
       p.classList.add('mass-m-wrap');
       p.addEventListener('change', e => { m.merchantId = e.target.value; loadPreview(); });
     };
     this.loadMassMerchants().then(mountMerchants).catch(e => { q('#mass-preview').textContent = 'Händler laden fehlgeschlagen: ' + (e.message || e); });
-    if (m.merchantId) loadPreview(); else updatePreview();
+    if (hasSource()) loadPreview(); else updatePreview();
 
     q('#mass-apply').addEventListener('click', async () => {
       const btn = q('#mass-apply');
       const t = targets();
       const hasTarget = Boolean(m.accountId || (withCo && m.coId));
-      if (!hasTarget || !(t.acc.length || t.co.length || m.setDefault)) return;
+      if (!hasSource() || !hasTarget || !(t.acc.length || t.co.length || m.setDefault)) return;
       const co = (withCo && m.coId) ? this.costObjects.find(c => c.id === m.coId) : null;
-      const mname = m.merchants.find(x => x.id === m.merchantId)?.name || '';
+      const mname = m.merchantId ? (m.merchants.find(x => x.id === m.merchantId)?.name || '') : '';
+      const pq = m.purposeFilter.trim();
+      const srcLabel = [mname && `„${mname}“`, pq && `Verwendungszweck „${pq}“`].filter(Boolean).join(' + ');
       const msgParts = [];
       if (m.accountId) {
         const accDocs = new Set(t.acc.map(i => i.docId)).size;
@@ -933,7 +968,7 @@ export class JournalController {
       }
       if (!await confirmDialog({
         title: 'Massenzuordnung',
-        message: `„${mname}“: ${msgParts.join(' und ')} zuordnen${m.setDefault ? ' und als Händler-Standard merken' : ''}?`,
+        message: `${srcLabel}: ${msgParts.join(' und ')} zuordnen${m.setDefault ? (pq ? ' und als Verwendungszweck-Regel merken' : ' und als Händler-Standard merken') : ''}?`,
         confirmLabel: 'Zuordnen'
       })) return;
       btn.disabled = true;
@@ -968,21 +1003,32 @@ export class JournalController {
           if (error) throw error;
         }
 
+        let ruleSavedNote = '';
         if (m.setDefault) {
-          const patch = {};
-          if (m.accountId) patch.default_account_id = m.accountId;
-          if (co) patch.default_cost_object_id = m.coId;
-          if (Object.keys(patch).length) {
-            const { error: dErr } = await this.sb.from('fin_merchants').update(patch).eq('id', m.merchantId);
-            if (dErr) throw new Error('Standard nicht gespeichert: ' + dErr.message);
+          if (pq && m.accountId) {
+            if (this.hasRules) {
+              await this.saveRuleRows([{ keyword: pq, account_id: m.accountId, hits: 1, source: 'manual' }]);
+              ruleSavedNote = ', als Regel gemerkt';
+            } else {
+              this.onNotify('Hinweis: Regel nicht gespeichert (Tabelle fin_category_rules fehlt).');
+            }
+          } else if (!pq && m.merchantId) {
+            const patch = {};
+            if (m.accountId) patch.default_account_id = m.accountId;
+            if (co) patch.default_cost_object_id = m.coId;
+            if (Object.keys(patch).length) {
+              const { error: dErr } = await this.sb.from('fin_merchants').update(patch).eq('id', m.merchantId);
+              if (dErr) throw new Error('Standard nicht gespeichert: ' + dErr.message);
+              ruleSavedNote = ', als Standard gemerkt';
+            }
           }
         }
 
         const doneParts = [];
         if (m.accountId) doneParts.push(`${t.acc.length} Position(en) → Konto ${m.accountId}`);
         if (co) doneParts.push(`${t.co.length} Position(en) → ${co.code}`);
-        this.onNotify(`${doneParts.join(', ')} zugeordnet${m.setDefault ? ', als Standard gemerkt' : ''}`);
-        m.preview = null; m.merchantId = '';
+        this.onNotify(`${doneParts.join(', ')} zugeordnet${ruleSavedNote}`);
+        m.preview = null; m.merchantId = ''; m.purposeFilter = '';
         await this.refresh();
       } catch (e) {
         this.onNotify('Zuordnung fehlgeschlagen: ' + (e.message || e));

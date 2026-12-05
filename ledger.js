@@ -53,6 +53,7 @@ export class LedgerService {
     this.sb = supabase;
     this.merchantCache = new Map();
     this.closedCostObjects = new Set(); // abgeschlossene Kontierungsobjekte: nie automatisch zuordnen
+    this.manualRules = [];              // manuelle Verwendungszweck-Regeln (fin_category_rules)
     this.pendingMerchantUpserts = new Map();
     // Notausgang: Hängen Händler-Schreibzugriffe (Zeitüberschreitung), werden sie für den Rest des Imports
     // übersprungen – sonst blockiert jede Zeile ~45 s. Gebucht wird dann ohne Händlerverknüpfung.
@@ -61,6 +62,7 @@ export class LedgerService {
 
   clearMerchantCache() {
     this.merchantCache.clear();
+    this.manualRules = [];
     this.pendingMerchantUpserts.clear();
     this.merchantWritesFailed = false;
   }
@@ -106,6 +108,17 @@ export class LedgerService {
       console.warn('Laden fin_merchants übersprungen:', e.message || e);
     }
 
+    // Manuelle Stichwortregeln für die Verwendungszweck-Ableitung vorab laden (Tabelle optional)
+    try {
+      const { data: ruleRows, error: rErr } = await callWithRetry(
+        () => this.sb.from('fin_category_rules').select('keyword, account_id, hits, source').eq('source', 'manual').limit(2000),
+        { timeoutMs: 12000, retries: 1, label: 'Stichwortregeln laden', onRetry }
+      );
+      if (!rErr && ruleRows) this.manualRules = ruleRows;
+    } catch (e) {
+      console.warn('Laden fin_category_rules übersprungen:', e.message || e);
+    }
+
     // 2. Nur diejenigen Händler neu anlegen, die noch NICHT im Cache sind
     const missingNames = uniqueNames.filter(name => !this.merchantCache.has(name.toLowerCase()));
     if (!missingNames.length) return;
@@ -146,7 +159,10 @@ export class LedgerService {
     if (amount === 0) return null;
 
     const merchant = await this.upsertMerchant(counterparty, onRetry);
-    const resolvedTarget = merchant?.default_account_id || targetAccountId;
+    const ruleMatch = this.manualRules.length && globalThis.FinRules
+      ? globalThis.FinRules.suggest(`${counterparty} ${purpose}`, this.manualRules)
+      : null;
+    const resolvedTarget = ruleMatch?.account_id || merchant?.default_account_id || targetAccountId;
 
     const items = [
       {
