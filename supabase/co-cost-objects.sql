@@ -30,6 +30,10 @@ create policy own_rows on fin_cost_objects for all to authenticated
   using (user_id = auth.uid()) with check (user_id = auth.uid());
 grant select, insert, update, delete on fin_cost_objects to authenticated;
 
+-- Standard-Kontierungsobjekt je Händler: der CSV-Import kontiert neue Belege dieses Händlers automatisch.
+alter table fin_merchants
+  add column if not exists default_cost_object_id uuid references fin_cost_objects(id) on delete set null;
+
 -- Start-Kostenstellen (Lebensbereiche) und ein Beispiel-Innenauftrag; nur anlegen, wenn noch nicht vorhanden.
 insert into fin_cost_objects (code, name, type, status) values
   ('KST-WOHNEN',        'Wohnen',          'COST_CENTER',    'ACTIVE'),

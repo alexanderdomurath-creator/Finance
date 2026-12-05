@@ -74,7 +74,7 @@ export class JournalController {
     this.filterMode = 'active'; // 'active' | 'unassigned' | 'all'
     this.costObjects = [];          // fin_cost_objects (leer, solange die Tabelle fehlt)
     this.costObjectFilter = '';     // '' = alle, 'none' = ohne Kontierung, sonst cost_object_id
-    this.mass = { open: false, merchants: null, merchantId: '', coId: '', accrual: 1, overwrite: false, preview: null, token: 0 };
+    this.mass = { open: false, merchants: null, merchantId: '', coId: '', accrual: 1, overwrite: false, setDefault: false, preview: null, token: 0 };
     this.coAvailable = false;       // true, sobald fin_cost_objects lesbar ist (auch ohne Einträge)
     this.hasCoColumn = true;        // false, falls fin_document_items.cost_object_id noch nicht existiert
     this.ppResult = null;           // PayPal-/Amazon-Abgleich: { label, matches: [{ payment, doc, ambiguous }], unmatched, skipped, foreignCurrency }
@@ -477,6 +477,7 @@ export class JournalController {
         </label>
       </div>
       <label class="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer"><input id="mass-overwrite" type="checkbox" class="rounded bg-zinc-800 border-zinc-700 text-emerald-500" ${m.overwrite ? 'checked' : ''}>Bereits kontierte Positionen überschreiben</label>
+      <label class="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer"><input id="mass-default" type="checkbox" class="rounded bg-zinc-800 border-zinc-700 text-emerald-500" ${m.setDefault ? 'checked' : ''}>Als Standard für künftige Importe dieses Händlers merken</label>
       <div id="mass-preview" class="text-xs text-zinc-400"></div>
       <div class="flex justify-end"><button type="button" id="mass-apply" class="px-3 py-1.5 text-xs rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium disabled:opacity-40 disabled:cursor-not-allowed" disabled>Zuordnen</button></div>`;
     const q = sel => host.querySelector(sel);
@@ -496,7 +497,7 @@ export class JournalController {
       const coded = p.items.filter(i => i.cost_object_id).length, t = targets();
       const sum = t.reduce((a, i) => a + Number(i.amount || 0), 0);
       el.innerHTML = `${p.items.length} Aufwandsposition${p.items.length === 1 ? '' : 'en'} in ${p.docs} Beleg${p.docs === 1 ? '' : 'en'}, davon ${coded} bereits kontiert. <b class="text-zinc-200">${t.length} werden zugeordnet (${eur(sum)})</b>.`;
-      btn.disabled = !m.coId || !t.length;
+      btn.disabled = !m.coId || !(t.length || m.setDefault);
     };
     const loadPreview = async () => {
       const token = ++m.token;
@@ -514,6 +515,7 @@ export class JournalController {
     q('#mass-close').addEventListener('click', () => { m.open = false; this.renderList(); });
     q('#mass-accrual').addEventListener('input', e => { m.accrual = Math.max(1, parseInt(e.target.value, 10) || 1); });
     q('#mass-overwrite').addEventListener('change', e => { m.overwrite = e.target.checked; updatePreview(); });
+    q('#mass-default').addEventListener('change', e => { m.setDefault = e.target.checked; });
 
     const coOpts = [{ value: '', label: 'Kontierungsobjekt wählen…' }].concat(this.costObjects.filter(c => c.status !== 'CLOSED').map(c => ({ value: c.id, label: `${c.code} – ${c.name}` })));
     const cPicker = makePicker({ cls: 'mass-co', options: coOpts, value: m.coId, wrapCls: 'min-w-0', btnCls: 'text-xs text-sky-200' });
@@ -533,10 +535,10 @@ export class JournalController {
     q('#mass-apply').addEventListener('click', async () => {
       const btn = q('#mass-apply');
       const t = targets();
-      if (!t.length || !m.coId) return;
+      if ((!t.length && !m.setDefault) || !m.coId) return;
       const co = this.costObjects.find(c => c.id === m.coId);
       const mname = m.merchants.find(x => x.id === m.merchantId)?.name || '';
-      if (!confirm(`${t.length} Position(en) von „${mname}“ → ${co.code}${m.accrual > 1 ? `, verteilt auf ${m.accrual} Monate` : ''} zuordnen?`)) return;
+      if (!confirm(`${t.length} Position(en) von „${mname}“ → ${co.code}${m.accrual > 1 ? `, verteilt auf ${m.accrual} Monate` : ''} zuordnen${m.setDefault ? ' und als Händler-Standard merken' : ''}?`)) return;
       btn.disabled = true;
       try {
         const ids = t.map(i => i.id);
@@ -546,7 +548,11 @@ export class JournalController {
             .in('id', ids.slice(i, i + 100));
           if (error) throw error;
         }
-        this.onNotify(`${ids.length} Position(en) → ${co.code} zugeordnet`);
+        if (m.setDefault) {
+          const { error: dErr } = await this.sb.from('fin_merchants').update({ default_cost_object_id: m.coId }).eq('id', m.merchantId);
+          if (dErr) throw new Error('Standard nicht gespeichert (CO-Migration eingespielt?): ' + dErr.message);
+        }
+        this.onNotify(`${ids.length} Position(en) → ${co.code} zugeordnet${m.setDefault ? ', als Standard gemerkt' : ''}`);
         m.preview = null; m.merchantId = '';
         await this.refresh();
       } catch (e) {
@@ -697,6 +703,8 @@ export class JournalController {
     document.getElementById('modal-meta').textContent = `${doc.posting_date} · ${this.getAccountName(bankItem.account_id)} · Quelle: ${doc.source}`;
     document.getElementById('modal-total').textContent = `${bankAmt >= 0 ? '+' : ''}${bankAmt.toFixed(2).replace('.', ',')} €`;
     document.getElementById('chk-save-merchant-rule').checked = false;
+    const ruleLbl = document.querySelector('#chk-save-merchant-rule + span');
+    if (ruleLbl) ruleLbl.textContent = this.coAvailable && this.hasCoColumn ? 'Konto und Kontierung als Standard für diesen Händler merken' : 'Konto als Standard für diesen Händler merken';
 
     const rowsEl = document.getElementById('split-rows');
     rowsEl.innerHTML = '';
@@ -876,6 +884,13 @@ export class JournalController {
             .from('fin_merchants')
             .update({ default_account_id: splits[0].account_id })
             .eq('id', this.activeDoc.fin_merchants.id);
+          if (this.coAvailable && this.hasCoColumn) {
+            // Kontierung gehört zur gemerkten Zuordnung (leer = Standard entfernen)
+            const { error: coErr } = await this.sb.from('fin_merchants')
+              .update({ default_cost_object_id: splits[0].cost_object_id || null })
+              .eq('id', this.activeDoc.fin_merchants.id);
+            if (coErr) this.onNotify('Standard-Kontierung nicht gespeichert (CO-Migration eingespielt?): ' + coErr.message);
+          }
         }
 
         await this.ledger.reclassifyOrSplitDocument(

@@ -52,6 +52,7 @@ export class LedgerService {
   constructor(supabase) {
     this.sb = supabase;
     this.merchantCache = new Map();
+    this.closedCostObjects = new Set(); // abgeschlossene Kontierungsobjekte: nie automatisch zuordnen
     this.pendingMerchantUpserts = new Map();
     // Notausgang: Hängen Händler-Schreibzugriffe (Zeitüberschreitung), werden sie für den Rest des Imports
     // übersprungen – sonst blockiert jede Zeile ~45 s. Gebucht wird dann ohne Händlerverknüpfung.
@@ -80,13 +81,27 @@ export class LedgerService {
 
     // 1. Alle vorhandenen Händler inkl. gespeicherter default_account_id vorab laden
     try {
-      const { data } = await callWithRetry(
-        () => this.sb.from('fin_merchants').select('id, name, default_account_id').limit(5000),
+      // default_cost_object_id existiert erst nach der CO-Migration: bei Fehler ohne die Spalte erneut laden
+      let res = await callWithRetry(
+        () => this.sb.from('fin_merchants').select('id, name, default_account_id, default_cost_object_id').limit(5000),
         { timeoutMs: 15000, retries: 2, label: 'Händlerregeln laden', onRetry }
       );
-      (data || []).forEach(m => {
+      if (res.error && /default_cost_object_id/.test(res.error.message || '')) {
+        res = await callWithRetry(
+          () => this.sb.from('fin_merchants').select('id, name, default_account_id').limit(5000),
+          { timeoutMs: 15000, retries: 2, label: 'Händlerregeln laden', onRetry }
+        );
+      }
+      (res.data || []).forEach(m => {
         if (m?.name) this.merchantCache.set(m.name.trim().toLowerCase(), m);
       });
+      if ((res.data || []).some(m => m?.default_cost_object_id)) {
+        const { data: closed } = await callWithRetry(
+          () => this.sb.from('fin_cost_objects').select('id').eq('status', 'CLOSED'),
+          { timeoutMs: 12000, retries: 1, label: 'Abgeschlossene Kontierungsobjekte laden', onRetry }
+        );
+        this.closedCostObjects = new Set((closed || []).map(c => c.id));
+      }
     } catch (e) {
       console.warn('Laden fin_merchants übersprungen:', e.message || e);
     }
@@ -164,6 +179,15 @@ export class LedgerService {
     if (error) {
       if (error.code === '23505') return { skipped: true, targetAccountId: resolvedTarget };
       throw error;
+    }
+    // Standard-Kontierungsobjekt des Händlers (nur auf echte Zielkonten, nicht auf das Klärungskonto)
+    const coId = merchant?.default_cost_object_id;
+    if (coId && resolvedTarget !== '4990' && !this.closedCostObjects.has(coId)) {
+      try {
+        await this.applyCostObjects(data, [{ cost_object_id: coId }]); // Positionsreihenfolge: [Bank, Gegenkonto]
+      } catch (e) {
+        diag.add('Händler-Standardkontierung fehlgeschlagen: ' + (e.message || e));
+      }
     }
     return { id: data, skipped: false, targetAccountId: resolvedTarget };
   }
