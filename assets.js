@@ -105,12 +105,91 @@
     };
   }
 
+  const ASSETS_STORAGE_KEY = 'stash_real_assets_v1';
+
+  /** Verbleibende Garantietage bis warrantyEndDate (null ohne Datum, negativ wenn abgelaufen). */
+  function warrantyDaysRemaining(asset, targetDate = new Date()) {
+    const raw = pick(asset, 'warrantyEndDate', 'warranty_end_date');
+    if (!raw) return null;
+    const end = toYmd(raw);
+    const ref = toYmd(targetDate || new Date());
+    if (!end || !ref) return null;
+    const endMs = Date.UTC(end.y, end.m - 1, end.d);
+    const refMs = Date.UTC(ref.y, ref.m - 1, ref.d);
+    return Math.round((endMs - refMs) / 86400000);
+  }
+
+  /** Normalisiert ein Asset-Objekt (camelCase/snake_case) mit sicheren Standardwerten. */
+  function normalizeAsset(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const category = pick(raw, 'category', 'category');
+    const model = pick(raw, 'valuationModel', 'valuation_model');
+    const attachments = Array.isArray(raw.attachments) ? raw.attachments : [];
+    const useful = pick(raw, 'usefulLifeYears', 'useful_life_years');
+    const manual = pick(raw, 'manualCurrentValue', 'manual_current_value');
+    return {
+      id: raw.id || null,
+      user_id: pick(raw, 'userId', 'user_id') || null,
+      name: String(raw.name || '').trim(),
+      category: ASSET_CATEGORIES[category] ? category : 'OTHER',
+      purchase_date: String(pick(raw, 'purchaseDate', 'purchase_date') || '').slice(0, 10),
+      purchase_price: Math.max(0, Number(pick(raw, 'purchasePrice', 'purchase_price')) || 0),
+      valuation_model: VALUATION_MODELS[model] ? model : 'MANUAL_CONSTANT',
+      useful_life_years: useful != null && useful !== '' ? Number(useful) : null,
+      residual_value: Math.max(0, Number(pick(raw, 'residualValue', 'residual_value')) || 0),
+      manual_current_value: manual != null && manual !== '' ? Math.max(0, Number(manual) || 0) : null,
+      linked_transaction_id: pick(raw, 'linkedTransactionId', 'linked_transaction_id') || null,
+      warranty_end_date: pick(raw, 'warrantyEndDate', 'warranty_end_date') ? String(pick(raw, 'warrantyEndDate', 'warranty_end_date')).slice(0, 10) : null,
+      serial_number: pick(raw, 'serialNumber', 'serial_number') || null,
+      notes: raw.notes || null,
+      attachments
+    };
+  }
+
+  /**
+   * Migriert bestehende App-State-/localStorage-Objekte ohne `assets`-Array,
+   * sodass ältere Stände nicht abstürzen.
+   */
+  function migrateAssetsState(state) {
+    const base = state && typeof state === 'object' && !Array.isArray(state) ? { ...state } : {};
+    const list = Array.isArray(base.assets) ? base.assets.map(normalizeAsset).filter(Boolean) : [];
+    base.assets = list;
+    return base;
+  }
+
+  function readAssetsFromStorage(key = ASSETS_STORAGE_KEY) {
+    try {
+      if (typeof localStorage === 'undefined') return [];
+      const raw = localStorage.getItem(key);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed.map(normalizeAsset).filter(Boolean);
+      return migrateAssetsState(parsed).assets;
+    } catch {
+      return [];
+    }
+  }
+
+  function writeAssetsToStorage(assets, key = ASSETS_STORAGE_KEY) {
+    try {
+      if (typeof localStorage === 'undefined') return;
+      const clean = migrateAssetsState({ assets }).assets;
+      localStorage.setItem(key, JSON.stringify(clean));
+    } catch { /* Quota/Privacy-Modus ignorieren */ }
+  }
+
   const api = {
+    ASSETS_STORAGE_KEY,
     ASSET_CATEGORIES,
     VALUATION_MODELS,
     monthsBetween,
     calculateAssetValue,
-    summarizeAssets
+    summarizeAssets,
+    warrantyDaysRemaining,
+    normalizeAsset,
+    migrateAssetsState,
+    readAssetsFromStorage,
+    writeAssetsToStorage
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

@@ -94,4 +94,21 @@ assert.strictEqual(summary.currentTotal, 8700); // 5500 + 3200
 assert.strictEqual(summary.depreciationTotal, 5300);
 assert.strictEqual(summary.depreciationPct, 37.86);
 
+// 7. State-Migration für alte localStorage-Stände ohne assets-Array
+assert.deepStrictEqual(A.migrateAssetsState(null), { assets: [] });
+assert.deepStrictEqual(A.migrateAssetsState({ version: 1 }), { version: 1, assets: [] });
+assert.deepStrictEqual(A.migrateAssetsState({ assets: 'broken' }), { assets: [] });
+const migrated = A.migrateAssetsState({
+  version: 2,
+  assets: [{ name: 'Klavier', category: 'MUSIC_ART', purchaseDate: '2022-05-01', purchasePrice: 8000, valuationModel: 'MANUAL_CONSTANT' }]
+});
+assert.strictEqual(migrated.version, 2);
+assert.strictEqual(migrated.assets.length, 1);
+assert.strictEqual(migrated.assets[0].purchase_price, 8000);
+assert.deepStrictEqual(migrated.assets[0].attachments, []);
+
+// 8. Restgarantie-Tage
+assert.strictEqual(A.warrantyDaysRemaining({ warrantyEndDate: '2026-12-20' }, new Date('2026-12-05T12:00:00Z')), 15);
+assert.strictEqual(A.warrantyDaysRemaining({ warrantyEndDate: null }), null);
+
 console.log('assets.test.js: alle Tests bestanden');

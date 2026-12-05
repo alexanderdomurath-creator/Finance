@@ -1,10 +1,11 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
-import { LedgerService, diag } from './ledger.js?v=56';
-import { BankImporter, BANK_PROFILES } from './importer.js?v=56';
-import { JournalController } from './journalView.js?v=56';
-import { DashboardController } from './dashboard.js?v=56';
-import { CostObjectController } from './costObjects.js?v=56';
-import { showDrilldown } from './drilldown.js?v=56';
+import { LedgerService, diag } from './ledger.js?v=57';
+import { BankImporter, BANK_PROFILES } from './importer.js?v=57';
+import { JournalController } from './journalView.js?v=57';
+import { DashboardController } from './dashboard.js?v=57';
+import { CostObjectController } from './costObjects.js?v=57';
+import { AssetsController } from './assetsView.js?v=57';
+import { showDrilldown } from './drilldown.js?v=57';
 
 const SUPABASE_URL = 'https://odaxtofsxgzptrmwmpge.supabase.co';           // gleiches Projekt wie Fuel & Flow
 const SUPABASE_ANON_KEY = 'sb_publishable_g6QltrJ_o277vLibdAx8AQ_XY74jXcq'; // publishable Key, Schutz liegt in RLS
@@ -34,6 +35,11 @@ const ledger = new LedgerService(sb);
 const importer = new BankImporter(sb, ledger);
 const journal = new JournalController(sb, ledger, toast);
 const costObjects = new CostObjectController(sb, toast);
+const appState = window.FinAssets.migrateAssetsState({ assets: window.FinAssets.readAssetsFromStorage() });
+const realAssets = new AssetsController(sb, toast, (list) => {
+  appState.assets = list;
+  dashboard.realAssets = list;
+});
 
 const dashboard = new DashboardController(sb, toast, (tab, filter) => {
   if (filter) journal.filterMode = filter;
@@ -42,7 +48,7 @@ const dashboard = new DashboardController(sb, toast, (tab, filter) => {
 });
 
 let accounts = [];
-let currentTab = ['dash', 'import', 'tx', 'depot', 'co', 'accounts'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'dash';
+let currentTab = ['dash', 'import', 'tx', 'depot', 'assets', 'co', 'accounts'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'dash';
 let pendingImport = null; // { file, profileKey, bankAccountId, rows }
 
 // ---------- Auth ----------
@@ -126,7 +132,17 @@ function render() {
   const old = $('tab-content');
   const fresh = old.cloneNode(false);
   old.replaceWith(fresh);
-  ({ dash: renderDash, import: renderImport, tx: renderTx, depot: renderDepot, co: renderCo, accounts: renderAccounts })[currentTab]();
+  ({ dash: renderDash, import: renderImport, tx: renderTx, depot: renderDepot, assets: renderAssets, co: renderCo, accounts: renderAccounts })[currentTab]();
+}
+
+// ----- Sachwerte & Inventar -----
+async function renderAssets() {
+  const root = $('tab-content');
+  try {
+    await realAssets.init(root);
+  } catch (e) {
+    root.innerHTML = `<div class="${CARD} text-amber-400 text-sm">Sachwerte laden fehlgeschlagen: ${esc(e.message || e)}</div>`;
+  }
 }
 
 // ----- Kontierung (Kostenstellen & Innenaufträge) -----

@@ -79,6 +79,12 @@ assert.strictEqual(bal.get('2110'), -80);
 const nw = R.netWorth(docs, accounts);
 assert.strictEqual(nw.net, nw.assets + nw.liabilities);
 assert.strictEqual(nw.liabilities, -80);
+const nwTotal = R.netWorth(docs, accounts, [
+  { purchasePrice: 5000, valuationModel: 'MANUAL_CONSTANT', manualCurrentValue: 4500 }
+]);
+assert.strictEqual(nwTotal.liquidNet, nw.net);
+assert.strictEqual(nwTotal.realAssets, 4500);
+assert.strictEqual(nwTotal.totalNet, nw.net + 4500);
 assert.deepStrictEqual(R.openClearing(docs), { count: 1, sum: 20 });
 
 // Matrix & CSV

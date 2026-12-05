@@ -201,15 +201,36 @@
   /**
    * Nettovermögen aus dem Hauptbuch: Summe der Aktiv- und Passivkonten (Kartenschuld ist negativ).
    * Offene, noch nicht von der Bank abgebuchte Kassenbons (1900, negativ) zählen als Verbindlichkeit mit.
+   * Optional: `realAssets` (Array aus fin_assets oder vorab berechneter Gesamtwert) für totalNet.
    */
-  function netWorth(docs, accounts) {
+  function netWorth(docs, accounts, realAssets = null) {
     const map = accounts instanceof Map ? accounts : accountMap(accounts);
     let assets = 0, liabilities = 0;
     for (const [id, v] of balances(docs)) {
       const a = accInfo(map, id);
       if (a.cls === 'asset') assets += v; else if (a.cls === 'liability') liabilities += v;
     }
-    return { assets: r2(assets), liabilities: r2(liabilities), net: r2(assets + liabilities) };
+    const liquidNet = r2(assets + liabilities);
+    if (realAssets == null) {
+      return { assets: r2(assets), liabilities: r2(liabilities), net: liquidNet };
+    }
+    let realTotal = 0;
+    if (typeof realAssets === 'number' && Number.isFinite(realAssets)) {
+      realTotal = r2(Math.max(0, realAssets));
+    } else if (Array.isArray(realAssets) && realAssets.length) {
+      const FA = root.FinAssets || (typeof require === 'function' ? (() => { try { return require('./assets.js'); } catch { return null; } })() : null);
+      if (FA && typeof FA.calculateAssetValue === 'function') {
+        realTotal = r2(realAssets.reduce((s, a) => s + FA.calculateAssetValue(a), 0));
+      }
+    }
+    return {
+      assets: r2(assets),
+      liabilities: r2(liabilities),
+      net: liquidNet,
+      liquidNet,
+      realAssets: realTotal,
+      totalNet: r2(liquidNet + realTotal)
+    };
   }
 
   /** Offene Klärungsfälle (alle Zeiträume): Anzahl Belege und Summe auf 4990. */

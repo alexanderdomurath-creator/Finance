@@ -23,6 +23,8 @@ export class DashboardController {
     this.anchor = nowMonth();
     this.docs = null;
     this.costObjects = [];
+    this.realAssets = [];
+    this.includeRealAssets = false;
     this.hasCo = true; // false, solange die CO-Migration fehlt
     this.accounts = [];
     this.loadedAt = null;
@@ -41,6 +43,8 @@ export class DashboardController {
     const { data: cos, error: coErr } = await this.sb.from('fin_cost_objects').select('*').order('code');
     this.costObjects = coErr ? [] : (cos || []);
     this.hasCo = !coErr;
+    const { data: assetRows, error: assetErr } = await this.sb.from('fin_assets').select('*');
+    this.realAssets = assetErr ? (window.FinAssets?.readAssetsFromStorage() || []) : (assetRows || []);
     const coCols = this.hasCo ? ', cost_object_id, accrual_months' : '';
     for (let from = 0; ; from += 1000) {
       const { data, error } = await this.sb
@@ -85,7 +89,13 @@ export class DashboardController {
     const cur = R.summarize(docs, map, range);
     const old = prev ? R.summarize(docs, map, prev) : null;
     const clearing = R.openClearing(docs);
-    const nw = R.netWorth(docs, map);
+    const nw = R.netWorth(docs, map, this.realAssets);
+    const hasRealAssets = this.realAssets.length > 0;
+    const showTotalNw = hasRealAssets && this.includeRealAssets;
+    const nwDisplay = showTotalNw ? nw.totalNet : nw.liquidNet;
+    const nwSub = showTotalNw
+      ? `Konten ${eur0(nw.assets)} · Sachwerte ${eur0(nw.realAssets)} · Schulden ${eur0(nw.liabilities)}`
+      : `Konten ${eur0(nw.assets)} · Schulden ${eur0(nw.liabilities)}`;
     const bal = R.balances(docs);
     const seriesFrom = range.kind === 'all' ? R.addMonths(range.toMonth, -Math.min(35, Math.max(11, R.monthRange(range.fromMonth, range.toMonth).length - 1))) : range.kind === 'last12' ? range.fromMonth : R.addMonths(range.toMonth, -11);
     const series = R.monthlySeries(docs, map, seriesFrom, range.toMonth);
@@ -105,6 +115,15 @@ export class DashboardController {
           </div>
         </div>
 
+        ${hasRealAssets ? `
+        <div class="flex flex-wrap items-center justify-between gap-2 bg-zinc-900/70 border border-zinc-800 rounded-xl px-3 py-2 text-xs">
+          <span class="text-zinc-400">Vermögensansicht:</span>
+          <div class="flex bg-zinc-950 p-0.5 rounded-lg border border-zinc-800">
+            <button data-nw-mode="liquid" class="px-2.5 py-1 rounded ${!this.includeRealAssets ? SEG_ON : SEG_OFF}">Nur liquide Mittel</button>
+            <button data-nw-mode="total" class="px-2.5 py-1 rounded ${this.includeRealAssets ? SEG_ON : SEG_OFF}">Gesamtvermögen (inkl. Sachwerte)</button>
+          </div>
+        </div>` : ''}
+
         ${clearing.count ? `
         <button id="dash-clearing" class="w-full text-left bg-amber-500/10 border border-amber-500/30 text-amber-300 rounded-xl px-4 py-3 text-sm hover:bg-amber-500/15">
           <b>${clearing.count} Beleg${clearing.count === 1 ? '' : 'e'}</b> warten auf Zuordnung (Konto 4990, ${eur(clearing.sum)}) – ohne Zuordnung sind Kategorien unvollständig. <span class="underline">Jetzt klären →</span>
@@ -114,7 +133,7 @@ export class DashboardController {
           ${this.tile('Einnahmen', eur(cur.income), 'text-emerald-400', this.delta(cur.income, old?.income, true))}
           ${this.tile('Ausgaben', eur(cur.expense), 'text-zinc-100', this.delta(cur.expense, old?.expense, false))}
           ${this.tile('Saldo', (cur.net > 0 ? '+' : '') + eur(cur.net), cur.net >= 0 ? 'text-emerald-400' : 'text-amber-400', cur.savingsRate == null ? 'keine Einnahmen' : `Sparquote ${pct(cur.savingsRate)}`)}
-          ${this.tile('Nettovermögen', eur(nw.net), nw.net >= 0 ? 'text-zinc-100' : 'text-amber-400', `Konten ${eur0(nw.assets)} · Schulden ${eur0(nw.liabilities)}`)}
+          ${this.tile(showTotalNw ? 'Gesamtvermögen' : 'Nettovermögen', eur(nwDisplay), nwDisplay >= 0 ? 'text-zinc-100' : 'text-amber-400', nwSub)}
         </div>
 
         <div class="${CARD}">
@@ -173,6 +192,7 @@ export class DashboardController {
       </div>`;
 
     this.el.querySelectorAll('[data-kind]').forEach(b => b.onclick = () => this.setPeriod(b.dataset.kind));
+    this.el.querySelectorAll('[data-nw-mode]').forEach(b => b.onclick = () => { this.includeRealAssets = b.dataset.nwMode === 'total'; this.render(); });
     this.el.querySelectorAll('[data-nav]').forEach(b => b.onclick = () => { this.anchor = R.shiftAnchor(this.kind, this.anchor, Number(b.dataset.nav)); this.render(); });
     this.el.querySelectorAll('[data-drill-co]').forEach(b => b.onclick = e => { e.preventDefault(); e.stopPropagation(); this.drillCo(b.dataset.drillCo, b.dataset.drillMode); });
     this.el.querySelector('#dash-clearing')?.addEventListener('click', () => this.onNavigate('tx', 'unassigned'));
