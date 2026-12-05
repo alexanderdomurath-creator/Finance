@@ -35,14 +35,20 @@
     return m;
   }
 
-  // DB-Stufen (Deckungsbeitragsrechnung): Oberkonten, an denen die Kostenarten per parent_id hängen.
-  const DB_GROUPS = { '4010': 1, '4020': 2, '4030': 3 };
+  // DB-Stufen (Deckungsbeitragsrechnung): reine Auswertungsdimension je Konto, unabhängig von der Hierarchie.
+  // Nicht aufgeführte Aufwandskonten = DB II; Klärungskonto/Ertragskonten ohne Eintrag = 0.
+  const DB_BY_ACCOUNT = {
+    '3000': 1, '4310': 1, '4320': 1, '4340': 1, '4710': 1,   // Gehalt, Miete, Strom/Gas, GEZ, Versicherungen
+    '4650': 3, '1020': 3, '1110': 3, '1120': 3                // Spenden; Sparen = Umbuchung auf Tagesgeld/Depots
+  };
   const DB_NAMES = { 1: 'DB I – Fixe Lebenshaltung', 2: 'DB II – Variable Ausgaben', 3: 'DB III – Sparen & Spenden', 0: 'Ohne DB-Stufe' };
-  /** DB-Stufe (1–3) eines Kontos über sein Oberkonto, sonst 0 (z. B. Klärungskonto 4990). */
+  /** DB-Stufe (1–3) eines Kontos (eigene Zuordnung, sonst die des Oberkontos, sonst DB II für Aufwand), sonst 0. */
   function dbLevel(map, id) {
     const a = map.get(String(id));
     if (!a) return 0;
-    return DB_GROUPS[a.id] || DB_GROUPS[a.parent] || 0;
+    if (DB_BY_ACCOUNT[a.id]) return DB_BY_ACCOUNT[a.id];
+    if (a.parent && DB_BY_ACCOUNT[a.parent]) return DB_BY_ACCOUNT[a.parent];
+    return a.cls === 'expense' && a.id !== '4990' ? 2 : 0;
   }
 
   function accInfo(map, id) {

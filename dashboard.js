@@ -232,7 +232,7 @@ export class DashboardController {
       ${cur.db[0] ? row('– ' + N[0] + ' (z. B. ungeklärt 4990)', cur.db[0], od?.[0], { sub: true }) : ''}
       ${row('= Rest (Saldo)', c.rest, oc?.rest, { bold: true, tone: tone(c.rest) })}
       </tbody></table></div>
-      <p class="text-xs text-zinc-500 mt-2">Die Stufe einer Kostenart ergibt sich aus ihrem Oberkonto (4010 / 4020 / 4030). Einnahmen nur aus Ertragskonten, Umbuchungen zählen nicht.</p>`;
+      <p class="text-xs text-zinc-500 mt-2">Die Stufe einer Kostenart ist je Konto hinterlegt (je Konto in report.js; sonst DB II). Einnahmen nur aus Ertragskonten, Umbuchungen zählen nicht.</p>`;
   }
 
   categoryList(cur, old) {

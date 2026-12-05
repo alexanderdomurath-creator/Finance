@@ -7,28 +7,27 @@ const accounts = [
   { id: '1110', name: 'TR Verrechnung', account_class: 'asset' },
   { id: '1900', name: 'Verrechnung Ember', account_class: 'asset' },
   { id: '2110', name: 'DKB Visa', account_class: 'liability' },
-  { id: '3010', name: 'Gehalt', account_class: 'income' },
-  { id: '4010', name: 'DB I – Fixe Lebenshaltung', account_class: 'expense' },
-  { id: '4020', name: 'DB II – Variable Ausgaben', account_class: 'expense' },
-  { id: '4030', name: 'DB III – Sparen & Spenden', account_class: 'expense' },
-  { id: '4100', name: 'Lebensmittel', account_class: 'expense', parent_id: '4020' },
-  { id: '4200', name: 'Miete', account_class: 'expense', parent_id: '4010' },
-  { id: '4300', name: 'Sparen', account_class: 'expense', parent_id: '4030' },
+  { id: '3000', name: 'Gehalt', account_class: 'income' },
+  { id: '4100', name: 'Lebensmittel', account_class: 'expense' },
+  { id: '4300', name: 'Wohnen & Nebenkosten', account_class: 'expense' },
+  { id: '4310', name: 'Miete', account_class: 'expense', parent_id: '4300' },
+  { id: '4600', name: 'Persönliches & Familie', account_class: 'expense' },
+  { id: '4650', name: 'Spenden', account_class: 'expense', parent_id: '4600' },
   { id: '4990', name: 'Klärung', account_class: 'expense' }
 ];
 const doc = (date, merchant, items, status = 'cleared') => ({ posting_date: date, status, fin_merchants: merchant ? { name: merchant } : null, fin_document_items: items.map(([a, m]) => ({ account_id: a, amount: m })) });
 
 const docs = [
-  doc('2026-10-01', 'Arbeitgeber', [['1010', 3000], ['3010', -3000]]),
-  doc('2026-10-02', 'Vermieter', [['4200', 1000], ['1010', -1000]]),
+  doc('2026-10-01', 'Arbeitgeber', [['1010', 3000], ['3000', -3000]]),
+  doc('2026-10-02', 'Vermieter', [['4310', 1000], ['1010', -1000]]),
   doc('2026-10-05', 'REWE', [['4100', 50], ['1010', -50]]),
-  doc('2026-11-01', 'Arbeitgeber', [['1010', 3000], ['3010', -3000]]),
+  doc('2026-11-01', 'Arbeitgeber', [['1010', 3000], ['3000', -3000]]),
   doc('2026-11-03', 'REWE', [['4100', 80], ['2110', -80]]),
   doc('2026-11-04', 'Unbekannt', [['4990', 20], ['1010', -20]], 'open'),
   doc('2026-11-05', 'REWE', [['4100', 999], ['1010', -999]], 'reversed'),     // storniert: zählt nie
   doc('2026-11-06', null, [['1110', 500], ['1010', -500]]),                    // Umbuchung: weder Einnahme noch Ausgabe
-  doc('2026-11-08', 'Sparplan', [['4300', 200], ['1010', -200]]),
-  doc('2026-11-09', 'Vermieter', [['4200', 1000], ['1010', -1000]]),
+  doc('2026-11-08', 'Sparplan', [['4650', 200], ['1010', -200]]),
+  doc('2026-11-09', 'Vermieter', [['4310', 1000], ['1010', -1000]]),
   doc('2026-11-07', 'Händler X', [['4100', -10], ['1010', 10]])                // Erstattung mindert Ausgaben
 ];
 
@@ -40,7 +39,7 @@ assert.strictEqual(s.unclear, 20);
 assert.strictEqual(s.unclearCount, 1);
 assert.strictEqual(s.net, 1710);
 assert.ok(Math.abs(s.savingsRate - 0.57) < 1e-9);
-assert.deepStrictEqual(s.byCategory.map(c => [c.id, c.amount]), [['4200', 1000], ['4300', 200], ['4100', 70], ['4990', 20]]);
+assert.deepStrictEqual(s.byCategory.map(c => [c.id, c.amount]), [['4310', 1000], ['4650', 200], ['4100', 70], ['4990', 20]]);
 // DB-Kaskade: Einnahmen 3000 − DB I 1000 = 2000 − DB II 70 = 1930 − (DB III 200 + ohne Stufe 20) = 1710
 assert.deepStrictEqual(s.db, { 0: 20, 1: 1000, 2: 70, 3: 200 });
 assert.deepStrictEqual(s.cascade, { db1: 2000, db2: 1930, rest: 1710 });
@@ -85,13 +84,13 @@ assert.deepStrictEqual(R.openClearing(docs), { count: 1, sum: 20 });
 // Matrix & CSV
 const mx = R.monthMatrix(docs, accounts, R.periodRange('quarter', '2026-11'));
 assert.deepStrictEqual(mx.months, ['2026-10', '2026-11', '2026-12']);
-assert.strictEqual(mx.rows[0].id, '3010');       // Erträge zuerst
-assert.deepStrictEqual(mx.rows.map(r => r.id), ['3010', '4200', '4100', '4300', '4990']); // dann nach DB-Stufe, Klärung zuletzt
+assert.strictEqual(mx.rows[0].id, '3000');       // Erträge zuerst
+assert.deepStrictEqual(mx.rows.map(r => r.id), ['3000', '4310', '4100', '4650', '4990']); // dann nach DB-Stufe, Klärung zuletzt
 const csv = R.monthMatrixCsv(mx);
 assert.ok(csv.startsWith('﻿Konto;Bezeichnung;Art;DB-Stufe;2026-10'));
 assert.ok(csv.includes('Saldo'));
 assert.ok(csv.includes('Summe DB I – Fixe Lebenshaltung'));
-assert.ok(csv.includes('4200;Miete;Aufwand;DB I;'));
+assert.ok(csv.includes('4310;Miete;Aufwand;DB I;'));
 assert.ok(R.toCsv([['=1+1', 'a;b', 'x"y']]).includes("'=1+1;\"a;b\";\"x\"\"y\""));
 assert.ok(R.documentsCsv(docs, accounts, nov).split('\r\n').length === 1 + 7); // ohne Storno
 
