@@ -96,12 +96,12 @@
   }
 
   // docs: [{ id, posting_date, amount (Bankseite, mit Vorzeichen), text (Händler + Verwendungszweck) }]
-  // Greedy: je Zahlung der beste noch freie Bankumsatz (gleiches Vorzeichen, Betrag ±0,01 €, ≤ maxDays Tage; „PayPal“ im Text bevorzugt).
+  // Greedy: je Zahlung der beste noch freie Bankumsatz (gleiches Vorzeichen, Betrag ±0,01 €, ≤ maxDays Tage; Treffer des Parameters hint (Standard „PayPal“) im Text bevorzugt).
   // ambiguous = es gab mehrere gleichwertige Kandidaten → Nutzer prüft selbst.
-  function matchPayments(payments, docs, maxDays = 5) {
+  function matchPayments(payments, docs, maxDays = 5, hint = /paypal/i) {
     const used = new Set();
     const matches = [], unmatched = [];
-    const score = d => /paypal/i.test(d.text || '') ? 0 : 1;
+    const score = d => hint.test(d.text || '') ? 0 : 1;
     for (const p of [...payments].sort((a, b) => a.date.localeCompare(b.date))) {
       const cands = docs
         .filter(d => !used.has(d.id) && Math.sign(d.amount) === Math.sign(p.amount) &&

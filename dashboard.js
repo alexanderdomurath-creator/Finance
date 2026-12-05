@@ -252,6 +252,10 @@ export class DashboardController {
     if (!this.hasCo || !this.costObjects.length) return '';
     const rep = R.costObjectReport(docs, map, this.costObjects, range);
     if (!rep.rows.length) return '';
+    // Monatsverlauf: immer die letzten 12 Monate bis zum Ende des gewählten Zeitraums
+    const trendTo = range.toMonth, trendFrom = R.addMonths(trendTo, -11);
+    const trend = new Map(R.costObjectReport(docs, map, this.costObjects, { fromMonth: trendFrom, toMonth: trendTo }).rows.map(r => [r.id, r]));
+    const trendMonths = R.monthRange(trendFrom, trendTo);
     const bar = r => {
       if (r.budget == null) return '';
       const w = Math.min(100, Math.max(0, (r.ratio || 0) * 100));
@@ -270,7 +274,31 @@ export class DashboardController {
         </div>
         ${bar(r)}
         <div class="text-[11px] mt-0.5 flex justify-between gap-2"><span>${diffTxt}${r.ratio != null ? ` <span class="text-zinc-500">· ${pct(r.ratio)}</span>` : ''}</span>${isIO ? `<span class="text-zinc-500">gesamt${r.istPeriod !== r.ist ? ', im Zeitraum ' + eur(r.istPeriod) : ''}</span>` : ''}</div>
+        ${isIO ? '' : trendChart(r)}
       </div>`;
+    };
+    const trendChart = r => {
+      const co = this.costObjects.find(c => c.id === r.id), t = trend.get(r.id);
+      if (!co || !t) return '';
+      const monthBudget = m => (co.monthly_budget == null || (co.valid_from && m < co.valid_from.slice(0, 7)) || (co.valid_to && m > co.valid_to.slice(0, 7)) ? null : Number(co.monthly_budget));
+      const vals = trendMonths.map(m => ({ m, v: t.byMonth[m] || 0, b: monthBudget(m) }));
+      if (!vals.some(x => x.v)) return '';
+      const max = Math.max(1, ...vals.map(x => Math.max(x.v, x.b || 0)));
+      const W = 480, H = 110, pl = 4, pr = 4, pt = 6, pb = 18, bw = (W - pl - pr) / vals.length;
+      const y = v => pt + (H - pt - pb) * (1 - Math.max(0, v) / max);
+      const bars = vals.map((x, i) => {
+        const w = Math.max(3, bw * 0.55), cx = pl + i * bw + bw / 2, over = x.b != null && x.v > x.b;
+        const tip = `${R.monthLabel(x.m)}: Ist ${eur(x.v)}${x.b != null ? `, Budget ${eur(x.b)}` : ''}`;
+        return `<g><title>${esc(tip)}</title><rect x="${(cx - w / 2).toFixed(1)}" y="${y(x.v).toFixed(1)}" width="${w.toFixed(1)}" height="${Math.max(0, H - pb - y(x.v)).toFixed(1)}" rx="2" fill="${over ? '#f59e0b' : '#10b981'}"/>
+          <text x="${cx.toFixed(1)}" y="${H - 5}" text-anchor="middle" font-size="9" fill="#71717a">${R.monthShort(x.m)}</text></g>`;
+      }).join('');
+      const budgetPts = vals.map((x, i) => x.b == null ? null : [pl + i * bw, pl + (i + 1) * bw, y(x.b)]).filter(Boolean);
+      const budgetLine = budgetPts.map(([x1, x2, yy]) => `<line x1="${x1.toFixed(1)}" x2="${x2.toFixed(1)}" y1="${yy.toFixed(1)}" y2="${yy.toFixed(1)}" stroke="#e4e4e7" stroke-width="1.5" stroke-dasharray="4 3"/>`).join('');
+      const sum = vals.reduce((a, x) => a + x.v, 0);
+      return `<details class="mt-1.5"><summary class="text-[11px] text-zinc-500 cursor-pointer hover:text-zinc-300">Monatsverlauf (12 Monate, Ø ${eur0(sum / vals.length)} / Monat)</summary>
+        <svg viewBox="0 0 ${W} ${H}" class="w-full h-auto mt-1" role="img" aria-label="Monatsverlauf ${esc(r.code)}"><line x1="${pl}" x2="${W - pr}" y1="${H - pb}" y2="${H - pb}" stroke="#3f3f46"/>${bars}${budgetLine}
+          <text x="${W - pr}" y="${pt + 8}" text-anchor="end" font-size="9" fill="#52525b">${eur0(max)}</text></svg>
+        <div class="text-[10px] text-zinc-500">gestrichelt = Monatsbudget · gelb = über Budget</div></details>`;
     };
     const group = (type, title) => {
       const g = rep.rows.filter(r => r.type === type);

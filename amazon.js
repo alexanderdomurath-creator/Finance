@@ -1,0 +1,115 @@
+// Stash: Amazon-Bestellverlauf (Datenexport „Meine Daten anfordern“, Retail.OrderHistory CSV) einlesen und mit offenen Bankumsätzen (4990) abgleichen.
+// DOM-/netzwerkfrei – im Browser global `FinAmazon`, in Node per require(). Liefert Zahlungen im selben Format wie paypal.js.
+// ACHTUNG: Spaltennamen des Exports sind aus dem Gedächtnis (en, einige de-Aliasse) – mit einer echten Datei gegenprüfen.
+(function (root) {
+  'use strict';
+
+  const isNode = typeof module !== 'undefined' && module.exports;
+  const P = isNode ? require('./parse.js') : root.FinParse;
+  const PP = isNode ? require('./paypal.js') : root.FinPayPal;
+
+  const COLS = {
+    order: ['Order ID', 'Bestellnummer'],
+    orderDate: ['Order Date', 'Bestelldatum'],
+    shipDate: ['Ship Date', 'Versanddatum'],
+    currency: ['Currency', 'Währung'],
+    total: ['Total Owed', 'Gesamtbetrag'],
+    subtotal: ['Shipment Item Subtotal'],
+    tax: ['Shipment Item Subtotal Tax'],
+    product: ['Product Name', 'Produktname'],
+    qty: ['Quantity', 'Anzahl'],
+    status: ['Order Status', 'Bestellstatus']
+  };
+  const CANCELLED_RE = /cancel|storniert|abgebrochen/i;
+
+  const clean = h => String(h || '').replace(/^﻿/, '').trim();
+  function pick(o, key) {
+    for (const k of COLS[key]) if (o[k] != null && String(o[k]).trim() !== '') return String(o[k]).trim();
+    return '';
+  }
+
+  function findHeader(rows) {
+    for (let i = 0; i < Math.min(rows.length, 30); i++) {
+      const cells = rows[i].map(clean);
+      if (COLS.order.some(c => cells.includes(c)) && COLS.product.some(c => cells.includes(c)) &&
+          (COLS.total.some(c => cells.includes(c)) || cells.includes('Unit Price'))) return i;
+    }
+    return -1;
+  }
+
+  // Liefert { payments[], skipped, foreignCurrency }. Eine Zahlung = eine Lieferung (Bestellnummer + Versanddatum),
+  // Betrag negativ (Ausgabe). payment = { code, date, name, type, amount, description, positions, orderId, shipments }
+  function parseRows(rows) {
+    const hi = findHeader(rows);
+    if (hi < 0) throw new Error('Kein Amazon-Bestellverlauf erkannt (Spalten „Order ID“ / „Product Name“ fehlen).');
+    const header = rows[hi].map(clean);
+    const objs = rows.slice(hi + 1)
+      .filter(r => r.some(c => String(c).trim() !== ''))
+      .map(r => { const o = {}; header.forEach((h, i) => { if (h) o[h] = r[i] == null ? '' : String(r[i]).trim(); }); return o; });
+
+    let skipped = 0, foreignCurrency = 0;
+    const groups = new Map();
+    for (const o of objs) {
+      const orderId = pick(o, 'order');
+      const orderDate = P.parseDate(pick(o, 'orderDate'));
+      let amount = P.parseNumber(pick(o, 'total'));
+      if (isNaN(amount)) amount = P.parseNumber(pick(o, 'subtotal')) + (P.parseNumber(pick(o, 'tax')) || 0);
+      if (!orderId || isNaN(amount) || amount <= 0 || CANCELLED_RE.test(pick(o, 'status'))) { skipped++; continue; }
+      const cur = pick(o, 'currency');
+      if (cur && cur !== 'EUR') { foreignCurrency++; continue; }
+      // Lieferdatum; ohne Versand (z. B. „Not Available“) das Bestelldatum
+      const date = P.parseDate(pick(o, 'shipDate')) || orderDate;
+      if (!date) { skipped++; continue; }
+      const qty = parseInt(pick(o, 'qty'), 10) || 1;
+      const name = P.stripSensitive(pick(o, 'product')).slice(0, 100);
+      const key = orderId + '|' + date;
+      if (!groups.has(key)) groups.set(key, { orderId, date, items: [] });
+      groups.get(key).items.push({ amount: -amount, description: (qty > 1 ? qty + '× ' : '') + name });
+    }
+
+    const payments = [...groups.values()].map(g => {
+      const total = g.items.reduce((s, i) => s + i.amount, 0);
+      return {
+        code: g.orderId, orderId: g.orderId, date: g.date, name: 'Amazon', type: 'Amazon-Lieferung',
+        amount: Number(total.toFixed(2)),
+        description: g.items.map(i => i.description).join(' · ').slice(0, 200),
+        positions: g.items.map(i => ({ amount: Number(i.amount.toFixed(2)), description: i.description })),
+        shipments: 1
+      };
+    }).sort((a, b) => a.date.localeCompare(b.date));
+    return { payments, skipped, foreignCurrency };
+  }
+
+  // Wie paypal.matchPayments, aber mit Amazon-Besonderheiten: Zeitfenster 7 Tage, „Amazon“ im Bankumsatz bevorzugt.
+  // Lieferungen, die einzeln keinen Bankumsatz finden, werden je Bestellung zusammengefasst und nochmals versucht
+  // (Amazon bucht Teillieferungen manchmal als eine Summe ab).
+  function matchPayments(payments, docs, maxDays = 7) {
+    const hint = /amazon|amzn/i;
+    const first = PP.matchPayments(payments, docs, maxDays, hint);
+    const usedDocs = new Set(first.matches.map(m => m.docId));
+    const byOrder = new Map();
+    for (const p of first.unmatched) {
+      if (!byOrder.has(p.orderId)) byOrder.set(p.orderId, []);
+      byOrder.get(p.orderId).push(p);
+    }
+    const combined = [], stillUnmatched = [];
+    for (const list of byOrder.values()) {
+      if (list.length < 2) { stillUnmatched.push(...list); continue; }
+      combined.push({
+        code: list[0].orderId, orderId: list[0].orderId, date: list[list.length - 1].date, name: 'Amazon',
+        type: 'Amazon-Bestellung', amount: Number(list.reduce((s, p) => s + p.amount, 0).toFixed(2)),
+        description: list.map(p => p.description).join(' · ').slice(0, 200),
+        positions: list.flatMap(p => p.positions), shipments: list.length, parts: list
+      });
+    }
+    const second = PP.matchPayments(combined, docs.filter(d => !usedDocs.has(d.id)), maxDays, hint);
+    for (const p of second.unmatched) stillUnmatched.push(...p.parts);
+    return {
+      matches: [...first.matches, ...second.matches].sort((a, b) => a.payment.date.localeCompare(b.payment.date)),
+      unmatched: stillUnmatched.sort((a, b) => a.date.localeCompare(b.date))
+    };
+  }
+
+  const api = { parseRows, matchPayments, findHeader };
+  if (isNode) module.exports = api; else root.FinAmazon = api;
+})(typeof window !== 'undefined' ? window : globalThis);

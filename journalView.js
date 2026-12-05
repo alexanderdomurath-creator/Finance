@@ -1,5 +1,5 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { decodeFileSmart } from './importer.js?v=30';
+import { decodeFileSmart } from './importer.js?v=32';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const SUMMARY_ACCOUNTS = new Set(['1000', '1100', '2000', '2100']);
 
@@ -76,8 +76,8 @@ export class JournalController {
     this.costObjectFilter = '';     // '' = alle, 'none' = ohne Kontierung, sonst cost_object_id
     this.coAvailable = false;       // true, sobald fin_cost_objects lesbar ist (auch ohne Einträge)
     this.hasCoColumn = true;        // false, falls fin_document_items.cost_object_id noch nicht existiert
-    this.ppResult = null;           // PayPal-Abgleich: { matches: [{ payment, doc, ambiguous }], unmatched, skipped, foreignCurrency }
-    this.ppPending = null;          // PayPal-Zahlung (code, date), deren Vorschlag gerade im Split-Editor offen ist
+    this.ppResult = null;           // PayPal-/Amazon-Abgleich: { label, matches: [{ payment, doc, ambiguous }], unmatched, skipped, foreignCurrency }
+    this.ppPending = null;          // PayPal-/Amazon-Zahlung (code, date), deren Vorschlag gerade im Split-Editor offen ist
     this.bindModalEvents();
   }
 
@@ -209,7 +209,7 @@ export class JournalController {
           </select>` : ''}
           <div class="flex gap-2">
             <button id="btn-paypal" class="bg-zinc-800 hover:bg-zinc-700 text-sky-300 border border-zinc-700 text-sm font-medium px-4 py-2 rounded-lg transition">
-              PayPal-Details
+              PayPal-/Amazon-Details
             </button>
             <button id="btn-reconcile-transfers" class="bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium px-4 py-2 rounded-lg transition">
               Umbuchungen abgleichen
@@ -270,13 +270,18 @@ export class JournalController {
     });
   }
 
-  // --- PayPal-Details: Aktivitätsbericht (CSV) einlesen, offenen 4990-Umsätzen zuordnen, Split-Editor vorbefüllen ---
+  // --- PayPal-/Amazon-Details: Aktivitätsbericht bzw. Bestellverlauf (CSV) einlesen, offenen 4990-Umsätzen zuordnen, Split-Editor vorbefüllen ---
 
   async loadPaypalFile(file) {
-    if (!window.FinPayPal || !window.Papa) throw new Error('PayPal-Modul nicht geladen.');
+    if (!window.FinPayPal || !window.FinAmazon || !window.Papa) throw new Error('PayPal-/Amazon-Modul nicht geladen.');
     const text = (await decodeFileSmart(file)).replace(/^\uFEFF/, '');
     const rows = window.Papa.parse(text, { skipEmptyLines: true }).data;
-    const parsed = window.FinPayPal.parseRows(rows);
+    // Quelle an der Kopfzeile erkennen
+    const mod = window.FinPayPal.findHeader(rows) >= 0 ? window.FinPayPal
+      : window.FinAmazon.findHeader(rows) >= 0 ? window.FinAmazon : null;
+    if (!mod) throw new Error('Weder PayPal-Aktivitätsbericht noch Amazon-Bestellverlauf erkannt.');
+    const label = mod === window.FinAmazon ? 'Amazon' : 'PayPal';
+    const parsed = mod.parseRows(rows);
 
     const { data, error } = await this.sb
       .from('fin_documents')
@@ -294,17 +299,17 @@ export class JournalController {
       return items.length === 2 && items.some(i => i.account_id === '4990') && items.some(i => this.isPaymentAccount(i.account_id));
     });
     const byId = new Map(open.map(d => [d.id, d]));
-    const res = window.FinPayPal.matchPayments(parsed.payments, open.map(d => {
+    const res = mod.matchPayments(parsed.payments, open.map(d => {
       const bank = this.findBankItem(d);
       return { id: d.id, posting_date: d.posting_date, amount: Number(bank.amount) || 0,
         text: `${d.fin_merchants?.name || ''} ${bank.description || ''}` };
     }));
     this.ppResult = {
       matches: res.matches.map(m => ({ payment: m.payment, doc: byId.get(m.docId), ambiguous: m.ambiguous })),
-      unmatched: res.unmatched, skipped: parsed.skipped, foreignCurrency: parsed.foreignCurrency
+      unmatched: res.unmatched, skipped: parsed.skipped, foreignCurrency: parsed.foreignCurrency, label
     };
     this.renderList();
-    this.onNotify(`${res.matches.length} PayPal-Zahlung(en) zugeordnet, ${res.unmatched.length} ohne Treffer.`);
+    this.onNotify(`${res.matches.length} ${label}-Zahlung(en) zugeordnet, ${res.unmatched.length} ohne Treffer.`);
   }
 
   renderPaypalPanel() {
@@ -313,9 +318,10 @@ export class JournalController {
     const eur = n => `${n >= 0 ? '+' : ''}${n.toFixed(2).replace('.', ',')} €`;
     const rows = r.matches.map(m => {
       const p = m.payment, many = p.positions.length > 1;
+      const ship = p.shipments > 1 ? ` · ${p.shipments} Lieferungen` : '';
       return `<div class="flex items-center justify-between gap-3 py-2 px-2">
         <div class="min-w-0">
-          <div class="text-sm text-zinc-100 truncate">${esc(p.date)} · ${esc(p.name || p.type)}${many ? ` <span class="text-xs text-zinc-400">(${p.positions.length} Positionen)</span>` : ''}${m.ambiguous ? ' <span class="text-[10px] uppercase bg-amber-500/15 text-amber-300 px-1.5 py-0.5 rounded">mehrdeutig – bitte prüfen</span>' : ''}</div>
+          <div class="text-sm text-zinc-100 truncate">${esc(p.date)} · ${esc(p.name || p.type)}${p.orderId ? ' · ' + esc(p.orderId) : ''}${esc(ship)}${many ? ` <span class="text-xs text-zinc-400">(${p.positions.length} Positionen)</span>` : ''}${m.ambiguous ? ' <span class="text-[10px] uppercase bg-amber-500/15 text-amber-300 px-1.5 py-0.5 rounded">mehrdeutig – bitte prüfen</span>' : ''}</div>
           <div class="text-xs text-zinc-400 truncate">${esc(p.positions.map(x => x.description).join(' · '))}</div>
           <div class="text-[11px] text-zinc-500 truncate">Bankumsatz ${esc(m.doc.posting_date)} · ${esc(m.doc.fin_merchants?.name || this.findBankItem(m.doc).description || '')}</div>
         </div>
@@ -327,13 +333,13 @@ export class JournalController {
     }).join('');
     return `<div class="mb-4 border border-sky-500/30 bg-sky-500/5 rounded-xl p-3">
       <div class="flex justify-between items-center mb-1">
-        <span class="text-sm font-medium text-sky-300">PayPal-Details: ${r.matches.length} Treffer · ${r.unmatched.length} ohne offenen Bankumsatz</span>
+        <span class="text-sm font-medium text-sky-300">${esc(r.label)}-Details: ${r.matches.length} Treffer · ${r.unmatched.length} ohne offenen Bankumsatz</span>
         <button type="button" id="pp-close" class="text-xs text-zinc-400 hover:text-white px-2 py-1">Schließen</button>
       </div>
       <div class="divide-y divide-zinc-800/80">${rows || '<p class="text-sm text-zinc-400 py-2">Keine Zahlung konnte einem offenen Klärungsumsatz (4990) zugeordnet werden.</p>'}</div>
       ${r.unmatched.length ? `<details class="mt-2 text-xs text-zinc-400"><summary class="cursor-pointer">Ohne Treffer (${r.unmatched.length})</summary>
         <ul class="mt-1 space-y-0.5">${r.unmatched.map(p => `<li>${esc(p.date)} · ${esc(p.description || p.name)} · ${eur(p.amount)}</li>`).join('')}</ul></details>` : ''}
-      <p class="mt-2 text-[11px] text-zinc-500">Nicht berücksichtigt: ${r.skipped} Zeilen (Umrechnung, Ausstehendes, Einbehalte …)${r.foreignCurrency ? `, ${r.foreignCurrency} Zahlung(en) in Fremdwährung` : ''}.</p>
+      <p class="mt-2 text-[11px] text-zinc-500">Nicht berücksichtigt: ${r.skipped} Zeilen (Umrechnung, Ausstehendes, Storniertes, Einbehalte …)${r.foreignCurrency ? `, ${r.foreignCurrency} Zahlung(en) in Fremdwährung` : ''}.</p>
     </div>`;
   }
 
@@ -483,9 +489,9 @@ export class JournalController {
     rowsEl.innerHTML = '';
 
     if (paypalPayment) {
-      // Vorschlag aus PayPal-Bericht: je Position eine Zeile, Konto bewusst leer (Auswahl durch den Nutzer)
+      // Vorschlag aus PayPal-/Amazon-Datei: je Position eine Zeile, Konto bewusst leer (Auswahl durch den Nutzer)
       paypalPayment.positions.forEach(p => this.appendSplitRow('', Math.abs(p.amount), p.description || ''));
-      document.getElementById('modal-meta').textContent += ' · PayPal-Vorschlag';
+      document.getElementById('modal-meta').textContent += ` · ${this.ppResult?.label || 'Händler'}-Vorschlag`;
     } else {
       counterItems.forEach(item => {
         this.appendSplitRow(item.account_id, Math.abs(Number(item.amount)), item.description || '', item.cost_object_id || '', item.accrual_months || 1);

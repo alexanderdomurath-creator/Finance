@@ -13,9 +13,10 @@
   - `report.js` (UMD / CommonJS) – DOM-freie Auswertung (`window.FinReport`, in Node per `require`): `summarize`, `costObjectReport` (Soll/Ist je Kostenstelle/Innenauftrag mit `spreadAmount` für `accrual_months`), `monthlySeries`, `netWorth`, `openClearing`, `monthMatrix`, CSV-Builder. Einnahmen = Ertragskonten (Haben), Ausgaben = Aufwandskonten (Soll, inkl. 4990 als „ungeklärt“); Kontoart aus `account_class`, sonst erste Kontoziffer. Umbuchungen zwischen Zahlungskonten zählen nie als Einnahme/Ausgabe, Stornos nie. DB-Stufe je Konto in `DB_BY_ACCOUNT` (DB I: 3000, 4310, 4320, 4340, 4710; DB III: 4650 und Sparen-Umbuchungen; übrige Aufwandskonten DB II; 4990 „ohne Stufe“), unabhängig von der Hierarchie. Kontenhierarchie nach Ausgabeart (4300 Wohnen, 4400 Mobilität, 4500 Freizeit, 4600 Persönliches, 4700 Versicherungen); Urlaub folgt später als Innenauftrag; Kaskade `cascade`: Einnahmen − DB I, − DB II, − DB III − ohne Stufe = Rest (Saldo). Die Kontenstruktur legt der Konten-Tab an (`seedKostenarten`).
   - `parse.js` (UMD / CommonJS) – DOM-freie Parser- und Transfer-Matching-Helfer (`window.FinParse` im Browser, `require('./parse.js')` in Node-Tests).
   - `paypal.js` (UMD / CommonJS) – DOM-freier PayPal-Aktivitätsbericht (`window.FinPayPal`): `parseRows` (Zahlungen mit Positionen, Warenkorb-Kindzeilen, ohne Umrechnung/Ausstehendes/Fremdwährung) und `matchPayments` (offene 4990-Bankumsätze, Betrag ±0,01 €, ±5 Tage, „PayPal“ im Text bevorzugt). Im Journal per Button „PayPal-Details“: Treffer-Liste, „Aufteilen“ öffnet den Split-Editor mit vorbefüllten Positionen (Konto bewusst leer). Spaltennamen aus dem Gedächtnis – mit echter Datei prüfen.
+  - `amazon.js` (UMD / CommonJS) – DOM-freier Amazon-Bestellverlauf (`window.FinAmazon`, Datenexport „Meine Daten anfordern“ → `Retail.OrderHistory.*.csv`): `parseRows` (eine Zahlung je Lieferung = Bestellnummer + Versanddatum, Betrag = Summe „Total Owed“; Storniertes/Fremdwährung übersprungen) und `matchPayments` (wie PayPal, aber ±7 Tage, „Amazon“ bevorzugt; einzeln unzuordenbare Teillieferungen werden je Bestellung zusammengefasst nochmals versucht). Die Journal-Schaltfläche „PayPal-/Amazon-Details“ erkennt die Quelle an der Kopfzeile. Spaltennamen aus dem Gedächtnis – mit echter Datei prüfen.
   - `sw.js` – Network-First Service Worker mit Offline-Fallback für App-Shell & CDN-Assets (**Supabase-Requests werden niemals gecacht**).
 - **Cache-Versionierung (ZWINGEND bei jeder Frontend-Änderung):**
-  Bei Änderungen an HTML/JS-Dateien immer **alle vier Stellen synchron hochzählen** (aktuell `v31`), sonst liefern Browser/PWA veraltete Module aus:
+  Bei Änderungen an HTML/JS-Dateien immer **alle vier Stellen synchron hochzählen** (aktuell `v32`), sonst liefern Browser/PWA veraltete Module aus:
   1. `index.html`: `parse.js?v=...`, `report.js?v=...` und `app.js?v=...`
   2. `app.js`: Imports `./ledger.js?v=...`, `./importer.js?v=...`, `./journalView.js?v=...`, `./dashboard.js?v=...`
   3. `importer.js`: Import `./ledger.js?v=...`
@@ -30,7 +31,7 @@
 - **Deployment:** GitHub Pages (automatisches Deployment von `main`)
 - **Pflicht-Check vor jedem Commit:**
   ```powershell
-  node --check app.js; node --check ledger.js; node --check importer.js; node --check journalView.js; node --check dashboard.js; node --check sw.js; node test/parse.test.js; node --check paypal.js; node test/report.test.js; node test/paypal.test.js
+  node --check app.js; node --check ledger.js; node --check importer.js; node --check journalView.js; node --check dashboard.js; node --check sw.js; node test/parse.test.js; node --check paypal.js; node --check amazon.js; node test/report.test.js; node test/paypal.test.js; node test/amazon.test.js
   ```
 
 ## Shell & Umgebung
