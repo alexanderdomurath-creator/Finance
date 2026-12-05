@@ -1,7 +1,7 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
-import { LedgerService, diag } from './ledger.js?v=16';
-import { BankImporter, BANK_PROFILES } from './importer.js?v=16';
-import { JournalController } from './journalView.js?v=16';
+import { LedgerService, diag } from './ledger.js?v=17';
+import { BankImporter, BANK_PROFILES } from './importer.js?v=17';
+import { JournalController } from './journalView.js?v=17';
 
 const SUPABASE_URL = 'https://odaxtofsxgzptrmwmpge.supabase.co';           // gleiches Projekt wie Fuel & Flow
 const SUPABASE_ANON_KEY = 'sb_publishable_g6QltrJ_o277vLibdAx8AQ_XY74jXcq'; // publishable Key, Schutz liegt in RLS
@@ -48,7 +48,14 @@ async function boot() {
   }
   $('boot').classList.add('hidden');
   await showSession(session);
-  sb.auth.onAuthStateChange((_e, s) => showSession(s));
+  // Kein await auf Supabase-Aufrufe direkt im Callback (hält die Sitzungssperre -> Deadlock, alle Abfragen hängen).
+  // Außerdem nur bei echtem Wechsel Angemeldet/Abgemeldet neu aufbauen, nicht bei Token-Erneuerung/Fokuswechsel.
+  let hadSession = !!session;
+  sb.auth.onAuthStateChange((_e, s) => {
+    if (!!s === hadSession) return;
+    hadSession = !!s;
+    setTimeout(() => showSession(s), 0);
+  });
 }
 
 async function showSession(session) {
