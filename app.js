@@ -1,7 +1,7 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
-import { LedgerService } from './ledger.js?v=14';
-import { BankImporter, BANK_PROFILES } from './importer.js?v=14';
-import { JournalController } from './journalView.js?v=14';
+import { LedgerService, diag } from './ledger.js?v=15';
+import { BankImporter, BANK_PROFILES } from './importer.js?v=15';
+import { JournalController } from './journalView.js?v=15';
 
 const SUPABASE_URL = 'https://odaxtofsxgzptrmwmpge.supabase.co';           // gleiches Projekt wie Fuel & Flow
 const SUPABASE_ANON_KEY = 'sb_publishable_g6QltrJ_o277vLibdAx8AQ_XY74jXcq'; // publishable Key, Schutz liegt in RLS
@@ -472,10 +472,46 @@ async function runImport() {
         </div>
       </div>
 
+      <!-- Diagnose-Log -->
+      <details id="diag-box" class="bg-zinc-950 border border-zinc-800 rounded-lg p-3" open>
+        <summary class="text-[11px] uppercase tracking-wider text-zinc-500 cursor-pointer">Diagnose-Log</summary>
+        <pre id="diag-log" class="mt-2 text-[10px] leading-snug text-zinc-400 font-mono whitespace-pre-wrap break-all max-h-64 overflow-y-auto"></pre>
+        <button type="button" id="diag-copy" class="mt-2 text-xs px-2.5 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700">Log kopieren</button>
+      </details>
+
       <div id="prog-actions" class="hidden pt-1"></div>
     </div>`;
 
+  // Diagnose-Log live anzeigen (neueste Einträge unten)
+  const renderDiag = () => {
+    const el = $('diag-log');
+    if (!el) return;
+    el.textContent = diag.entries.slice(-60).join('\n');
+    el.scrollTop = el.scrollHeight;
+  };
+  diag.reset();
+  diag.listeners.add(renderDiag);
+  const conn = navigator.connection || {};
+  diag.add(`Start: ${total} Umsätze · online=${navigator.onLine} · Netz=${conn.effectiveType || '?'} rtt=${conn.rtt ?? '?'}ms down=${conn.downlink ?? '?'}Mbit/s saveData=${conn.saveData ?? '?'}`);
+  $('diag-copy').onclick = async () => {
+    try { await navigator.clipboard.writeText(diag.entries.join('\n')); toast('Log kopiert'); }
+    catch { toast('Kopieren nicht möglich – Text markieren und manuell kopieren'); }
+  };
+  // Reiner Verbindungstest: Antwortzeit des Supabase-Servers ohne Datenbank
+  (async () => {
+    for (let i = 1; i <= 3; i++) {
+      const t = performance.now();
+      try {
+        const r = await fetch(`${SUPABASE_URL}/auth/v1/health`, { headers: { apikey: SUPABASE_ANON_KEY }, cache: 'no-store' });
+        diag.add(`Ping Auth-Server #${i}: HTTP ${r.status} (${Math.round(performance.now() - t)} ms)`);
+      } catch (e) {
+        diag.add(`Ping Auth-Server #${i}: FEHLER ${e.message || e} (${Math.round(performance.now() - t)} ms)`);
+      }
+    }
+  })();
+
   const unlockControls = () => {
+    diag.listeners.delete(renderDiag);
     if ($('imp-profile')) $('imp-profile').disabled = false;
     if ($('imp-acc')) $('imp-acc').disabled = false;
     if ($('imp-file-clear')) $('imp-file-clear').disabled = false;

@@ -1,5 +1,5 @@
 // importer.js – CSV-Parser & Hauptbuch-Belegbuchung
-import { callWithRetry } from './ledger.js?v=14';
+import { callWithRetry } from './ledger.js?v=15';
 
 export const BANK_PROFILES = {
   dkb_giro: {

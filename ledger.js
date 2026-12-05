@@ -1,20 +1,44 @@
 // ledger.js – Hauptbuch Service-Layer für Stash
 
+// Diagnose-Log: jede Abfrage mit Dauer und Ergebnis (wird im Import-Monitor angezeigt)
+export const diag = {
+  entries: [],
+  listeners: new Set(),
+  t0: Date.now(),
+  add(text) {
+    const sec = ((Date.now() - this.t0) / 1000).toFixed(1).padStart(6);
+    this.entries.push(`${sec}s  ${text}`);
+    if (this.entries.length > 300) this.entries.shift();
+    this.listeners.forEach(fn => { try { fn(); } catch {} });
+  },
+  reset() { this.entries = []; this.t0 = Date.now(); this.listeners.forEach(fn => { try { fn(); } catch {} }); }
+};
+
 export async function callWithRetry(fn, { timeoutMs = 15000, retries = 2, label = 'Supabase-Anfrage', onRetry = null } = {}) {
   let lastErr = null;
   for (let attempt = 0; attempt <= retries; attempt++) {
     let timer = null;
+    const started = performance.now();
+    let timedOut = false;
     try {
+      const call = fn();
+      // Kam die Antwort erst nach dem Timeout, im Log vermerken (Anfrage war nur langsam, nicht verloren)
+      Promise.resolve(call).then(
+        (r) => { if (timedOut) diag.add(`${label} #${attempt + 1}: SPÄT fertig nach ${Math.round(performance.now() - started)} ms${r?.error ? ' (Fehler: ' + (r.error.code || r.error.message) + ')' : ''}`); },
+        () => {}
+      );
       const res = await Promise.race([
-        fn(),
+        call,
         new Promise((_, rej) => {
-          timer = setTimeout(() => rej(new Error(`${label}: Zeitüberschreitung nach ${Math.round(timeoutMs / 1000)} s`)), timeoutMs);
+          timer = setTimeout(() => { timedOut = true; rej(new Error(`${label}: Zeitüberschreitung nach ${Math.round(timeoutMs / 1000)} s`)); }, timeoutMs);
         })
       ]);
       clearTimeout(timer);
+      diag.add(`${label} #${attempt + 1}: ${res?.error ? 'FEHLER ' + (res.error.code || '') + ' ' + (res.error.message || '') : 'ok'} (${Math.round(performance.now() - started)} ms)`);
       return res;
     } catch (err) {
       clearTimeout(timer);
+      diag.add(`${label} #${attempt + 1}: ${timedOut ? 'TIMEOUT' : 'EXCEPTION ' + (err.message || err)} (${Math.round(performance.now() - started)} ms)`);
       lastErr = err;
       if (attempt === retries) throw err;
       if (onRetry) onRetry(attempt + 1, err);
