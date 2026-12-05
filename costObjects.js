@@ -1,5 +1,5 @@
 // costObjects.js – Stammdatenpflege für Kostenstellen & Innenaufträge (Tab „Kontierung“)
-import { confirmDialog } from './confirmDialog.js?v=37';
+import { confirmDialog } from './confirmDialog.js?v=39';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
 const CARD = 'bg-zinc-900 border border-zinc-800 rounded-xl p-4';
@@ -67,16 +67,23 @@ export class CostObjectController {
     const e = this.objects.find(o => o.id === this.editId) || null;
     const used = e ? (this.usage.get(e.id) || 0) : 0;
     const typeOpts = Object.entries(TYPES).map(([k, v]) => `<option value="${k}" ${e?.type === k ? 'selected' : ''}>${v}</option>`).join('');
+    this.hasParent = this.objects.some(o => 'parent_cost_object_id' in o);
+    const curType = e?.type || 'COST_CENTER';
+    const hasKids = e ? this.objects.some(o => o.parent_cost_object_id === e.id) : false;
+    const parentOpts = '<option value="">Keine Kostenstelle (Drilldown)</option>' + this.objects
+      .filter(o => o.type === 'COST_CENTER' && (o.status !== 'CLOSED' || o.id === e?.parent_cost_object_id))
+      .map(o => `<option value="${esc(o.id)}" ${e?.parent_cost_object_id === o.id ? 'selected' : ''}>${esc(o.code)} – ${esc(o.name)}</option>`).join('');
     const statusOpts = Object.entries(STATUS).map(([k, v]) => `<option value="${k}" ${(e?.status || 'ACTIVE') === k ? 'selected' : ''}>${v.label}</option>`).join('');
 
     this.container.innerHTML = `
       <div class="${CARD} mb-4">
         <h2 class="font-medium mb-3">${e ? `Bearbeiten: ${esc(e.code)}` : 'Neues Kontierungsobjekt'}</h2>
         <div class="grid grid-cols-2 sm:grid-cols-6 gap-2">
-          <select id="co-type" class="${INPUT} sm:col-span-2" ${e && used ? 'disabled' : ''}>${typeOpts}</select>
+          <select id="co-type" class="${INPUT} sm:col-span-2" ${e && (used || hasKids) ? 'disabled' : ''}>${typeOpts}</select>
           <input id="co-code" class="${INPUT} sm:col-span-2 font-mono uppercase" placeholder="Code (z. B. KST-WOHNEN)" value="${esc(e?.code || '')}" ${e && used ? 'disabled title="Code ist bereits bebucht"' : ''}>
           <select id="co-status" class="${INPUT} sm:col-span-2">${statusOpts}</select>
           <input id="co-name" class="${INPUT} col-span-2 sm:col-span-6" placeholder="Bezeichnung" value="${esc(e?.name || '')}">
+          ${this.hasParent ? `<label id="co-parent-wrap" class="text-xs text-zinc-400 col-span-2 sm:col-span-6 ${curType === 'INTERNAL_ORDER' ? '' : 'hidden'}">Zugehörige Kostenstelle (Innenauftrag wird dort mit ausgewertet)<select id="co-parent" class="${INPUT} mt-1">${parentOpts}</select></label>` : ''}
           <input id="co-monthly" inputmode="decimal" class="${INPUT} sm:col-span-3" placeholder="Monatsbudget € (Kostenstelle)" value="${e?.monthly_budget ?? ''}">
           <input id="co-total" inputmode="decimal" class="${INPUT} sm:col-span-3" placeholder="Gesamtbudget € (Innenauftrag)" value="${e?.total_budget ?? ''}">
           <label class="text-xs text-zinc-400 sm:col-span-3">Gültig ab<input id="co-from" type="date" class="${INPUT} mt-1" value="${esc(e?.valid_from || '')}"></label>
@@ -109,6 +116,8 @@ export class CostObjectController {
     const budget = o.type === 'COST_CENTER'
       ? (o.monthly_budget != null ? `${eur(o.monthly_budget)} / Monat` : '')
       : (o.total_budget != null ? `${eur(o.total_budget)} gesamt` : '');
+    const parent = o.parent_cost_object_id ? this.objects.find(x => x.id === o.parent_cost_object_id) : null;
+    const kids = this.objects.filter(x => x.parent_cost_object_id === o.id).length;
     const period = (o.valid_from || o.valid_to) ? `${esc(o.valid_from || '…')} – ${esc(o.valid_to || '…')}` : '';
     const btn = 'text-xs px-2 py-1 rounded border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-zinc-200';
     const transitions = {
@@ -123,18 +132,19 @@ export class CostObjectController {
             <span class="font-mono text-sm text-white">${esc(o.code)}</span>
             <span class="inline-flex px-2 py-0.5 rounded text-[10px] uppercase border ${st.cls}">${st.label}</span>
           </div>
-          <div class="text-xs text-zinc-400 truncate">${esc(o.name)}${budget ? ' · ' + esc(budget) : ''}${period ? ' · ' + period : ''}${used ? ` · ${used} Position${used === 1 ? '' : 'en'}` : ''}</div>
+          <div class="text-xs text-zinc-400 truncate">${esc(o.name)}${budget ? ' · ' + esc(budget) : ''}${period ? ' · ' + period : ''}${parent ? ` · → ${esc(parent.code)}` : ''}${kids ? ` · ${kids} Innenauftrag${kids === 1 ? '' : 'äge'}` : ''}${used ? ` · ${used} Position${used === 1 ? '' : 'en'}` : ''}</div>
         </div>
         <div class="flex gap-1.5 shrink-0">
           ${transitions.map(([to, text]) => `<button class="${btn}" data-co-status="${esc(o.id)}" data-to="${to}">${text}</button>`).join('')}
           <button class="${btn}" data-co-edit="${esc(o.id)}">Bearbeiten</button>
-          ${this.usageKnown && !used ? `<button class="${btn} text-red-300" data-co-del="${esc(o.id)}">Löschen</button>` : ''}
+          ${this.usageKnown && !used && !kids ? `<button class="${btn} text-red-300" data-co-del="${esc(o.id)}">Löschen</button>` : ''}
         </div>
       </div>`;
   }
 
   bind() {
     const $ = id => this.container.querySelector('#' + id);
+    $('co-type').addEventListener('change', () => $('co-parent-wrap')?.classList.toggle('hidden', $('co-type').value !== 'INTERNAL_ORDER'));
     $('co-save').onclick = () => this.save().catch(e => this.onNotify('Speichern fehlgeschlagen: ' + (e.message || e)));
     $('co-cancel')?.addEventListener('click', () => { this.editId = null; this.render(); });
     this.container.querySelectorAll('[data-co-edit]').forEach(b => b.onclick = () => {
@@ -149,7 +159,7 @@ export class CostObjectController {
   async save() {
     const v = id => this.container.querySelector('#' + id).value.trim();
     const e = this.objects.find(o => o.id === this.editId) || null;
-    const locked = e && (this.usage.get(e.id) || 0) > 0;
+    const locked = e && ((this.usage.get(e.id) || 0) > 0 || this.objects.some(o => o.parent_cost_object_id === e.id));
     const code = locked ? e.code : v('co-code').toUpperCase();
     const type = locked ? e.type : v('co-type');
     const name = v('co-name');
@@ -163,6 +173,7 @@ export class CostObjectController {
       total_budget: type === 'INTERNAL_ORDER' ? numOrNull(v('co-total')) : null,
       valid_from: from, valid_to: to
     };
+    if (this.hasParent) payload.parent_cost_object_id = type === 'INTERNAL_ORDER' ? (v('co-parent') || null) : null;
     const q = e ? this.sb.from('fin_cost_objects').update(payload).eq('id', e.id)
                 : this.sb.from('fin_cost_objects').insert(payload);
     const { error } = await q;
@@ -194,7 +205,10 @@ Das Objekt wird dauerhaft entfernt. Das kann nicht rückgängig gemacht werden.`
     if (cErr) throw cErr;
     if (count) return this.onNotify(`${o.code} ist bebucht (${count} Positionen) – bitte stattdessen abschließen.`);
     const { error } = await this.sb.from('fin_cost_objects').delete().eq('id', id);
-    if (error) throw error;
+    if (error) {
+      if (error.code === '23503') return this.onNotify(`${o.code} hat zugeordnete Innenaufträge – bitte zuerst dort die Zuordnung ändern.`);
+      throw error;
+    }
     await this.load();
     this.render();
     this.onNotify(`${o.code} gelöscht`);

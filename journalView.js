@@ -1,6 +1,6 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { decodeFileSmart } from './importer.js?v=37';
-import { confirmDialog } from './confirmDialog.js?v=37';
+import { decodeFileSmart } from './importer.js?v=39';
+import { confirmDialog } from './confirmDialog.js?v=39';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const SUMMARY_ACCOUNTS = new Set(['1000', '1100', '2000', '2100']);
 
@@ -114,7 +114,7 @@ export class JournalController {
   }
 
   /** Legt direkt aus dem Split-Editor ein Kontierungsobjekt an (Status ACTIVE, sofort bebuchbar). */
-  async createCostObject({ type, code, name, budget }) {
+  async createCostObject({ type, code, name, budget, parentId }) {
     code = String(code || '').trim().toUpperCase();
     name = String(name || '').trim();
     if (!/^[A-Z0-9][A-Z0-9_-]{1,39}$/.test(code)) throw new Error('Code: 2–40 Zeichen, nur A–Z, 0–9, „-“ und „_“.');
@@ -124,7 +124,8 @@ export class JournalController {
     const { data, error } = await this.sb.from('fin_cost_objects').insert({
       code, name, type, status: 'ACTIVE',
       monthly_budget: isCC && Number.isFinite(b) ? b : null,
-      total_budget: !isCC && Number.isFinite(b) ? b : null
+      total_budget: !isCC && Number.isFinite(b) ? b : null,
+      ...(!isCC && parentId ? { parent_cost_object_id: parentId } : {})
     }).select().single();
     if (error) throw new Error(error.code === '23505' ? `Code ${code} existiert bereits.` : (error.message || error));
     this.costObjects = [...this.costObjects, data].sort((a, b2) => a.code.localeCompare(b2.code));
@@ -763,6 +764,7 @@ export class JournalController {
         <input class="nc-code ${newCoCls} col-span-3 sm:col-span-2 font-mono uppercase" placeholder="Code, z. B. IO-2027-UMZUG">
         <input class="nc-budget ${newCoCls} col-span-6 sm:col-span-2" inputmode="decimal" placeholder="Budget € (optional)">
         <input class="nc-name ${newCoCls} col-span-6" placeholder="Bezeichnung">
+        <select class="nc-parent ${newCoCls} col-span-6 hidden"><option value="">Zugehörige Kostenstelle (optional)</option>${this.costObjects.filter(c => c.type === 'COST_CENTER' && c.status !== 'CLOSED').map(c => `<option value="${esc(c.id)}">${esc(c.code)} – ${esc(c.name)}</option>`).join('')}</select>
         <div class="col-span-6 flex justify-end gap-1.5">
           <button type="button" class="nc-cancel px-2.5 py-1.5 text-xs rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300">Abbrechen</button>
           <button type="button" class="nc-save px-2.5 py-1.5 text-xs rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium">Anlegen &amp; wählen</button>
@@ -781,12 +783,13 @@ export class JournalController {
       const form = row.querySelector('.new-co');
       const q = sel => form.querySelector(sel);
       row.querySelector('.btn-new-co').addEventListener('click', () => { form.classList.toggle('hidden'); if (!form.classList.contains('hidden')) q('.nc-code').focus(); });
+      q('.nc-type').addEventListener('change', () => q('.nc-parent').classList.toggle('hidden', q('.nc-type').value !== 'INTERNAL_ORDER'));
       q('.nc-cancel').addEventListener('click', () => form.classList.add('hidden'));
       q('.nc-save').addEventListener('click', async () => {
         const btn = q('.nc-save');
         btn.disabled = true;
         try {
-          const co = await this.createCostObject({ type: q('.nc-type').value, code: q('.nc-code').value, name: q('.nc-name').value, budget: q('.nc-budget').value });
+          const co = await this.createCostObject({ type: q('.nc-type').value, code: q('.nc-code').value, name: q('.nc-name').value, budget: q('.nc-budget').value, parentId: q('.nc-parent').value });
           const opt = { value: co.id, label: `${co.code} – ${co.name}` };
           // Neue Option in alle Zeilen aufnehmen, in dieser Zeile direkt auswählen
           document.querySelectorAll('.split-row').forEach(r => r._coOptions?.push(opt));

@@ -274,8 +274,19 @@ export class DashboardController {
         </div>
         ${bar(r)}
         <div class="text-[11px] mt-0.5 flex justify-between gap-2"><span>${diffTxt}${r.ratio != null ? ` <span class="text-zinc-500">· ${pct(r.ratio)}</span>` : ''}</span>${isIO ? `<span class="text-zinc-500">gesamt${r.istPeriod !== r.ist ? ', im Zeitraum ' + eur(r.istPeriod) : ''}</span>` : ''}</div>
+        ${isIO ? '' : drill(r)}
         ${isIO ? '' : trendChart(r)}
       </div>`;
+    };
+    // Drilldown: direkte Buchungen + untergeordnete Innenaufträge einer Kostenstelle
+    const drill = r => {
+      if (!r.children?.length) return '';
+      const li = (label, v) => `<div class="flex justify-between gap-2"><span class="truncate">${label}</span><span class="font-mono shrink-0">${eur(v)}</span></div>`;
+      return `<details class="mt-1.5"><summary class="text-[11px] text-zinc-500 cursor-pointer hover:text-zinc-300">davon ${r.children.length} Innenauftrag${r.children.length === 1 ? '' : 'äge'} (${eur(r.childPeriod)} im Zeitraum)</summary>
+        <div class="mt-1 pl-3 border-l border-zinc-800 space-y-0.5 text-xs text-zinc-400">
+          ${li('direkt auf der Kostenstelle', r.ownPeriod)}
+          ${r.children.map(k => li(`<span class="font-mono text-zinc-500">${esc(k.code)}</span> ${esc(k.name)}`, k.istPeriod)).join('')}
+        </div></details>`;
     };
     const trendChart = r => {
       const co = this.costObjects.find(c => c.id === r.id), t = trend.get(r.id);
@@ -308,6 +319,7 @@ export class DashboardController {
       <h3 class="font-medium text-zinc-100 mb-3">Soll/Ist je Kontierungsobjekt</h3>
       ${group('COST_CENTER', 'Kostenstellen – Ist im Zeitraum vs. Monatsbudget')}
       ${group('INTERNAL_ORDER', 'Innenaufträge – Gesamt-Ist vs. Gesamtbudget')}
+      <p class="text-xs text-zinc-500 mt-1">Innenaufträge mit zugeordneter Kostenstelle sind dort bereits enthalten (Drilldown unter der Kostenstelle).</p>
       ${rep.uncoded > 0 ? `<p class="text-xs text-zinc-500 mt-3">Ohne Kontierung im Zeitraum: ${eur(rep.uncoded)}</p>` : ''}
       <p class="text-xs text-zinc-500 mt-1">Ist = Aufwandspositionen, bei „auf n Monate“ periodengerecht ab Buchungsmonat verteilt. Stornierte Belege zählen nie.</p>
     </div>`;

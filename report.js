@@ -325,17 +325,30 @@
         });
       }
     }
+    // Drilldown: Innenaufträge mit parent_cost_object_id fließen in die Kostenstelle ein (Buchung bleibt einfach, keine Doppelzählung).
+    const children = new Map();
+    for (const o of objects || []) {
+      if (o.type === 'INTERNAL_ORDER' && o.parent_cost_object_id && byObj.has(o.parent_cost_object_id)) {
+        if (!children.has(o.parent_cost_object_id)) children.set(o.parent_cost_object_id, []);
+        children.get(o.parent_cost_object_id).push(o);
+      }
+    }
     const rows = (objects || []).map(o => {
       const a = byObj.get(o.id);
       const validMonths = months.filter(m => (!o.valid_from || m >= monthKey(o.valid_from)) && (!o.valid_to || m <= monthKey(o.valid_to)));
       const isCC = o.type === 'COST_CENTER';
       const budget = isCC ? (o.monthly_budget == null ? null : r2(Number(o.monthly_budget) * validMonths.length))
                           : (o.total_budget == null ? null : r2(Number(o.total_budget)));
-      const ist = r2(isCC ? a.period : a.total);   // Innenauftrag: Gesamt-Ist gegen Gesamtbudget
+      const kids = (children.get(o.id) || []).map(k => ({ id: k.id, code: k.code, name: k.name, status: k.status, istPeriod: r2(byObj.get(k.id).period), ist: r2(byObj.get(k.id).total) }));
+      const byMonth = { ...a.byMonth };
+      for (const k of children.get(o.id) || []) for (const [m, v] of Object.entries(byObj.get(k.id).byMonth)) byMonth[m] = r2((byMonth[m] || 0) + v);
+      const ownPeriod = r2(a.period), childPeriod = r2(kids.reduce((s, k) => s + k.istPeriod, 0));
+      const istPeriod = r2(ownPeriod + childPeriod);
+      const ist = isCC ? istPeriod : r2(a.total);   // Innenauftrag: Gesamt-Ist gegen Gesamtbudget
       return {
-        id: o.id, code: o.code, name: o.name, type: o.type, status: o.status,
-        ist, istPeriod: r2(a.period), budget, diff: budget == null ? null : r2(budget - ist),
-        ratio: budget ? ist / budget : null, count: a.count, byMonth: a.byMonth
+        id: o.id, code: o.code, name: o.name, type: o.type, status: o.status, parentId: o.parent_cost_object_id || null,
+        ist, istPeriod, ownPeriod, childPeriod, children: kids, budget, diff: budget == null ? null : r2(budget - ist),
+        ratio: budget ? ist / budget : null, count: a.count, byMonth
       };
     }).filter(r => r.status !== 'CLOSED' || r.ist !== 0 || r.istPeriod !== 0)
       .sort((a, b) => (a.type === b.type ? a.code.localeCompare(b.code) : a.type === 'COST_CENTER' ? -1 : 1));

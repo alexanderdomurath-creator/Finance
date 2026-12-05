@@ -143,4 +143,24 @@ const q = R.costObjectReport(codocs, accts2, objs, R.periodRange('quarter', '202
 assert.strictEqual(q.rows.find(r => r.code === 'KST-WOHNEN').budget, 1500); // 3 Monate
 assert.strictEqual(q.rows.find(r => r.code === 'KST-WOHNEN').ist, 400 + 2 * 50); // Versicherung nur Nov+Dez im Quartal
 
+// Drilldown: Innenauftrag fließt in die übergeordnete Kostenstelle
+const objs2 = [
+  { id: 'r1', code: '5000-REISEN', name: 'Reisen', type: 'COST_CENTER', status: 'ACTIVE', monthly_budget: 200 },
+  { id: 'r2', code: 'IO-ARG', name: 'Argentinien', type: 'INTERNAL_ORDER', status: 'ACTIVE', total_budget: 3000, parent_cost_object_id: 'r1' }
+];
+const rdocs = [
+  co('2026-11-03', 'Kiosk', [['4500', 20, 'r1'], ['1010', -20]]),
+  co('2026-11-05', 'Flug', [['4500', 600, 'r2'], ['1010', -600]]),
+  co('2026-12-05', 'Hotel', [['4500', 900, 'r2'], ['1010', -900]])
+];
+const rr = R.costObjectReport(rdocs, accts2, objs2, R.periodRange('month', '2026-11'));
+const rk = rr.rows.find(r => r.code === '5000-REISEN'), ri = rr.rows.find(r => r.code === 'IO-ARG');
+assert.strictEqual(rk.ownPeriod, 20);
+assert.strictEqual(rk.childPeriod, 600);
+assert.strictEqual(rk.ist, 620);                  // direkt + Innenauftrag, nicht doppelt
+assert.strictEqual(rk.byMonth['2026-11'], 620);
+assert.strictEqual(rk.children.length, 1);
+assert.strictEqual(ri.ist, 1500);                 // Innenauftrag: Gesamt-Ist
+assert.strictEqual(ri.istPeriod, 600);
+
 console.log('report: alle Tests ok');
