@@ -1,5 +1,5 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { decodeFileSmart } from './importer.js?v=33';
+import { decodeFileSmart } from './importer.js?v=34';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const SUMMARY_ACCOUNTS = new Set(['1000', '1100', '2000', '2100']);
 
@@ -77,6 +77,9 @@ export class JournalController {
     this.coAvailable = false;       // true, sobald fin_cost_objects lesbar ist (auch ohne Einträge)
     this.hasCoColumn = true;        // false, falls fin_document_items.cost_object_id noch nicht existiert
     this.ppResult = null;           // PayPal-/Amazon-Abgleich: { label, matches: [{ payment, doc, ambiguous }], unmatched, skipped, foreignCurrency }
+    this.rules = [];                // fin_category_rules (leer, solange die Tabelle fehlt)
+    this.hasRules = false;
+    this.showRules = false;
     this.ppPending = null;          // PayPal-/Amazon-Zahlung (code, date), deren Vorschlag gerade im Split-Editor offen ist
     this.bindModalEvents();
   }
@@ -97,6 +100,7 @@ export class JournalController {
     this.container = containerEl;
     await this.loadAccounts();
     await this.loadCostObjects();
+    await this.loadRules();
     await this.refresh();
   }
 
@@ -208,6 +212,7 @@ export class JournalController {
             ${this.costObjects.map(c => `<option value="${esc(c.id)}" ${this.costObjectFilter === c.id ? 'selected' : ''}>${esc(c.code)} – ${esc(c.name)}${c.status === 'CLOSED' ? ' (abgeschlossen)' : ''}</option>`).join('')}
           </select>` : ''}
           <div class="flex gap-2">
+            ${this.hasRules ? `<button id="btn-rules" class="bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700 text-sm font-medium px-3 py-2 rounded-lg transition">Regeln (${this.rules.length})</button>` : ''}
             <button id="btn-paypal" class="bg-zinc-800 hover:bg-zinc-700 text-sky-300 border border-zinc-700 text-sm font-medium px-4 py-2 rounded-lg transition">
               PayPal-/Amazon-Details
             </button>
@@ -217,6 +222,7 @@ export class JournalController {
           </div>
           <input id="pp-file" type="file" accept=".csv,text/csv" class="hidden">
         </div>
+        ${this.renderRulesPanel()}
         ${this.renderPaypalPanel()}
 
         <div class="flex items-center justify-between gap-2 sm:gap-4 px-2 pb-2 text-[11px] uppercase tracking-wide text-zinc-500 border-b border-zinc-800">
@@ -252,6 +258,8 @@ export class JournalController {
       const f = ppFile.files[0];
       if (f) this.loadPaypalFile(f).catch(e => this.onNotify('PayPal-Abgleich fehlgeschlagen: ' + (e.message || e)));
     });
+    this.container.querySelector('#btn-rules')?.addEventListener('click', () => { this.showRules = !this.showRules; this.renderList(); });
+    this.bindRulesPanel();
     this.container.querySelector('#pp-close')?.addEventListener('click', () => { this.ppResult = null; this.renderList(); });
     this.container.querySelectorAll('.pp-split').forEach(btn => btn.addEventListener('click', () => {
       const m = this.ppResult?.matches.find(x => x.payment.code === btn.dataset.code && x.payment.date === btn.dataset.date);
@@ -310,6 +318,76 @@ export class JournalController {
     };
     this.renderList();
     this.onNotify(`${res.matches.length} ${label}-Zahlung(en) zugeordnet, ${res.unmatched.length} ohne Treffer.`);
+  }
+
+  // --- Stichwortregeln (fin_category_rules): Konto-Vorschläge für PayPal-/Amazon-Positionen ---
+
+  async loadRules() {
+    const { data, error } = await this.sb.from('fin_category_rules').select('*').order('account_id').order('keyword');
+    if (error) { console.warn('Stichwortregeln nicht verfügbar:', error.message); this.rules = []; this.hasRules = false; return; }
+    this.rules = data || [];
+    this.hasRules = true;
+  }
+
+  async saveRuleRows(rows) {
+    if (!this.hasRules || !rows.length) return;
+    const { data, error } = await this.sb.from('fin_category_rules')
+      .upsert(rows, { onConflict: 'user_id,keyword,account_id' }).select();
+    if (error) throw error;
+    for (const r of data || []) {
+      const i = this.rules.findIndex(x => x.keyword === r.keyword && x.account_id === r.account_id);
+      if (i >= 0) this.rules[i] = r; else this.rules.push(r);
+    }
+    this.rules.sort((a, b) => a.account_id.localeCompare(b.account_id) || a.keyword.localeCompare(b.keyword));
+  }
+
+  renderRulesPanel() {
+    if (!this.hasRules || !this.showRules) return '';
+    const byAcc = new Map();
+    for (const r of this.rules) (byAcc.get(r.account_id) || byAcc.set(r.account_id, []).get(r.account_id)).push(r);
+    const groups = [...byAcc.entries()].map(([acc, list]) => `<div class="py-2 px-2">
+      <div class="text-xs font-medium text-zinc-300 mb-1">${esc(this.getAccountName(acc))}</div>
+      <div class="flex flex-wrap gap-1.5">${list.map(r => `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs border ${r.source === 'manual' ? 'bg-sky-500/10 text-sky-300 border-sky-500/30' : 'bg-zinc-800 text-zinc-300 border-zinc-700'}" title="${r.source === 'manual' ? 'manuell' : 'gelernt'}, ${Number(r.hits)}× bestätigt">
+        ${esc(r.keyword)}${r.source === 'manual' ? '' : ` <span class="text-zinc-500">${Number(r.hits)}</span>`}
+        <button type="button" class="rule-del text-zinc-500 hover:text-red-400" data-id="${esc(r.id)}" aria-label="Regel löschen">✕</button></span>`).join('')}</div>
+    </div>`).join('');
+    return `<div class="mb-4 border border-zinc-700 bg-zinc-950/60 rounded-xl p-3">
+      <div class="flex justify-between items-center mb-1">
+        <span class="text-sm font-medium text-zinc-200">Stichwortregeln (${this.rules.length})</span>
+        <button type="button" id="rules-close" class="text-xs text-zinc-400 hover:text-white px-2 py-1">Schließen</button>
+      </div>
+      <p class="text-[11px] text-zinc-500 mb-2">Gelernte Wörter entstehen automatisch, wenn du eine PayPal-/Amazon-Aufteilung buchst. Eigene Regeln (blau) gelten für Teiltexte und haben Vorrang.</p>
+      <div class="divide-y divide-zinc-800/80">${groups || '<p class="text-sm text-zinc-500 py-2">Noch keine Regeln.</p>'}</div>
+      <div class="mt-3 pt-3 border-t border-zinc-800 grid grid-cols-12 gap-2 items-center">
+        <input id="rule-keyword" type="text" placeholder="Stichwort, z. B. kochbuch" class="col-span-12 sm:col-span-5 bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs text-zinc-200">
+        <div class="rule-acc-slot col-span-8 sm:col-span-5"></div>
+        <button type="button" id="rule-add" class="col-span-4 sm:col-span-2 text-xs bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-1.5 rounded-lg">Hinzufügen</button>
+      </div>
+    </div>`;
+  }
+
+  bindRulesPanel() {
+    const slot = this.container.querySelector('.rule-acc-slot');
+    if (slot) slot.replaceWith(makePicker({
+      cls: 'rule-account', wrapCls: 'col-span-8 sm:col-span-5 min-w-0', btnCls: 'text-xs text-white',
+      options: this.accounts.filter(a => !SUMMARY_ACCOUNTS.has(a.id)).map(a => ({ value: a.id, label: `${a.id} – ${a.name}` }))
+    }));
+    this.container.querySelector('#rules-close')?.addEventListener('click', () => { this.showRules = false; this.renderList(); });
+    this.container.querySelector('#rule-add')?.addEventListener('click', async () => {
+      const keyword = this.container.querySelector('#rule-keyword').value.trim().toLowerCase();
+      const account = this.container.querySelector('.rule-account')?.value;
+      if (!keyword || !account) { this.onNotify('Bitte Stichwort und Konto angeben.'); return; }
+      try {
+        await this.saveRuleRows([{ keyword, account_id: account, hits: 1, source: 'manual' }]);
+        this.renderList();
+      } catch (e) { this.onNotify('Regel speichern fehlgeschlagen: ' + (e.message || e)); }
+    });
+    this.container.querySelectorAll('.rule-del').forEach(btn => btn.addEventListener('click', async () => {
+      const { error } = await this.sb.from('fin_category_rules').delete().eq('id', btn.dataset.id);
+      if (error) { this.onNotify('Regel löschen fehlgeschlagen: ' + error.message); return; }
+      this.rules = this.rules.filter(r => String(r.id) !== btn.dataset.id);
+      this.renderList();
+    }));
   }
 
   renderPaypalPanel() {
@@ -489,9 +567,16 @@ export class JournalController {
     rowsEl.innerHTML = '';
 
     if (paypalPayment) {
-      // Vorschlag aus PayPal-/Amazon-Datei: je Position eine Zeile, Konto bewusst leer (Auswahl durch den Nutzer)
-      paypalPayment.positions.forEach(p => this.appendSplitRow('', Math.abs(p.amount), p.description || ''));
-      document.getElementById('modal-meta').textContent += ` · ${this.ppResult?.label || 'Händler'}-Vorschlag`;
+      // Vorschlag aus PayPal-/Amazon-Datei: je Position eine Zeile; Konto aus Stichwortregeln, sonst leer (Auswahl durch den Nutzer)
+      let hits = 0;
+      paypalPayment.positions.forEach(p => {
+        const sg = window.FinRules && this.hasRules ? window.FinRules.suggest(p.description, this.rules) : null;
+        const acc = sg && this.accounts.some(a => a.id === sg.account_id) ? sg.account_id : '';
+        if (acc) hits++;
+        this.appendSplitRow(acc, Math.abs(p.amount), p.description || '');
+      });
+      document.getElementById('modal-meta').textContent += ` · ${this.ppResult?.label || 'Händler'}-Vorschlag` +
+        (this.hasRules ? ` · Konto per Regel: ${hits}/${paypalPayment.positions.length}` : '');
     } else {
       counterItems.forEach(item => {
         this.appendSplitRow(item.account_id, Math.abs(Number(item.amount)), item.description || '', item.cost_object_id || '', item.accrual_months || 1);
@@ -668,6 +753,15 @@ export class JournalController {
         document.getElementById('doc-modal').classList.add('hidden');
         if (this.ppPending && this.ppResult) {
           const pend = this.ppPending;
+          // Aus der bestätigten Aufteilung lernen (best effort, die Buchung steht bereits)
+          try {
+            const learnRows = new Map();
+            for (const sp of splits) {
+              if (!sp.account_id || sp.account_id === '4990' || !window.FinRules) continue;
+              for (const r of window.FinRules.learn(sp.description, sp.account_id, this.rules)) learnRows.set(r.keyword + '|' + r.account_id, r);
+            }
+            await this.saveRuleRows([...learnRows.values()]);
+          } catch (e) { console.warn('Regeln lernen fehlgeschlagen:', e); }
           this.ppResult.matches = this.ppResult.matches.filter(x => !(x.payment.code === pend.code && x.payment.date === pend.date));
           this.ppPending = null;
         }

@@ -14,9 +14,10 @@
   - `parse.js` (UMD / CommonJS) – DOM-freie Parser- und Transfer-Matching-Helfer (`window.FinParse` im Browser, `require('./parse.js')` in Node-Tests).
   - `paypal.js` (UMD / CommonJS) – DOM-freier PayPal-Aktivitätsbericht (`window.FinPayPal`): `parseRows` (Zahlungen mit Positionen, Warenkorb-Kindzeilen, ohne Umrechnung/Ausstehendes/Fremdwährung) und `matchPayments` (offene 4990-Bankumsätze, Betrag ±0,01 €, ±5 Tage, „PayPal“ im Text bevorzugt). Im Journal per Button „PayPal-Details“: Treffer-Liste, „Aufteilen“ öffnet den Split-Editor mit vorbefüllten Positionen (Konto bewusst leer). Spaltennamen aus dem Gedächtnis – mit echter Datei prüfen.
   - `amazon.js` (UMD / CommonJS) – DOM-freier Amazon-Bestellverlauf (`window.FinAmazon`, Datenexport „Meine Daten anfordern“ → `Retail.OrderHistory.*.csv`): `parseRows` (eine Zahlung je Lieferung = Bestellnummer + Versanddatum, Betrag = Summe „Total Owed“; Storniertes/Fremdwährung übersprungen) und `matchPayments` (wie PayPal, aber ±7 Tage, „Amazon“ bevorzugt; einzeln unzuordenbare Teillieferungen werden je Bestellung zusammengefasst nochmals versucht). Die Journal-Schaltfläche „PayPal-/Amazon-Details“ erkennt die Quelle an der Kopfzeile. Spaltennamen aus dem Gedächtnis – mit echter Datei prüfen.
+  - `rules.js` (UMD / CommonJS) – Stichwortregeln (`window.FinRules`): `suggest` (Konto-Vorschlag je PayPal-/Amazon-Position; gelernte Wörter = ganzes Wort ≥ 4 Zeichen, manuelle Regeln = Teilstring mit 10-fachem Gewicht, Gleichstand → kein Vorschlag) und `learn` (Upsert-Zeilen aus bestätigten Splits). Tabelle `fin_category_rules` (Migration `supabase/category-rules.sql`; fehlt sie, bleibt das Konto wie bisher leer und der Button „Regeln“ ist ausgeblendet). Gelernt wird nur beim Buchen einer PayPal-/Amazon-Aufteilung, nie für 4990. Verwaltung im Journal über „Regeln (n)".
   - `sw.js` – Network-First Service Worker mit Offline-Fallback für App-Shell & CDN-Assets (**Supabase-Requests werden niemals gecacht**).
 - **Cache-Versionierung (ZWINGEND bei jeder Frontend-Änderung):**
-  Bei Änderungen an HTML/JS-Dateien immer **alle vier Stellen synchron hochzählen** (aktuell `v32`), sonst liefern Browser/PWA veraltete Module aus:
+  Bei Änderungen an HTML/JS-Dateien immer **alle vier Stellen synchron hochzählen** (aktuell `v34`), sonst liefern Browser/PWA veraltete Module aus:
   1. `index.html`: `parse.js?v=...`, `report.js?v=...` und `app.js?v=...`
   2. `app.js`: Imports `./ledger.js?v=...`, `./importer.js?v=...`, `./journalView.js?v=...`, `./dashboard.js?v=...`
   3. `importer.js`: Import `./ledger.js?v=...`
@@ -31,7 +32,7 @@
 - **Deployment:** GitHub Pages (automatisches Deployment von `main`)
 - **Pflicht-Check vor jedem Commit:**
   ```powershell
-  node --check app.js; node --check ledger.js; node --check importer.js; node --check journalView.js; node --check dashboard.js; node --check sw.js; node test/parse.test.js; node --check paypal.js; node --check amazon.js; node test/report.test.js; node test/paypal.test.js; node test/amazon.test.js
+  node --check app.js; node --check ledger.js; node --check importer.js; node --check journalView.js; node --check dashboard.js; node --check sw.js; node test/parse.test.js; node --check paypal.js; node --check amazon.js; node --check rules.js; node test/report.test.js; node test/paypal.test.js; node test/amazon.test.js; node test/rules.test.js
   ```
 
 ## Shell & Umgebung
