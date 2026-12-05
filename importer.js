@@ -1,5 +1,5 @@
 // importer.js – CSV-Parser & Hauptbuch-Belegbuchung
-import { callWithRetry } from './ledger.js?v=11';
+import { callWithRetry } from './ledger.js?v=12';
 
 export const BANK_PROFILES = {
   dkb_giro: {
@@ -358,17 +358,23 @@ export class BankImporter {
    * Lädt offene Kassenbon-Belege aus ember (Status 'open', Quelle 'ember_receipt')
    */
   async fetchOpenEmberReceipts(onRetry = null) {
-    const { data, error } = await callWithRetry(
-      () => this.sb
-        .from('fin_documents')
-        .select('id, doc_date, total_amount, fin_merchants(name)')
-        .eq('source', 'ember_receipt')
-        .eq('status', 'open'),
-      { timeoutMs: 12000, retries: 1, label: 'Offene Ember-Bons laden', onRetry }
-    );
-
-    if (error) throw error;
-    return data || [];
+    // Nicht kritisch: Schlägt das Laden fehl (z. B. Timeout), läuft der Import ohne Ember-Abgleich weiter.
+    try {
+      const { data, error } = await callWithRetry(
+        () => this.sb
+          .from('fin_documents')
+          .select('id, doc_date, total_amount, fin_merchants(name)')
+          .eq('source', 'ember_receipt')
+          .eq('status', 'open')
+          .limit(2000),
+        { timeoutMs: 25000, retries: 2, label: 'Offene Ember-Bons laden', onRetry }
+      );
+      if (error) throw error;
+      return data || [];
+    } catch (e) {
+      console.warn('Ember-Abgleich übersprungen:', e.message || e);
+      return [];
+    }
   }
 
   /**
