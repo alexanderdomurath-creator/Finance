@@ -1,12 +1,13 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
-import { LedgerService, diag } from './ledger.js?v=65';
-import { BankImporter, BANK_PROFILES } from './importer.js?v=65';
-import { JournalController } from './journalView.js?v=65';
-import { DashboardController } from './dashboard.js?v=65';
-import { CostObjectController } from './costObjects.js?v=65';
-import { AssetsController } from './assetsView.js?v=65';
-import { showDrilldown } from './drilldown.js?v=65';
-import { AI_DEFAULTS, getAiConfig, setAiConfig, clearAiConfig } from './aiSuggest.js?v=65';
+import { LedgerService, diag } from './ledger.js?v=66';
+import { BankImporter, BANK_PROFILES } from './importer.js?v=66';
+import { JournalController } from './journalView.js?v=66';
+import { DashboardController } from './dashboard.js?v=66';
+import { CostObjectController } from './costObjects.js?v=66';
+import { AssetsController } from './assetsView.js?v=66';
+import { CarbonController } from './carbonView.js?v=66';
+import { showDrilldown } from './drilldown.js?v=66';
+import { AI_DEFAULTS, getAiConfig, setAiConfig, clearAiConfig } from './aiSuggest.js?v=66';
 
 const SUPABASE_URL = 'https://odaxtofsxgzptrmwmpge.supabase.co';           // gleiches Projekt wie Fuel & Flow
 const SUPABASE_ANON_KEY = 'sb_publishable_g6QltrJ_o277vLibdAx8AQ_XY74jXcq'; // publishable Key, Schutz liegt in RLS
@@ -36,6 +37,7 @@ const ledger = new LedgerService(sb);
 const importer = new BankImporter(sb, ledger);
 const journal = new JournalController(sb, ledger, toast);
 const costObjects = new CostObjectController(sb, toast);
+const carbonView = new CarbonController(sb, toast);
 const appState = window.FinAssets.migrateAssetsState({ assets: window.FinAssets.readAssetsFromStorage() });
 const realAssets = new AssetsController(sb, toast, (list) => {
   appState.assets = list;
@@ -49,7 +51,7 @@ const dashboard = new DashboardController(sb, toast, (tab, filter) => {
 });
 
 let accounts = [];
-let currentTab = ['dash', 'import', 'tx', 'depot', 'assets', 'co', 'accounts'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'dash';
+let currentTab = ['dash', 'import', 'tx', 'depot', 'assets', 'co', 'co2', 'accounts'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'dash';
 let pendingImport = null; // { file, profileKey, bankAccountId, rows }
 
 // ---------- Auth ----------
@@ -133,7 +135,7 @@ function render() {
   const old = $('tab-content');
   const fresh = old.cloneNode(false);
   old.replaceWith(fresh);
-  ({ dash: renderDash, import: renderImport, tx: renderTx, depot: renderDepot, assets: renderAssets, co: renderCo, accounts: renderAccounts })[currentTab]();
+  ({ dash: renderDash, import: renderImport, tx: renderTx, depot: renderDepot, assets: renderAssets, co: renderCo, co2: renderCo2, accounts: renderAccounts })[currentTab]();
 }
 
 // ----- Sachwerte & Inventar -----
@@ -153,6 +155,16 @@ async function renderCo() {
     await costObjects.init(root);
   } catch (e) {
     root.innerHTML = `<div class="${CARD} text-amber-400 text-sm">Kontierung laden fehlgeschlagen: ${esc(e.message || e)}</div>`;
+  }
+}
+
+// ----- CO2e-Tracking & CO-PA -----
+async function renderCo2() {
+  const root = $('tab-content');
+  try {
+    await carbonView.init(root);
+  } catch (e) {
+    root.innerHTML = `<div class="${CARD} text-amber-400 text-sm">CO₂e-Modul laden fehlgeschlagen: ${esc(e.message || e)}</div>`;
   }
 }
 

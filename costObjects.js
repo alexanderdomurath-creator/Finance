@@ -1,12 +1,12 @@
 // costObjects.js – Stammdatenpflege für Kostenstellen & Innenaufträge (Tab „Kontierung“)
-import { confirmDialog } from './confirmDialog.js?v=42';
+import { confirmDialog } from './confirmDialog.js?v=66';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
 const CARD = 'bg-zinc-900 border border-zinc-800 rounded-xl p-4';
 const INPUT = 'bg-zinc-950 border border-zinc-800 rounded px-3 py-2 text-sm text-white w-full';
 const BTN = 'bg-emerald-600 hover:bg-emerald-500 rounded px-3 py-2 text-sm text-white font-medium disabled:opacity-40 disabled:cursor-not-allowed';
 
-const TYPES = { COST_CENTER: 'Kostenstelle', INTERNAL_ORDER: 'Innenauftrag' };
+const TYPES = { COST_CENTER: 'Kostenstelle', INTERNAL_ORDER: 'Innenauftrag', PROFIT_CENTER: 'Profit Center' };
 const STATUS = {
   PLANNED: { label: 'Geplant', cls: 'bg-zinc-800 text-zinc-300 border-zinc-700' },
   ACTIVE: { label: 'Aktiv', cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' },
@@ -105,7 +105,7 @@ export class CostObjectController {
     const rows = this.objects.filter(o => o.type === type);
     return `
       <div class="${CARD} mb-4">
-        <h2 class="font-medium mb-2">${label}${type === 'COST_CENTER' ? 'n' : 'äge'} (${rows.length})</h2>
+        <h2 class="font-medium mb-2">${label}${type === 'COST_CENTER' ? 'n' : type === 'INTERNAL_ORDER' ? 'äge' : ''} (${rows.length})</h2>
         <div class="divide-y divide-zinc-800/80">
           ${rows.length ? rows.map(o => this.renderRow(o)).join('') : '<p class="text-sm text-zinc-500 py-2">Noch keine angelegt.</p>'}
         </div>
@@ -117,7 +117,9 @@ export class CostObjectController {
     const used = this.usage.get(o.id) || 0;
     const budget = o.type === 'COST_CENTER'
       ? (o.annual_budget != null ? `${eur(o.annual_budget)} / Jahr` : o.monthly_budget != null ? `${eur(o.monthly_budget)} / Monat` : '')
-      : (o.total_budget != null ? `${eur(o.total_budget)} gesamt` : '');
+      : o.type === 'INTERNAL_ORDER'
+        ? (o.total_budget != null ? `${eur(o.total_budget)} gesamt` : '')
+        : '';
     const parent = o.parent_cost_object_id ? this.objects.find(x => x.id === o.parent_cost_object_id) : null;
     const kids = this.objects.filter(x => x.parent_cost_object_id === o.id).length;
     const period = (o.valid_from || o.valid_to) ? `${esc(o.valid_from || '…')} – ${esc(o.valid_to || '…')}` : '';

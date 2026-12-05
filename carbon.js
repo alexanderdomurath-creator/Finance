@@ -1,0 +1,342 @@
+// Stash: reine CO2e-Berechnungs- und CO-PA-Auswertungslogik (ohne DOM, ohne Netzwerk)
+// Im Browser global `FinCarbon`, in Node per require('./carbon.js').
+(function (root) {
+  'use strict';
+
+  const DE_AVG_TONS = 10.3;
+  const TARGET_15C_TONS = 2.0;
+  const ICAO_DETOUR_KM = 95;
+  const FLIGHT_RFI = 2.0;
+  const FLIGHT_BASE_KG_PER_KM = 0.115;
+
+  const CABIN_MULTIPLIERS = {
+    economy: 1.0,
+    premium_economy: 1.3,
+    business: 2.0,
+    first: 3.0
+  };
+
+  const CABIN_LABELS = {
+    economy: 'Economy (1,0×)',
+    premium_economy: 'Premium Economy (1,3×)',
+    business: 'Business (2,0×)',
+    first: 'First (3,0×)'
+  };
+
+  const SECTORS = {
+    mobility: 'Mobilität',
+    housing: 'Wohnen & Energie',
+    nutrition: 'Ernährung',
+    consumption: 'Konsum'
+  };
+
+  // Fallback-Faktoren, falls emission_factors noch nicht geladen oder ein Eintrag fehlt
+  const DEFAULT_FACTORS = {
+    'flight_base|km': 0.115,
+    'flight_economy|km': 0.23,
+    'flight_premium_economy|km': 0.299,
+    'flight_business|km': 0.46,
+    'flight_first|km': 0.69,
+    'car_petrol|liter': 2.37,
+    'car_petrol|km': 0.166,
+    'car_diesel|liter': 2.65,
+    'car_diesel|km': 0.16,
+    'train_ice|km': 0.046,
+    'train_regional|km': 0.058,
+    'train_ticket|eur': 0.18,
+    'heating_gas|kwh': 0.201,
+    'electricity_mix|kwh': 0.38,
+    'food_beef|kg': 13.6,
+    'food_dairy|kg': 3.5,
+    'food_veg|kg': 0.6,
+    'food_drinks|kg': 0.4
+  };
+
+  // Häufige IATA-Flughäfen: [Breitengrad, Längengrad, Stadt]
+  const AIRPORTS = {
+    HAJ: [52.4611, 9.6850, 'Hannover'],
+    FRA: [50.0379, 8.5622, 'Frankfurt'],
+    MUC: [48.3537, 11.7750, 'München'],
+    BER: [52.3667, 13.5033, 'Berlin'],
+    HAM: [53.6304, 9.9882, 'Hamburg'],
+    DUS: [51.2895, 6.7668, 'Düsseldorf'],
+    CGN: [50.8659, 7.1427, 'Köln/Bonn'],
+    STR: [48.6899, 9.2220, 'Stuttgart'],
+    NUE: [49.4987, 11.0669, 'Nürnberg'],
+    LEJ: [51.4239, 12.2364, 'Leipzig'],
+    BRE: [53.0475, 8.7867, 'Bremen'],
+    DRS: [51.1328, 13.7672, 'Dresden'],
+    FMM: [47.9888, 10.2395, 'Memmingen'],
+    ZRH: [47.4647, 8.5492, 'Zürich'],
+    GVA: [46.2381, 6.1089, 'Genf'],
+    BSL: [47.5900, 7.5292, 'Basel'],
+    VIE: [48.1103, 16.5697, 'Wien'],
+    LHR: [51.4700, -0.4543, 'London Heathrow'],
+    LGW: [51.1537, -0.1821, 'London Gatwick'],
+    CDG: [49.0097, 2.5479, 'Paris CDG'],
+    ORY: [48.7262, 2.3652, 'Paris Orly'],
+    AMS: [52.3105, 4.7683, 'Amsterdam'],
+    BRU: [50.9014, 4.4844, 'Brüssel'],
+    MAD: [40.4983, -3.5676, 'Madrid'],
+    BCN: [41.2974, 2.0833, 'Barcelona'],
+    PMI: [39.5517, 2.7388, 'Palma de Mallorca'],
+    FUE: [28.4527, -13.8638, 'Fuerteventura'],
+    LPA: [27.9319, -15.3866, 'Gran Canaria'],
+    TFS: [28.0445, -16.5725, 'Teneriffa Süd'],
+    ACE: [28.9455, -13.6052, 'Lanzarote'],
+    AGP: [36.6749, -4.4991, 'Málaga'],
+    ALC: [38.2822, -0.5582, 'Alicante'],
+    LIS: [38.7742, -9.1342, 'Lissabon'],
+    OPO: [41.2481, -8.6814, 'Porto'],
+    FCO: [41.8003, 12.2389, 'Rom Fiumicino'],
+    MXP: [45.6301, 8.7255, 'Mailand Malpensa'],
+    ATH: [37.9364, 23.9445, 'Athen'],
+    IST: [41.2753, 28.7519, 'Istanbul'],
+    DXB: [25.2532, 55.3657, 'Dubai'],
+    DOH: [25.2731, 51.6081, 'Doha'],
+    JFK: [40.6413, -73.7781, 'New York JFK'],
+    EWR: [40.6895, -74.1745, 'Newark'],
+    LAX: [33.9416, -118.4085, 'Los Angeles'],
+    SFO: [37.6213, -122.3790, 'San Francisco'],
+    ORD: [41.9742, -87.9073, 'Chicago'],
+    MIA: [25.7959, -80.2870, 'Miami'],
+    YYZ: [43.6777, -79.6248, 'Toronto'],
+    EZE: [-34.8222, -58.5358, 'Buenos Aires Ezeiza'],
+    GRU: [-23.4356, -46.4731, 'São Paulo'],
+    SCL: [-33.3930, -70.7858, 'Santiago de Chile'],
+    BOG: [4.7016, -74.1469, 'Bogotá'],
+    MEX: [19.4363, -99.0721, 'Mexiko-Stadt'],
+    BKK: [13.6900, 100.7501, 'Bangkok'],
+    SIN: [1.3644, 103.9915, 'Singapur'],
+    HND: [35.5494, 139.7798, 'Tokio Haneda'],
+    NRT: [35.7720, 140.3929, 'Tokio Narita'],
+    ICN: [37.4602, 126.4407, 'Seoul Incheon'],
+    SYD: [-33.9399, 151.1753, 'Sydney'],
+    CPT: [-33.9715, 18.6021, 'Kapstadt'],
+    JNB: [-26.1367, 28.2411, 'Johannesburg'],
+    CAI: [30.1219, 31.4056, 'Kairo'],
+    RAK: [31.6069, -8.0363, 'Marrakesch'],
+    KEF: [63.9850, -22.6056, 'Reykjavík'],
+    OSL: [60.1976, 11.1004, 'Oslo'],
+    ARN: [59.6498, 17.9238, 'Stockholm'],
+    CPH: [55.6180, 12.6508, 'Kopenhagen'],
+    HEL: [60.3172, 24.9633, 'Helsinki'],
+    WAW: [52.1672, 20.9679, 'Warschau'],
+    PRG: [50.1008, 14.2600, 'Prag']
+  };
+
+  const r2 = n => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+  const r4 = n => Math.round((Number(n) + Number.EPSILON) * 10000) / 10000;
+  const toRad = deg => (deg * Math.PI) / 180;
+
+  function haversineKm(lat1, lon1, lat2, lon2) {
+    const R = 6371;
+    const dLat = toRad(lat2 - lat1);
+    const dLon = toRad(lon2 - lon1);
+    const a = Math.sin(dLat / 2) ** 2 +
+      Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+    return 2 * R * Math.asin(Math.min(1, Math.sqrt(a)));
+  }
+
+  function findAirport(code) {
+    const c = String(code || '').trim().toUpperCase();
+    const row = AIRPORTS[c];
+    return row ? { code: c, lat: row[0], lon: row[1], city: row[2] } : null;
+  }
+
+  /**
+   * Historisierten Emissionsfaktor aus emission_factors auflösen (fallback auf DEFAULT_FACTORS).
+   */
+  function resolveFactor(factors, category, unit, dateStr) {
+    const d = dateStr || '9999-12-31';
+    if (Array.isArray(factors) && factors.length) {
+      const matches = factors
+        .filter(f => f.category === category && f.unit === unit && (!f.valid_from || f.valid_from <= d) && (!f.valid_to || f.valid_to >= d))
+        .sort((a, b) => String(b.valid_from || '').localeCompare(String(a.valid_from || '')));
+      if (matches.length) return Number(matches[0].factor_kg_co2e);
+    }
+    const key = `${category}|${unit}`;
+    return key in DEFAULT_FACTORS ? DEFAULT_FACTORS[key] : null;
+  }
+
+  /**
+   * Flugberechnung: Haversine + 95 km ICAO-Umweg + RFI (2.0) + Kabinenklasse.
+   */
+  function calcFlight({
+    fromCode = '',
+    toCode = '',
+    distanceKm = null,
+    cabinClass = 'economy',
+    roundTrip = false,
+    baseFactor = FLIGHT_BASE_KG_PER_KM,
+    rfi = FLIGHT_RFI
+  }) {
+    const from = fromCode ? findAirport(fromCode) : null;
+    const to = toCode ? findAirport(toCode) : null;
+    let greatCircleKm = Number(distanceKm);
+    if (!Number.isFinite(greatCircleKm) || greatCircleKm <= 0) {
+      if (!from || !to) {
+        const missing = [!from ? fromCode : null, !to ? toCode : null].filter(Boolean).join(', ');
+        throw new Error(`Unbekannter IATA-Code (${missing || 'leer'}). Bitte bekannten Code wählen oder Distanz in km angeben.`);
+      }
+      if (from.code === to.code) throw new Error('Start- und Zielflughafen dürfen nicht identisch sein.');
+      greatCircleKm = haversineKm(from.lat, from.lon, to.lat, to.lon);
+    }
+    const oneWayTotalKm = greatCircleKm + ICAO_DETOUR_KM;
+    const legs = roundTrip ? 2 : 1;
+    const totalKm = r2(oneWayTotalKm * legs);
+    const cabinFactor = CABIN_MULTIPLIERS[cabinClass] ?? 1.0;
+    const co2eKg = r2(totalKm * Number(baseFactor) * Number(rfi) * cabinFactor);
+    return {
+      from,
+      to,
+      greatCircleKm: r2(greatCircleKm * legs),
+      detourKm: ICAO_DETOUR_KM * legs,
+      totalKm,
+      cabinClass,
+      cabinFactor,
+      rfi: Number(rfi),
+      baseFactor: Number(baseFactor),
+      roundTrip: Boolean(roundTrip),
+      co2eKg
+    };
+  }
+
+  function calcActivity({ category, unit, quantity, date, factors = [], isOffset = false }) {
+    const q = Number(quantity);
+    if (!Number.isFinite(q) || q <= 0) throw new Error('Menge muss größer als 0 sein.');
+    const factor = resolveFactor(factors, category, unit, date);
+    if (factor == null) throw new Error(`Kein Emissionsfaktor für ${category} (${unit}) gefunden.`);
+    const sign = isOffset ? -1 : 1;
+    return { factor, co2eKg: r4(q * factor * sign) };
+  }
+
+  /**
+   * CO-PA- & Sektor-Aggregation über carbon_ledger-Einträge.
+   * Optional mit financeDocs (fin_documents + fin_document_items) für Intensitätskennzahlen.
+   */
+  function summarizeCarbon(entries, { costObjects = [], financeDocs = [], periodStart = null, periodEnd = null } = {}) {
+    const inPeriod = d => (!periodStart || d >= periodStart) && (!periodEnd || d <= periodEnd);
+    const coById = new Map((costObjects || []).map(c => [c.id, c]));
+
+    let grossKg = 0;
+    let offsetKg = 0;
+    let netKg = 0;
+    let estimatedCount = 0;
+
+    const bySector = {
+      mobility: { grossKg: 0, netKg: 0, count: 0 },
+      housing: { grossKg: 0, netKg: 0, count: 0 },
+      nutrition: { grossKg: 0, netKg: 0, count: 0 },
+      consumption: { grossKg: 0, netKg: 0, count: 0 }
+    };
+    const byObjMap = new Map();
+
+    for (const e of entries || []) {
+      if (!inPeriod(e.booking_date)) continue;
+      const kg = Number(e.co2e_kg || 0);
+      const isOffset = Boolean(e.is_offset_or_feedin) || kg < 0;
+      netKg += kg;
+      if (isOffset) offsetKg += Math.abs(kg);
+      else grossKg += kg;
+      if (e.status === 'estimated') estimatedCount++;
+
+      const sec = bySector[e.sector];
+      if (sec) {
+        sec.netKg += kg;
+        if (!isOffset) sec.grossKg += kg;
+        sec.count++;
+      }
+
+      const co = coById.get(e.cost_object_id);
+      const key = e.cost_object_id || 'UNASSIGNED';
+      if (!byObjMap.has(key)) {
+        byObjMap.set(key, {
+          costObjectId: e.cost_object_id,
+          code: co?.code || 'Ohne Objekt',
+          name: co?.name || '',
+          type: co?.type || 'COST_CENTER',
+          grossKg: 0,
+          netKg: 0,
+          count: 0,
+          spendEur: 0
+        });
+      }
+      const row = byObjMap.get(key);
+      row.netKg += kg;
+      if (!isOffset) row.grossKg += kg;
+      row.count++;
+    }
+
+    // Finanz-Ausgaben & Einkommen (PC_*) im selben Zeitraum für Intensitätskennzahlen
+    let totalSpendEur = 0;
+    let totalIncomeEur = 0;
+    for (const doc of financeDocs || []) {
+      if (doc.status === 'reversed' || !inPeriod(doc.posting_date)) continue;
+      for (const it of doc.fin_document_items || []) {
+        const amt = Number(it.amount || 0);
+        const acc = String(it.account_id || '');
+        if (/^3/.test(acc) && amt < 0) {
+          totalIncomeEur += Math.abs(amt);
+        } else if (/^[4-9]/.test(acc) && amt > 0) {
+          totalSpendEur += amt;
+          if (it.cost_object_id && byObjMap.has(it.cost_object_id)) {
+            byObjMap.get(it.cost_object_id).spendEur += amt;
+          }
+        }
+      }
+    }
+
+    const byCostObject = [...byObjMap.values()]
+      .map(r => ({
+        ...r,
+        grossKg: r2(r.grossKg),
+        netKg: r2(r.netKg),
+        spendEur: r2(r.spendEur),
+        kgPerEur: r.spendEur > 0 ? r2(r.grossKg / r.spendEur) : null
+      }))
+      .sort((a, b) => b.grossKg - a.grossKg);
+
+    for (const s of Object.values(bySector)) {
+      s.grossKg = r2(s.grossKg);
+      s.netKg = r2(s.netKg);
+    }
+
+    return {
+      grossKg: r2(grossKg),
+      offsetKg: r2(offsetKg),
+      netKg: r2(netKg),
+      grossTons: r2(grossKg / 1000),
+      netTons: r2(netKg / 1000),
+      estimatedCount,
+      bySector,
+      byCostObject,
+      totalSpendEur: r2(totalSpendEur),
+      totalIncomeEur: r2(totalIncomeEur),
+      kgPerEur: totalSpendEur > 0 ? r2(grossKg / totalSpendEur) : null,
+      kgPer1000Income: totalIncomeEur > 0 ? r2((grossKg / totalIncomeEur) * 1000) : null
+    };
+  }
+
+  const api = {
+    DE_AVG_TONS,
+    TARGET_15C_TONS,
+    ICAO_DETOUR_KM,
+    FLIGHT_RFI,
+    FLIGHT_BASE_KG_PER_KM,
+    CABIN_MULTIPLIERS,
+    CABIN_LABELS,
+    SECTORS,
+    DEFAULT_FACTORS,
+    AIRPORTS,
+    haversineKm,
+    findAirport,
+    resolveFactor,
+    calcFlight,
+    calcActivity,
+    summarizeCarbon
+  };
+
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else root.FinCarbon = api;
+})(typeof window !== 'undefined' ? window : globalThis);
