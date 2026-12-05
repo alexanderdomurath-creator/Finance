@@ -212,17 +212,27 @@ export class JournalController {
       </span>`;
     }).join(' ');
 
+    // Kreditor/Zahlungspartner: Händlerstamm, sonst Teil vor „ – “ aus der Beschreibung
+    const desc = String(bankItem.description || '');
+    const sepIdx = desc.indexOf(' – ');
+    const descParty = sepIdx > 0 ? desc.slice(0, sepIdx).trim() : '';
+    const descPurpose = sepIdx > 0 ? desc.slice(sepIdx + 3).trim() : desc;
+    const creditor = doc.fin_merchants?.name || descParty || '';
+    const creditorHtml = creditor
+      ? `<span class="text-sm font-semibold text-white truncate">${esc(creditor)}</span>`
+      : '<span class="text-sm font-semibold text-amber-300 truncate">Kreditor unbekannt</span>';
+
     return `
       <div data-doc-id="${esc(doc.id)}" class="doc-row py-3 px-2 flex items-center justify-between gap-4 hover:bg-zinc-800/40 rounded-lg cursor-pointer transition ${isReversed ? 'opacity-50' : ''}">
         <div class="flex items-center gap-4 min-w-0">
           <span class="text-xs font-mono text-zinc-400 shrink-0">${esc(doc.posting_date)}</span>
           <span class="text-xs text-zinc-400 w-24 truncate shrink-0">${esc(this.getAccountName(bankItem.account_id).replace(/^\d+\s/, ''))}</span>
           <div class="min-w-0">
-            <div class="text-sm font-medium text-white truncate">
-              ${esc(doc.fin_merchants?.name || bankItem.description || 'Buchung')}
+            <div class="flex items-center min-w-0">
+              ${creditorHtml}
               ${isReversed ? '<span class="ml-2 text-[10px] uppercase bg-red-950 text-red-400 px-1.5 py-0.5 rounded">Storniert</span>' : ''}
             </div>
-            <div class="text-xs text-zinc-400 truncate">${esc(bankItem.description || '')}</div>
+            <div class="text-xs text-zinc-400 truncate">${esc(descPurpose)}</div>
           </div>
         </div>
 
