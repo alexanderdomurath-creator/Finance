@@ -13,6 +13,8 @@
   // ---------- Konten ----------
   /** Kontoart aus account_class, sonst aus der ersten Ziffer (1 Aktiva, 2 Passiva, 3 Ertrag, 4+ Aufwand). */
   function classify(acc) {
+    // Eigenkapital / Eröffnungsbilanz (2000) ist Gegenbuchung der Anfangsbestände, kein Fremdkapital: nie ins Nettovermögen einrechnen
+    if (String(acc?.id) === '2000' || /eigenkapital|eröffnungsbilanz/i.test(String(acc?.name || ''))) return 'equity';
     const c = String(acc?.account_class || '').toLowerCase();
     if (/income|revenue|ertrag|erlös/.test(c)) return 'income';
     if (/expense|aufwand/.test(c)) return 'expense';
@@ -31,6 +33,16 @@
     const m = new Map();
     for (const a of accounts || []) m.set(String(a.id), { id: String(a.id), name: a.name || String(a.id), cls: classify(a), parent: a.parent_id || null });
     return m;
+  }
+
+  // DB-Stufen (Deckungsbeitragsrechnung): Oberkonten, an denen die Kostenarten per parent_id hängen.
+  const DB_GROUPS = { '4010': 1, '4020': 2, '4030': 3 };
+  const DB_NAMES = { 1: 'DB I – Fixe Lebenshaltung', 2: 'DB II – Variable Ausgaben', 3: 'DB III – Sparen & Spenden', 0: 'Ohne DB-Stufe' };
+  /** DB-Stufe (1–3) eines Kontos über sein Oberkonto, sonst 0 (z. B. Klärungskonto 4990). */
+  function dbLevel(map, id) {
+    const a = map.get(String(id));
+    if (!a) return 0;
+    return DB_GROUPS[a.id] || DB_GROUPS[a.parent] || 0;
   }
 
   function accInfo(map, id) {
@@ -108,6 +120,7 @@
     const map = accounts instanceof Map ? accounts : accountMap(accounts);
     let income = 0, expense = 0, unclear = 0, unclearCount = 0;
     const cat = new Map(), inc = new Map(), mer = new Map();
+    const db = { 0: 0, 1: 0, 2: 0, 3: 0 };
     let count = 0;
     for (const d of live(docs)) {
       if (!inRange(d, range)) continue;
@@ -118,7 +131,9 @@
         const a = accInfo(map, it.account_id), amt = Number(it.amount) || 0;
         if (a.cls === 'expense') {
           expense += amt;
-          const c = cat.get(a.id) || { id: a.id, name: a.name, amount: 0, count: 0 };
+          const lvl = a.id === CLEARING_ACCOUNT ? 0 : dbLevel(map, a.id);
+          db[lvl] += amt;
+          const c = cat.get(a.id) || { id: a.id, name: a.name, amount: 0, count: 0, db: lvl };
           c.amount += amt; c.count++; cat.set(a.id, c);
           const m = mer.get(merchant) || { name: merchant, amount: 0, count: 0 };
           m.amount += amt; m.count++; mer.set(merchant, m);
@@ -134,8 +149,11 @@
     const sortDesc = m => [...m.values()].map(x => ({ ...x, amount: r2(x.amount) })).filter(x => Math.abs(x.amount) >= 0.005).sort((a, b) => b.amount - a.amount);
     income = r2(income); expense = r2(expense);
     const net = r2(income - expense);
+    for (const k of Object.keys(db)) db[k] = r2(db[k]);
+    // Kaskade: Einnahmen − DB I = DB I, − DB II = DB II, − DB III − ohne Stufe = Rest (= Saldo)
+    const cascade = { db1: r2(income - db[1]), db2: r2(income - db[1] - db[2]), rest: net };
     return {
-      income, expense, net, docCount: count,
+      income, expense, net, docCount: count, db, cascade,
       unclear: r2(unclear), unclearCount,
       savingsRate: income > 0 ? net / income : null,
       byCategory: sortDesc(cat), incomeByCategory: sortDesc(inc), byMerchant: sortDesc(mer)
@@ -204,14 +222,14 @@
         const a = accInfo(map, it.account_id);
         if (a.cls !== 'expense' && a.cls !== 'income') continue;
         const amt = (Number(it.amount) || 0) * (a.cls === 'income' ? -1 : 1);
-        const r = rows.get(a.id) || { id: a.id, name: a.name, cls: a.cls, byMonth: {}, total: 0 };
+        const r = rows.get(a.id) || { id: a.id, name: a.name, cls: a.cls, db: a.cls === 'expense' && a.id !== CLEARING_ACCOUNT ? dbLevel(map, a.id) : 0, byMonth: {}, total: 0 };
         r.byMonth[m] = (r.byMonth[m] || 0) + amt; r.total += amt; rows.set(a.id, r);
       }
     }
     const list = [...rows.values()].map(r => {
       for (const k of Object.keys(r.byMonth)) r.byMonth[k] = r2(r.byMonth[k]);
       r.total = r2(r.total); return r;
-    }).sort((a, b) => (a.cls === b.cls ? a.id.localeCompare(b.id) : a.cls === 'income' ? -1 : 1));
+    }).sort((a, b) => (a.cls !== b.cls ? (a.cls === 'income' ? -1 : 1) : (a.db || 9) - (b.db || 9) || a.id.localeCompare(b.id)));
     return { months, rows: list };
   }
 
@@ -229,15 +247,20 @@
   }
 
   function monthMatrixCsv(matrix) {
-    const head = ['Konto', 'Bezeichnung', 'Art', ...matrix.months, 'Summe'];
-    const body = matrix.rows.map(r => [r.id, r.name, r.cls === 'income' ? 'Ertrag' : 'Aufwand', ...matrix.months.map(m => num(r.byMonth[m] || 0)), num(r.total)]);
+    const head = ['Konto', 'Bezeichnung', 'Art', 'DB-Stufe', ...matrix.months, 'Summe'];
+    const dbCol = r => (r.cls === 'income' ? '' : DB_NAMES[r.db].split(' –')[0]);
+    const body = matrix.rows.map(r => [r.id, r.name, r.cls === 'income' ? 'Ertrag' : 'Aufwand', dbCol(r), ...matrix.months.map(m => num(r.byMonth[m] || 0)), num(r.total)]);
     const sum = cls => matrix.months.map(m => matrix.rows.filter(r => r.cls === cls).reduce((s, r) => s + (r.byMonth[m] || 0), 0));
     const inc = sum('income'), exp = sum('expense');
     return toCsv([
       head, ...body,
-      ['', 'Einnahmen gesamt', '', ...inc.map(num), num(inc.reduce((a, b) => a + b, 0))],
-      ['', 'Ausgaben gesamt', '', ...exp.map(num), num(exp.reduce((a, b) => a + b, 0))],
-      ['', 'Saldo', '', ...inc.map((v, i) => num(v - exp[i])), num(inc.reduce((a, b) => a + b, 0) - exp.reduce((a, b) => a + b, 0))]
+      ['', 'Einnahmen gesamt', '', '', ...inc.map(num), num(inc.reduce((a, b) => a + b, 0))],
+      ...[1, 2, 3, 0].filter(l => matrix.rows.some(r => r.cls === 'expense' && r.db === l)).map(l => {
+        const v = matrix.months.map(m => matrix.rows.filter(r => r.cls === 'expense' && r.db === l).reduce((s, r) => s + (r.byMonth[m] || 0), 0));
+        return ['', 'Summe ' + DB_NAMES[l], '', l ? 'DB ' + 'I'.repeat(l) : '', ...v.map(num), num(v.reduce((a, b) => a + b, 0))];
+      }),
+      ['', 'Ausgaben gesamt', '', '', ...exp.map(num), num(exp.reduce((a, b) => a + b, 0))],
+      ['', 'Saldo', '', '', ...inc.map((v, i) => num(v - exp[i])), num(inc.reduce((a, b) => a + b, 0) - exp.reduce((a, b) => a + b, 0))]
     ]);
   }
 
@@ -258,7 +281,7 @@
   }
 
   const api = {
-    CLEARING_ACCOUNT, EMBER_ACCOUNT, classify, accountMap, periodRange, previousRange, shiftAnchor, addMonths, monthRange, monthLabel, monthShort,
+    CLEARING_ACCOUNT, EMBER_ACCOUNT, DB_NAMES, dbLevel, classify, accountMap, periodRange, previousRange, shiftAnchor, addMonths, monthRange, monthLabel, monthShort,
     summarize, monthlySeries, balances, netWorth, openClearing, monthMatrix, toCsv, monthMatrixCsv, documentsCsv
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.FinReport = api;

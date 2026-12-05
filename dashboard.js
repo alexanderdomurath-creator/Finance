@@ -107,6 +107,11 @@ export class DashboardController {
         </div>
 
         <div class="${CARD}">
+          <h3 class="font-medium text-zinc-100 mb-3">Deckungsbeitragsrechnung</h3>
+          ${this.dbCascade(cur, old)}
+        </div>
+
+        <div class="${CARD}">
           <div class="flex flex-wrap items-baseline justify-between gap-2 mb-2">
             <h3 class="font-medium text-zinc-100">Einnahmen &amp; Ausgaben je Monat</h3>
             <div class="flex gap-3 text-xs text-zinc-400">
@@ -119,7 +124,7 @@ export class DashboardController {
 
         <div class="grid lg:grid-cols-2 gap-4">
           <div class="${CARD}">
-            <h3 class="font-medium text-zinc-100 mb-3">Ausgaben nach Konto</h3>
+            <h3 class="font-medium text-zinc-100 mb-3">Ausgaben nach Kostenart</h3>
             ${this.categoryList(cur, old)}
           </div>
           <div class="space-y-4">
@@ -203,23 +208,57 @@ export class DashboardController {
       : `<svg viewBox="0 0 ${W} ${H}" class="w-full h-auto" role="img" aria-label="Balkendiagramm Einnahmen und Ausgaben je Monat">${gridV}<line x1="${pl}" x2="${W - pr}" y1="${H - pb}" y2="${H - pb}" stroke="#3f3f46"/>${bars}</svg>`;
   }
 
+  /** Kaskade Einnahmen → DB I → DB II → Rest; Beträge mit Anteil an den Einnahmen und Vorperiode. */
+  dbCascade(cur, old) {
+    const N = R.DB_NAMES;
+    const share = v => (cur.income > 0 ? pct(v / cur.income) : '–');
+    const prevOf = v => (old == null || v == null ? '' : eur0(v));
+    const row = (label, v, o, { sub = false, bold = false, tone = '' } = {}) => `<tr class="border-t border-zinc-800/80 ${bold ? 'font-semibold' : ''}">
+      <td class="py-1.5 pr-2 ${sub ? 'text-zinc-400' : 'text-zinc-100'} ${sub ? 'pl-3' : ''}">${label}</td>
+      <td class="py-1.5 px-2 text-right font-mono ${tone}">${eur(v)}</td>
+      <td class="py-1.5 px-2 text-right text-xs text-zinc-500 w-14">${share(v)}</td>
+      <td class="py-1.5 pl-2 text-right text-xs text-zinc-500 font-mono hidden sm:table-cell">${prevOf(o)}</td></tr>`;
+    const c = cur.cascade, oc = old?.cascade, od = old?.db;
+    const tone = v => (v < 0 ? 'text-amber-400' : 'text-emerald-400');
+    return `<div class="overflow-auto"><table class="w-full text-sm">
+      <thead><tr class="text-left text-xs text-zinc-500"><th class="pb-1 font-normal"></th><th class="pb-1 px-2 font-normal text-right">Betrag</th><th class="pb-1 px-2 font-normal text-right">% Einn.</th><th class="pb-1 pl-2 font-normal text-right hidden sm:table-cell">Vorperiode</th></tr></thead>
+      <tbody>
+      ${row('Einnahmen', cur.income, old?.income, { bold: true, tone: 'text-emerald-400' })}
+      ${row('– ' + N[1], cur.db[1], od?.[1], { sub: true })}
+      ${row('= DB I', c.db1, oc?.db1, { bold: true, tone: tone(c.db1) })}
+      ${row('– ' + N[2], cur.db[2], od?.[2], { sub: true })}
+      ${row('= DB II', c.db2, oc?.db2, { bold: true, tone: tone(c.db2) })}
+      ${row('– ' + N[3], cur.db[3], od?.[3], { sub: true })}
+      ${cur.db[0] ? row('– ' + N[0] + ' (z. B. ungeklärt 4990)', cur.db[0], od?.[0], { sub: true }) : ''}
+      ${row('= Rest (Saldo)', c.rest, oc?.rest, { bold: true, tone: tone(c.rest) })}
+      </tbody></table></div>
+      <p class="text-xs text-zinc-500 mt-2">Die Stufe einer Kostenart ergibt sich aus ihrem Oberkonto (4010 / 4020 / 4030). Einnahmen nur aus Ertragskonten, Umbuchungen zählen nicht.</p>`;
+  }
+
   categoryList(cur, old) {
     const rows = cur.byCategory.filter(c => c.amount > 0);
     if (!rows.length) return '<p class="text-sm text-zinc-500">Keine Ausgaben im Zeitraum.</p>';
     const oldMap = new Map((old?.byCategory || []).map(c => [c.id, c.amount]));
     const total = rows.reduce((s, c) => s + c.amount, 0), max = rows[0].amount;
-    return `<div class="space-y-2.5">${rows.slice(0, 15).map(c => {
+    const item = c => {
       const unclear = c.id === R.CLEARING_ACCOUNT, before = oldMap.get(c.id);
       const d = old && before != null && before > 0 ? (c.amount - before) / before : null;
       return `<div>
         <div class="flex justify-between gap-2 text-sm">
-          <span class="truncate ${unclear ? 'text-amber-300' : 'text-zinc-200'}"><span class="font-mono text-xs text-zinc-500">${esc(c.id)}</span> ${unclear ? 'Ungeklärt' : esc(c.name)}</span>
+          <span class="truncate ${unclear ? 'text-amber-300' : 'text-zinc-200'}">${unclear ? 'Ungeklärt (4990)' : esc(c.name)}</span>
           <span class="font-mono shrink-0">${eur(c.amount)} <span class="text-xs text-zinc-500">${pct(c.amount / total)}</span></span>
         </div>
         <div class="h-1.5 mt-1 bg-zinc-950 rounded-full overflow-hidden"><div class="h-full ${unclear ? 'bg-amber-500' : 'bg-emerald-500'}" style="width:${Math.max(2, (c.amount / max) * 100).toFixed(1)}%"></div></div>
         ${d != null && Math.abs(d) >= 0.1 ? `<div class="text-[11px] mt-0.5 ${d > 0 ? 'text-amber-400' : 'text-emerald-400'}">${d > 0 ? '▲' : '▼'} ${pct(Math.abs(d))} zur Vorperiode</div>` : ''}
       </div>`;
-    }).join('')}${rows.length > 15 ? `<p class="text-xs text-zinc-500">+ ${rows.length - 15} weitere Konten (vollständig im Monatsbericht)</p>` : ''}</div>`;
+    };
+    return [1, 2, 3, 0].map(l => {
+      const g = rows.filter(c => c.db === l);
+      if (!g.length) return '';
+      return `<div class="mb-4 last:mb-0">
+        <div class="flex justify-between gap-2 text-xs uppercase tracking-wider ${l ? 'text-zinc-400' : 'text-amber-400'} border-b border-zinc-800 pb-1 mb-2.5"><span>${esc(R.DB_NAMES[l])}</span><span class="font-mono normal-case">${eur(cur.db[l])}</span></div>
+        <div class="space-y-2.5">${g.map(item).join('')}</div></div>`;
+    }).join('');
   }
 
   merchantList(cur) {

@@ -13,7 +13,7 @@
   - `parse.js` (UMD / CommonJS) – DOM-freie Parser- und Transfer-Matching-Helfer (`window.FinParse` im Browser, `require('./parse.js')` in Node-Tests).
   - `sw.js` – Network-First Service Worker mit Offline-Fallback für App-Shell & CDN-Assets (**Supabase-Requests werden niemals gecacht**).
 - **Cache-Versionierung (ZWINGEND bei jeder Frontend-Änderung):**
-  Bei Änderungen an HTML/JS-Dateien immer **alle vier Stellen synchron hochzählen** (aktuell `v20`), sonst liefern Browser/PWA veraltete Module aus:
+  Bei Änderungen an HTML/JS-Dateien immer **alle vier Stellen synchron hochzählen** (aktuell `v21`), sonst liefern Browser/PWA veraltete Module aus:
   1. `index.html`: `parse.js?v=...`, `report.js?v=...` und `app.js?v=...`
   2. `app.js`: Imports `./ledger.js?v=...`, `./importer.js?v=...`, `./journalView.js?v=...`, `./dashboard.js?v=...`
   3. `importer.js`: Import `./ledger.js?v=...`
