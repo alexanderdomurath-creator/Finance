@@ -1,5 +1,5 @@
 // importer.js – CSV-Parser & Hauptbuch-Belegbuchung
-import { callWithRetry } from './ledger.js?v=29';
+import { callWithRetry } from './ledger.js?v=30';
 
 export const BANK_PROFILES = {
   dkb_giro: {
@@ -396,7 +396,7 @@ export class BankImporter {
 
 // --- Hilfsfunktionen (Encoding, Datenschutz, Datum, Hash) ---
 
-async function decodeFileSmart(file) {
+export async function decodeFileSmart(file) {
   let buffer;
   try {
     buffer = await file.arrayBuffer();

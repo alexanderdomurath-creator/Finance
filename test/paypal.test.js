@@ -1,0 +1,38 @@
+// Ausführen: node test/paypal.test.js  (synthetische Beispieldaten, keine echten Zahlungsdaten)
+const assert = require('assert');
+const PP = require('../paypal.js');
+
+const H = ['Datum','Uhrzeit','Zeitzone','Name','Typ','Status','Währung','Brutto','Entgelt','Netto','Transaktionscode','Zugehöriger Transaktionscode','Artikelbezeichnung','Betreff','Hinweis'];
+const rows = [
+  ['Konto-Meta'], [],
+  H,
+  ['05.03.2026','10:00:00','CET','Shop A','Express-Checkout-Zahlung','Abgeschlossen','EUR','-29,98','0,00','-29,98','T1','','','',''],
+  ['05.03.2026','10:00:01','CET','Shop A','Warenkorb','Abgeschlossen','EUR','-19,99','0,00','-19,99','T1a','T1','USB-Kabel','',''],
+  ['05.03.2026','10:00:01','CET','Shop A','Warenkorb','Abgeschlossen','EUR','-9,99','0,00','-9,99','T1b','T1','Buch Kochen','',''],
+  ['07.03.2026','11:00:00','CET','Shop B','Zahlung','Abgeschlossen','EUR','-12,50','0,00','-12,50','T2','','Poster','',''],
+  ['08.03.2026','11:00:00','CET','Shop B','Allgemeine Währungsumrechnung','Abgeschlossen','EUR','-12,50','0,00','-12,50','T3','','','',''],
+  ['09.03.2026','11:00:00','CET','Shop C','Zahlung','Ausstehend','EUR','-5,00','0,00','-5,00','T4','','','',''],
+  ['10.03.2026','11:00:00','CET','Shop D','Zahlung','Abgeschlossen','USD','-8,00','0,00','-8,00','T5','','','',''],
+  ['12.03.2026','11:00:00','CET','Shop E','Rückzahlung','Abgeschlossen','EUR','7,00','0,00','7,00','T6','','Retoure','',''],
+];
+const r = PP.parseRows(rows);
+assert.strictEqual(r.payments.length, 3);
+assert.strictEqual(r.foreignCurrency, 1);
+assert.strictEqual(r.skipped, 2);
+assert.deepStrictEqual(r.payments[0].positions.map(p => [p.amount, p.description]), [[-19.99, 'Shop A: USB-Kabel'], [-9.99, 'Shop A: Buch Kochen']]);
+assert.strictEqual(r.payments[1].positions.length, 1);
+assert.strictEqual(r.payments[1].description, 'Shop B: Poster');
+
+assert.throws(() => PP.parseRows([['a', 'b']]), /PayPal/);
+
+const docs = [
+  { id: 'd1', posting_date: '2026-03-06', amount: -29.98, text: 'PayPal (Europe) S.a.r.l.' },
+  { id: 'd2', posting_date: '2026-03-06', amount: -29.98, text: 'Rewe' },
+  { id: 'd3', posting_date: '2026-03-20', amount: -12.50, text: 'PayPal' },
+  { id: 'd4', posting_date: '2026-03-13', amount: 7.00, text: 'PayPal' },
+];
+const m = PP.matchPayments(r.payments, docs);
+assert.deepStrictEqual(m.matches.map(x => [x.payment.code, x.docId, x.ambiguous]), [['T1', 'd1', false], ['T6', 'd4', false]]);
+assert.deepStrictEqual(m.unmatched.map(p => p.code), ['T2']); // d3 liegt > 5 Tage entfernt
+
+console.log('paypal: alle Tests ok');

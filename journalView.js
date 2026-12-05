@@ -1,4 +1,5 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
+import { decodeFileSmart } from './importer.js?v=30';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const SUMMARY_ACCOUNTS = new Set(['1000', '1100', '2000', '2100']);
 
@@ -88,6 +89,8 @@ export class JournalController {
     this.costObjects = [];          // fin_cost_objects (leer, solange die Tabelle fehlt)
     this.costObjectFilter = '';     // '' = alle, 'none' = ohne Kontierung, sonst cost_object_id
     this.hasCoColumn = true;        // false, falls fin_document_items.cost_object_id noch nicht existiert
+    this.ppResult = null;           // PayPal-Abgleich: { matches: [{ payment, doc, ambiguous }], unmatched, skipped, foreignCurrency }
+    this.ppPending = null;          // PayPal-Zahlung (code, date), deren Vorschlag gerade im Split-Editor offen ist
     this.bindModalEvents();
   }
 
@@ -198,10 +201,17 @@ export class JournalController {
             <option value="none" ${this.costObjectFilter === 'none' ? 'selected' : ''}>Ohne Kontierung</option>
             ${this.costObjects.map(c => `<option value="${esc(c.id)}" ${this.costObjectFilter === c.id ? 'selected' : ''}>${esc(c.code)} – ${esc(c.name)}${c.status === 'CLOSED' ? ' (abgeschlossen)' : ''}</option>`).join('')}
           </select>` : ''}
-          <button id="btn-reconcile-transfers" class="bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium px-4 py-2 rounded-lg transition">
-            Umbuchungen abgleichen
-          </button>
+          <div class="flex gap-2">
+            <button id="btn-paypal" class="bg-zinc-800 hover:bg-zinc-700 text-sky-300 border border-zinc-700 text-sm font-medium px-4 py-2 rounded-lg transition">
+              PayPal-Details
+            </button>
+            <button id="btn-reconcile-transfers" class="bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium px-4 py-2 rounded-lg transition">
+              Umbuchungen abgleichen
+            </button>
+          </div>
+          <input id="pp-file" type="file" accept=".csv,text/csv" class="hidden">
         </div>
+        ${this.renderPaypalPanel()}
 
         <div class="flex items-center justify-between gap-2 sm:gap-4 px-2 pb-2 text-[11px] uppercase tracking-wide text-zinc-500 border-b border-zinc-800">
           <div class="flex items-center gap-2 sm:gap-4 min-w-0">
@@ -230,6 +240,18 @@ export class JournalController {
       this.refresh().catch(err => this.onNotify('Fehler beim Laden: ' + (err.message || err)));
     });
 
+    const ppFile = this.container.querySelector('#pp-file');
+    this.container.querySelector('#btn-paypal')?.addEventListener('click', () => ppFile.click());
+    ppFile?.addEventListener('change', () => {
+      const f = ppFile.files[0];
+      if (f) this.loadPaypalFile(f).catch(e => this.onNotify('PayPal-Abgleich fehlgeschlagen: ' + (e.message || e)));
+    });
+    this.container.querySelector('#pp-close')?.addEventListener('click', () => { this.ppResult = null; this.renderList(); });
+    this.container.querySelectorAll('.pp-split').forEach(btn => btn.addEventListener('click', () => {
+      const m = this.ppResult?.matches.find(x => x.payment.code === btn.dataset.code && x.payment.date === btn.dataset.date);
+      if (m) this.openModal(m.doc, m.payment);
+    }));
+
     this.container.querySelector('#btn-reconcile-transfers')?.addEventListener('click', () => {
       this.reconcileTransfers().catch(e => this.onNotify('Abgleich fehlgeschlagen: ' + (e.message || e)));
     });
@@ -240,6 +262,73 @@ export class JournalController {
         if (doc && doc.status !== 'reversed') this.openModal(doc);
       });
     });
+  }
+
+  // --- PayPal-Details: Aktivitätsbericht (CSV) einlesen, offenen 4990-Umsätzen zuordnen, Split-Editor vorbefüllen ---
+
+  async loadPaypalFile(file) {
+    if (!window.FinPayPal || !window.Papa) throw new Error('PayPal-Modul nicht geladen.');
+    const text = (await decodeFileSmart(file)).replace(/^\uFEFF/, '');
+    const rows = window.Papa.parse(text, { skipEmptyLines: true }).data;
+    const parsed = window.FinPayPal.parseRows(rows);
+
+    const { data, error } = await this.sb
+      .from('fin_documents')
+      .select(`id, doc_date, posting_date, total_amount, status, source, ember_receipt_id,
+        fin_merchants ( id, name, default_account_id ),
+        fin_document_items ( id, line_no, account_id, amount, description )`)
+      .neq('status', 'reversed')
+      .order('posting_date', { ascending: false })
+      .limit(1000);
+    if (error) throw error;
+
+    // Nur offene Klärungsbelege (1 Bank- + 1 Klärungszeile 4990)
+    const open = (data || []).filter(d => {
+      const items = d.fin_document_items || [];
+      return items.length === 2 && items.some(i => i.account_id === '4990') && items.some(i => this.isPaymentAccount(i.account_id));
+    });
+    const byId = new Map(open.map(d => [d.id, d]));
+    const res = window.FinPayPal.matchPayments(parsed.payments, open.map(d => {
+      const bank = this.findBankItem(d);
+      return { id: d.id, posting_date: d.posting_date, amount: Number(bank.amount) || 0,
+        text: `${d.fin_merchants?.name || ''} ${bank.description || ''}` };
+    }));
+    this.ppResult = {
+      matches: res.matches.map(m => ({ payment: m.payment, doc: byId.get(m.docId), ambiguous: m.ambiguous })),
+      unmatched: res.unmatched, skipped: parsed.skipped, foreignCurrency: parsed.foreignCurrency
+    };
+    this.renderList();
+    this.onNotify(`${res.matches.length} PayPal-Zahlung(en) zugeordnet, ${res.unmatched.length} ohne Treffer.`);
+  }
+
+  renderPaypalPanel() {
+    const r = this.ppResult;
+    if (!r) return '';
+    const eur = n => `${n >= 0 ? '+' : ''}${n.toFixed(2).replace('.', ',')} €`;
+    const rows = r.matches.map(m => {
+      const p = m.payment, many = p.positions.length > 1;
+      return `<div class="flex items-center justify-between gap-3 py-2 px-2">
+        <div class="min-w-0">
+          <div class="text-sm text-zinc-100 truncate">${esc(p.date)} · ${esc(p.name || p.type)}${many ? ` <span class="text-xs text-zinc-400">(${p.positions.length} Positionen)</span>` : ''}${m.ambiguous ? ' <span class="text-[10px] uppercase bg-amber-500/15 text-amber-300 px-1.5 py-0.5 rounded">mehrdeutig – bitte prüfen</span>' : ''}</div>
+          <div class="text-xs text-zinc-400 truncate">${esc(p.positions.map(x => x.description).join(' · '))}</div>
+          <div class="text-[11px] text-zinc-500 truncate">Bankumsatz ${esc(m.doc.posting_date)} · ${esc(m.doc.fin_merchants?.name || this.findBankItem(m.doc).description || '')}</div>
+        </div>
+        <div class="flex items-center gap-3 shrink-0">
+          <span class="font-mono text-sm ${p.amount >= 0 ? 'text-emerald-400' : 'text-zinc-100'}">${eur(p.amount)}</span>
+          <button type="button" data-code="${esc(p.code)}" data-date="${esc(p.date)}" class="pp-split text-xs bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-1.5 rounded-lg">Aufteilen</button>
+        </div>
+      </div>`;
+    }).join('');
+    return `<div class="mb-4 border border-sky-500/30 bg-sky-500/5 rounded-xl p-3">
+      <div class="flex justify-between items-center mb-1">
+        <span class="text-sm font-medium text-sky-300">PayPal-Details: ${r.matches.length} Treffer · ${r.unmatched.length} ohne offenen Bankumsatz</span>
+        <button type="button" id="pp-close" class="text-xs text-zinc-400 hover:text-white px-2 py-1">Schließen</button>
+      </div>
+      <div class="divide-y divide-zinc-800/80">${rows || '<p class="text-sm text-zinc-400 py-2">Keine Zahlung konnte einem offenen Klärungsumsatz (4990) zugeordnet werden.</p>'}</div>
+      ${r.unmatched.length ? `<details class="mt-2 text-xs text-zinc-400"><summary class="cursor-pointer">Ohne Treffer (${r.unmatched.length})</summary>
+        <ul class="mt-1 space-y-0.5">${r.unmatched.map(p => `<li>${esc(p.date)} · ${esc(p.description || p.name)} · ${eur(p.amount)}</li>`).join('')}</ul></details>` : ''}
+      <p class="mt-2 text-[11px] text-zinc-500">Nicht berücksichtigt: ${r.skipped} Zeilen (Umrechnung, Ausstehendes, Einbehalte …)${r.foreignCurrency ? `, ${r.foreignCurrency} Zahlung(en) in Fremdwährung` : ''}.</p>
+    </div>`;
   }
 
   async reconcileTransfers() {
@@ -370,8 +459,9 @@ export class JournalController {
 
   // --- Modal & Split-Editor Logik ---
 
-  openModal(doc) {
+  openModal(doc, paypalPayment = null) {
     this.activeDoc = doc;
+    this.ppPending = paypalPayment ? { code: paypalPayment.code, date: paypalPayment.date } : null;
     const bankItem = this.findBankItem(doc);
     const counterItems = (doc.fin_document_items || []).filter(i => i.id !== bankItem.id);
 
@@ -386,9 +476,15 @@ export class JournalController {
     const rowsEl = document.getElementById('split-rows');
     rowsEl.innerHTML = '';
 
-    counterItems.forEach(item => {
-      this.appendSplitRow(item.account_id, Math.abs(Number(item.amount)), item.description || '', item.cost_object_id || '', item.accrual_months || 1);
-    });
+    if (paypalPayment) {
+      // Vorschlag aus PayPal-Bericht: je Position eine Zeile, Konto bewusst leer (Auswahl durch den Nutzer)
+      paypalPayment.positions.forEach(p => this.appendSplitRow('', Math.abs(p.amount), p.description || ''));
+      document.getElementById('modal-meta').textContent += ' · PayPal-Vorschlag';
+    } else {
+      counterItems.forEach(item => {
+        this.appendSplitRow(item.account_id, Math.abs(Number(item.amount)), item.description || '', item.cost_object_id || '', item.accrual_months || 1);
+      });
+    }
 
     this.recalcSplitBalance();
     closePicker();
@@ -497,6 +593,12 @@ export class JournalController {
           accrual_months: Math.max(1, parseInt(row.querySelector('.split-accrual')?.value, 10) || 1)
         }));
 
+        if (splits.some(sp => !sp.account_id)) {
+          this.onNotify('Bitte für jede Position ein Konto wählen.');
+          saveBtn.disabled = false;
+          return;
+        }
+
         if (document.getElementById('chk-save-merchant-rule').checked && this.activeDoc.fin_merchants?.id && splits.length === 1) {
           await this.sb
             .from('fin_merchants')
@@ -512,6 +614,11 @@ export class JournalController {
         );
 
         document.getElementById('doc-modal').classList.add('hidden');
+        if (this.ppPending && this.ppResult) {
+          const pend = this.ppPending;
+          this.ppResult.matches = this.ppResult.matches.filter(x => !(x.payment.code === pend.code && x.payment.date === pend.date));
+          this.ppPending = null;
+        }
         this.onNotify('Beleg umgebucht.');
         await this.refresh();
       } catch (e) {
