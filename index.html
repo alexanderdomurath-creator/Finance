@@ -92,13 +92,14 @@
     </main>
     <div id="toast" class="fixed z-[100] bottom-4 left-1/2 -translate-x-1/2 bg-zinc-800 border border-zinc-700 rounded-lg px-4 py-2 text-sm hidden"></div>
   </div>
-  <script src="parse.js?v=62"></script>
-  <script src="report.js?v=62"></script>
-  <script src="paypal.js?v=62"></script>
-  <script src="amazon.js?v=62"></script>
-  <script src="rules.js?v=62"></script>
-  <script src="assets.js?v=62"></script>
-  <script type="module" src="app.js?v=62"></script>
+  <script src="parse.js?v=63"></script>
+  <script src="report.js?v=63"></script>
+  <script src="paypal.js?v=63"></script>
+  <script src="amazon.js?v=63"></script>
+  <script src="rules.js?v=63"></script>
+  <script src="suggest.js?v=63"></script>
+  <script src="assets.js?v=63"></script>
+  <script type="module" src="app.js?v=63"></script>
   
 <!-- Split- & Kategorisierungs-Modal -->
 <div id="doc-modal" class="fixed inset-0 z-50 hidden bg-black/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4">
@@ -118,6 +119,7 @@
     <div id="receipt-lines" class="hidden mb-4"></div>
 
     <!-- Split-Positionen -->
+    <div id="split-suggestion" class="hidden"></div>
     <div class="mb-3 flex justify-between items-center">
       <span class="text-xs font-medium uppercase tracking-wider text-zinc-400">Gegenpositionen (Aufteilung)</span>
       <button type="button" id="btn-add-split" class="text-xs bg-zinc-800 hover:bg-zinc-700 text-emerald-400 px-2.5 py-1 rounded-md border border-zinc-700">

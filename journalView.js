@@ -1,6 +1,6 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { decodeFileSmart } from './importer.js?v=62';
-import { confirmDialog } from './confirmDialog.js?v=62';
+import { decodeFileSmart } from './importer.js?v=63';
+import { confirmDialog } from './confirmDialog.js?v=63';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v1';
@@ -155,6 +155,7 @@ export class JournalController {
     this.hasRules = false;
     this.showRules = false;
     this.ppPending = null;          // PayPal-/Amazon-Zahlung (code, date), deren Vorschlag gerade im Split-Editor offen ist
+    this.historyIndex = null;       // Zwischenspeicher für Historien-Vorschläge (FinSuggest)
     this.bindModalEvents();
     if (typeof document !== 'undefined') {
       document.addEventListener('click', (e) => {
@@ -315,6 +316,7 @@ export class JournalController {
   async refresh() {
     const token = ++this.fetchToken;
     this.loadingAll = false;
+    this.historyIndex = null;
     const data = await this.fetchDocuments(this.hasActiveSearch());
     if (token !== this.fetchToken) return;
     this.rawDocuments = data;
@@ -1311,6 +1313,88 @@ export class JournalController {
     closePicker();
     document.getElementById('doc-modal').classList.remove('hidden');
     this.loadReceiptLines(doc);
+    this.showModalSuggestion(doc, paypalPayment ? [] : counterItems);
+  }
+
+  async ensureHistoryIndex() {
+    if (this.historyIndex) return this.historyIndex;
+    let docs = this.rawDocuments || [];
+    if (this.hasMoreDocs) {
+      const coCol = this.hasCoColumn ? ', cost_object_id, accrual_months' : '';
+      const { data, error } = await this.sb.from('fin_documents')
+        .select(`id, status, fin_merchants ( id, name ), fin_document_items ( account_id, amount, description${coCol} )`)
+        .eq('status', 'cleared')
+        .order('posting_date', { ascending: false })
+        .limit(2000);
+      if (!error && data) docs = data.map(d => ({ ...d, merchant_id: d.fin_merchants?.id || '' }));
+    } else {
+      docs = docs.map(d => ({ ...d, merchant_id: d.fin_merchants?.id || '' }));
+    }
+    this.historyIndex = window.FinSuggest.buildIndex(docs, {
+      summaryIds: this.getSummaryIds(),
+      isPaymentAccount: id => this.isPaymentAccount(id)
+    });
+    return this.historyIndex;
+  }
+
+  async showModalSuggestion(doc, counterItems) {
+    const host = document.getElementById('split-suggestion');
+    if (!host) return;
+    host.classList.add('hidden');
+    host.innerHTML = '';
+    const openItem = counterItems.find(i => i.account_id === '4990');
+    if (!openItem || !window.FinSuggest) return;
+    host.className = 'mb-3 px-3 py-2 rounded-lg border border-zinc-800 bg-zinc-950/60 text-xs text-zinc-400';
+    host.textContent = 'Prüfe Vorschlag aus Historie…';
+    try {
+      const index = await this.ensureHistoryIndex();
+      if (this.activeDoc?.id !== doc.id) return;
+      const summaryIds = this.getSummaryIds();
+      const validAccountIds = new Set(this.accounts.filter(a => !summaryIds.has(a.id)).map(a => a.id));
+      const closedCoIds = new Set(this.costObjects.filter(c => c.status === 'CLOSED').map(c => c.id));
+      const sg = window.FinSuggest.suggest({
+        merchantId: doc.fin_merchants?.id || '',
+        merchantName: doc.fin_merchants?.name || '',
+        purpose: openItem.description || this.findBankItem(doc).description || '',
+        amount: Number(openItem.amount) || 0,
+        rules: this.rules,
+        closedCoIds,
+        validAccountIds
+      }, index);
+      if (!sg) { host.classList.add('hidden'); host.innerHTML = ''; return; }
+      const coText = sg.cost_object_id ? this.costObjectLabel(sg.cost_object_id) : '';
+      host.className = 'mb-3 flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg border border-emerald-800/70 bg-emerald-950/30 text-xs';
+      host.innerHTML = `
+        <div class="min-w-0">
+          <span class="font-medium text-emerald-300">Vorschlag (${esc(sg.confidence)}):</span>
+          <span class="text-white font-medium">${esc(this.getAccountName(sg.account_id))}</span>
+          ${coText ? `<span class="text-sky-300">· ${esc(coText)}${sg.accrual_months > 1 ? ` (${sg.accrual_months} Mon.)` : ''}</span>` : ''}
+          ${sg.reasons.length ? `<span class="text-zinc-400 ml-1">(${esc(sg.reasons.join(', '))})</span>` : ''}
+        </div>
+        <button type="button" id="btn-apply-suggestion" class="shrink-0 px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium">Übernehmen</button>`;
+      host.querySelector('#btn-apply-suggestion').addEventListener('click', () => {
+        const rowsEl = document.getElementById('split-rows');
+        rowsEl.innerHTML = '';
+        counterItems.forEach(item => {
+          if (item.account_id === '4990') {
+            this.appendSplitRow(
+              sg.account_id,
+              Math.abs(Number(item.amount)),
+              item.description || '',
+              sg.cost_object_id || item.cost_object_id || '',
+              sg.accrual_months || item.accrual_months || 1
+            );
+          } else {
+            this.appendSplitRow(item.account_id, Math.abs(Number(item.amount)), item.description || '', item.cost_object_id || '', item.accrual_months || 1);
+          }
+        });
+        this.recalcSplitBalance();
+        host.classList.add('hidden');
+      });
+    } catch (e) {
+      console.warn('Vorschlag fehlgeschlagen:', e);
+      host.classList.add('hidden');
+    }
   }
 
   /** Kassenbon-Positionen (aus Amber) schreibgeschützt über dem Split-Editor anzeigen. Fehlt die Tabelle, bleibt der Bereich ausgeblendet. */
