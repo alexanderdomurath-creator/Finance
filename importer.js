@@ -128,34 +128,54 @@ export class BankImporter {
   /**
    * Hauptfunktion: CSV einlesen, gegen 1900-Bons prüfen und als Belege buchen
    */
-  async importCsvFile(file, profileKey, { bankAccountId, onProgress } = {}) {
-    const preview = await this.previewCsvFile(file, profileKey);
+  async importCsvFile(file, profileKey, { bankAccountId, previewData, onProgress } = {}) {
+    const emit = (payload) => { if (onProgress) onProgress(payload); };
+
+    emit({ phase: 'parse', message: 'Lese und prüfe CSV-Umsätze…', done: 0, total: 0 });
+    const preview = previewData || await this.previewCsvFile(file, profileKey);
     const targetBankAccountId = bankAccountId || preview.profile.accountId;
+
+    if (typeof this.ledger.clearMerchantCache === 'function') {
+      this.ledger.clearMerchantCache();
+    }
 
     const stats = {
       booked: 0,
+      autoCategorized: 0,
+      unassigned4990: 0,
       clearedEmber: 0,
       skippedDuplicates: 0,
       ignoredZero: preview.ignoredZero,
       skippedInvalid: preview.skippedInvalid,
+      openEmberCandidates: 0,
       total: preview.rows.length
     };
     const dailyCounters = new Map();
 
     // Offene ember-Kassenbons (Konto 1900) einmalig vorladen
+    emit({ phase: 'ember', message: 'Lade offene Kassenbons (Konto 1900)…', done: 0, total: stats.total, stats: { ...stats } });
     const openEmberDocs = await this.fetchOpenEmberReceipts();
+    stats.openEmberCandidates = openEmberDocs.length;
+
+    emit({
+      phase: 'booking',
+      message: stats.total ? `Starte Verbuchung von ${stats.total} Umsätzen…` : 'Keine buchbaren Umsätze.',
+      done: 0,
+      total: stats.total,
+      stats: { ...stats }
+    });
 
     for (let idx = 0; idx < preview.rows.length; idx++) {
       const tx = preview.rows[idx];
-      if (onProgress && (idx % 5 === 0 || idx === preview.rows.length - 1)) {
-        onProgress(idx + 1, preview.rows.length);
-      }
 
       // Deterministischer Hash inkl. Tageszähler bei identischen Mehrfachbuchungen
       const baseKey = tx.ref || `${targetBankAccountId}|${tx.postingDate}|${tx.amount.toFixed(2)}|${tx.counterparty}|${tx.purpose}`;
       const count = (dailyCounters.get(baseKey) || 0) + 1;
       dailyCounters.set(baseKey, count);
       const rawHash = await sha256(tx.ref ? baseKey : `${baseKey}#${count}`);
+
+      let outcome = 'booked';
+      let targetAccount = '4990';
 
       // 1. Prüfen: Passt ein offener ember-Kassenbon auf Konto 1900? (Nur bei Abbuchungen)
       const matchedReceipt = tx.amount < 0
@@ -171,32 +191,65 @@ export class BankImporter {
             postingDate: tx.postingDate,
             rawHash
           });
-          // Aus Kandidatenliste entfernen, damit ein Bon nicht doppelt gematcht wird
           const mIdx = openEmberDocs.indexOf(matchedReceipt);
           if (mIdx > -1) openEmberDocs.splice(mIdx, 1);
           stats.clearedEmber++;
+          outcome = 'cleared_ember';
+          targetAccount = '1900';
         } catch (err) {
-          if (err.code === '23505') stats.skippedDuplicates++;
-          else throw err;
+          if (err.code === '23505') {
+            stats.skippedDuplicates++;
+            outcome = 'duplicate';
+          } else {
+            throw err;
+          }
         }
-        continue;
+      } else {
+        // 2. Reguläre Belegbuchung (Soll/Haben gegen Händler-Konto oder 4990 Klärungskonto)
+        const res = await this.ledger.postBankTransaction({
+          docDate: tx.docDate || tx.postingDate,
+          postingDate: tx.postingDate,
+          bankAccountId: targetBankAccountId,
+          amount: tx.amount,
+          counterparty: tx.counterparty,
+          purpose: tx.purpose,
+          rawHash
+        });
+
+        targetAccount = res?.targetAccountId || '4990';
+        if (res?.skipped) {
+          stats.skippedDuplicates++;
+          outcome = 'duplicate';
+        } else if (res?.id) {
+          stats.booked++;
+          if (targetAccount === '4990') {
+            stats.unassigned4990++;
+            outcome = 'booked_4990';
+          } else {
+            stats.autoCategorized++;
+            outcome = 'booked_rule';
+          }
+        }
       }
 
-      // 2. Reguläre Belegbuchung (Soll/Haben gegen Händler-Konto oder 4990 Klärungskonto)
-      const res = await this.ledger.postBankTransaction({
-        docDate: tx.docDate || tx.postingDate,
-        postingDate: tx.postingDate,
-        bankAccountId: targetBankAccountId,
-        amount: tx.amount,
-        counterparty: tx.counterparty,
-        purpose: tx.purpose,
-        rawHash
+      emit({
+        phase: 'booking',
+        done: idx + 1,
+        total: stats.total,
+        stats: { ...stats },
+        item: {
+          index: idx + 1,
+          postingDate: tx.postingDate,
+          counterparty: tx.counterparty || 'Buchung',
+          purpose: tx.purpose || '',
+          amount: tx.amount,
+          outcome,
+          targetAccount
+        }
       });
-
-      if (res?.skipped) stats.skippedDuplicates++;
-      else if (res?.id) stats.booked++;
     }
 
+    emit({ phase: 'done', done: stats.total, total: stats.total, stats: { ...stats } });
     return stats;
   }
 

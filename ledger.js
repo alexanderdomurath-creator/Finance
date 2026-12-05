@@ -2,6 +2,11 @@
 export class LedgerService {
   constructor(supabase) {
     this.sb = supabase;
+    this.merchantCache = new Map();
+  }
+
+  clearMerchantCache() {
+    this.merchantCache.clear();
   }
 
   /**
@@ -55,10 +60,10 @@ export class LedgerService {
 
     if (error) {
       // Duplikat über raw_hash (Postgres Error 23505) still überspringen
-      if (error.code === '23505') return { skipped: true };
+      if (error.code === '23505') return { skipped: true, targetAccountId: resolvedTarget };
       throw error;
     }
-    return { id: data, skipped: false };
+    return { id: data, skipped: false, targetAccountId: resolvedTarget };
   }
 
   /**
@@ -160,11 +165,14 @@ export class LedgerService {
     if (!name) return null;
     const cleanName = name.trim();
     if (!cleanName) return null;
+    const key = cleanName.toLowerCase();
+    if (this.merchantCache.has(key)) return this.merchantCache.get(key);
     const { data } = await this.sb
       .from('fin_merchants')
       .upsert({ name: cleanName }, { onConflict: 'user_id,name' })
       .select()
       .single();
+    if (data) this.merchantCache.set(key, data);
     return data;
   }
 }
