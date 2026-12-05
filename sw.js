@@ -9,8 +9,6 @@ const SHELL_ASSETS = [
   './ledger.js',
   './importer.js',
   './journalView.js',
-  './dashboard.js',
-  './report.js',
   './manifest.webmanifest',
   './icon-192.png',
   './icon-512.png'

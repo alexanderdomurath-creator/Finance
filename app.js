@@ -2,7 +2,6 @@
 import { LedgerService, diag } from './ledger.js?v=18';
 import { BankImporter, BANK_PROFILES } from './importer.js?v=18';
 import { JournalController } from './journalView.js?v=18';
-import { DashboardController } from './dashboard.js?v=18';
 
 const SUPABASE_URL = 'https://odaxtofsxgzptrmwmpge.supabase.co';           // gleiches Projekt wie Fuel & Flow
 const SUPABASE_ANON_KEY = 'sb_publishable_g6QltrJ_o277vLibdAx8AQ_XY74jXcq'; // publishable Key, Schutz liegt in RLS
@@ -32,14 +31,8 @@ const ledger = new LedgerService(sb);
 const importer = new BankImporter(sb, ledger);
 const journal = new JournalController(sb, ledger, toast);
 
-const dashboard = new DashboardController(sb, toast, (tab, filter) => {
-  if (filter) journal.filterMode = filter;
-  currentTab = tab;
-  render();
-});
-
 let accounts = [];
-let currentTab = ['dash', 'import', 'tx', 'depot', 'accounts'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'dash';
+let currentTab = ['import', 'tx', 'depot', 'accounts'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'import';
 let pendingImport = null; // { file, profileKey, bankAccountId, rows }
 
 // ---------- Auth ----------
@@ -117,19 +110,7 @@ function render() {
     const on = b.dataset.tab === currentTab;
     b.className = 'tab px-3 py-1.5 rounded-lg ' + (on ? 'bg-emerald-600 text-white' : 'bg-zinc-900 border border-zinc-800 hover:bg-zinc-800');
   });
-  // Dashboard-Daten verwerfen, sobald man den Tab verlässt (Import/Umbuchen ändert das Hauptbuch) → beim Zurückkehren frisch laden
-  if (currentTab !== 'dash') dashboard.docs = null;
-  ({ dash: renderDash, import: renderImport, tx: renderTx, depot: renderDepot, accounts: renderAccounts })[currentTab]();
-}
-
-// ----- Übersicht (Dashboard & Reporting) -----
-async function renderDash() {
-  try {
-    await dashboard.init($('tab-content'), accounts);
-  } catch (e) {
-    console.error('Dashboard laden fehlgeschlagen', e);
-    $('tab-content').innerHTML = `<div class="${CARD} text-amber-400 text-sm">Übersicht laden fehlgeschlagen: ${esc(e.message || e)}</div>`;
-  }
+  ({ import: renderImport, tx: renderTx, depot: renderDepot, accounts: renderAccounts })[currentTab]();
 }
 
 // ----- Import (Hauptbuch / Belege) -----
