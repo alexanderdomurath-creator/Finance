@@ -26,6 +26,8 @@ export class DashboardController {
     this.realAssets = [];
     try { this.includeRealAssets = localStorage.getItem('stash_dash_include_real_assets_v1') === '1'; }
     catch { this.includeRealAssets = false; }
+    try { this.collapsed = new Set(JSON.parse(localStorage.getItem('stash_dash_collapsed_v1') || '[]')); }
+    catch { this.collapsed = new Set(); }
     this.hasCo = true; // false, solange die CO-Migration fehlt
     this.accounts = [];
     this.loadedAt = null;
@@ -78,6 +80,29 @@ export class DashboardController {
     if (kind === 'last12' || kind === 'all') this.anchor = cur;
     else if (this.anchor > cur) this.anchor = cur;
     this.render();
+  }
+
+  isOpen(key) {
+    return !this.collapsed.has(key);
+  }
+
+  toggleSection(key, open) {
+    if (open) this.collapsed.delete(key);
+    else this.collapsed.add(key);
+    try { localStorage.setItem('stash_dash_collapsed_v1', JSON.stringify([...this.collapsed])); } catch {}
+  }
+
+  collapsibleCard(key, titleHtml, bodyHtml, { rightHtml = '', cardClass = CARD } = {}) {
+    return `<details data-sec-key="${esc(key)}" ${this.isOpen(key) ? 'open' : ''} class="group/sec ${cardClass}">
+      <summary class="list-none [&::-webkit-details-marker]:hidden cursor-pointer select-none flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="text-zinc-500 group-open/sec:rotate-90 transition-transform inline-block text-sm leading-none">›</span>
+          ${titleHtml}
+        </div>
+        ${rightHtml}
+      </summary>
+      <div class="mt-3">${bodyHtml}</div>
+    </details>`;
   }
 
   // ---------- Darstellung ----------
@@ -140,60 +165,46 @@ export class DashboardController {
           ${this.tile(showTotalNw ? 'Gesamtvermögen' : 'Nettovermögen', eur(nwDisplay), nwDisplay >= 0 ? 'text-zinc-100' : 'text-amber-400', nwSub)}
         </div>
 
-        <div class="${CARD}">
-          <h3 class="font-medium text-zinc-100 mb-3">Deckungsbeitragsrechnung</h3>
-          ${this.dbCascade(cur, old)}
-        </div>
+        ${this.collapsibleCard('sec:db', '<h3 class="font-medium text-zinc-100">Deckungsbeitragsrechnung</h3>', this.dbCascade(cur, old))}
 
-        <div class="${CARD}">
-          <div class="flex flex-wrap items-baseline justify-between gap-2 mb-2">
-            <h3 class="font-medium text-zinc-100">Einnahmen &amp; Ausgaben je Monat</h3>
-            <div class="flex gap-3 text-xs text-zinc-400">
+        ${this.collapsibleCard(
+          'sec:chart',
+          '<h3 class="font-medium text-zinc-100">Einnahmen &amp; Ausgaben je Monat</h3>',
+          this.chart(series, range),
+          {
+            rightHtml: `<div class="flex gap-3 text-xs text-zinc-400">
               <span class="flex items-center gap-1"><i class="inline-block w-2.5 h-2.5 rounded-sm bg-emerald-500"></i>Einnahmen</span>
               <span class="flex items-center gap-1"><i class="inline-block w-2.5 h-2.5 rounded-sm bg-zinc-400"></i>Ausgaben</span>
-            </div>
-          </div>
-          ${this.chart(series, range)}
-        </div>
+            </div>`
+          }
+        )}
 
         ${this.costObjectCard(docs, map, range)}
 
-        <div class="grid lg:grid-cols-2 gap-4">
-          <div class="${CARD}">
-            <h3 class="font-medium text-zinc-100 mb-3">Ausgaben nach Kostenart</h3>
-            ${this.categoryList(cur, old)}
-          </div>
+        <div class="grid lg:grid-cols-2 gap-4 items-start">
+          ${this.collapsibleCard('sec:cat', '<h3 class="font-medium text-zinc-100">Ausgaben nach Kostenart</h3>', this.categoryList(cur, old))}
           <div class="space-y-4">
-            <div class="${CARD}">
-              <h3 class="font-medium text-zinc-100 mb-3">Top-Händler</h3>
-              ${this.merchantList(cur)}
-            </div>
-            <div class="${CARD}">
-              <h3 class="font-medium text-zinc-100 mb-3">Einnahmequellen</h3>
-              ${this.simpleList(cur.incomeByCategory, 'Keine Einnahmen im Zeitraum.')}
-            </div>
+            ${this.collapsibleCard('sec:merchants', '<h3 class="font-medium text-zinc-100">Top-Händler</h3>', this.merchantList(cur))}
+            ${this.collapsibleCard('sec:income', '<h3 class="font-medium text-zinc-100">Einnahmequellen</h3>', this.simpleList(cur.incomeByCategory, 'Keine Einnahmen im Zeitraum.'))}
           </div>
         </div>
 
-        <div class="${CARD}">
-          <h3 class="font-medium text-zinc-100 mb-3">Kontostände (alle Belege bis heute)</h3>
-          ${this.accountList(map, bal)}
-        </div>
+        ${this.collapsibleCard('sec:accounts', '<h3 class="font-medium text-zinc-100">Kontostände (alle Belege bis heute)</h3>', this.accountList(map, bal))}
 
-        <div class="${CARD}">
-          <div class="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h3 class="font-medium text-zinc-100">Reporting</h3>
-              <p class="text-xs text-zinc-400">Export für den gewählten Zeitraum (${esc(range.label)}) – CSV mit Semikolon, öffnet direkt in Excel. Stornierte Belege sind nie enthalten.</p>
-            </div>
+        ${this.collapsibleCard(
+          'sec:export',
+          '<h3 class="font-medium text-zinc-100">Reporting</h3>',
+          `<div class="flex flex-wrap items-center justify-between gap-3">
+            <p class="text-xs text-zinc-400">Export für den gewählten Zeitraum (${esc(range.label)}) – CSV mit Semikolon, öffnet direkt in Excel. Stornierte Belege sind nie enthalten.</p>
             <div class="flex flex-wrap gap-2">
               <button id="dash-csv-matrix" class="px-3 py-2 text-sm rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700">Monatsbericht (Konto × Monat)</button>
               <button id="dash-csv-docs" class="px-3 py-2 text-sm rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700">Belegliste</button>
             </div>
           </div>
-          <p class="text-xs text-zinc-500 mt-3">${docs.length} aktive Belege geladen${this.loadedAt ? ` · Stand ${this.loadedAt.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} Uhr` : ''} · <button id="dash-reload" class="underline hover:text-zinc-300">Neu laden</button></p>
-        </div>
-      </div>`;
+          <p class="text-xs text-zinc-500 mt-3">${docs.length} aktive Belege geladen${this.loadedAt ? ` · Stand ${this.loadedAt.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} Uhr` : ''} · <button id="dash-reload" class="underline hover:text-zinc-300">Neu laden</button></p>`
+        )}
+      </div>
+      <div id="dash-chart-tip" class="pointer-events-none fixed z-50 hidden px-2.5 py-1.5 rounded-lg bg-zinc-950/95 border border-zinc-700 shadow-xl text-xs text-zinc-100 whitespace-nowrap"></div>`;
 
     this.el.querySelectorAll('[data-kind]').forEach(b => b.onclick = () => this.setPeriod(b.dataset.kind));
     this.el.querySelectorAll('[data-nw-mode]').forEach(b => b.onclick = () => {
@@ -211,7 +222,36 @@ export class DashboardController {
       if (!mx.rows.length) return this.toast('Keine Buchungen im Zeitraum.');
       this.download(`stash-monatsbericht-${range.from}_${range.to}.csv`, R.monthMatrixCsv(mx));
     };
+    this.el.querySelectorAll('details[data-sec-key]').forEach(d => {
+      d.addEventListener('toggle', () => this.toggleSection(d.dataset.secKey, d.open));
+    });
+    this.bindChartTooltips();
     this.el.querySelector('#dash-csv-docs').onclick = () => this.download(`stash-belege-${range.from}_${range.to}.csv`, R.documentsCsv(docs, map, range));
+  }
+
+  bindChartTooltips() {
+    const tip = this.el.querySelector('#dash-chart-tip');
+    if (!tip) return;
+    const place = (clientX, clientY) => {
+      const pad = 12, rect = tip.getBoundingClientRect();
+      const left = Math.min(window.innerWidth - rect.width - pad, Math.max(pad, clientX + pad));
+      const top = clientY - rect.height - pad >= pad ? clientY - rect.height - pad : Math.min(window.innerHeight - rect.height - pad, clientY + pad);
+      tip.style.left = `${left}px`;
+      tip.style.top = `${top}px`;
+    };
+    const show = (g, clientX, clientY) => {
+      const title = g.dataset.tipTitle || '';
+      const lines = (g.dataset.tipLines || '').split('||').filter(Boolean);
+      tip.innerHTML = `<div class="font-medium text-zinc-200 mb-0.5">${esc(title)}</div>` +
+        lines.map(l => `<div class="font-mono text-[11px] text-zinc-300">${esc(l)}</div>`).join('');
+      tip.classList.remove('hidden');
+      place(clientX, clientY);
+    };
+    this.el.querySelectorAll('[data-tip-title]').forEach(g => {
+      g.addEventListener('mouseenter', e => show(g, e.clientX, e.clientY));
+      g.addEventListener('mousemove', e => place(e.clientX, e.clientY));
+      g.addEventListener('mouseleave', () => tip.classList.add('hidden'));
+    });
   }
 
   /** Belege hinter dem Ist eines Kontierungsobjekts; Kostenstelle inkl. ihrer Innenaufträge, Zeitraum wie in der Auswertung. */
@@ -255,8 +295,9 @@ export class DashboardController {
     const inRange = m => m >= range.fromMonth && m <= range.toMonth;
     const bars = series.map((s, i) => {
       const x = pl + i * bw, w = Math.max(2, bw * 0.34), o = inRange(s.month) ? 1 : 0.35;
-      const tip = `${R.monthLabel(s.month)}: Einnahmen ${eur(s.income)}, Ausgaben ${eur(s.expense)}, Saldo ${eur(s.net)}`;
-      return `<g opacity="${o}"><title>${esc(tip)}</title>
+      const tipLines = `Einnahmen: ${eur(s.income)}||Ausgaben: ${eur(s.expense)}||Saldo: ${(s.net > 0 ? '+' : '') + eur(s.net)}`;
+      return `<g opacity="${o}" class="group/bar cursor-default" data-tip-title="${esc(R.monthLabel(s.month))}" data-tip-lines="${esc(tipLines)}">
+        <rect x="${x.toFixed(1)}" y="${pt}" width="${bw.toFixed(1)}" height="${H - pt - pb}" rx="3" fill="#27272a" class="opacity-0 group-hover/bar:opacity-40 transition-opacity"/>
         <rect x="${(x + bw / 2 - w - 1).toFixed(1)}" y="${y(s.income).toFixed(1)}" width="${w.toFixed(1)}" height="${(H - pb - y(s.income)).toFixed(1)}" rx="2" fill="#10b981"/>
         <rect x="${(x + bw / 2 + 1).toFixed(1)}" y="${y(s.expense).toFixed(1)}" width="${w.toFixed(1)}" height="${(H - pb - y(s.expense)).toFixed(1)}" rx="2" fill="#a1a1aa"/>
         <text x="${(x + bw / 2).toFixed(1)}" y="${H - 8}" text-anchor="middle" font-size="${series.length > 18 ? 8 : 10}" fill="#71717a">${R.monthShort(s.month)}${s.month.endsWith('-01') || i === 0 ? ' ' + s.month.slice(2, 4) : ''}</text></g>`;
@@ -377,7 +418,7 @@ export class DashboardController {
         ${hasKids ? '<div class="text-[11px] uppercase tracking-wider text-zinc-500 pt-1">Direkte Kostenarten</div>' : ''}
         ${accountBars(r.accounts, r.ownPeriod || r.ist)}` : '';
       return `<details class="group/det">
-        <summary class="text-[11px] text-zinc-400 cursor-pointer hover:text-zinc-200 flex items-center gap-1.5 select-none">
+        <summary class="list-none [&::-webkit-details-marker]:hidden text-[11px] text-zinc-400 cursor-pointer hover:text-zinc-200 flex items-center gap-1.5 select-none">
           <span class="text-zinc-500 group-open/det:rotate-90 transition-transform inline-block">›</span>
           <span>${sumLabel}</span>
         </summary>
@@ -395,16 +436,18 @@ export class DashboardController {
       const W = 480, H = 110, pl = 4, pr = 4, pt = 6, pb = 18, bw = (W - pl - pr) / vals.length;
       const y = v => pt + (H - pt - pb) * (1 - Math.max(0, v) / max);
       const bars = vals.map((x, i) => {
-        const w = Math.max(3, bw * 0.55), cx = pl + i * bw + bw / 2, over = x.b != null && x.v > x.b;
-        const tip = `${R.monthLabel(x.m)}: Ist ${eur(x.v)}${x.b != null ? `, Budget ${eur(x.b)}` : ''}`;
-        return `<g><title>${esc(tip)}</title><rect x="${(cx - w / 2).toFixed(1)}" y="${y(x.v).toFixed(1)}" width="${w.toFixed(1)}" height="${Math.max(0, H - pb - y(x.v)).toFixed(1)}" rx="2" fill="${over ? '#f59e0b' : '#10b981'}"/>
+        const xCol = pl + i * bw, w = Math.max(3, bw * 0.55), cx = xCol + bw / 2, over = x.b != null && x.v > x.b;
+        const tipLines = `Ist: ${eur(x.v)}${x.b != null ? `||Budget: ${eur(x.b)}${over ? ` (+${eur(x.v - x.b)})` : ''}` : ''}`;
+        return `<g class="group/bar cursor-default" data-tip-title="${esc(R.monthLabel(x.m))}" data-tip-lines="${esc(tipLines)}">
+          <rect x="${xCol.toFixed(1)}" y="${pt}" width="${bw.toFixed(1)}" height="${H - pt - pb}" rx="3" fill="#27272a" class="opacity-0 group-hover/bar:opacity-50 transition-opacity"/>
+          <rect x="${(cx - w / 2).toFixed(1)}" y="${y(x.v).toFixed(1)}" width="${w.toFixed(1)}" height="${Math.max(0, H - pb - y(x.v)).toFixed(1)}" rx="2" fill="${over ? '#f59e0b' : '#10b981'}" class="group-hover/bar:brightness-110 transition-[filter]"/>
           <text x="${cx.toFixed(1)}" y="${H - 5}" text-anchor="middle" font-size="9" fill="#71717a">${R.monthShort(x.m)}</text></g>`;
       }).join('');
       const budgetPts = vals.map((x, i) => x.b == null ? null : [pl + i * bw, pl + (i + 1) * bw, y(x.b)]).filter(Boolean);
       const budgetLine = budgetPts.map(([x1, x2, yy]) => `<line x1="${x1.toFixed(1)}" x2="${x2.toFixed(1)}" y1="${yy.toFixed(1)}" y2="${yy.toFixed(1)}" stroke="#e4e4e7" stroke-width="1.5" stroke-dasharray="4 3"/>`).join('');
       const sum = vals.reduce((a, x) => a + x.v, 0);
       return `<details class="group/tr">
-        <summary class="text-[11px] text-zinc-400 cursor-pointer hover:text-zinc-200 flex items-center gap-1.5 select-none">
+        <summary class="list-none [&::-webkit-details-marker]:hidden text-[11px] text-zinc-400 cursor-pointer hover:text-zinc-200 flex items-center gap-1.5 select-none">
           <span class="text-zinc-500 group-open/tr:rotate-90 transition-transform inline-block">›</span>
           <span>Monatsverlauf (12 Mon. · Ø ${eur0(sum / vals.length)}/M)</span>
         </summary>
@@ -455,36 +498,40 @@ export class DashboardController {
       </div>`;
     };
 
-    const group = (rows, title, hint) => {
+    const group = (rows, title, hint, key) => {
       if (!rows.length) return '';
       const sum = rows.reduce((s, r) => s + r.ist, 0);
-      return `<div class="mb-5 last:mb-0">
-        <div class="flex flex-wrap items-baseline justify-between gap-2 border-b border-zinc-800 pb-1.5 mb-3">
-          <div>
+      return `<details data-sec-key="${esc(key)}" ${this.isOpen(key) ? 'open' : ''} class="group/grp mb-5 last:mb-0">
+        <summary class="list-none [&::-webkit-details-marker]:hidden cursor-pointer select-none flex flex-wrap items-baseline justify-between gap-2 border-b border-zinc-800 hover:border-zinc-700 pb-1.5 mb-3">
+          <div class="flex items-baseline flex-wrap gap-x-1.5">
+            <span class="text-zinc-500 group-open/grp:rotate-90 transition-transform inline-block text-xs leading-none">›</span>
             <span class="text-xs uppercase tracking-wider text-zinc-300 font-medium">${title}</span>
-            <span class="text-xs text-zinc-500 ml-1.5">(${rows.length})</span>
-            ${hint ? `<span class="text-[11px] text-zinc-500 ml-2 hidden sm:inline">${hint}</span>` : ''}
+            <span class="text-xs text-zinc-500">(${rows.length})</span>
+            ${hint ? `<span class="text-[11px] text-zinc-500 ml-1 hidden sm:inline">${hint}</span>` : ''}
           </div>
           <span class="font-mono text-xs text-zinc-400">Summe ${eur(sum)}</span>
-        </div>
+        </summary>
         <div class="grid md:grid-cols-2 gap-3">${rows.map(objectTile).join('')}</div>
-      </div>`;
+      </details>`;
     };
 
-    return `<div class="${CARD}">
-      <div class="flex flex-wrap items-baseline justify-between gap-2 mb-3">
-        <h3 class="font-medium text-zinc-100">Soll/Ist je Kontierungsobjekt</h3>
-        ${overCount ? `<span class="text-[11px] px-2 py-0.5 rounded-full bg-red-950/60 border border-red-900/60 text-red-300">${overCount} über Budget</span>` : '<span class="text-[11px] px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-300">Alle im Budget</span>'}
-      </div>
-      <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5 mb-4">
+    const budgetBadge = overCount
+      ? `<span class="text-[11px] px-2 py-0.5 rounded-full bg-red-950/60 border border-red-900/60 text-red-300">${overCount} über Budget</span>`
+      : '<span class="text-[11px] px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-300">Alle im Budget</span>';
+
+    return this.collapsibleCard(
+      'sec:co',
+      '<h3 class="font-medium text-zinc-100">Soll/Ist je Kontierungsobjekt</h3>',
+      `<div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5 mb-4">
         ${this.tile('Kontiert (Zeitraum)', eur(codedPeriod), 'text-zinc-100', codedShare != null ? `${pct(codedShare)} der Ausgaben` : 'keine Ausgaben')}
         ${this.tile('Budget-Auslastung', budgetedCC.length ? `${pct(ccBudSum ? ccIstSum / ccBudSum : 0)}` : '–', budgetedCC.length && ccIstSum > ccBudSum ? 'text-red-400' : 'text-emerald-400', budgetedCC.length ? `${eur0(ccIstSum)} / ${eur0(ccBudSum)}` : 'kein Kostenstellen-Budget')}
         ${this.tile('Ohne Kontierung', eur(rep.uncoded), rep.uncoded > 0 ? 'text-amber-400' : 'text-emerald-400', rep.uncoded > 0 ? 'im Zeitraum offen' : 'alles kontiert')}
       </div>
-      ${group(ccs, 'Kostenstellen', 'Zeitraum vs. Monatsbudget (bzw. Kalenderjahr)')}
-      ${group(ios, 'Innenaufträge', 'Gesamt-Ist vs. Gesamtbudget')}
-      <p class="text-[11px] text-zinc-500 mt-3">Aufwandspositionen periodengerecht ab Buchungsmonat verteilt („auf n Monate“). Zugeordnete Innenaufträge fließen automatisch in ihre Kostenstelle ein; stornierte Belege zählen nie.</p>
-    </div>`;
+      ${group(ccs, 'Kostenstellen', 'Zeitraum vs. Monatsbudget (bzw. Kalenderjahr)', 'co:cc')}
+      ${group(ios, 'Innenaufträge', 'Gesamt-Ist vs. Gesamtbudget', 'co:io')}
+      <p class="text-[11px] text-zinc-500 mt-3">Aufwandspositionen periodengerecht ab Buchungsmonat verteilt („auf n Monate“). Zugeordnete Innenaufträge fließen automatisch in ihre Kostenstelle ein; stornierte Belege zählen nie.</p>`,
+      { rightHtml: budgetBadge }
+    );
   }
 
   categoryList(cur, old) {
