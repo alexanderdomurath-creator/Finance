@@ -72,5 +72,50 @@ const P = require('../parse.js');
   ]);
   assert.deepStrictEqual(dp, [['o', 'i']]);
 
+  // --- Beleg-Suche & -Filter ---
+  const docs = [
+    {
+      id: 'd1', posting_date: '2026-12-01',
+      fin_merchants: { name: 'REWE Markt' },
+      fin_document_items: [
+        { account_id: '1010', amount: -49.90, description: 'REWE SAGT DANKE – Einkauf' },
+        { account_id: '4510', amount: 49.90, description: 'Lebensmittel' }
+      ]
+    },
+    {
+      id: 'd2', posting_date: '2025-11-15',
+      fin_merchants: null,
+      fin_document_items: [
+        { account_id: '1010', amount: 1200.00, description: 'Arbeitgeber GmbH – Gehalt November' },
+        { account_id: '3000', amount: -1200.00, description: '' }
+      ]
+    },
+    {
+      id: 'd3', posting_date: '2026-06-10',
+      fin_merchants: { name: 'Amazon' },
+      fin_document_items: [
+        { account_id: '2110', amount: -85.50, description: 'AMAZON EU – Bestellung 123' },
+        { account_id: '4520', amount: 25.50, description: 'USB-Kabel' },
+        { account_id: '4530', amount: 60.00, description: 'Kopfhörer' }
+      ]
+    }
+  ];
+  const findBank = d => d.fin_document_items[0];
+
+  assert.strictEqual(P.filterDocuments(docs, {}, findBank).length, 3);
+  assert.deepStrictEqual(P.filterDocuments(docs, { year: '2025' }, findBank).map(d => d.id), ['d2']);
+  assert.deepStrictEqual(P.filterDocuments(docs, { dateFrom: '2026-06-01', dateTo: '2026-12-01' }, findBank).map(d => d.id), ['d1', 'd3']);
+  assert.deepStrictEqual(P.filterDocuments(docs, { dateFrom: '01.12.2026' }, findBank).map(d => d.id), ['d1']);
+  assert.deepStrictEqual(P.filterDocuments(docs, { creditor: 'rewe' }, findBank).map(d => d.id), ['d1']);
+  assert.deepStrictEqual(P.filterDocuments(docs, { creditor: 'arbeitgeber' }, findBank).map(d => d.id), ['d2']);
+  assert.deepStrictEqual(P.filterDocuments(docs, { purpose: 'gehalt' }, findBank).map(d => d.id), ['d2']);
+  assert.deepStrictEqual(P.filterDocuments(docs, { purpose: 'kopfhörer' }, findBank).map(d => d.id), ['d3']);
+  assert.deepStrictEqual(P.filterDocuments(docs, { amount: '49,90' }, findBank).map(d => d.id), ['d1']);
+  assert.deepStrictEqual(P.filterDocuments(docs, { amount: '-49,90' }, findBank).map(d => d.id), ['d1']);
+  assert.deepStrictEqual(P.filterDocuments(docs, { amount: '+49,90' }, findBank).map(d => d.id), []);
+  assert.deepStrictEqual(P.filterDocuments(docs, { amount: '25,50' }, findBank).map(d => d.id), ['d3']);
+  assert.deepStrictEqual(P.filterDocuments(docs, { amount: '>100' }, findBank).map(d => d.id), ['d2']);
+  assert.deepStrictEqual(P.filterDocuments(docs, { amount: '50-100' }, findBank).map(d => d.id), ['d3']);
+
   console.log('alle Tests ok');
 })().catch(e => { console.error(e); process.exit(1); });

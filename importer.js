@@ -1,5 +1,5 @@
 // importer.js – CSV-Parser & Hauptbuch-Belegbuchung
-import { callWithRetry } from './ledger.js?v=42';
+import { callWithRetry } from './ledger.js?v=48';
 
 export const BANK_PROFILES = {
   dkb_giro: {
@@ -59,6 +59,43 @@ export const BANK_PROFILES = {
         ref: row['transaction_id'] ? `tr:${row['transaction_id']}` : null
       };
     }
+  },
+  paypal_csv: {
+    label: 'PayPal (Aktivitätsbericht CSV)',
+    accountId: '1120',
+    delimiter: ',',
+    headerKeys: ['Transaktionscode', 'Brutto'],
+    altHeaderKeys: ['Transaction ID', 'Gross'],
+    skipRows: 0,
+    mapRow: (row) => {
+      const pick = (...keys) => {
+        for (const k of keys) if (row[k] != null && String(row[k]).trim() !== '') return String(row[k]).trim();
+        return '';
+      };
+      const status = pick('Status');
+      if (status && !/abgeschlossen|completed|gebucht|cleared/i.test(status)) return null;
+      const cur = pick('Währung', 'Currency');
+      if (cur && cur !== 'EUR') return null;
+      const impact = pick('Auswirkung auf Guthaben', 'Balance Impact');
+      if (impact && /keine|memo/i.test(impact)) return null;
+      const type = pick('Typ', 'Type');
+      if (/autorisierung|authorization|einbehalt|\bhold\b|freigabe|release|einkaufswagen-artikel|shopping cart item/i.test(type)) return null;
+
+      const rawDate = pick('Datum', 'Date');
+      const rawAmount = pick('Netto', 'Net', 'Brutto', 'Gross');
+      const amount = parseLocaleFloat(rawAmount);
+      const name = pick('Name');
+      const detail = pick('Artikelbezeichnung', 'Item Title', 'Betreff', 'Subject', 'Hinweis', 'Note');
+      const code = pick('Transaktionscode', 'Transaction ID');
+      return {
+        docDate: parseGermanDate(rawDate),
+        postingDate: parseGermanDate(rawDate),
+        amount,
+        counterparty: (name || type || 'PayPal').trim(),
+        purpose: sanitizePurpose([detail, type].filter(Boolean).join(' · ')),
+        ref: code ? `pp:${code}` : null
+      };
+    }
   }
 };
 
@@ -71,6 +108,10 @@ export function detectBankProfileFromText(text) {
     }
     if (line.includes('Belegdatum') && line.includes('Beschreibung')) {
       return { profileKey: 'dkb_visa', headerLineIndex: i, delimiter: ';' };
+    }
+    if ((line.includes('Transaktionscode') || line.includes('Transaction ID')) &&
+        (line.includes('Brutto') || line.includes('Gross') || line.includes('Netto') || line.includes('Net'))) {
+      return { profileKey: 'paypal_csv', headerLineIndex: i, delimiter: line.includes(';') ? ';' : ',' };
     }
     if ((/\bDate\b/.test(line) && /\bAmount\b/.test(line)) || (/\bdate\b/.test(line) && /\bamount\b/.test(line))) {
       return { profileKey: 'tr_csv', headerLineIndex: i, delimiter: line.includes(';') ? ';' : ',' };
@@ -429,6 +470,17 @@ function parseGermanFloat(str) {
   return parseFloat(str.replace(/\./g, '').replace(',', '.').replace(/[^\d.-]/g, ''));
 }
 
+function parseLocaleFloat(str) {
+  if (!str) return NaN;
+  const s = String(str).replace(/[^\d.,-]/g, '').trim();
+  if (!s) return NaN;
+  const lastComma = s.lastIndexOf(',');
+  const lastDot = s.lastIndexOf('.');
+  if (lastComma > lastDot) return parseFloat(s.replace(/\./g, '').replace(',', '.'));
+  if (lastDot > lastComma) return parseFloat(s.replace(/,/g, ''));
+  return parseFloat(s);
+}
+
 function parseGermanDate(str) {
   if (!str) return null;
   if (/^\d{4}-\d{2}-\d{2}/.test(str)) return str.slice(0, 10);
@@ -437,6 +489,8 @@ function parseGermanDate(str) {
     const year = parts[2].length === 2 ? `20${parts[2]}` : parts[2];
     return `${year}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`;
   }
+  const slash = str.trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (slash) return `${slash[3]}-${slash[1].padStart(2, '0')}-${slash[2].padStart(2, '0')}`;
   return null;
 }
 

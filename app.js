@@ -1,10 +1,10 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
-import { LedgerService, diag } from './ledger.js?v=45';
-import { BankImporter, BANK_PROFILES } from './importer.js?v=45';
-import { JournalController } from './journalView.js?v=45';
-import { DashboardController } from './dashboard.js?v=45';
-import { CostObjectController } from './costObjects.js?v=45';
-import { showDrilldown } from './drilldown.js?v=45';
+import { LedgerService, diag } from './ledger.js?v=48';
+import { BankImporter, BANK_PROFILES } from './importer.js?v=48';
+import { JournalController } from './journalView.js?v=48';
+import { DashboardController } from './dashboard.js?v=48';
+import { CostObjectController } from './costObjects.js?v=48';
+import { showDrilldown } from './drilldown.js?v=48';
 
 const SUPABASE_URL = 'https://odaxtofsxgzptrmwmpge.supabase.co';           // gleiches Projekt wie Fuel & Flow
 const SUPABASE_ANON_KEY = 'sb_publishable_g6QltrJ_o277vLibdAx8AQ_XY74jXcq'; // publishable Key, Schutz liegt in RLS
@@ -328,6 +328,7 @@ async function handlePreviewFile(file) {
     if (!forced && prev.profile?.accountId && [...$('imp-acc').options].some(o => o.value === prev.profile.accountId)) {
       $('imp-acc').value = prev.profile.accountId;
     }
+    const missingProfileAcc = prev.profile?.accountId && ![...$('imp-acc').options].some(o => o.value === prev.profile.accountId);
 
     const bankAccountId = $('imp-acc').value || prev.profile.accountId;
     pendingImport = { file, profileKey: prev.profileKey, bankAccountId, preview: prev };
@@ -347,6 +348,7 @@ async function handlePreviewFile(file) {
 
     out.innerHTML = `
       <div class="${CARD} space-y-4">
+        ${missingProfileAcc ? `<div class="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">Konto <b>${esc(prev.profile.accountId)}</b> ist noch nicht im Kontenplan angelegt. Bitte zuerst im Tab <b>Konten</b> anlegen (z. B. <code>1120</code> · <i>PayPal</i> · Klasse <code>asset</code>), sonst würde auf ${esc(accLabel)} gebucht.</div>` : ''}
         <!-- Vorschau-Kennzahlen -->
         <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
           <div class="bg-zinc-950 border border-zinc-800 rounded-lg p-3">

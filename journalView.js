@@ -1,6 +1,6 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { decodeFileSmart } from './importer.js?v=42';
-import { confirmDialog } from './confirmDialog.js?v=42';
+import { decodeFileSmart } from './importer.js?v=47';
+import { confirmDialog } from './confirmDialog.js?v=47';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const SUMMARY_ACCOUNTS = new Set(['1000', '1100', '2000', '2100']);
 
@@ -70,9 +70,14 @@ export class JournalController {
     this.ledger = ledgerService;
     this.onNotify = onNotify || ((msg) => console.log(msg));
     this.accounts = [];
+    this.rawDocuments = [];
     this.documents = [];
     this.activeDoc = null;
     this.filterMode = 'active'; // 'active' | 'unassigned' | 'all'
+    this.filters = { creditor: '', purpose: '', amount: '', year: '', dateFrom: '', dateTo: '' };
+    this.hasMoreDocs = false;
+    this.loadingAll = false;
+    this.fetchToken = 0;
     this.costObjects = [];          // fin_cost_objects (leer, solange die Tabelle fehlt)
     this.costObjectFilter = '';     // '' = alle, 'none' = ohne Kontierung, sonst cost_object_id
     this.mass = { open: false, merchants: null, merchantId: '', coId: '', accrual: 1, overwrite: false, setDefault: false, preview: null, token: 0 };
@@ -151,32 +156,86 @@ export class JournalController {
     this.accounts = (data || []).filter(a => a.is_active !== false);
   }
 
-  async refresh() {
+  hasActiveSearch() {
+    const f = this.filters;
+    return !!(f.creditor.trim() || f.purpose.trim() || f.amount.trim() || f.year || f.dateFrom || f.dateTo);
+  }
+
+  async fetchDocuments(loadAll = false) {
     const coCol = this.hasCoColumn && this.coAvailable ? ', cost_object_id, accrual_months' : '';
-    let query = this.sb
-      .from('fin_documents')
-      .select(`
-        id, doc_date, posting_date, total_amount, status, source, ember_receipt_id,
-        fin_merchants ( id, name, default_account_id ),
-        fin_document_items ( id, line_no, account_id, amount, description${coCol} )
-      `)
-      .order('posting_date', { ascending: false })
-      .order('created_at', { ascending: false })
-      .limit(300);
+    const buildQuery = () => {
+      let q = this.sb
+        .from('fin_documents')
+        .select(`
+          id, doc_date, posting_date, total_amount, status, source, ember_receipt_id,
+          fin_merchants ( id, name, default_account_id ),
+          fin_document_items ( id, line_no, account_id, amount, description${coCol} )
+        `)
+        .order('posting_date', { ascending: false })
+        .order('created_at', { ascending: false });
+      if (this.filterMode !== 'all') q = q.neq('status', 'reversed');
+      return q;
+    };
 
-    if (this.filterMode !== 'all') {
-      query = query.neq('status', 'reversed');
+    const handleCoError = (error) => {
+      if (error && coCol && /cost_object_id|accrual_months/.test(error.message || '')) {
+        // Migration supabase/co-cost-objects.sql noch nicht eingespielt: ohne CO-Spalten weiterarbeiten
+        this.hasCoColumn = false;
+        return true;
+      }
+      return false;
+    };
+
+    if (!loadAll) {
+      const { data, error } = await buildQuery().limit(300);
+      if (handleCoError(error)) return this.fetchDocuments(false);
+      if (error) throw error;
+      this.hasMoreDocs = (data || []).length === 300;
+      return data || [];
     }
 
-    const { data, error } = await query;
-    if (error && coCol && /cost_object_id|accrual_months/.test(error.message || '')) {
-      // Migration supabase/co-cost-objects.sql noch nicht eingespielt: ohne CO-Spalten weiterarbeiten
-      this.hasCoColumn = false;
-      return this.refresh();
+    const out = [];
+    for (let from = 0; ; from += 1000) {
+      const { data, error } = await buildQuery().range(from, from + 999);
+      if (handleCoError(error)) return this.fetchDocuments(true);
+      if (error) throw error;
+      out.push(...(data || []));
+      if (!data || data.length < 1000) break;
     }
-    if (error) throw error;
+    this.hasMoreDocs = false;
+    return out;
+  }
 
-    let docs = data || [];
+  async refresh() {
+    const token = ++this.fetchToken;
+    this.loadingAll = false;
+    const data = await this.fetchDocuments(this.hasActiveSearch());
+    if (token !== this.fetchToken) return;
+    this.rawDocuments = data;
+    this.applyFilters(false);
+    this.renderList();
+  }
+
+  async ensureAllDocumentsLoaded() {
+    if (!this.hasMoreDocs || this.loadingAll) return;
+    const token = this.fetchToken;
+    this.loadingAll = true;
+    const countEl = this.container?.querySelector('#doc-count');
+    if (countEl) countEl.textContent = 'Lade alle Belege…';
+    try {
+      const data = await this.fetchDocuments(true);
+      if (token !== this.fetchToken) return;
+      this.rawDocuments = data;
+      const yearSel = this.container?.querySelector('#f-year');
+      if (yearSel) yearSel.innerHTML = this.renderYearOptions();
+      this.applyFilters(true);
+    } finally {
+      if (token === this.fetchToken) this.loadingAll = false;
+    }
+  }
+
+  applyFilters(updateDom = true) {
+    let docs = this.rawDocuments;
     if (this.costObjectFilter) {
       const f = this.costObjectFilter;
       docs = docs.filter(d => (d.fin_document_items || []).some(i => f === 'none'
@@ -186,9 +245,52 @@ export class JournalController {
     if (this.filterMode === 'unassigned') {
       docs = docs.filter(d => (d.fin_document_items || []).some(i => i.account_id === '4990'));
     }
-
+    if (window.FinParse?.filterDocuments) {
+      docs = window.FinParse.filterDocuments(docs, this.filters, (d) => this.findBankItem(d));
+    }
     this.documents = docs;
-    this.renderList();
+    if (updateDom) this.renderRowsOnly();
+  }
+
+  renderYearOptions() {
+    const years = new Set(
+      this.rawDocuments.map(d => String(d.posting_date || '').slice(0, 4)).filter(y => /^\d{4}$/.test(y))
+    );
+    if (this.filters.year) years.add(this.filters.year);
+    const sorted = [...years].sort((a, b) => b.localeCompare(a));
+    return `<option value="">Alle Jahre</option>${sorted.map(y =>
+      `<option value="${esc(y)}" ${this.filters.year === y ? 'selected' : ''}>${esc(y)}</option>`
+    ).join('')}`;
+  }
+
+  countLabel() {
+    if (this.loadingAll) return 'Lade alle Belege…';
+    if (this.hasActiveSearch() || this.costObjectFilter || this.filterMode === 'unassigned') {
+      return `${this.documents.length} von ${this.rawDocuments.length} Belegen`;
+    }
+    return this.hasMoreDocs ? `Letzte ${this.documents.length} Belege` : `${this.documents.length} Belege`;
+  }
+
+  renderRowsOnly() {
+    const countEl = this.container?.querySelector('#doc-count');
+    if (countEl) countEl.textContent = this.countLabel();
+    const resetBtn = this.container?.querySelector('#btn-filter-reset');
+    if (resetBtn) resetBtn.classList.toggle('hidden', !this.hasActiveSearch());
+    const listEl = this.container?.querySelector('#doc-list');
+    if (!listEl) return;
+    listEl.innerHTML = this.documents.length
+      ? this.documents.map(doc => this.renderRow(doc)).join('')
+      : '<p class="text-sm text-zinc-500 py-4">Keine Belege für diesen Filter vorhanden.</p>';
+    this.bindRowClicks();
+  }
+
+  bindRowClicks() {
+    this.container?.querySelectorAll('.doc-row').forEach(row => {
+      row.addEventListener('click', () => {
+        const doc = this.documents.find(d => String(d.id) === row.dataset.docId);
+        if (doc && doc.status !== 'reversed') this.openModal(doc);
+      });
+    });
   }
 
   getAccountName(id) {
@@ -197,7 +299,7 @@ export class JournalController {
   }
 
   renderList() {
-    const unassignedCount = this.documents.filter(d =>
+    const unassignedCount = this.rawDocuments.filter(d =>
       d.status !== 'reversed' && (d.fin_document_items || []).some(i => i.account_id === '4990')
     ).length;
 
@@ -205,7 +307,7 @@ export class JournalController {
       <div class="bg-zinc-900/90 border border-zinc-800 rounded-xl p-5">
         <div class="flex flex-wrap justify-between items-center gap-3 mb-4">
           <div class="flex items-center gap-2">
-            <span class="text-sm text-zinc-300 font-medium">Letzte ${this.documents.length} Belege</span>
+            <span id="doc-count" class="text-sm text-zinc-300 font-medium">${this.countLabel()}</span>
             <div class="flex bg-zinc-950 p-1 rounded-lg border border-zinc-800 text-xs">
               <button data-filter="active" class="filter-btn px-2.5 py-1 rounded ${this.filterMode === 'active' ? 'bg-emerald-600 text-white' : 'text-zinc-400 hover:text-white'}">Aktiv</button>
               <button data-filter="unassigned" class="filter-btn px-2.5 py-1 rounded ${this.filterMode === 'unassigned' ? 'bg-amber-600 text-white' : 'text-zinc-400 hover:text-white'}">
@@ -231,6 +333,37 @@ export class JournalController {
           </div>
           <input id="pp-file" type="file" accept=".csv,text/csv" class="hidden">
         </div>
+        <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 mb-4 p-3 bg-zinc-950/70 border border-zinc-800 rounded-lg items-end">
+          <div>
+            <label for="f-creditor" class="block text-[11px] text-zinc-400 mb-1">Kreditor</label>
+            <input id="f-creditor" type="text" value="${esc(this.filters.creditor)}" placeholder="Name…" class="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-100 placeholder-zinc-500">
+          </div>
+          <div>
+            <label for="f-purpose" class="block text-[11px] text-zinc-400 mb-1">Betreff</label>
+            <input id="f-purpose" type="text" value="${esc(this.filters.purpose)}" placeholder="Verwendungszweck…" class="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-100 placeholder-zinc-500">
+          </div>
+          <div>
+            <label for="f-amount" class="block text-[11px] text-zinc-400 mb-1">Betrag</label>
+            <input id="f-amount" type="text" inputmode="decimal" value="${esc(this.filters.amount)}" placeholder="49,90 · >50 · 10-50" class="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-100 placeholder-zinc-500">
+          </div>
+          <div>
+            <label for="f-year" class="block text-[11px] text-zinc-400 mb-1">Jahr</label>
+            <select id="f-year" class="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-100">
+              ${this.renderYearOptions()}
+            </select>
+          </div>
+          <div>
+            <label for="f-date-from" class="block text-[11px] text-zinc-400 mb-1">Datum von</label>
+            <input id="f-date-from" type="date" value="${esc(this.filters.dateFrom)}" class="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2 py-1.5 text-xs text-zinc-100">
+          </div>
+          <div class="flex gap-1.5 items-end">
+            <div class="flex-1 min-w-0">
+              <label for="f-date-to" class="block text-[11px] text-zinc-400 mb-1">Datum bis</label>
+              <input id="f-date-to" type="date" value="${esc(this.filters.dateTo)}" class="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2 py-1.5 text-xs text-zinc-100">
+            </div>
+            <button id="btn-filter-reset" type="button" title="Filter zurücksetzen" class="${this.hasActiveSearch() ? '' : 'hidden '}px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs text-zinc-300 shrink-0">✕</button>
+          </div>
+        </div>
         ${this.renderRulesPanel()}
         ${this.mass.open ? '<div id="mass-panel"></div>' : ''}
         ${this.renderPaypalPanel()}
@@ -244,7 +377,7 @@ export class JournalController {
           </div>
           <span class="shrink-0 pr-1">Betrag</span>
         </div>
-        <div class="divide-y divide-zinc-800/80">
+        <div id="doc-list" class="divide-y divide-zinc-800/80">
           ${this.documents.length ? this.documents.map(doc => this.renderRow(doc)).join('') : '<p class="text-sm text-zinc-500 py-4">Keine Belege für diesen Filter vorhanden.</p>'}
         </div>
       </div>
@@ -286,12 +419,35 @@ export class JournalController {
       this.reconcileTransfers().catch(e => this.onNotify('Abgleich fehlgeschlagen: ' + (e.message || e)));
     });
 
-    this.container.querySelectorAll('.doc-row').forEach(row => {
-      row.addEventListener('click', () => {
-        const doc = this.documents.find(d => String(d.id) === row.dataset.docId);
-        if (doc && doc.status !== 'reversed') this.openModal(doc);
+    const onSearchChange = () => {
+      this.applyFilters(true);
+      if (this.hasActiveSearch() && this.hasMoreDocs) {
+        this.ensureAllDocumentsLoaded().catch(err => this.onNotify('Fehler beim Laden: ' + (err.message || err)));
+      }
+    };
+    const bindSearch = (id, key, evt = 'input') => {
+      this.container.querySelector(id)?.addEventListener(evt, (e) => {
+        this.filters[key] = e.target.value;
+        onSearchChange();
       });
+    };
+    bindSearch('#f-creditor', 'creditor', 'input');
+    bindSearch('#f-purpose', 'purpose', 'input');
+    bindSearch('#f-amount', 'amount', 'input');
+    bindSearch('#f-year', 'year', 'change');
+    bindSearch('#f-date-from', 'dateFrom', 'change');
+    bindSearch('#f-date-to', 'dateTo', 'change');
+
+    this.container.querySelector('#btn-filter-reset')?.addEventListener('click', () => {
+      this.filters = { creditor: '', purpose: '', amount: '', year: '', dateFrom: '', dateTo: '' };
+      ['#f-creditor', '#f-purpose', '#f-amount', '#f-year', '#f-date-from', '#f-date-to'].forEach(sel => {
+        const el = this.container.querySelector(sel);
+        if (el) el.value = '';
+      });
+      this.applyFilters(true);
     });
+
+    this.bindRowClicks();
   }
 
   // --- PayPal-/Amazon-Details: Aktivitätsbericht bzw. Bestellverlauf (CSV) einlesen, offenen 4990-Umsätzen zuordnen, Split-Editor vorbefüllen ---

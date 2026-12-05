@@ -184,6 +184,90 @@
     return { profileId, transactions, events, skipped };
   }
 
-  const api = { PROFILES, parseNumber, parseDate, stripSensitive, detectProfile, parseRows, looksLikeTransfer, pairTransfers, pairDepotTransfers };
+  // ---------- Beleg-Suche & -Filter ----------
+  function extractCreditorAndPurpose(doc, bankItem) {
+    const desc = String(bankItem?.description || '');
+    const sepIdx = desc.indexOf(' – ');
+    const descParty = sepIdx > 0 ? desc.slice(0, sepIdx).trim() : '';
+    const descPurpose = sepIdx > 0 ? desc.slice(sepIdx + 3).trim() : desc;
+    const creditor = String(doc?.fin_merchants?.name || descParty || '').trim();
+    const purposes = [descPurpose, ...(doc?.fin_document_items || []).map(i => String(i.description || ''))]
+      .filter(Boolean);
+    return { creditor, descParty, descPurpose, purposes };
+  }
+
+  function parseAmountFilter(query) {
+    const raw = String(query || '').trim();
+    if (!raw) return null;
+    const rangeM = raw.match(/^([+-]?\s*[\d.,]+)\s*(?:-|–|\.\.)\s*([+-]?\s*[\d.,]+)(?:\s*€)?$/);
+    if (rangeM) {
+      const a = parseNumber(rangeM[1]), b = parseNumber(rangeM[2]);
+      if (Number.isFinite(a) && Number.isFinite(b)) {
+        return { mode: 'range', min: Math.min(a, b), max: Math.max(a, b) };
+      }
+      return null;
+    }
+    const cmpM = raw.match(/^(>=|<=|>|<)\s*([+-]?\s*[\d.,]+)(?:\s*€)?$/);
+    if (cmpM) {
+      const v = parseNumber(cmpM[2]);
+      return Number.isFinite(v) ? { mode: cmpM[1], value: v, signed: /[+-]/.test(cmpM[2]) } : null;
+    }
+    if (/^(>=|<=|>|<)$/.test(raw)) return null;
+    const hasSign = /^[+-]/.test(raw);
+    const v = parseNumber(raw);
+    if (Number.isFinite(v)) return { mode: hasSign ? 'exactSigned' : 'exactAbs', value: v };
+    return { mode: 'invalid' };
+  }
+
+  function matchesAmountFilter(doc, bankItem, parsed) {
+    if (!parsed) return true;
+    if (parsed.mode === 'invalid') return false;
+    const bankAmt = Number(bankItem?.amount) || 0;
+    const absBank = Math.abs(bankAmt);
+    if (parsed.mode === 'exactSigned') return Math.abs(bankAmt - parsed.value) < 0.005;
+    if (parsed.mode === 'exactAbs') {
+      const target = Math.abs(parsed.value);
+      if (Math.abs(absBank - target) < 0.005) return true;
+      return (doc?.fin_document_items || []).some(i => Math.abs(Math.abs(Number(i.amount) || 0) - target) < 0.005);
+    }
+    if (parsed.mode === 'range') return absBank >= parsed.min - 0.005 && absBank <= parsed.max + 0.005;
+    const cmpVal = parsed.signed ? bankAmt : absBank;
+    if (parsed.mode === '>') return cmpVal > parsed.value + 1e-6;
+    if (parsed.mode === '>=') return cmpVal >= parsed.value - 0.005;
+    if (parsed.mode === '<') return cmpVal < parsed.value - 1e-6;
+    if (parsed.mode === '<=') return cmpVal <= parsed.value + 0.005;
+    return true;
+  }
+
+  function filterDocuments(docs, filters, findBankItem) {
+    const f = filters || {};
+    const credQ = String(f.creditor || '').trim().toLowerCase();
+    const purpQ = String(f.purpose || '').trim().toLowerCase();
+    const amtParsed = parseAmountFilter(f.amount);
+    const yearQ = String(f.year || '').trim();
+    const fromQ = parseDate(f.dateFrom) || String(f.dateFrom || '').trim();
+    const toQ = parseDate(f.dateTo) || String(f.dateTo || '').trim();
+    if (!credQ && !purpQ && !amtParsed && !yearQ && !fromQ && !toQ) return docs;
+
+    return docs.filter(doc => {
+      const d = String(doc.posting_date || '').slice(0, 10);
+      if (yearQ && d.slice(0, 4) !== yearQ) return false;
+      if (fromQ && (!d || d < fromQ)) return false;
+      if (toQ && (!d || d > toQ)) return false;
+      const bankItem = findBankItem ? findBankItem(doc) : ((doc.fin_document_items || [])[0] || {});
+      if (amtParsed && !matchesAmountFilter(doc, bankItem, amtParsed)) return false;
+      if (credQ || purpQ) {
+        const info = extractCreditorAndPurpose(doc, bankItem);
+        if (credQ && !info.creditor.toLowerCase().includes(credQ) && !info.descParty.toLowerCase().includes(credQ)) return false;
+        if (purpQ && !info.purposes.some(p => p.toLowerCase().includes(purpQ))) return false;
+      }
+      return true;
+    });
+  }
+
+  const api = {
+    PROFILES, parseNumber, parseDate, stripSensitive, detectProfile, parseRows, looksLikeTransfer, pairTransfers, pairDepotTransfers,
+    extractCreditorAndPurpose, parseAmountFilter, matchesAmountFilter, filterDocuments
+  };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.FinParse = api;
 })(typeof window !== 'undefined' ? window : globalThis);
