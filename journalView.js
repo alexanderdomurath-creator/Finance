@@ -1,8 +1,7 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { decodeFileSmart } from './importer.js?v=47';
-import { confirmDialog } from './confirmDialog.js?v=47';
+import { decodeFileSmart } from './importer.js?v=50';
+import { confirmDialog } from './confirmDialog.js?v=50';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const SUMMARY_ACCOUNTS = new Set(['1000', '1100', '2000', '2100']);
 
 // Eigenes Auswahlmenü im App-Design (statt nativem <select>): Button + durchsuchbare Liste.
 // Gibt ein Element zurück, das ein verstecktes <input class="${cls}"> mit dem Wert enthält.
@@ -91,9 +90,13 @@ export class JournalController {
     this.bindModalEvents();
   }
 
+  getSummaryIds() {
+    return window.FinReport.summaryAccountIds(this.accounts);
+  }
+
   isPaymentAccount(accountId) {
     const id = String(accountId || '');
-    if (SUMMARY_ACCOUNTS.has(id) || id === '1900') return false;
+    if (this.getSummaryIds().has(id) || id === '1900') return false;
     if (['1010', '1020', '1110', '1200', '2110'].includes(id)) return true;
     return /^(10|11|12|21)\d{2}$/.test(id);
   }
@@ -539,10 +542,11 @@ export class JournalController {
   }
 
   bindRulesPanel() {
+    const summaryIds = this.getSummaryIds();
     const slot = this.container.querySelector('.rule-acc-slot');
     if (slot) slot.replaceWith(makePicker({
       cls: 'rule-account', wrapCls: 'col-span-8 sm:col-span-5 min-w-0', btnCls: 'text-xs text-white',
-      options: this.accounts.filter(a => !SUMMARY_ACCOUNTS.has(a.id)).map(a => ({ value: a.id, label: `${a.id} – ${a.name}` }))
+      options: this.accounts.filter(a => !summaryIds.has(a.id)).map(a => ({ value: a.id, label: `${a.id} – ${a.name}` }))
     }));
     this.container.querySelector('#rules-close')?.addEventListener('click', () => { this.showRules = false; this.renderList(); });
     this.container.querySelector('#rule-add')?.addEventListener('click', async () => {
@@ -875,9 +879,10 @@ export class JournalController {
     if (paypalPayment) {
       // Vorschlag aus PayPal-/Amazon-Datei: je Position eine Zeile; Konto aus Stichwortregeln, sonst leer (Auswahl durch den Nutzer)
       let hits = 0;
+      const summaryIds = this.getSummaryIds();
       paypalPayment.positions.forEach(p => {
         const sg = window.FinRules && this.hasRules ? window.FinRules.suggest(p.description, this.rules) : null;
-        const acc = sg && this.accounts.some(a => a.id === sg.account_id) ? sg.account_id : '';
+        const acc = sg && this.accounts.some(a => a.id === sg.account_id) && !summaryIds.has(sg.account_id) ? sg.account_id : '';
         if (acc) hits++;
         this.appendSplitRow(acc, Math.abs(p.amount), p.description || '');
       });
@@ -939,8 +944,9 @@ export class JournalController {
     const row = document.createElement('div');
     row.className = 'split-row grid grid-cols-12 gap-2 items-center min-w-0 bg-zinc-950 p-2 rounded-lg border border-zinc-800';
 
+    const summaryIds = this.getSummaryIds();
     const accOptions = this.accounts
-      .filter(a => !SUMMARY_ACCOUNTS.has(a.id))
+      .filter(a => !summaryIds.has(a.id))
       .map(a => ({ value: a.id, label: `${a.id} – ${a.name}` }));
 
     const withCo = this.coAvailable && this.hasCoColumn;
@@ -1082,7 +1088,8 @@ export class JournalController {
       const currentSum = [...document.querySelectorAll('.split-amount')]
         .reduce((acc, inp) => acc + (parseFloat(inp.value) || 0), 0);
       const rest = Math.max(0, Number((targetAbs - currentSum).toFixed(2)));
-      const fallbackAcc = this.accounts.find(a => a.id === '4200')?.id || this.accounts.find(a => !SUMMARY_ACCOUNTS.has(a.id))?.id || '4990';
+      const summaryIds = this.getSummaryIds();
+      const fallbackAcc = this.accounts.find(a => a.id === '4200' && !summaryIds.has(a.id))?.id || this.accounts.find(a => !summaryIds.has(a.id))?.id || '4990';
       this.appendSplitRow(fallbackAcc, rest, '');
       this.recalcSplitBalance();
     });

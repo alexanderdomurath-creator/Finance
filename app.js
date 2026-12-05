@@ -1,10 +1,10 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
-import { LedgerService, diag } from './ledger.js?v=49';
-import { BankImporter, BANK_PROFILES } from './importer.js?v=49';
-import { JournalController } from './journalView.js?v=49';
-import { DashboardController } from './dashboard.js?v=49';
-import { CostObjectController } from './costObjects.js?v=49';
-import { showDrilldown } from './drilldown.js?v=49';
+import { LedgerService, diag } from './ledger.js?v=50';
+import { BankImporter, BANK_PROFILES } from './importer.js?v=50';
+import { JournalController } from './journalView.js?v=50';
+import { DashboardController } from './dashboard.js?v=50';
+import { CostObjectController } from './costObjects.js?v=50';
+import { showDrilldown } from './drilldown.js?v=50';
 
 const SUPABASE_URL = 'https://odaxtofsxgzptrmwmpge.supabase.co';           // gleiches Projekt wie Fuel & Flow
 const SUPABASE_ANON_KEY = 'sb_publishable_g6QltrJ_o277vLibdAx8AQ_XY74jXcq'; // publishable Key, Schutz liegt in RLS
@@ -109,7 +109,7 @@ async function fetchAll(buildQuery) {
 
 function getPaymentAccounts() {
   const active = accounts.filter(a => a.is_active !== false);
-  const summaryIds = new Set(['1000', '1100', '2000', '2100']);
+  const summaryIds = window.FinReport.summaryAccountIds(accounts);
   const pay = active.filter(a => !summaryIds.has(String(a.id)) && a.id !== '1900' && /^(10|11|12|21)\d{2}$/.test(String(a.id)));
   return pay.length ? pay : active.filter(a => !summaryIds.has(String(a.id)));
 }
@@ -945,7 +945,7 @@ async function renderAccounts() {
             const active = a.is_active !== false;
             return `<tr class="border-t border-zinc-800 ${active ? '' : 'opacity-45'}">
               <td class="py-2 pr-3 font-mono text-xs"><button data-drill-acc="${esc(a.id)}" class="text-zinc-300 underline decoration-dotted hover:text-emerald-400" title="Belege anzeigen">${esc(a.id)}</button></td>
-              <td class="py-2 pr-3">${esc(a.name)}${a.parent_id ? ` <span class="text-xs text-zinc-500">(↳ ${esc(a.parent_id)})</span>` : ''}</td>
+              <td class="py-2 pr-3">${esc(a.name)}${a.parent_id ? ` <span class="text-xs text-zinc-500">(↳ ${esc(a.parent_id)})</span>` : ''}${childrenOf.has(a.id) ? ` <span class="text-[10px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400">Sammelkonto</span>` : ''}</td>
               <td class="py-2 pr-3 text-xs text-zinc-400">${esc(CLS_LABEL[window.FinReport.classify(a)] || a.account_class || '')}</td>
               ${amtCell(dr)}${amtCell(cr)}
               <td class="py-2 pr-3 text-right font-mono ${Math.abs(bal) < 0.005 ? 'text-zinc-500' : bal > 0 ? 'text-emerald-400' : 'text-red-400'}">${eur(bal)}</td>

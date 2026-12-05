@@ -35,6 +35,13 @@
     return m;
   }
 
+  /** IDs aller Sammelkonten (= Konten, auf die mindestens ein anderes Konto per parent_id zeigt). */
+  function summaryAccountIds(accounts) {
+    const s = new Set();
+    for (const a of accounts || []) if (a.parent_id) s.add(String(a.parent_id));
+    return s;
+  }
+
   // DB-Stufen (Deckungsbeitragsrechnung): reine Auswertungsdimension je Konto, unabhängig von der Hierarchie.
   // Nicht aufgeführte Aufwandskonten = DB II; Klärungskonto/Ertragskonten ohne Eintrag = 0.
   const DB_BY_ACCOUNT = {
@@ -371,7 +378,7 @@
 
   const api = {
     spreadAmount, costObjectReport,
-    CLEARING_ACCOUNT, EMBER_ACCOUNT, DB_NAMES, dbLevel, classify, accountMap, periodRange, previousRange, shiftAnchor, addMonths, monthRange, monthLabel, monthShort,
+    CLEARING_ACCOUNT, EMBER_ACCOUNT, DB_NAMES, dbLevel, classify, accountMap, summaryAccountIds, periodRange, previousRange, shiftAnchor, addMonths, monthRange, monthLabel, monthShort,
     summarize, monthlySeries, balances, netWorth, openClearing, monthMatrix, toCsv, monthMatrixCsv, documentsCsv
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.FinReport = api;

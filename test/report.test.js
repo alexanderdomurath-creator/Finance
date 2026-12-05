@@ -99,6 +99,12 @@ assert.strictEqual(R.classify({ id: '4350' }), 'expense');
 assert.strictEqual(R.classify({ id: '3000' }), 'income');
 assert.strictEqual(R.classify({ id: '2110' }), 'liability');
 
+// Sammelkonten dynamisch aus parent_id ableiten (Blattkonto-Prinzip)
+const sumIds = R.summaryAccountIds(accounts);
+assert.deepStrictEqual([...sumIds].sort(), ['4300', '4600']);
+assert.ok(!sumIds.has('3000'));
+assert.ok(!sumIds.has('4100'));
+
 // Echter Kontenrahmen: Klasse 'revenue', Eigenkapital 2000 zählt nicht als Schuld
 const real = [
   { id: '1010', name: 'DKB Giro', account_class: 'asset' }, { id: '2000', name: 'Eigenkapital / Eröffnungsbilanz', account_class: 'liability' },
