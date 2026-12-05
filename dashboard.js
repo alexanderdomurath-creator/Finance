@@ -302,50 +302,91 @@ export class DashboardController {
     this.coRange = range;
     const rep = R.costObjectReport(docs, map, this.costObjects, range);
     if (!rep.rows.length) return '';
+    const byId = new Map(this.costObjects.map(c => [c.id, c]));
     // Monatsverlauf: immer die letzten 12 Monate bis zum Ende des gewählten Zeitraums
     const trendTo = range.toMonth, trendFrom = R.addMonths(trendTo, -11);
     const trend = new Map(R.costObjectReport(docs, map, this.costObjects, { fromMonth: trendFrom, toMonth: trendTo }).rows.map(r => [r.id, r]));
     const trendMonths = R.monthRange(trendFrom, trendTo);
-    const bar = r => {
-      if (r.budget == null) return '';
-      const w = Math.min(100, Math.max(0, (r.ratio || 0) * 100));
-      const col = r.ratio > 1 ? 'bg-red-500' : r.ratio > 0.85 ? 'bg-amber-500' : 'bg-emerald-500';
-      return `<div class="h-1.5 mt-1 bg-zinc-950 rounded-full overflow-hidden"><div class="h-full ${col}" style="width:${w.toFixed(1)}%"></div></div>`;
+
+    const ccs = rep.rows.filter(r => r.type === 'COST_CENTER');
+    const ios = rep.rows.filter(r => r.type === 'INTERNAL_ORDER');
+    // Kontiert im Zeitraum ohne Doppelzählung (Kostenstellen inkl. zugeordneter IOs + eigenständige IOs)
+    const codedPeriod = ccs.reduce((s, r) => s + r.istPeriod, 0) + ios.filter(r => !r.parentId).reduce((s, r) => s + r.istPeriod, 0);
+    const totalExpense = codedPeriod + (rep.uncoded || 0);
+    const codedShare = totalExpense > 0 ? codedPeriod / totalExpense : null;
+    const budgetedCC = ccs.filter(r => r.budget != null);
+    const ccIstSum = budgetedCC.reduce((s, r) => s + r.ist, 0);
+    const ccBudSum = budgetedCC.reduce((s, r) => s + r.budget, 0);
+    const overCount = rep.rows.filter(r => r.diff != null && r.diff < 0).length;
+
+    const statusBadge = s => s === 'PLANNED'
+      ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-300 border border-zinc-700 shrink-0">Geplant</span>'
+      : s === 'CLOSED'
+        ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-red-950/50 text-red-300 border border-red-900/50 shrink-0">Abgeschlossen</span>'
+        : '';
+
+    const accountBars = (accounts, totalRef) => {
+      if (!accounts?.length) return '';
+      const maxAcc = Math.max(1, ...accounts.map(a => Math.abs(a.ist)));
+      const ref = Math.max(1, totalRef || maxAcc);
+      return accounts.map(a => {
+        const w = Math.min(100, Math.max(2, (Math.abs(a.ist) / maxAcc) * 100));
+        return `<div class="space-y-0.5">
+          <div class="flex justify-between gap-2 text-xs">
+            <span class="truncate text-zinc-300"><span class="font-mono text-zinc-500">${esc(a.id)}</span> ${esc(a.name)}</span>
+            <span class="font-mono shrink-0 text-zinc-200">${eur(a.ist)} <span class="text-[10px] text-zinc-500">${pct(a.ist / ref)}</span></span>
+          </div>
+          <div class="h-1 bg-zinc-900 rounded-full overflow-hidden"><div class="h-full bg-zinc-600 rounded-full" style="width:${w.toFixed(1)}%"></div></div>
+        </div>`;
+      }).join('');
     };
-    const line = r => {
-      const over = r.diff != null && r.diff < 0;
-      const diffTxt = r.diff == null ? '<span class="text-zinc-500">kein Budget</span>'
-        : `<span class="${over ? 'text-red-400' : 'text-emerald-400'}">${over ? 'Überschreitung ' + eur(-r.diff) : 'Rest ' + eur(r.diff)}</span>`;
-      const isIO = r.type === 'INTERNAL_ORDER';
-      const yearNote = r.annual ? `<span class="text-zinc-500">Jahr ${esc(r.year)} bis heute</span>` : '';
-      return `<div>
-        <div class="flex justify-between gap-2 text-sm">
-          <span class="truncate text-zinc-200"><span class="font-mono text-xs text-zinc-500">${esc(r.code)}</span> ${esc(r.name)}${r.status === 'PLANNED' ? ' <span class="text-[10px] uppercase text-zinc-500">geplant</span>' : r.status === 'CLOSED' ? ' <span class="text-[10px] uppercase text-zinc-500">abgeschlossen</span>' : ''}</span>
-          <span class="font-mono shrink-0">${eur(r.ist)}${r.budget != null ? ` <span class="text-xs text-zinc-500">/ ${eur(r.budget)}</span>` : ''}</span>
+
+    const breakdown = r => {
+      const hasKids = !!r.children?.length;
+      const hasAcc = !!r.accounts?.length;
+      if (!hasKids && !hasAcc) return '';
+      const sumLabel = hasKids
+        ? `Aufteilung · ${r.children.length} Innenauftrag${r.children.length === 1 ? '' : 'äge'} (${eur(r.childPeriod)})`
+        : `Kostenarten (${r.accounts.length})`;
+      const refTotal = Math.max(1, r.istPeriod || r.ist || 1);
+      const kidsHtml = hasKids ? `
+        <div class="flex justify-between gap-2 text-xs text-zinc-400">
+          <span>direkt auf Kostenstelle</span>
+          <span class="font-mono text-zinc-200">${eur(r.ownPeriod)}</span>
         </div>
-        ${bar(r)}
-        <div class="text-[11px] mt-0.5 flex justify-between gap-2"><span>${diffTxt} <button type="button" data-drill-co="${esc(r.id)}" data-drill-mode="${isIO ? 'io' : 'cc'}" class="ml-1 underline text-zinc-400 hover:text-zinc-100">Belege</button>${r.ratio != null ? ` <span class="text-zinc-500">· ${pct(r.ratio)}</span>` : ''}</span>${r.annual ? yearNote : isIO ? `<span class="text-zinc-500">gesamt${r.istPeriod !== r.ist ? ', im Zeitraum ' + eur(r.istPeriod) : ''}</span>` : ''}</div>
-        ${isIO ? '' : drill(r)}
-        ${isIO ? '' : trendChart(r)}
-      </div>`;
+        ${r.children.map(k => {
+          const shareW = Math.min(100, Math.max(2, (Math.max(0, k.istPeriod) / refTotal) * 100));
+          return `<details class="group">
+            <summary class="cursor-pointer hover:text-zinc-200 list-none flex items-center justify-between gap-2 text-xs text-zinc-300 py-0.5">
+              <span class="truncate flex items-center gap-1.5">
+                <span class="text-zinc-500 group-open:rotate-90 transition-transform inline-block">›</span>
+                <span class="font-mono text-[11px] text-zinc-500">${esc(k.code)}</span>
+                <span class="truncate">${esc(k.name)}</span>
+                <button type="button" data-drill-co="${esc(k.id)}" data-drill-mode="child" class="px-1.5 py-0.2 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[10px] text-zinc-400 hover:text-zinc-100">Belege</button>
+              </span>
+              <span class="font-mono shrink-0">${eur(k.istPeriod)}</span>
+            </summary>
+            <div class="h-1 bg-zinc-900 rounded-full overflow-hidden mt-0.5 mb-1"><div class="h-full bg-emerald-500/70 rounded-full" style="width:${shareW.toFixed(1)}%"></div></div>
+            <div class="pl-3 border-l border-zinc-800 space-y-1 my-1.5">
+              <div class="flex justify-between gap-2 text-[11px] text-zinc-400"><span>Gesamt (alle Zeiten)</span><span class="font-mono text-zinc-200">${eur(k.ist)}</span></div>
+              ${accountBars(k.accounts, k.ist)}
+            </div>
+          </details>`;
+        }).join('')}` : '';
+      const accHtml = hasAcc ? `
+        ${hasKids ? '<div class="text-[11px] uppercase tracking-wider text-zinc-500 pt-1">Direkte Kostenarten</div>' : ''}
+        ${accountBars(r.accounts, r.ownPeriod || r.ist)}` : '';
+      return `<details class="group/det">
+        <summary class="text-[11px] text-zinc-400 cursor-pointer hover:text-zinc-200 flex items-center gap-1.5 select-none">
+          <span class="text-zinc-500 group-open/det:rotate-90 transition-transform inline-block">›</span>
+          <span>${sumLabel}</span>
+        </summary>
+        <div class="mt-2 pt-2 border-t border-zinc-800/80 space-y-2">${kidsHtml}${accHtml}</div>
+      </details>`;
     };
-    // Drilldown: direkte Buchungen + untergeordnete Innenaufträge einer Kostenstelle
-    const drill = r => {
-      if (!r.children?.length) return '';
-      const li = (label, v) => `<div class="flex justify-between gap-2"><span class="truncate">${label}</span><span class="font-mono shrink-0">${eur(v)}</span></div>`;
-      return `<details class="mt-1.5"><summary class="text-[11px] text-zinc-500 cursor-pointer hover:text-zinc-300">davon ${r.children.length} Innenauftrag${r.children.length === 1 ? '' : 'äge'} (${eur(r.childPeriod)} im Zeitraum)</summary>
-        <div class="mt-1 pl-3 border-l border-zinc-800 space-y-0.5 text-xs text-zinc-400">
-          ${li('direkt auf der Kostenstelle', r.ownPeriod)}
-          ${r.children.map(k => `<details>
-            <summary class="cursor-pointer hover:text-zinc-200 flex justify-between gap-2"><span class="truncate"><span class="font-mono text-zinc-500">${esc(k.code)}</span> · ${esc(k.name)} <button type="button" data-drill-co="${esc(k.id)}" data-drill-mode="child" class="ml-1 underline text-zinc-500 hover:text-zinc-100">Belege</button></span><span class="font-mono shrink-0">${eur(k.istPeriod)}</span></summary>
-            <div class="pl-3 border-l border-zinc-800 space-y-0.5 my-0.5">
-              ${li('<span class="text-zinc-300">Gesamt</span>', k.ist)}
-              ${(k.accounts || []).map(a => li(`<span class="font-mono text-zinc-500">${esc(a.id)}</span> ${esc(a.name)}`, a.ist)).join('')}
-            </div></details>`).join('')}
-        </div></details>`;
-    };
+
     const trendChart = r => {
-      const co = this.costObjects.find(c => c.id === r.id), t = trend.get(r.id);
+      const co = byId.get(r.id), t = trend.get(r.id);
       if (!co || !t) return '';
       const monthBudget = m => co.annual_budget != null ? Number(co.annual_budget) / 12 : (co.monthly_budget == null || (co.valid_from && m < co.valid_from.slice(0, 7)) || (co.valid_to && m > co.valid_to.slice(0, 7)) ? null : Number(co.monthly_budget));
       const vals = trendMonths.map(m => ({ m, v: t.byMonth[m] || 0, b: monthBudget(m) }));
@@ -362,22 +403,87 @@ export class DashboardController {
       const budgetPts = vals.map((x, i) => x.b == null ? null : [pl + i * bw, pl + (i + 1) * bw, y(x.b)]).filter(Boolean);
       const budgetLine = budgetPts.map(([x1, x2, yy]) => `<line x1="${x1.toFixed(1)}" x2="${x2.toFixed(1)}" y1="${yy.toFixed(1)}" y2="${yy.toFixed(1)}" stroke="#e4e4e7" stroke-width="1.5" stroke-dasharray="4 3"/>`).join('');
       const sum = vals.reduce((a, x) => a + x.v, 0);
-      return `<details class="mt-1.5"><summary class="text-[11px] text-zinc-500 cursor-pointer hover:text-zinc-300">Monatsverlauf (12 Monate, Ø ${eur0(sum / vals.length)} / Monat)</summary>
-        <svg viewBox="0 0 ${W} ${H}" class="w-full h-auto mt-1" role="img" aria-label="Monatsverlauf ${esc(r.code)}"><line x1="${pl}" x2="${W - pr}" y1="${H - pb}" y2="${H - pb}" stroke="#3f3f46"/>${bars}${budgetLine}
-          <text x="${W - pr}" y="${pt + 8}" text-anchor="end" font-size="9" fill="#52525b">${eur0(max)}</text></svg>
-        <div class="text-[10px] text-zinc-500">gestrichelt = Monatsbudget (bzw. Jahresbudget ÷ 12) · gelb = über Budget</div></details>`;
+      return `<details class="group/tr">
+        <summary class="text-[11px] text-zinc-400 cursor-pointer hover:text-zinc-200 flex items-center gap-1.5 select-none">
+          <span class="text-zinc-500 group-open/tr:rotate-90 transition-transform inline-block">›</span>
+          <span>Monatsverlauf (12 Mon. · Ø ${eur0(sum / vals.length)}/M)</span>
+        </summary>
+        <div class="mt-2 pt-2 border-t border-zinc-800/80">
+          <svg viewBox="0 0 ${W} ${H}" class="w-full h-auto" role="img" aria-label="Monatsverlauf ${esc(r.code)}"><line x1="${pl}" x2="${W - pr}" y1="${H - pb}" y2="${H - pb}" stroke="#3f3f46"/>${bars}${budgetLine}
+            <text x="${W - pr}" y="${pt + 8}" text-anchor="end" font-size="9" fill="#52525b">${eur0(max)}</text></svg>
+          ${budgetPts.length ? '<div class="text-[10px] text-zinc-500 mt-1">gestrichelt = Monatsbudget (bzw. Jahresbudget ÷ 12) · gelb = über Budget</div>' : ''}
+        </div>
+      </details>`;
     };
-    const group = (type, title) => {
-      const g = rep.rows.filter(r => r.type === type);
-      return g.length ? `<div class="mb-4 last:mb-0"><div class="text-xs uppercase tracking-wider text-zinc-400 border-b border-zinc-800 pb-1 mb-2.5">${title}</div><div class="space-y-3">${g.map(line).join('')}</div></div>` : '';
+
+    const objectTile = r => {
+      const over = r.diff != null && r.diff < 0;
+      const warn = !over && r.ratio != null && r.ratio > 0.85;
+      const isIO = r.type === 'INTERNAL_ORDER';
+      const parent = isIO && r.parentId ? byId.get(r.parentId) : null;
+      const barCol = over ? 'bg-red-500' : warn ? 'bg-amber-500' : 'bg-emerald-500';
+      const w = r.budget != null ? Math.min(100, Math.max(0, (r.ratio || 0) * 100)) : 0;
+      const diffTxt = r.diff == null
+        ? '<span class="text-zinc-500">Kein Budget</span>'
+        : `<span class="${over ? 'text-red-400 font-medium' : 'text-emerald-400'}">${over ? 'Überschreitung ' + eur(-r.diff) : 'Rest ' + eur(r.diff)}</span>`;
+      const det1 = breakdown(r), det2 = trendChart(r);
+      return `<div class="bg-zinc-950/80 border ${over ? 'border-red-900/60' : 'border-zinc-800'} hover:border-zinc-700 transition-colors rounded-xl p-3.5 flex flex-col gap-2.5">
+        <div class="flex items-start justify-between gap-2">
+          <div class="min-w-0 space-y-1">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <span class="font-mono text-[11px] px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-zinc-400 shrink-0">${esc(r.code)}</span>
+              <span class="font-medium text-sm text-zinc-100 truncate">${esc(r.name)}</span>
+              ${statusBadge(r.status)}
+            </div>
+            <div class="flex items-center gap-1.5 flex-wrap text-[11px] text-zinc-500">
+              ${r.annual ? `<span>Jahr ${esc(r.year)} bis heute</span>` : ''}
+              ${parent ? `<span>↳ ${esc(parent.code)} · ${esc(parent.name)}</span>` : ''}
+              ${isIO && r.istPeriod !== r.ist ? `<span>im Zeitraum ${eur(r.istPeriod)}</span>` : ''}
+            </div>
+          </div>
+          <div class="text-right shrink-0">
+            <div class="font-mono font-semibold text-sm ${over ? 'text-red-400' : 'text-zinc-100'}">${eur(r.ist)}</div>
+            ${r.budget != null ? `<div class="font-mono text-[11px] text-zinc-500">von ${eur(r.budget)}</div>` : ''}
+          </div>
+        </div>
+        ${r.budget != null ? `<div class="h-2 bg-zinc-900 rounded-full overflow-hidden"><div class="h-full ${barCol} rounded-full transition-all" style="width:${w.toFixed(1)}%"></div></div>` : ''}
+        <div class="flex items-center justify-between gap-2 text-[11px]">
+          <span class="truncate">${diffTxt}${r.ratio != null ? ` <span class="text-zinc-500">· ${pct(r.ratio)}</span>` : ''}</span>
+          <button type="button" data-drill-co="${esc(r.id)}" data-drill-mode="${isIO ? 'io' : 'cc'}" class="px-2 py-0.5 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 transition-colors shrink-0">Belege</button>
+        </div>
+        ${(det1 || det2) ? `<div class="space-y-1.5 pt-1 border-t border-zinc-800/70">${det1}${det2}</div>` : ''}
+      </div>`;
     };
+
+    const group = (rows, title, hint) => {
+      if (!rows.length) return '';
+      const sum = rows.reduce((s, r) => s + r.ist, 0);
+      return `<div class="mb-5 last:mb-0">
+        <div class="flex flex-wrap items-baseline justify-between gap-2 border-b border-zinc-800 pb-1.5 mb-3">
+          <div>
+            <span class="text-xs uppercase tracking-wider text-zinc-300 font-medium">${title}</span>
+            <span class="text-xs text-zinc-500 ml-1.5">(${rows.length})</span>
+            ${hint ? `<span class="text-[11px] text-zinc-500 ml-2 hidden sm:inline">${hint}</span>` : ''}
+          </div>
+          <span class="font-mono text-xs text-zinc-400">Summe ${eur(sum)}</span>
+        </div>
+        <div class="grid md:grid-cols-2 gap-3">${rows.map(objectTile).join('')}</div>
+      </div>`;
+    };
+
     return `<div class="${CARD}">
-      <h3 class="font-medium text-zinc-100 mb-3">Soll/Ist je Kontierungsobjekt</h3>
-      ${group('COST_CENTER', 'Kostenstellen – Ist im Zeitraum vs. Monatsbudget (mit Jahresbudget: Kalenderjahr bis Zeitraumende)')}
-      ${group('INTERNAL_ORDER', 'Innenaufträge – Gesamt-Ist vs. Gesamtbudget')}
-      <p class="text-xs text-zinc-500 mt-1">Innenaufträge mit zugeordneter Kostenstelle sind dort bereits enthalten (Drilldown unter der Kostenstelle).</p>
-      ${rep.uncoded > 0 ? `<p class="text-xs text-zinc-500 mt-3">Ohne Kontierung im Zeitraum: ${eur(rep.uncoded)}</p>` : ''}
-      <p class="text-xs text-zinc-500 mt-1">Ist = Aufwandspositionen, bei „auf n Monate“ periodengerecht ab Buchungsmonat verteilt. Stornierte Belege zählen nie.</p>
+      <div class="flex flex-wrap items-baseline justify-between gap-2 mb-3">
+        <h3 class="font-medium text-zinc-100">Soll/Ist je Kontierungsobjekt</h3>
+        ${overCount ? `<span class="text-[11px] px-2 py-0.5 rounded-full bg-red-950/60 border border-red-900/60 text-red-300">${overCount} über Budget</span>` : '<span class="text-[11px] px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-300">Alle im Budget</span>'}
+      </div>
+      <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5 mb-4">
+        ${this.tile('Kontiert (Zeitraum)', eur(codedPeriod), 'text-zinc-100', codedShare != null ? `${pct(codedShare)} der Ausgaben` : 'keine Ausgaben')}
+        ${this.tile('Budget-Auslastung', budgetedCC.length ? `${pct(ccBudSum ? ccIstSum / ccBudSum : 0)}` : '–', budgetedCC.length && ccIstSum > ccBudSum ? 'text-red-400' : 'text-emerald-400', budgetedCC.length ? `${eur0(ccIstSum)} / ${eur0(ccBudSum)}` : 'kein Kostenstellen-Budget')}
+        ${this.tile('Ohne Kontierung', eur(rep.uncoded), rep.uncoded > 0 ? 'text-amber-400' : 'text-emerald-400', rep.uncoded > 0 ? 'im Zeitraum offen' : 'alles kontiert')}
+      </div>
+      ${group(ccs, 'Kostenstellen', 'Zeitraum vs. Monatsbudget (bzw. Kalenderjahr)')}
+      ${group(ios, 'Innenaufträge', 'Gesamt-Ist vs. Gesamtbudget')}
+      <p class="text-[11px] text-zinc-500 mt-3">Aufwandspositionen periodengerecht ab Buchungsmonat verteilt („auf n Monate“). Zugeordnete Innenaufträge fließen automatisch in ihre Kostenstelle ein; stornierte Belege zählen nie.</p>
     </div>`;
   }
 
