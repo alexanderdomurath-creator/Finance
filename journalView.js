@@ -129,12 +129,12 @@ export class JournalController {
           </button>
         </div>
 
-        <div class="flex items-center justify-between gap-4 px-2 pb-2 text-[11px] uppercase tracking-wide text-zinc-500 border-b border-zinc-800">
-          <div class="flex items-center gap-4 min-w-0">
-            <span class="w-[5.5rem] shrink-0">Datum</span>
-            <span class="w-24 shrink-0">Konto</span>
-            <span class="w-36 sm:w-48 shrink-0">Kreditor</span>
-            <span>Verwendungszweck</span>
+        <div class="flex items-center justify-between gap-2 sm:gap-4 px-2 pb-2 text-[11px] uppercase tracking-wide text-zinc-500 border-b border-zinc-800">
+          <div class="flex items-center gap-2 sm:gap-4 min-w-0">
+            <span class="sm:w-[5.5rem] shrink-0">Datum</span>
+            <span class="hidden sm:block w-24 shrink-0">Konto</span>
+            <span class="sm:w-48 shrink-0">Kreditor</span>
+            <span class="hidden sm:inline">Verwendungszweck</span>
           </div>
           <span class="shrink-0 pr-1">Betrag</span>
         </div>
@@ -271,11 +271,14 @@ export class JournalController {
 
     return `
       <div data-doc-id="${esc(doc.id)}" class="doc-row py-3 px-2 flex items-center justify-between gap-4 hover:bg-zinc-800/40 rounded-lg cursor-pointer transition ${isReversed ? 'opacity-50' : ''}">
-        <div class="flex items-center gap-4 min-w-0">
-          <span class="text-xs font-mono text-zinc-400 shrink-0">${esc(doc.posting_date)}</span>
-          <span class="text-xs text-zinc-400 w-24 truncate shrink-0">${esc(this.getAccountName(bankItem.account_id).replace(/^\d+\s/, ''))}</span>
-          <div class="w-36 sm:w-48 shrink-0 min-w-0" title="${esc(creditor)}">${creditorHtml}</div>
-          <div class="min-w-0">
+        <div class="flex items-center gap-2 sm:gap-4 min-w-0 flex-1">
+          <span class="text-xs font-mono text-zinc-400 shrink-0 sm:w-[5.5rem]">${esc(doc.posting_date)}</span>
+          <span class="hidden sm:block text-xs text-zinc-400 w-24 truncate shrink-0">${esc(this.getAccountName(bankItem.account_id).replace(/^\d+\s/, ''))}</span>
+          <div class="flex-1 sm:flex-none sm:w-48 sm:shrink-0 min-w-0" title="${esc(creditor)}">
+            ${creditorHtml}
+            <div class="sm:hidden text-xs text-zinc-400 truncate">${esc(descPurpose)}</div>
+          </div>
+          <div class="hidden sm:block min-w-0">
             <div class="text-xs text-zinc-400 truncate">${esc(descPurpose)}</div>
             ${isReversed ? '<span class="text-[10px] uppercase bg-red-950 text-red-400 px-1.5 py-0.5 rounded">Storniert</span>' : ''}
           </div>

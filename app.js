@@ -1,8 +1,9 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
-import { LedgerService, diag } from './ledger.js?v=25';
-import { BankImporter, BANK_PROFILES } from './importer.js?v=25';
-import { JournalController } from './journalView.js?v=25';
-import { DashboardController } from './dashboard.js?v=25';
+import { LedgerService, diag } from './ledger.js?v=26';
+import { BankImporter, BANK_PROFILES } from './importer.js?v=26';
+import { JournalController } from './journalView.js?v=26';
+import { DashboardController } from './dashboard.js?v=26';
+import { CostObjectController } from './costObjects.js?v=26';
 
 const SUPABASE_URL = 'https://odaxtofsxgzptrmwmpge.supabase.co';           // gleiches Projekt wie Fuel & Flow
 const SUPABASE_ANON_KEY = 'sb_publishable_g6QltrJ_o277vLibdAx8AQ_XY74jXcq'; // publishable Key, Schutz liegt in RLS
@@ -31,6 +32,7 @@ function toast(msg) {
 const ledger = new LedgerService(sb);
 const importer = new BankImporter(sb, ledger);
 const journal = new JournalController(sb, ledger, toast);
+const costObjects = new CostObjectController(sb, toast);
 
 const dashboard = new DashboardController(sb, toast, (tab, filter) => {
   if (filter) journal.filterMode = filter;
@@ -39,7 +41,7 @@ const dashboard = new DashboardController(sb, toast, (tab, filter) => {
 });
 
 let accounts = [];
-let currentTab = ['dash', 'import', 'tx', 'depot', 'accounts'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'dash';
+let currentTab = ['dash', 'import', 'tx', 'depot', 'co', 'accounts'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'dash';
 let pendingImport = null; // { file, profileKey, bankAccountId, rows }
 
 // ---------- Auth ----------
@@ -119,7 +121,16 @@ function render() {
   });
   // Dashboard-Daten verwerfen, sobald man den Tab verlässt (Import/Umbuchen ändert das Hauptbuch) → beim Zurückkehren frisch laden
   if (currentTab !== 'dash') dashboard.docs = null;
-  ({ dash: renderDash, import: renderImport, tx: renderTx, depot: renderDepot, accounts: renderAccounts })[currentTab]();
+  ({ dash: renderDash, import: renderImport, tx: renderTx, depot: renderDepot, co: renderCo, accounts: renderAccounts })[currentTab]();
+}
+
+// ----- Kontierung (Kostenstellen & Innenaufträge) -----
+async function renderCo() {
+  try {
+    await costObjects.init($('tab-content'));
+  } catch (e) {
+    $('tab-content').innerHTML = `<div class="${CARD} text-amber-400 text-sm">Kontierung laden fehlgeschlagen: ${esc(e.message || e)}</div>`;
+  }
 }
 
 // ----- Übersicht (Dashboard & Reporting) -----
