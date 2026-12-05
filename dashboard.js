@@ -21,6 +21,8 @@ export class DashboardController {
     this.kind = 'month';
     this.anchor = nowMonth();
     this.docs = null;
+    this.costObjects = [];
+    this.hasCo = true; // false, solange die CO-Migration fehlt
     this.accounts = [];
     this.loadedAt = null;
   }
@@ -35,14 +37,22 @@ export class DashboardController {
   async load() {
     this.el.innerHTML = `<div class="${CARD} text-sm text-zinc-400">Lade Hauptbuch…</div>`;
     const out = [];
+    const { data: cos, error: coErr } = await this.sb.from('fin_cost_objects').select('*').order('code');
+    this.costObjects = coErr ? [] : (cos || []);
+    this.hasCo = !coErr;
+    const coCols = this.hasCo ? ', cost_object_id, accrual_months' : '';
     for (let from = 0; ; from += 1000) {
       const { data, error } = await this.sb
         .from('fin_documents')
-        .select('id, posting_date, status, total_amount, source, fin_merchants ( name ), fin_document_items ( account_id, amount )')
+        .select(`id, posting_date, status, total_amount, source, fin_merchants ( name ), fin_document_items ( account_id, amount${coCols} )`)
         .neq('status', 'reversed')
         .order('posting_date', { ascending: false })
         .order('id')
         .range(from, from + 999);
+      if (error && this.hasCo && /cost_object_id|accrual_months/.test(error.message || '')) {
+        this.hasCo = false; // Spalten fehlen: ohne CO-Daten neu laden
+        return this.load();
+      }
       if (error) throw error;
       out.push(...data);
       if (data.length < 1000) break;
@@ -121,6 +131,8 @@ export class DashboardController {
           </div>
           ${this.chart(series, range)}
         </div>
+
+        ${this.costObjectCard(docs, map, range)}
 
         <div class="grid lg:grid-cols-2 gap-4">
           <div class="${CARD}">
@@ -233,6 +245,44 @@ export class DashboardController {
       ${row('= Rest (Saldo)', c.rest, oc?.rest, { bold: true, tone: tone(c.rest) })}
       </tbody></table></div>
       <p class="text-xs text-zinc-500 mt-2">Die Stufe einer Kostenart ist je Konto hinterlegt (je Konto in report.js; sonst DB II). Einnahmen nur aus Ertragskonten, Umbuchungen zählen nicht.</p>`;
+  }
+
+  /** Soll/Ist je Kostenstelle (Monatsbudget × Monate) und Innenauftrag (Gesamt-Ist vs. Gesamtbudget). */
+  costObjectCard(docs, map, range) {
+    if (!this.hasCo || !this.costObjects.length) return '';
+    const rep = R.costObjectReport(docs, map, this.costObjects, range);
+    if (!rep.rows.length) return '';
+    const bar = r => {
+      if (r.budget == null) return '';
+      const w = Math.min(100, Math.max(0, (r.ratio || 0) * 100));
+      const col = r.ratio > 1 ? 'bg-red-500' : r.ratio > 0.85 ? 'bg-amber-500' : 'bg-emerald-500';
+      return `<div class="h-1.5 mt-1 bg-zinc-950 rounded-full overflow-hidden"><div class="h-full ${col}" style="width:${w.toFixed(1)}%"></div></div>`;
+    };
+    const line = r => {
+      const over = r.diff != null && r.diff < 0;
+      const diffTxt = r.diff == null ? '<span class="text-zinc-500">kein Budget</span>'
+        : `<span class="${over ? 'text-red-400' : 'text-emerald-400'}">${over ? 'Überschreitung ' + eur(-r.diff) : 'Rest ' + eur(r.diff)}</span>`;
+      const isIO = r.type === 'INTERNAL_ORDER';
+      return `<div>
+        <div class="flex justify-between gap-2 text-sm">
+          <span class="truncate text-zinc-200"><span class="font-mono text-xs text-zinc-500">${esc(r.code)}</span> ${esc(r.name)}${r.status === 'PLANNED' ? ' <span class="text-[10px] uppercase text-zinc-500">geplant</span>' : r.status === 'CLOSED' ? ' <span class="text-[10px] uppercase text-zinc-500">abgeschlossen</span>' : ''}</span>
+          <span class="font-mono shrink-0">${eur(r.ist)}${r.budget != null ? ` <span class="text-xs text-zinc-500">/ ${eur(r.budget)}</span>` : ''}</span>
+        </div>
+        ${bar(r)}
+        <div class="text-[11px] mt-0.5 flex justify-between gap-2"><span>${diffTxt}${r.ratio != null ? ` <span class="text-zinc-500">· ${pct(r.ratio)}</span>` : ''}</span>${isIO ? `<span class="text-zinc-500">gesamt${r.istPeriod !== r.ist ? ', im Zeitraum ' + eur(r.istPeriod) : ''}</span>` : ''}</div>
+      </div>`;
+    };
+    const group = (type, title) => {
+      const g = rep.rows.filter(r => r.type === type);
+      return g.length ? `<div class="mb-4 last:mb-0"><div class="text-xs uppercase tracking-wider text-zinc-400 border-b border-zinc-800 pb-1 mb-2.5">${title}</div><div class="space-y-3">${g.map(line).join('')}</div></div>` : '';
+    };
+    return `<div class="${CARD}">
+      <h3 class="font-medium text-zinc-100 mb-3">Soll/Ist je Kontierungsobjekt</h3>
+      ${group('COST_CENTER', 'Kostenstellen – Ist im Zeitraum vs. Monatsbudget')}
+      ${group('INTERNAL_ORDER', 'Innenaufträge – Gesamt-Ist vs. Gesamtbudget')}
+      ${rep.uncoded > 0 ? `<p class="text-xs text-zinc-500 mt-3">Ohne Kontierung im Zeitraum: ${eur(rep.uncoded)}</p>` : ''}
+      <p class="text-xs text-zinc-500 mt-1">Ist = Aufwandspositionen, bei „auf n Monate“ periodengerecht ab Buchungsmonat verteilt. Stornierte Belege zählen nie.</p>
+    </div>`;
   }
 
   categoryList(cur, old) {

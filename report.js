@@ -286,7 +286,64 @@
     return toCsv(rows);
   }
 
+  // ---------- CO: Soll/Ist je Kontierungsobjekt ----------
+  /** Verteilt einen Betrag centgenau auf n Monate (Rest-Cents in die ersten Monate). */
+  function spreadAmount(amount, n) {
+    n = Math.max(1, Math.floor(Number(n)) || 1);
+    const cents = Math.round(Number(amount) * 100), sign = cents < 0 ? -1 : 1, abs = Math.abs(cents);
+    const base = Math.floor(abs / n), rest = abs - base * n;
+    return Array.from({ length: n }, (_, i) => sign * (base + (i < rest ? 1 : 0)) / 100);
+  }
+
+  /**
+   * Soll/Ist je Kontierungsobjekt (Kostenstelle / Innenauftrag) für einen Zeitraum.
+   * Ist = Aufwandspositionen (Soll positiv), per accrual_months periodengerecht auf Monate verteilt (ab Buchungsmonat).
+   * Kostenstelle: Soll = Monatsbudget × Monate des Zeitraums innerhalb der Gültigkeit.
+   * Innenauftrag: Vergleich des Gesamt-Ist (alle Zeiten, inkl. noch nicht erreichter Verteilmonate) mit dem Gesamtbudget.
+   * Liefert { rows, uncoded } – uncoded = Aufwand im Zeitraum ohne Kontierung.
+   */
+  function costObjectReport(docs, accounts, objects, range) {
+    const map = accounts instanceof Map ? accounts : accountMap(accounts);
+    const months = monthRange(range.fromMonth, range.toMonth);
+    const inPeriod = new Set(months);
+    const byObj = new Map((objects || []).map(o => [o.id, { total: 0, period: 0, byMonth: {}, count: 0 }]));
+    let uncoded = 0;
+    for (const d of live(docs)) {
+      for (const it of d.fin_document_items || []) {
+        if (accInfo(map, it.account_id).cls !== 'expense') continue;
+        const parts = spreadAmount(it.amount, it.accrual_months);
+        const start = monthKey(d.posting_date);
+        const agg = it.cost_object_id ? byObj.get(it.cost_object_id) : null;
+        if (it.cost_object_id && !agg) continue; // unbekanntes Objekt (gelöscht): ignorieren
+        if (agg) agg.count++;
+        parts.forEach((p, i) => {
+          const m = addMonths(start, i);
+          if (agg) {
+            agg.total += p;
+            if (inPeriod.has(m)) { agg.period += p; agg.byMonth[m] = r2((agg.byMonth[m] || 0) + p); }
+          } else if (inPeriod.has(m)) uncoded += p;
+        });
+      }
+    }
+    const rows = (objects || []).map(o => {
+      const a = byObj.get(o.id);
+      const validMonths = months.filter(m => (!o.valid_from || m >= monthKey(o.valid_from)) && (!o.valid_to || m <= monthKey(o.valid_to)));
+      const isCC = o.type === 'COST_CENTER';
+      const budget = isCC ? (o.monthly_budget == null ? null : r2(Number(o.monthly_budget) * validMonths.length))
+                          : (o.total_budget == null ? null : r2(Number(o.total_budget)));
+      const ist = r2(isCC ? a.period : a.total);   // Innenauftrag: Gesamt-Ist gegen Gesamtbudget
+      return {
+        id: o.id, code: o.code, name: o.name, type: o.type, status: o.status,
+        ist, istPeriod: r2(a.period), budget, diff: budget == null ? null : r2(budget - ist),
+        ratio: budget ? ist / budget : null, count: a.count, byMonth: a.byMonth
+      };
+    }).filter(r => r.status !== 'CLOSED' || r.ist !== 0 || r.istPeriod !== 0)
+      .sort((a, b) => (a.type === b.type ? a.code.localeCompare(b.code) : a.type === 'COST_CENTER' ? -1 : 1));
+    return { rows, uncoded: r2(uncoded) };
+  }
+
   const api = {
+    spreadAmount, costObjectReport,
     CLEARING_ACCOUNT, EMBER_ACCOUNT, DB_NAMES, dbLevel, classify, accountMap, periodRange, previousRange, shiftAnchor, addMonths, monthRange, monthLabel, monthShort,
     summarize, monthlySeries, balances, netWorth, openClearing, monthMatrix, toCsv, monthMatrixCsv, documentsCsv
   };

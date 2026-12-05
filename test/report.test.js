@@ -111,4 +111,36 @@ const open = [doc('2026-01-01', null, [['1010', 500], ['2000', -500]]), doc('202
 assert.deepStrictEqual(R.netWorth(open, real), { assets: 600, liabilities: -30, net: 570 }); // Eröffnungsbuchung ergibt Vermögen 500, nicht 0
 assert.strictEqual(R.summarize(open, real, R.periodRange('month', '2026-01')).income, 100);
 
+// CO: Verteilung & Soll/Ist je Kontierungsobjekt
+assert.deepStrictEqual(R.spreadAmount(100, 3), [33.34, 33.33, 33.33]);
+assert.deepStrictEqual(R.spreadAmount(-10, 4), [-2.5, -2.5, -2.5, -2.5]);
+assert.strictEqual(R.spreadAmount(1200, 12).reduce((a, b) => a + b, 0), 1200);
+const objs = [
+  { id: 'k1', code: 'KST-WOHNEN', name: 'Wohnen', type: 'COST_CENTER', status: 'ACTIVE', monthly_budget: 500 },
+  { id: 'o1', code: 'IO-REISE', name: 'Reise', type: 'INTERNAL_ORDER', status: 'ACTIVE', total_budget: 1000 },
+  { id: 'o2', code: 'IO-ALT', name: 'Alt', type: 'INTERNAL_ORDER', status: 'CLOSED', total_budget: 100 }
+];
+const co = (date, merchant, items) => ({ posting_date: date, status: 'cleared', fin_merchants: { name: merchant }, fin_document_items: items.map(([a, m, c, n]) => ({ account_id: a, amount: m, cost_object_id: c || null, accrual_months: n || 1 })) });
+const codocs = [
+  co('2026-11-01', 'Vermieter', [['4310', 400, 'k1'], ['1010', -400]]),
+  co('2026-11-10', 'Versicherung', [['4710', 600, 'k1', 12], ['1010', -600]]),          // 50 €/Monat ab November
+  co('2026-12-05', 'Hotel', [['4500', 900, 'o1'], ['1010', -900]]),
+  co('2026-11-20', 'REWE', [['4100', 30], ['1010', -30]]),                               // ohne Kontierung
+  { ...co('2026-11-21', 'Storno', [['4310', 999, 'k1'], ['1010', -999]]), status: 'reversed' }
+];
+const accts2 = accounts.concat([{ id: '4500', name: 'Freizeit', account_class: 'expense' }, { id: '4710', name: 'Versicherungen', account_class: 'expense' }]);
+const rep1 = R.costObjectReport(codocs, accts2, objs, R.periodRange('month', '2026-11'));
+const kst = rep1.rows.find(r => r.code === 'KST-WOHNEN');
+assert.strictEqual(kst.ist, 450);        // 400 Miete + 50 Versicherungsanteil, Storno ignoriert
+assert.strictEqual(kst.budget, 500);
+assert.strictEqual(kst.diff, 50);
+assert.strictEqual(rep1.rows.find(r => r.code === 'IO-REISE').ist, 900); // Innenauftrag: Gesamt-Ist, auch außerhalb des Zeitraums
+assert.strictEqual(rep1.rows.find(r => r.code === 'IO-REISE').istPeriod, 0);
+assert.strictEqual(rep1.rows.find(r => r.code === 'IO-REISE').diff, 100);
+assert.ok(!rep1.rows.some(r => r.code === 'IO-ALT'));                     // geschlossen ohne Buchung: ausgeblendet
+assert.strictEqual(rep1.uncoded, 30);
+const q = R.costObjectReport(codocs, accts2, objs, R.periodRange('quarter', '2026-11'));
+assert.strictEqual(q.rows.find(r => r.code === 'KST-WOHNEN').budget, 1500); // 3 Monate
+assert.strictEqual(q.rows.find(r => r.code === 'KST-WOHNEN').ist, 400 + 2 * 50); // Versicherung nur Nov+Dez im Quartal
+
 console.log('report: alle Tests ok');
