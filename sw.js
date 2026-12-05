@@ -1,6 +1,6 @@
 // Network-First Service Worker mit Offline-Fallback für die App-Shell.
 // Bei Änderungen an app.js/parse.js/index.html: SHELL_CACHE hochzählen UND ?v= in index.html.
-const SHELL_CACHE = 'finance-shell-v54';
+const SHELL_CACHE = 'finance-shell-v55';
 const SHELL_ASSETS = [
   './',
   './index.html',
@@ -9,6 +9,7 @@ const SHELL_ASSETS = [
   './paypal.js',
   './amazon.js',
   './rules.js',
+  './assets.js',
   './ledger.js',
   './importer.js',
   './journalView.js',

@@ -1,0 +1,97 @@
+// Ausführen: node test/assets.test.js
+const assert = require('assert');
+const A = require('../assets.js');
+
+// 1. MANUAL_CONSTANT: manueller Wert oder Fallback auf Kaufpreis
+assert.strictEqual(
+  A.calculateAssetValue({
+    purchasePrice: 12000,
+    valuationModel: 'MANUAL_CONSTANT',
+    manualCurrentValue: 13500
+  }),
+  13500
+);
+assert.strictEqual(
+  A.calculateAssetValue({
+    purchasePrice: 12000,
+    valuationModel: 'MANUAL_CONSTANT',
+    manualCurrentValue: null
+  }),
+  12000
+);
+assert.strictEqual(
+  A.calculateAssetValue({
+    purchasePrice: 1000,
+    valuationModel: 'MANUAL_CONSTANT',
+    manualCurrentValue: -50
+  }),
+  0
+);
+
+// 2. LINEAR_DEPRECIATION: Start, Mitte, Ende, nach Ablauf
+const kitchen = {
+  purchaseDate: '2020-01-15',
+  purchasePrice: 10000,
+  valuationModel: 'LINEAR_DEPRECIATION',
+  usefulLifeYears: 10,
+  residualValue: 1000
+};
+// Tag des Kaufs -> 0 Monate -> 10.000
+assert.strictEqual(A.calculateAssetValue(kitchen, new Date('2020-01-15T12:00:00Z')), 10000);
+// Nach exakt 5 Jahren (60 von 120 Monaten): 10000 - (9000 / 120) * 60 = 5500
+assert.strictEqual(A.calculateAssetValue(kitchen, new Date('2025-01-15T12:00:00Z')), 5500);
+// Einen Tag vor vollem Monat: 2020-02-14 -> 0 volle Monate -> 10000
+assert.strictEqual(A.calculateAssetValue(kitchen, new Date('2020-02-14T12:00:00Z')), 10000);
+// Exakt 10 Jahre -> Restwert 1000
+assert.strictEqual(A.calculateAssetValue(kitchen, new Date('2030-01-15T12:00:00Z')), 1000);
+// Nach Ablauf (15 Jahre) -> bleibt auf Restwert 1000
+assert.strictEqual(A.calculateAssetValue(kitchen, new Date('2035-06-01T12:00:00Z')), 1000);
+
+// 3. Kaufdatum in der Zukunft -> 0 Monate Abschreibung
+assert.strictEqual(A.calculateAssetValue(kitchen, new Date('2019-12-01T12:00:00Z')), 10000);
+
+// 4. DEGRESSIVE_DEPRECIATION: 10 Jahre -> 20% p.a., gedeckelt durch residualValue
+const bike = {
+  purchaseDate: '2024-01-01',
+  purchasePrice: 4000,
+  valuationModel: 'DEGRESSIVE_DEPRECIATION',
+  usefulLifeYears: 10,
+  residualValue: 500
+};
+assert.strictEqual(A.calculateAssetValue(bike, new Date('2024-01-01T12:00:00Z')), 4000);
+assert.strictEqual(A.calculateAssetValue(bike, new Date('2025-01-01T12:00:00Z')), 3200); // 4000 * 0.8
+assert.strictEqual(A.calculateAssetValue(bike, new Date('2026-01-01T12:00:00Z')), 2560); // 4000 * 0.64
+// Sehr lange Laufzeit -> durch residualValue gedeckelt
+assert.strictEqual(A.calculateAssetValue(bike, new Date('2050-01-01T12:00:00Z')), 500);
+
+// 5. Snake-case Supabase-Zeilen & fehlende/negative Werte
+assert.strictEqual(
+  A.calculateAssetValue({
+    purchase_date: '2025-01-01',
+    purchase_price: 1200,
+    valuation_model: 'LINEAR_DEPRECIATION',
+    useful_life_years: 2,
+    residual_value: 0
+  }, new Date('2026-01-01T12:00:00Z')),
+  600
+);
+assert.strictEqual(
+  A.calculateAssetValue({
+    purchase_date: '2025-01-01',
+    purchase_price: -100,
+    valuation_model: 'LINEAR_DEPRECIATION',
+    useful_life_years: 5,
+    residual_value: -20
+  }, new Date('2026-01-01T12:00:00Z')),
+  0
+);
+
+// 6. summarizeAssets
+const summary = A.summarizeAssets([kitchen, bike], new Date('2025-01-15T12:00:00Z'));
+assert.strictEqual(summary.count, 2);
+assert.strictEqual(summary.purchaseTotal, 14000);
+assert.strictEqual(summary.currentTotal, 8700); // 5500 + 3200
+assert.strictEqual(summary.depreciationTotal, 5300);
+assert.strictEqual(summary.depreciationPct, 37.86);
+
+console.log('assets.test.js: alle Tests bestanden');
