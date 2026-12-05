@@ -856,6 +856,26 @@ async function renderAccounts() {
     console.warn('Salden konnten nicht berechnet werden:', e);
   }
 
+  // Sammelkonten (z. B. 1000) zeigen die Summe ihrer Unterkonten (rekursiv) plus eigene Buchungen
+  const childrenOf = new Map();
+  for (const a of accounts) {
+    if (a.parent_id) {
+      if (!childrenOf.has(a.parent_id)) childrenOf.set(a.parent_id, []);
+      childrenOf.get(a.parent_id).push(a.id);
+    }
+  }
+  const rolled = new Map();
+  const rollup = (id, seen = new Set()) => {
+    if (rolled.has(id)) return rolled.get(id);
+    if (seen.has(id)) return 0; // Zyklusschutz
+    seen.add(id);
+    let sum = balances.get(id) || 0;
+    for (const c of (childrenOf.get(id) || [])) sum += rollup(c, seen);
+    rolled.set(id, sum);
+    return sum;
+  };
+  accounts.forEach(a => rollup(a.id));
+
   const existingClasses = [...new Set(accounts.map(a => a.account_class).filter(Boolean))];
   const classList = existingClasses.length ? existingClasses : ['asset', 'liability', 'equity', 'income', 'expense'];
   const classOpts = classList.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
@@ -890,7 +910,7 @@ async function renderAccounts() {
     <div class="${CARD}">
       <div class="flex justify-between items-center mb-3">
         <h2 class="font-medium">Kontenrahmen (${accounts.length})</h2>
-        <span class="text-xs text-zinc-500">Salden aus aktiven Belegen</span>
+        <span class="text-xs text-zinc-500">Salden aus aktiven Belegen, Oberkonten inkl. Unterkonten</span>
       </div>
       <div class="overflow-auto">
         <table class="w-full text-sm">
@@ -902,7 +922,7 @@ async function renderAccounts() {
             <th class="pb-2 text-right">Status</th>
           </tr>
           ${accounts.map(a => {
-            const bal = balances.get(a.id) || 0;
+            const bal = rolled.get(a.id) || 0;
             const active = a.is_active !== false;
             return `<tr class="border-t border-zinc-800 ${active ? '' : 'opacity-45'}">
               <td class="py-2 pr-3 font-mono text-xs text-zinc-300">${esc(a.id)}</td>
