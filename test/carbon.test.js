@@ -109,4 +109,46 @@ assert.strictEqual(rec.actualCo2eKg, 502.5);
 assert.strictEqual(rec.diffQty, 500);
 assert.strictEqual(rec.diffKg, 100.5);
 
+// 8. Phase 4 Cockpit: Status, Quelle (inkl. Amber), Aktivitäten, Monatsverlauf & CSV
+const cockpitEntries = [
+  { booking_date: '2026-04-10', sector: 'nutrition', cost_object_id: 'co1', activity_type: 'food_beef', quantity: 2, unit: 'kg', co2e_kg: 27.2, is_offset_or_feedin: false, status: 'verified', source_system: 'amber_inventory', source_ref_id: 'amber:101:food_beef', notes: 'Edeka' },
+  { booking_date: '2026-04-12', sector: 'mobility', cost_object_id: 'co1', activity_type: 'car_petrol', quantity: 30, unit: 'liter', co2e_kg: 71.1, is_offset_or_feedin: false, status: 'verified', source_system: 'amber_inventory', source_ref_id: 'amber:102:car_petrol', notes: 'Aral' },
+  { booking_date: '2026-05-02', sector: 'housing', cost_object_id: 'co2', activity_type: 'heating_gas', quantity: 500, unit: 'kwh', co2e_kg: 100.5, is_offset_or_feedin: false, status: 'estimated', source_system: 'finance_import', source_ref_id: 'h_gas', notes: 'Abschlag; Mai' },
+  { booking_date: '2026-05-05', sector: 'housing', cost_object_id: 'co2', activity_type: 'pv_feedin', quantity: 20, unit: 'kg', co2e_kg: -20, is_offset_or_feedin: true, status: 'verified', source_system: 'manual_travel', source_ref_id: null, notes: 'PV' }
+];
+const cs = C.summarizeCarbon(cockpitEntries, { costObjects: cos, periodStart: '2026-01-01', periodEnd: '2026-12-31' });
+assert.strictEqual(cs.entryCount, 4);
+assert.strictEqual(cs.byStatus.verified.count, 3);
+assert.strictEqual(cs.byStatus.verified.grossKg, 98.3);
+assert.strictEqual(cs.byStatus.verified.offsetKg, 20);
+assert.strictEqual(cs.byStatus.estimated.count, 1);
+assert.strictEqual(cs.byStatus.estimated.grossKg, 100.5);
+assert.strictEqual(cs.bySource.amber_inventory.count, 2);
+assert.strictEqual(cs.bySource.amber_inventory.grossKg, 98.3);
+assert.strictEqual(cs.bySource.finance_import.estimatedCount, 1);
+assert.strictEqual(cs.byActivity[0].activityType, 'heating_gas');
+assert.strictEqual(cs.byActivity[1].label, 'Benzin / Pkw');
+assert.strictEqual(C.activityLabel('food_beef'), 'Rindfleisch');
+assert.strictEqual(C.sourceLabel('amber_inventory'), 'Amber (Belege/Tank)');
+
+const series = C.monthlyCarbonSeries(cockpitEntries, '2026-04', '2026-06');
+assert.strictEqual(series.length, 3);
+assert.strictEqual(series[0].month, '2026-04');
+assert.strictEqual(series[0].grossKg, 98.3);
+assert.strictEqual(series[0].bySector.nutrition, 27.2);
+assert.strictEqual(series[0].bySector.mobility, 71.1);
+assert.strictEqual(series[1].month, '2026-05');
+assert.strictEqual(series[1].estimatedKg, 100.5);
+assert.strictEqual(series[1].offsetKg, 20);
+assert.strictEqual(series[1].netKg, 80.5);
+assert.strictEqual(series[2].month, '2026-06');
+assert.strictEqual(series[2].count, 0);
+
+const csv = C.carbonCsv(cockpitEntries, cos);
+const csvLines = csv.split('\r\n');
+assert.strictEqual(csvLines.length, 5);
+assert(csvLines[1].includes('Amber (Belege/Tank)'));
+assert(csvLines[1].includes('27,2'));
+assert(csvLines[3].includes('"Abschlag; Mai"'));
+
 console.log('carbon.test.js: alle Tests bestanden');

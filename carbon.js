@@ -30,6 +30,35 @@
     consumption: 'Konsum'
   };
 
+  const SOURCE_LABELS = {
+    amber_inventory: 'Amber (Belege/Tank)',
+    finance_import: 'Bank-Import',
+    manual_travel: 'Manuell / Reise',
+    reconciliation: 'Abgleich'
+  };
+
+  const ACTIVITY_LABELS = {
+    food_beef: 'Rindfleisch',
+    food_dairy: 'Milchprodukte',
+    food_veg: 'Gemüse & Obst',
+    food_drinks: 'Getränke',
+    car_petrol: 'Benzin / Pkw',
+    car_diesel: 'Diesel / Pkw',
+    train_ice: 'Bahn Fernverkehr (ICE)',
+    train_regional: 'Bahn Nahverkehr',
+    train_ticket: 'Bahn / ÖPNV (Ticket)',
+    heating_gas: 'Erdgas (Heizung)',
+    electricity_mix: 'Strommix',
+    flight_economy: 'Flug (Economy)',
+    flight_premium_economy: 'Flug (Premium Eco)',
+    flight_business: 'Flug (Business)',
+    flight_first: 'Flug (First)',
+    manual_entry: 'Manuelle Buchung'
+  };
+
+  const activityLabel = t => ACTIVITY_LABELS[t] || String(t || '–');
+  const sourceLabel = s => SOURCE_LABELS[s] || String(s || '–');
+
   // Fallback-Faktoren, falls emission_factors noch nicht geladen oder ein Eintrag fehlt
   const DEFAULT_FACTORS = {
     'flight_base|km': 0.115,
@@ -212,7 +241,7 @@
   }
 
   /**
-   * CO-PA- & Sektor-Aggregation über carbon_ledger-Einträge.
+   * CO-PA-, Sektor-, Status-, Quellen- & Aktivitäts-Aggregation über carbon_ledger-Einträge.
    * Optional mit financeDocs (fin_documents + fin_document_items) für Intensitätskennzahlen.
    */
   function summarizeCarbon(entries, { costObjects = [], financeDocs = [], periodStart = null, periodEnd = null } = {}) {
@@ -223,30 +252,84 @@
     let offsetKg = 0;
     let netKg = 0;
     let estimatedCount = 0;
+    let entryCount = 0;
 
     const bySector = {
-      mobility: { grossKg: 0, netKg: 0, count: 0 },
-      housing: { grossKg: 0, netKg: 0, count: 0 },
-      nutrition: { grossKg: 0, netKg: 0, count: 0 },
-      consumption: { grossKg: 0, netKg: 0, count: 0 }
+      mobility: { grossKg: 0, netKg: 0, count: 0, verifiedCount: 0, estimatedCount: 0 },
+      housing: { grossKg: 0, netKg: 0, count: 0, verifiedCount: 0, estimatedCount: 0 },
+      nutrition: { grossKg: 0, netKg: 0, count: 0, verifiedCount: 0, estimatedCount: 0 },
+      consumption: { grossKg: 0, netKg: 0, count: 0, verifiedCount: 0, estimatedCount: 0 }
     };
+    const byStatus = {
+      verified: { grossKg: 0, offsetKg: 0, netKg: 0, count: 0 },
+      estimated: { grossKg: 0, offsetKg: 0, netKg: 0, count: 0 }
+    };
+    const bySource = {};
+    const byActMap = new Map();
     const byObjMap = new Map();
 
     for (const e of entries || []) {
       if (!inPeriod(e.booking_date)) continue;
+      entryCount++;
       const kg = Number(e.co2e_kg || 0);
       const isOffset = Boolean(e.is_offset_or_feedin) || kg < 0;
+      const statusKey = e.status === 'estimated' ? 'estimated' : 'verified';
+      const isEst = statusKey === 'estimated';
+
       netKg += kg;
       if (isOffset) offsetKg += Math.abs(kg);
       else grossKg += kg;
-      if (e.status === 'estimated') estimatedCount++;
+      if (isEst) estimatedCount++;
+
+      const st = byStatus[statusKey];
+      st.netKg += kg;
+      if (isOffset) st.offsetKg += Math.abs(kg);
+      else st.grossKg += kg;
+      st.count++;
+
+      const srcKey = e.source_system || 'manual_travel';
+      if (!bySource[srcKey]) {
+        bySource[srcKey] = { source: srcKey, label: sourceLabel(srcKey), grossKg: 0, offsetKg: 0, netKg: 0, count: 0, verifiedCount: 0, estimatedCount: 0 };
+      }
+      const src = bySource[srcKey];
+      src.netKg += kg;
+      if (isOffset) src.offsetKg += Math.abs(kg);
+      else src.grossKg += kg;
+      src.count++;
+      if (isEst) src.estimatedCount++;
+      else src.verifiedCount++;
 
       const sec = bySector[e.sector];
       if (sec) {
         sec.netKg += kg;
         if (!isOffset) sec.grossKg += kg;
         sec.count++;
+        if (isEst) sec.estimatedCount++;
+        else sec.verifiedCount++;
       }
+
+      const actKey = `${e.activity_type || 'unknown'}|${e.unit || 'kg'}`;
+      if (!byActMap.has(actKey)) {
+        byActMap.set(actKey, {
+          activityType: e.activity_type || 'unknown',
+          label: activityLabel(e.activity_type),
+          sector: e.sector || 'consumption',
+          unit: e.unit || 'kg',
+          quantity: 0,
+          grossKg: 0,
+          netKg: 0,
+          count: 0,
+          verifiedCount: 0,
+          estimatedCount: 0
+        });
+      }
+      const act = byActMap.get(actKey);
+      act.quantity += Number(e.quantity || 0);
+      act.netKg += kg;
+      if (!isOffset) act.grossKg += kg;
+      act.count++;
+      if (isEst) act.estimatedCount++;
+      else act.verifiedCount++;
 
       const co = coById.get(e.cost_object_id);
       const key = e.cost_object_id || 'UNASSIGNED';
@@ -258,13 +341,24 @@
           type: co?.type || 'COST_CENTER',
           grossKg: 0,
           netKg: 0,
+          verifiedKg: 0,
+          estimatedKg: 0,
           count: 0,
+          verifiedCount: 0,
+          estimatedCount: 0,
           spendEur: 0
         });
       }
       const row = byObjMap.get(key);
       row.netKg += kg;
       if (!isOffset) row.grossKg += kg;
+      if (isEst) {
+        row.estimatedKg += kg;
+        row.estimatedCount++;
+      } else {
+        row.verifiedKg += kg;
+        row.verifiedCount++;
+      }
       row.count++;
     }
 
@@ -292,8 +386,19 @@
         ...r,
         grossKg: r2(r.grossKg),
         netKg: r2(r.netKg),
+        verifiedKg: r2(r.verifiedKg),
+        estimatedKg: r2(r.estimatedKg),
         spendEur: r2(r.spendEur),
         kgPerEur: r.spendEur > 0 ? r2(r.grossKg / r.spendEur) : null
+      }))
+      .sort((a, b) => b.grossKg - a.grossKg);
+
+    const byActivity = [...byActMap.values()]
+      .map(a => ({
+        ...a,
+        quantity: r2(a.quantity),
+        grossKg: r2(a.grossKg),
+        netKg: r2(a.netKg)
       }))
       .sort((a, b) => b.grossKg - a.grossKg);
 
@@ -301,8 +406,19 @@
       s.grossKg = r2(s.grossKg);
       s.netKg = r2(s.netKg);
     }
+    for (const s of Object.values(byStatus)) {
+      s.grossKg = r2(s.grossKg);
+      s.offsetKg = r2(s.offsetKg);
+      s.netKg = r2(s.netKg);
+    }
+    for (const s of Object.values(bySource)) {
+      s.grossKg = r2(s.grossKg);
+      s.offsetKg = r2(s.offsetKg);
+      s.netKg = r2(s.netKg);
+    }
 
     return {
+      entryCount,
       grossKg: r2(grossKg),
       offsetKg: r2(offsetKg),
       netKg: r2(netKg),
@@ -310,12 +426,98 @@
       netTons: r2(netKg / 1000),
       estimatedCount,
       bySector,
+      byStatus,
+      bySource,
+      byActivity,
       byCostObject,
       totalSpendEur: r2(totalSpendEur),
       totalIncomeEur: r2(totalIncomeEur),
       kgPerEur: totalSpendEur > 0 ? r2(grossKg / totalSpendEur) : null,
       kgPer1000Income: totalIncomeEur > 0 ? r2((grossKg / totalIncomeEur) * 1000) : null
     };
+  }
+
+  function addMonthsYm(ym, n) {
+    const [y, m] = ym.split('-').map(Number);
+    const t = y * 12 + (m - 1) + n;
+    return `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, '0')}`;
+  }
+
+  /**
+   * Monatsverlauf für das CO₂-Cockpit (gestapelt nach Sektor und Status).
+   */
+  function monthlyCarbonSeries(entries, fromMonth, toMonth) {
+    if (!fromMonth || !toMonth || fromMonth > toMonth) return [];
+    const map = new Map();
+    for (let m = fromMonth; m <= toMonth; m = addMonthsYm(m, 1)) {
+      map.set(m, {
+        month: m,
+        grossKg: 0,
+        offsetKg: 0,
+        netKg: 0,
+        verifiedKg: 0,
+        estimatedKg: 0,
+        count: 0,
+        bySector: { mobility: 0, housing: 0, nutrition: 0, consumption: 0 }
+      });
+    }
+    for (const e of entries || []) {
+      const m = String(e.booking_date || '').slice(0, 7);
+      const row = map.get(m);
+      if (!row) continue;
+      const kg = Number(e.co2e_kg || 0);
+      const isOffset = Boolean(e.is_offset_or_feedin) || kg < 0;
+      row.netKg += kg;
+      if (isOffset) row.offsetKg += Math.abs(kg);
+      else row.grossKg += kg;
+      if (e.status === 'estimated') row.estimatedKg += kg;
+      else row.verifiedKg += kg;
+      if (!isOffset && row.bySector[e.sector] != null) row.bySector[e.sector] += kg;
+      row.count++;
+    }
+    return [...map.values()].map(r => ({
+      ...r,
+      grossKg: r2(r.grossKg),
+      offsetKg: r2(r.offsetKg),
+      netKg: r2(r.netKg),
+      verifiedKg: r2(r.verifiedKg),
+      estimatedKg: r2(r.estimatedKg),
+      bySector: {
+        mobility: r2(r.bySector.mobility),
+        housing: r2(r.bySector.housing),
+        nutrition: r2(r.bySector.nutrition),
+        consumption: r2(r.bySector.consumption)
+      }
+    }));
+  }
+
+  function csvCell(v) {
+    const s = String(v ?? '');
+    return /[;"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  }
+
+  function carbonCsv(entries, costObjects = []) {
+    const coById = new Map((costObjects || []).map(c => [c.id, c]));
+    const header = ['Datum', 'Sektor', 'Kostenträger', 'Aktivität', 'Menge', 'Einheit', 'CO2e (kg)', 'Offset', 'Status', 'Quelle', 'Referenz', 'Notiz'].join(';');
+    const rows = (entries || []).map(e => {
+      const co = coById.get(e.cost_object_id);
+      const coLabel = co ? `${co.code} ${co.name}`.trim() : '';
+      return [
+        e.booking_date || '',
+        SECTORS[e.sector] || e.sector || '',
+        coLabel,
+        activityLabel(e.activity_type),
+        String(Number(e.quantity || 0)).replace('.', ','),
+        e.unit || '',
+        String(Number(e.co2e_kg || 0)).replace('.', ','),
+        e.is_offset_or_feedin ? 'Ja' : 'Nein',
+        e.status || '',
+        sourceLabel(e.source_system),
+        e.source_ref_id || '',
+        e.notes || ''
+      ].map(csvCell).join(';');
+    });
+    return [header, ...rows].join('\r\n');
   }
 
   const DEFAULT_TARIFFS = {
@@ -472,6 +674,10 @@
     CABIN_MULTIPLIERS,
     CABIN_LABELS,
     SECTORS,
+    SOURCE_LABELS,
+    ACTIVITY_LABELS,
+    activityLabel,
+    sourceLabel,
     DEFAULT_FACTORS,
     DEFAULT_TARIFFS,
     AIRPORTS,
@@ -481,6 +687,8 @@
     calcFlight,
     calcActivity,
     summarizeCarbon,
+    monthlyCarbonSeries,
+    carbonCsv,
     matchBankTransactionCarbon,
     calcReconciliationDiff
   };
