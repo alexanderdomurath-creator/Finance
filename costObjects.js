@@ -1,0 +1,199 @@
+// costObjects.js – Stammdatenpflege für Kostenstellen & Innenaufträge (Tab „Kontierung“)
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
+const CARD = 'bg-zinc-900 border border-zinc-800 rounded-xl p-4';
+const INPUT = 'bg-zinc-950 border border-zinc-800 rounded px-3 py-2 text-sm text-white w-full';
+const BTN = 'bg-emerald-600 hover:bg-emerald-500 rounded px-3 py-2 text-sm text-white font-medium disabled:opacity-40 disabled:cursor-not-allowed';
+
+const TYPES = { COST_CENTER: 'Kostenstelle', INTERNAL_ORDER: 'Innenauftrag' };
+const STATUS = {
+  PLANNED: { label: 'Geplant', cls: 'bg-zinc-800 text-zinc-300 border-zinc-700' },
+  ACTIVE: { label: 'Aktiv', cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' },
+  CLOSED: { label: 'Abgeschlossen', cls: 'bg-red-950/40 text-red-300 border-red-900/50' }
+};
+const CODE_RE = /^[A-Z0-9][A-Z0-9_-]{1,39}$/;
+
+const numOrNull = v => { const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) ? n : null; };
+
+export class CostObjectController {
+  constructor(supabase, onNotify = null) {
+    this.sb = supabase;
+    this.onNotify = onNotify || ((m) => console.log(m));
+    this.objects = [];
+    this.usage = new Map();   // cost_object_id -> Anzahl Positionen
+    this.available = true;    // false, solange die Migration fehlt
+    this.editId = null;
+  }
+
+  async init(containerEl) {
+    this.container = containerEl;
+    containerEl.innerHTML = `<div class="text-sm text-zinc-400">Lade…</div>`;
+    await this.load();
+    this.render();
+  }
+
+  async load() {
+    const { data, error } = await this.sb.from('fin_cost_objects').select('*').order('code');
+    if (error) {
+      this.available = false;
+      this.error = error.message || String(error);
+      this.objects = [];
+      return;
+    }
+    this.available = true;
+    this.objects = data || [];
+
+    // Verwendung zählen (seitenweise, damit mehr als 1000 Positionen kein Limit reißen)
+    this.usage = new Map();
+    this.usageKnown = false;
+    for (let from = 0; ; from += 1000) {
+      const { data: rows, error: e2 } = await this.sb
+        .from('fin_document_items').select('cost_object_id')
+        .not('cost_object_id', 'is', null).order('id').range(from, from + 999);
+      if (e2) break; // Spalte fehlt o. Ä.: Verwendung unbekannt, Löschen dann nicht anbieten
+      (rows || []).forEach(r => this.usage.set(r.cost_object_id, (this.usage.get(r.cost_object_id) || 0) + 1));
+      if (!rows || rows.length < 1000) { this.usageKnown = true; return; }
+    }
+    this.usageKnown = false;
+  }
+
+  render() {
+    if (!this.available) {
+      this.container.innerHTML = `<div class="${CARD} text-sm text-amber-400">
+        Kontierungsobjekte nicht verfügbar (${esc(this.error)}). Bitte zuerst <span class="font-mono">supabase/co-cost-objects.sql</span> im Supabase SQL-Editor ausführen.</div>`;
+      return;
+    }
+    const e = this.objects.find(o => o.id === this.editId) || null;
+    const used = e ? (this.usage.get(e.id) || 0) : 0;
+    const typeOpts = Object.entries(TYPES).map(([k, v]) => `<option value="${k}" ${e?.type === k ? 'selected' : ''}>${v}</option>`).join('');
+    const statusOpts = Object.entries(STATUS).map(([k, v]) => `<option value="${k}" ${(e?.status || 'ACTIVE') === k ? 'selected' : ''}>${v.label}</option>`).join('');
+
+    this.container.innerHTML = `
+      <div class="${CARD} mb-4">
+        <h2 class="font-medium mb-3">${e ? `Bearbeiten: ${esc(e.code)}` : 'Neues Kontierungsobjekt'}</h2>
+        <div class="grid grid-cols-2 sm:grid-cols-6 gap-2">
+          <select id="co-type" class="${INPUT} sm:col-span-2" ${e && used ? 'disabled' : ''}>${typeOpts}</select>
+          <input id="co-code" class="${INPUT} sm:col-span-2 font-mono uppercase" placeholder="Code (z. B. KST-WOHNEN)" value="${esc(e?.code || '')}" ${e && used ? 'disabled title="Code ist bereits bebucht"' : ''}>
+          <select id="co-status" class="${INPUT} sm:col-span-2">${statusOpts}</select>
+          <input id="co-name" class="${INPUT} col-span-2 sm:col-span-6" placeholder="Bezeichnung" value="${esc(e?.name || '')}">
+          <input id="co-monthly" inputmode="decimal" class="${INPUT} sm:col-span-3" placeholder="Monatsbudget € (Kostenstelle)" value="${e?.monthly_budget ?? ''}">
+          <input id="co-total" inputmode="decimal" class="${INPUT} sm:col-span-3" placeholder="Gesamtbudget € (Innenauftrag)" value="${e?.total_budget ?? ''}">
+          <label class="text-xs text-zinc-400 sm:col-span-3">Gültig ab<input id="co-from" type="date" class="${INPUT} mt-1" value="${esc(e?.valid_from || '')}"></label>
+          <label class="text-xs text-zinc-400 sm:col-span-3">Gültig bis<input id="co-to" type="date" class="${INPUT} mt-1" value="${esc(e?.valid_to || '')}"></label>
+        </div>
+        <div class="mt-3 flex gap-2">
+          <button id="co-save" class="${BTN}">${e ? 'Speichern' : 'Anlegen'}</button>
+          ${e ? '<button id="co-cancel" class="px-3 py-2 text-sm rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300">Abbrechen</button>' : ''}
+        </div>
+      </div>
+      ${Object.entries(TYPES).map(([type, label]) => this.renderGroup(type, label)).join('')}
+    `;
+    this.bind();
+  }
+
+  renderGroup(type, label) {
+    const rows = this.objects.filter(o => o.type === type);
+    return `
+      <div class="${CARD} mb-4">
+        <h2 class="font-medium mb-2">${label}${type === 'COST_CENTER' ? 'n' : 'äge'} (${rows.length})</h2>
+        <div class="divide-y divide-zinc-800/80">
+          ${rows.length ? rows.map(o => this.renderRow(o)).join('') : '<p class="text-sm text-zinc-500 py-2">Noch keine angelegt.</p>'}
+        </div>
+      </div>`;
+  }
+
+  renderRow(o) {
+    const st = STATUS[o.status] || STATUS.ACTIVE;
+    const used = this.usage.get(o.id) || 0;
+    const budget = o.type === 'COST_CENTER'
+      ? (o.monthly_budget != null ? `${eur(o.monthly_budget)} / Monat` : '')
+      : (o.total_budget != null ? `${eur(o.total_budget)} gesamt` : '');
+    const period = (o.valid_from || o.valid_to) ? `${esc(o.valid_from || '…')} – ${esc(o.valid_to || '…')}` : '';
+    const btn = 'text-xs px-2 py-1 rounded border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-zinc-200';
+    const transitions = {
+      PLANNED: [['ACTIVE', 'Aktivieren']],
+      ACTIVE: [['CLOSED', 'Abschließen']],
+      CLOSED: [['ACTIVE', 'Wieder öffnen']]
+    }[o.status] || [];
+    return `
+      <div class="py-2.5 flex flex-wrap items-center justify-between gap-2 ${o.status === 'CLOSED' ? 'opacity-60' : ''}">
+        <div class="min-w-0">
+          <div class="flex items-center gap-2">
+            <span class="font-mono text-sm text-white">${esc(o.code)}</span>
+            <span class="inline-flex px-2 py-0.5 rounded text-[10px] uppercase border ${st.cls}">${st.label}</span>
+          </div>
+          <div class="text-xs text-zinc-400 truncate">${esc(o.name)}${budget ? ' · ' + esc(budget) : ''}${period ? ' · ' + period : ''}${used ? ` · ${used} Position${used === 1 ? '' : 'en'}` : ''}</div>
+        </div>
+        <div class="flex gap-1.5 shrink-0">
+          ${transitions.map(([to, text]) => `<button class="${btn}" data-co-status="${esc(o.id)}" data-to="${to}">${text}</button>`).join('')}
+          <button class="${btn}" data-co-edit="${esc(o.id)}">Bearbeiten</button>
+          ${this.usageKnown && !used ? `<button class="${btn} text-red-300" data-co-del="${esc(o.id)}">Löschen</button>` : ''}
+        </div>
+      </div>`;
+  }
+
+  bind() {
+    const $ = id => this.container.querySelector('#' + id);
+    $('co-save').onclick = () => this.save().catch(e => this.onNotify('Speichern fehlgeschlagen: ' + (e.message || e)));
+    $('co-cancel')?.addEventListener('click', () => { this.editId = null; this.render(); });
+    this.container.querySelectorAll('[data-co-edit]').forEach(b => b.onclick = () => {
+      this.editId = b.dataset.coEdit; this.render(); window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+    this.container.querySelectorAll('[data-co-status]').forEach(b => b.onclick = () =>
+      this.setStatus(b.dataset.coStatus, b.dataset.to).catch(e => this.onNotify('Status ändern fehlgeschlagen: ' + (e.message || e))));
+    this.container.querySelectorAll('[data-co-del]').forEach(b => b.onclick = () =>
+      this.remove(b.dataset.coDel).catch(e => this.onNotify('Löschen fehlgeschlagen: ' + (e.message || e))));
+  }
+
+  async save() {
+    const v = id => this.container.querySelector('#' + id).value.trim();
+    const e = this.objects.find(o => o.id === this.editId) || null;
+    const locked = e && (this.usage.get(e.id) || 0) > 0;
+    const code = locked ? e.code : v('co-code').toUpperCase();
+    const type = locked ? e.type : v('co-type');
+    const name = v('co-name');
+    if (!CODE_RE.test(code)) return this.onNotify('Code: 2–40 Zeichen, nur A–Z, 0–9, „-“ und „_“.');
+    if (!name) return this.onNotify('Bitte eine Bezeichnung eingeben.');
+    const from = v('co-from') || null, to = v('co-to') || null;
+    if (from && to && to < from) return this.onNotify('„Gültig bis“ liegt vor „Gültig ab“.');
+    const payload = {
+      code, name, type, status: v('co-status'),
+      monthly_budget: type === 'COST_CENTER' ? numOrNull(v('co-monthly')) : null,
+      total_budget: type === 'INTERNAL_ORDER' ? numOrNull(v('co-total')) : null,
+      valid_from: from, valid_to: to
+    };
+    const q = e ? this.sb.from('fin_cost_objects').update(payload).eq('id', e.id)
+                : this.sb.from('fin_cost_objects').insert(payload);
+    const { error } = await q;
+    if (error) {
+      if (error.code === '23505') return this.onNotify(`Code ${code} existiert bereits.`);
+      throw error;
+    }
+    this.editId = null;
+    await this.load();
+    this.render();
+    this.onNotify(`${TYPES[type]} ${code} gespeichert`);
+  }
+
+  async setStatus(id, status) {
+    const { error } = await this.sb.from('fin_cost_objects').update({ status }).eq('id', id);
+    if (error) throw error;
+    await this.load();
+    this.render();
+  }
+
+  async remove(id) {
+    const o = this.objects.find(x => x.id === id);
+    if (!o || !confirm(`${o.code} wirklich löschen?`)) return;
+    // Frische Prüfung direkt vor dem Löschen: bebuchte Objekte nie löschen (nur abschließen)
+    const { count, error: cErr } = await this.sb.from('fin_document_items')
+      .select('id', { count: 'exact', head: true }).eq('cost_object_id', id);
+    if (cErr) throw cErr;
+    if (count) return this.onNotify(`${o.code} ist bebucht (${count} Positionen) – bitte stattdessen abschließen.`);
+    const { error } = await this.sb.from('fin_cost_objects').delete().eq('id', id);
+    if (error) throw error;
+    await this.load();
+    this.render();
+    this.onNotify(`${o.code} gelöscht`);
+  }
+}
