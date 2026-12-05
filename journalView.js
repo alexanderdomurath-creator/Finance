@@ -1,6 +1,6 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { decodeFileSmart } from './importer.js?v=51';
-import { confirmDialog } from './confirmDialog.js?v=51';
+import { decodeFileSmart } from './importer.js?v=52';
+import { confirmDialog } from './confirmDialog.js?v=52';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v1';
@@ -10,7 +10,7 @@ const FILTER_DEFS = [
   { key: 'purpose', label: 'Verwendungszweck' },
   { key: 'amount', label: 'Betrag' },
   { key: 'account', label: 'Konto' },
-  { key: 'category', label: 'Kategorie' },
+  { key: 'category', label: 'Kategorie / Gegenkonto' },
   { key: 'costObject', label: 'Kontierung' },
   { key: 'year', label: 'Jahr' },
   { key: 'dateFrom', label: 'Datum von' },
@@ -326,8 +326,8 @@ export class JournalController {
 
   renderCategoryOptions() {
     const sumIds = this.getSummaryIds();
-    const cats = this.accounts.filter(a => !this.isPaymentAccount(a.id) && !sumIds.has(a.id));
-    return `<option value="">Alle Kategorien</option>${cats.map(a =>
+    const cats = this.accounts.filter(a => !sumIds.has(a.id));
+    return `<option value="">Alle Kategorien / Gegenkonten</option>${cats.map(a =>
       `<option value="${esc(a.id)}" ${this.filters.category === a.id ? 'selected' : ''}>${esc(a.id)} ${esc(a.name)}</option>`
     ).join('')}`;
   }
@@ -362,7 +362,7 @@ export class JournalController {
         </div>`;
       case 'category':
         return `<div>
-          <label for="f-category" class="block text-[11px] text-zinc-400 mb-1">Kategorie</label>
+          <label for="f-category" class="block text-[11px] text-zinc-400 mb-1">Kategorie / Gegenkonto</label>
           <select id="f-category" class="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-100">${this.renderCategoryOptions()}</select>
         </div>`;
       case 'costObject':
