@@ -24,7 +24,8 @@ export class DashboardController {
     this.docs = null;
     this.costObjects = [];
     this.realAssets = [];
-    this.includeRealAssets = false;
+    try { this.includeRealAssets = localStorage.getItem('stash_dash_include_real_assets_v1') === '1'; }
+    catch { this.includeRealAssets = false; }
     this.hasCo = true; // false, solange die CO-Migration fehlt
     this.accounts = [];
     this.loadedAt = null;
@@ -122,7 +123,10 @@ export class DashboardController {
             <button data-nw-mode="liquid" class="px-2.5 py-1 rounded ${!this.includeRealAssets ? SEG_ON : SEG_OFF}">Nur liquide Mittel</button>
             <button data-nw-mode="total" class="px-2.5 py-1 rounded ${this.includeRealAssets ? SEG_ON : SEG_OFF}">Gesamtvermögen (inkl. Sachwerte)</button>
           </div>
-        </div>` : ''}
+        </div>` : `
+        <div class="flex justify-end text-xs">
+          <button id="dash-add-asset" class="text-zinc-500 hover:text-emerald-400 transition-colors">+ Sachwert erfassen</button>
+        </div>`}
 
         ${clearing.count ? `
         <button id="dash-clearing" class="w-full text-left bg-amber-500/10 border border-amber-500/30 text-amber-300 rounded-xl px-4 py-3 text-sm hover:bg-amber-500/15">
@@ -192,7 +196,12 @@ export class DashboardController {
       </div>`;
 
     this.el.querySelectorAll('[data-kind]').forEach(b => b.onclick = () => this.setPeriod(b.dataset.kind));
-    this.el.querySelectorAll('[data-nw-mode]').forEach(b => b.onclick = () => { this.includeRealAssets = b.dataset.nwMode === 'total'; this.render(); });
+    this.el.querySelectorAll('[data-nw-mode]').forEach(b => b.onclick = () => {
+      this.includeRealAssets = b.dataset.nwMode === 'total';
+      try { localStorage.setItem('stash_dash_include_real_assets_v1', this.includeRealAssets ? '1' : '0'); } catch {}
+      this.render();
+    });
+    this.el.querySelector('#dash-add-asset')?.addEventListener('click', () => this.onNavigate('assets'));
     this.el.querySelectorAll('[data-nav]').forEach(b => b.onclick = () => { this.anchor = R.shiftAnchor(this.kind, this.anchor, Number(b.dataset.nav)); this.render(); });
     this.el.querySelectorAll('[data-drill-co]').forEach(b => b.onclick = e => { e.preventDefault(); e.stopPropagation(); this.drillCo(b.dataset.drillCo, b.dataset.drillMode); });
     this.el.querySelector('#dash-clearing')?.addEventListener('click', () => this.onNavigate('tx', 'unassigned'));

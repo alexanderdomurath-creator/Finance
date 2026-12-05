@@ -219,7 +219,9 @@
       realTotal = r2(Math.max(0, realAssets));
     } else if (Array.isArray(realAssets) && realAssets.length) {
       const FA = root.FinAssets || (typeof require === 'function' ? (() => { try { return require('./assets.js'); } catch { return null; } })() : null);
-      if (FA && typeof FA.calculateAssetValue === 'function') {
+      if (FA && typeof FA.getTotalAssetsValue === 'function') {
+        realTotal = r2(FA.getTotalAssetsValue(realAssets));
+      } else if (FA && typeof FA.calculateAssetValue === 'function') {
         realTotal = r2(realAssets.reduce((s, a) => s + FA.calculateAssetValue(a), 0));
       }
     }
