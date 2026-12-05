@@ -1,5 +1,5 @@
 // assetsView.js – Sachwerte-Übersicht & Create/Edit-Modal (Tab „Sachwerte“)
-import { confirmDialog } from './confirmDialog.js?v=59';
+import { confirmDialog } from './confirmDialog.js?v=60';
 
 const FA = window.FinAssets;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -21,6 +21,7 @@ export class AssetsController {
     this.assets = [];
     this.recentExpenses = [];
     this.useLocalFallback = false;
+    this.sortByValue = false;
     this.modalAsset = null;
     this.modalOpen = false;
   }
@@ -80,7 +81,14 @@ export class AssetsController {
             <h2 class="text-base font-medium text-zinc-100">Sachwerte &amp; Inventar</h2>
             <p class="text-xs text-zinc-500">Materielle Vermögensgegenstände mit automatischer Abschreibung</p>
           </div>
-          <button id="asset-add-btn" class="${BTN}">+ Sachwert hinzufügen</button>
+          <div class="flex items-center gap-2">
+            ${this.assets.length > 1 ? `
+            <div class="flex bg-zinc-950 p-0.5 rounded-lg border border-zinc-800 text-xs">
+              <button data-asset-sort="cat" class="px-2.5 py-1 rounded ${!this.sortByValue ? SEG_ON : SEG_OFF}">Nach Kategorie</button>
+              <button data-asset-sort="val" class="px-2.5 py-1 rounded ${this.sortByValue ? SEG_ON : SEG_OFF}">Nach Wert</button>
+            </div>` : ''}
+            <button id="asset-add-btn" class="${BTN}">+ Sachwert hinzufügen</button>
+          </div>
         </div>
 
         ${this.useLocalFallback ? `
@@ -115,6 +123,10 @@ export class AssetsController {
             <p class="text-xs text-zinc-500 max-w-md mx-auto">Erfasse größere Anschaffungen wie Klavier, Einbauküche oder E-Bike, um deinen realen Vermögenswert inkl. Abschreibung zu verfolgen.</p>
             <button id="asset-empty-add" class="${BTN}">+ Ersten Sachwert anlegen</button>
           </div>
+        ` : this.sortByValue ? `
+          <section class="${CARD} grid sm:grid-cols-2 gap-3">
+            ${[...this.assets].sort((a, b) => FA.calculateAssetValue(b) - FA.calculateAssetValue(a)).map(a => this.renderCard(a, FA.ASSET_CATEGORIES[a.category] || FA.ASSET_CATEGORIES.OTHER)).join('')}
+          </section>
         ` : [...groups.entries()].map(([catKey, items]) => this.renderGroup(catKey, items)).join('')}
       </div>
       ${this.modalOpen ? this.renderModal() : ''}
@@ -122,6 +134,9 @@ export class AssetsController {
 
     this.el.querySelector('#asset-add-btn')?.addEventListener('click', () => this.openModal(null));
     this.el.querySelector('#asset-empty-add')?.addEventListener('click', () => this.openModal(null));
+    this.el.querySelectorAll('[data-asset-sort]').forEach(b => {
+      b.onclick = () => { this.sortByValue = b.dataset.assetSort === 'val'; this.render(); };
+    });
     this.el.querySelectorAll('[data-asset-edit]').forEach(b => {
       b.onclick = () => this.openModal(this.assets.find(a => a.id === b.dataset.assetEdit) || null);
     });
@@ -229,8 +244,6 @@ export class AssetsController {
     const catOpts = Object.values(FA.ASSET_CATEGORIES)
       .map(c => `<option value="${c.id}" ${a.category === c.id ? 'selected' : ''}>${c.icon} ${esc(c.label)}</option>`).join('');
     const lifeVal = Number(a.useful_life_years) || 10;
-    const lifeOpts = LIFE_OPTIONS
-      .map(y => `<option value="${y}" ${lifeVal === y ? 'selected' : ''}>${y} Jahre</option>`).join('');
     const txOpts = `<option value="">— Keine Verknüpfung —</option>` + this.recentExpenses
       .map(d => `<option value="${esc(d.id)}" ${a.linked_transaction_id === d.id ? 'selected' : ''}>${esc(this.txLabel(d.id))}</option>`).join('');
 
@@ -270,8 +283,8 @@ export class AssetsController {
             <div class="space-y-2.5 bg-zinc-950/60 border border-zinc-800 rounded-lg p-3">
               <div class="text-xs font-medium uppercase tracking-wider text-emerald-400">2. Bewertungslogik</div>
               <div class="flex bg-zinc-950 p-1 rounded-lg border border-zinc-800 text-xs">
-                <button type="button" data-val-mode="AUTO" class="flex-1 py-1.5 rounded ${isAuto ? SEG_ON : SEG_OFF}">Automatisch abschreiben</button>
-                <button type="button" data-val-mode="MANUAL_CONSTANT" class="flex-1 py-1.5 rounded ${!isAuto ? SEG_ON : SEG_OFF}">Wert stabil halten</button>
+                <button type="button" data-val-mode="AUTO" class="flex-1 py-1.5 rounded ${isAuto ? SEG_ON : SEG_OFF}">Automatisch abschreiben (Küche, Elektronik)</button>
+                <button type="button" data-val-mode="MANUAL_CONSTANT" class="flex-1 py-1.5 rounded ${!isAuto ? SEG_ON : SEG_OFF}">Wert stabil halten (Klavier, Schmuck)</button>
               </div>
               <div id="af-auto-fields" class="${isAuto ? '' : 'hidden'} grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <div>
@@ -282,8 +295,8 @@ export class AssetsController {
                   </select>
                 </div>
                 <div>
-                  <label class="block text-xs text-zinc-400 mb-1">Nutzungsdauer</label>
-                  <select id="af-life" class="${INPUT}">${lifeOpts}</select>
+                  <label class="block text-xs text-zinc-400 mb-1">Nutzungsdauer (Jahre)</label>
+                  <input id="af-life" type="number" min="1" step="1" value="${esc(lifeVal)}" class="${INPUT}">
                 </div>
                 <div>
                   <label class="block text-xs text-zinc-400 mb-1">Restwert (€)</label>
@@ -291,7 +304,7 @@ export class AssetsController {
                 </div>
               </div>
               <div id="af-manual-fields" class="${!isAuto ? '' : 'hidden'}">
-                <label class="block text-xs text-zinc-400 mb-1">Aktueller manueller Wert (€, leer = Kaufpreis)</label>
+                <label class="block text-xs text-zinc-400 mb-1">Aktueller Schätzwert (€, leer = Kaufpreis)</label>
                 <input id="af-manual" type="number" step="0.01" min="0" value="${a.manual_current_value != null ? esc(a.manual_current_value) : ''}" placeholder="Optional" class="${INPUT}">
               </div>
               <div class="text-xs text-zinc-400 flex justify-between pt-1">
