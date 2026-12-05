@@ -1,6 +1,6 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { decodeFileSmart } from './importer.js?v=53';
-import { confirmDialog } from './confirmDialog.js?v=53';
+import { decodeFileSmart } from './importer.js?v=54';
+import { confirmDialog } from './confirmDialog.js?v=54';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v1';
@@ -95,7 +95,7 @@ export class JournalController {
     this.fetchToken = 0;
     this.costObjects = [];          // fin_cost_objects (leer, solange die Tabelle fehlt)
     this.costObjectFilter = '';     // '' = alle, 'none' = ohne Kontierung, sonst cost_object_id
-    this.mass = { open: false, merchants: null, merchantId: '', coId: '', accrual: 1, overwrite: false, setDefault: false, preview: null, token: 0 };
+    this.mass = { open: false, merchants: null, merchantId: '', accountId: '', coId: '', accrual: 1, overwrite: false, setDefault: false, preview: null, token: 0 };
     this.coAvailable = false;       // true, sobald fin_cost_objects lesbar ist (auch ohne Einträge)
     this.hasCoColumn = true;        // false, falls fin_document_items.cost_object_id noch nicht existiert
     this.ppResult = null;           // PayPal-/Amazon-Abgleich: { label, matches: [{ payment, doc, ambiguous }], unmatched, skipped, foreignCurrency }
@@ -482,7 +482,7 @@ export class JournalController {
             <button id="btn-paypal" class="bg-zinc-800 hover:bg-zinc-700 text-sky-300 border border-zinc-700 text-sm font-medium px-4 py-2 rounded-lg transition">
               PayPal-/Amazon-Details
             </button>
-            ${this.coAvailable && this.hasCoColumn && this.costObjects.length ? `<button id="btn-mass" class="bg-zinc-800 hover:bg-zinc-700 ${this.mass.open ? 'text-white border-sky-600' : 'text-sky-300 border-zinc-700'} border text-sm font-medium px-3 py-2 rounded-lg transition">Massenzuordnung</button>` : ''}
+            <button id="btn-mass" class="bg-zinc-800 hover:bg-zinc-700 ${this.mass.open ? 'text-white border-sky-600' : 'text-sky-300 border-zinc-700'} border text-sm font-medium px-3 py-2 rounded-lg transition">Massenzuordnung</button>
             <button id="btn-reconcile-transfers" class="bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium px-4 py-2 rounded-lg transition">
               Umbuchungen abgleichen
             </button>
@@ -771,7 +771,7 @@ export class JournalController {
     </div>`;
   }
 
-  // ---------- Massenzuordnung: alle Aufwandspositionen eines Händlers einem Kontierungsobjekt zuordnen ----------
+  // ---------- Massenzuordnung: Positionen eines Händlers einem Konto und/oder Kontierungsobjekt zuordnen ----------
   async loadMassMerchants() {
     if (this.mass.merchants) return;
     const { data, error } = await this.sb.from('fin_merchants').select('id, name').order('name').limit(5000);
@@ -779,30 +779,34 @@ export class JournalController {
     this.mass.merchants = data || [];
   }
 
-  /** Aufwandspositionen (nicht stornierter Belege) eines Händlers; Kontoart über report.js (account_class, sonst Ziffer). */
-  async fetchMerchantExpenseItems(merchantId) {
-    const R = window.FinReport;
+  /** Gegenpositionen (nicht stornierter Belege) eines Händlers inkl. Bankzeile je Beleg für Konto-Umbuchungen. */
+  async fetchMerchantItems(merchantId) {
+    const coCol = this.hasCoColumn ? ', cost_object_id, accrual_months' : '';
     const items = [];
+    const docsById = new Map();
     for (let from = 0; ; from += 500) {
       const { data, error } = await this.sb.from('fin_documents')
-        .select('id, fin_document_items ( id, account_id, amount, cost_object_id )')
+        .select(`id, fin_document_items ( id, line_no, account_id, amount, description${coCol} )`)
         .eq('merchant_id', merchantId).neq('status', 'reversed').order('id').range(from, from + 499);
       if (error) throw error;
       for (const d of data || []) {
-        for (const it of d.fin_document_items || []) {
-          const acc = this.accounts.find(a => String(a.id) === String(it.account_id)) || { id: it.account_id };
-          if (R.classify(acc) === 'expense') items.push({ ...it, docId: d.id });
-        }
+        const docItems = [...(d.fin_document_items || [])].sort((a, b) => (a.line_no || 0) - (b.line_no || 0));
+        const bankItem = this.findBankItem({ fin_document_items: docItems });
+        const counterItems = docItems.filter(i => i.id !== bankItem.id);
+        if (!counterItems.length) continue;
+        docsById.set(d.id, { id: d.id, bankItem, counterItems });
+        for (const it of counterItems) items.push({ ...it, docId: d.id });
       }
       if (!data || data.length < 500) break;
     }
-    return { items, docs: new Set(items.map(i => i.docId)).size };
+    return { items, docs: docsById.size, docsById };
   }
 
   mountMassPanel() {
     const host = this.container.querySelector('#mass-panel');
     if (!host) return;
     const m = this.mass;
+    const withCo = this.coAvailable && this.hasCoColumn && this.costObjects.length > 0;
     const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
     host.className = 'mb-4 p-3 rounded-lg border border-sky-900/60 bg-sky-950/20 space-y-2';
     host.innerHTML = `
@@ -811,34 +815,64 @@ export class JournalController {
         <button type="button" id="mass-close" class="text-xs text-zinc-400 hover:text-white">Schließen</button>
       </div>
       <div class="grid grid-cols-12 gap-2 items-center">
-        <div id="mass-m" class="col-span-12 sm:col-span-5 min-w-0"></div>
-        <div id="mass-c" class="col-span-12 sm:col-span-5 min-w-0"></div>
-        <label class="col-span-12 sm:col-span-2 flex items-center sm:justify-end gap-1.5 text-xs text-zinc-400">auf
+        <div id="mass-m" class="col-span-12 sm:col-span-6 min-w-0"></div>
+        <div id="mass-a" class="col-span-12 sm:col-span-6 min-w-0"></div>
+        ${withCo ? `<div id="mass-c" class="col-span-12 sm:col-span-9 min-w-0"></div>
+        <label class="col-span-12 sm:col-span-3 flex items-center sm:justify-end gap-1.5 text-xs text-zinc-400">auf
           <input id="mass-accrual" type="number" min="1" step="1" value="${Number(m.accrual) || 1}" class="w-14 bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs font-mono text-right text-white">Mon.
-        </label>
+        </label>` : ''}
       </div>
-      <label class="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer"><input id="mass-overwrite" type="checkbox" class="rounded bg-zinc-800 border-zinc-700 text-emerald-500" ${m.overwrite ? 'checked' : ''}>Bereits kontierte Positionen überschreiben</label>
+      <label class="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer"><input id="mass-overwrite" type="checkbox" class="rounded bg-zinc-800 border-zinc-700 text-emerald-500" ${m.overwrite ? 'checked' : ''}>Bereits zugeordnete / kontierte Positionen überschreiben</label>
       <label class="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer"><input id="mass-default" type="checkbox" class="rounded bg-zinc-800 border-zinc-700 text-emerald-500" ${m.setDefault ? 'checked' : ''}>Als Standard für künftige Importe dieses Händlers merken</label>
       <div id="mass-preview" class="text-xs text-zinc-400"></div>
       <div class="flex justify-end"><button type="button" id="mass-apply" class="px-3 py-1.5 text-xs rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium disabled:opacity-40 disabled:cursor-not-allowed" disabled>Zuordnen</button></div>`;
     const q = sel => host.querySelector(sel);
 
+    const R = window.FinReport;
+    const isExpenseAfter = (it, accIds) => {
+      const effId = (m.accountId && accIds.has(it.id)) ? m.accountId : it.account_id;
+      const acc = this.accounts.find(a => String(a.id) === String(effId)) || { id: effId };
+      return R.classify(acc) === 'expense';
+    };
     const targets = () => {
       const p = m.preview;
-      if (!p) return [];
-      return m.overwrite ? p.items.filter(i => i.cost_object_id !== m.coId) : p.items.filter(i => !i.cost_object_id);
+      if (!p) return { acc: [], co: [] };
+      const acc = m.accountId
+        ? p.items.filter(i => m.overwrite ? String(i.account_id) !== String(m.accountId) : String(i.account_id) === '4990')
+        : [];
+      const accIds = new Set(acc.map(i => i.id));
+      const co = (withCo && m.coId)
+        ? p.items.filter(i => isExpenseAfter(i, accIds) && (m.overwrite ? i.cost_object_id !== m.coId : !i.cost_object_id))
+        : [];
+      return { acc, co };
     };
     const updatePreview = () => {
       const el = q('#mass-preview'), btn = q('#mass-apply');
       const p = m.preview;
       btn.disabled = true;
-      if (!m.merchantId) { el.textContent = 'Händler und Kontierungsobjekt wählen.'; return; }
+      const hasTarget = Boolean(m.accountId || (withCo && m.coId));
+      if (!m.merchantId || !hasTarget) {
+        el.textContent = withCo ? 'Händler sowie Konto und/oder Kontierungsobjekt wählen.' : 'Händler und Konto wählen.';
+        return;
+      }
       if (!p) { el.textContent = 'Lade Positionen…'; return; }
       if (p.error) { el.innerHTML = `<span class="text-amber-400">${esc(p.error)}</span>`; return; }
-      const coded = p.items.filter(i => i.cost_object_id).length, t = targets();
-      const sum = t.reduce((a, i) => a + Number(i.amount || 0), 0);
-      el.innerHTML = `${p.items.length} Aufwandsposition${p.items.length === 1 ? '' : 'en'} in ${p.docs} Beleg${p.docs === 1 ? '' : 'en'}, davon ${coded} bereits kontiert. <b class="text-zinc-200">${t.length} werden zugeordnet (${eur(sum)})</b>.`;
-      btn.disabled = !m.coId || !(t.length || m.setDefault);
+      const t = targets();
+      const parts = [`${p.items.length} Position${p.items.length === 1 ? '' : 'en'} in ${p.docs} Beleg${p.docs === 1 ? '' : 'en'}`];
+      if (m.accountId) {
+        const open4990 = p.items.filter(i => String(i.account_id) === '4990').length;
+        const accDocs = new Set(t.acc.map(i => i.docId)).size;
+        const accSum = t.acc.reduce((a, i) => a + Number(i.amount || 0), 0);
+        parts.push(`davon ${open4990} auf 4990 → <b class="text-zinc-200">${t.acc.length} in ${accDocs} Beleg${accDocs === 1 ? '' : 'en'} auf Konto ${esc(m.accountId)} (${eur(accSum)})</b>`);
+      }
+      if (withCo && m.coId) {
+        const coded = p.items.filter(i => i.cost_object_id).length;
+        const co = this.costObjects.find(c => c.id === m.coId);
+        const coSum = t.co.reduce((a, i) => a + Number(i.amount || 0), 0);
+        parts.push(`davon ${coded} kontiert → <b class="text-zinc-200">${t.co.length} auf ${esc(co?.code || '')} (${eur(coSum)})</b>`);
+      }
+      el.innerHTML = parts.join(' · ') + '.';
+      btn.disabled = !(t.acc.length || t.co.length || m.setDefault);
     };
     const loadPreview = async () => {
       const token = ++m.token;
@@ -846,26 +880,35 @@ export class JournalController {
       updatePreview();
       if (!m.merchantId) return;
       try {
-        const r = await this.fetchMerchantExpenseItems(m.merchantId);
+        const r = await this.fetchMerchantItems(m.merchantId);
         if (token === m.token) { m.preview = r; updatePreview(); }
       } catch (e) {
-        if (token === m.token) { m.preview = { error: 'Laden fehlgeschlagen: ' + (e.message || e), items: [], docs: 0 }; updatePreview(); }
+        if (token === m.token) { m.preview = { error: 'Laden fehlgeschlagen: ' + (e.message || e), items: [], docs: 0, docsById: new Map() }; updatePreview(); }
       }
     };
 
     q('#mass-close').addEventListener('click', () => { m.open = false; this.renderList(); });
-    q('#mass-accrual').addEventListener('input', e => { m.accrual = Math.max(1, parseInt(e.target.value, 10) || 1); });
+    q('#mass-accrual')?.addEventListener('input', e => { m.accrual = Math.max(1, parseInt(e.target.value, 10) || 1); });
     q('#mass-overwrite').addEventListener('change', e => { m.overwrite = e.target.checked; updatePreview(); });
-    q('#mass-default').addEventListener('change', e => { m.setDefault = e.target.checked; });
+    q('#mass-default').addEventListener('change', e => { m.setDefault = e.target.checked; updatePreview(); });
 
-    const coOpts = [{ value: '', label: 'Kontierungsobjekt wählen…' }].concat(this.costObjects.filter(c => c.status !== 'CLOSED').map(c => ({ value: c.id, label: `${c.code} – ${c.name}` })));
-    const cPicker = makePicker({ cls: 'mass-co', options: coOpts, value: m.coId, wrapCls: 'min-w-0', btnCls: 'text-xs text-sky-200' });
-    q('#mass-c').replaceWith(cPicker);
-    cPicker.addEventListener('change', e => { m.coId = e.target.value; updatePreview(); });
+    const summaryIds = this.getSummaryIds();
+    const accOpts = [{ value: '', label: withCo ? 'Konto wählen (optional)…' : 'Konto wählen…' }]
+      .concat(this.accounts.filter(a => !summaryIds.has(a.id)).map(a => ({ value: a.id, label: `${a.id} – ${a.name}` })));
+    const aPicker = makePicker({ cls: 'mass-account', options: accOpts, value: m.accountId, wrapCls: 'col-span-12 sm:col-span-6 min-w-0', btnCls: 'text-xs text-white' });
+    q('#mass-a').replaceWith(aPicker);
+    aPicker.addEventListener('change', e => { m.accountId = e.target.value; updatePreview(); });
+
+    if (withCo) {
+      const coOpts = [{ value: '', label: 'Kontierungsobjekt (optional)…' }].concat(this.costObjects.filter(c => c.status !== 'CLOSED').map(c => ({ value: c.id, label: `${c.code} – ${c.name}` })));
+      const cPicker = makePicker({ cls: 'mass-co', options: coOpts, value: m.coId, wrapCls: 'col-span-12 sm:col-span-9 min-w-0', btnCls: 'text-xs text-sky-200' });
+      q('#mass-c').replaceWith(cPicker);
+      cPicker.addEventListener('change', e => { m.coId = e.target.value; updatePreview(); });
+    }
 
     const mountMerchants = () => {
       const opts = (m.merchants || []).map(x => ({ value: x.id, label: x.name }));
-      const p = makePicker({ cls: 'mass-merchant', options: [{ value: '', label: 'Händler wählen…' }, ...opts], value: m.merchantId, wrapCls: 'col-span-12 sm:col-span-5 min-w-0', btnCls: 'text-xs text-white' });
+      const p = makePicker({ cls: 'mass-merchant', options: [{ value: '', label: 'Händler wählen…' }, ...opts], value: m.merchantId, wrapCls: 'col-span-12 sm:col-span-6 min-w-0', btnCls: 'text-xs text-white' });
       host.querySelector('#mass-m, .mass-m-wrap')?.replaceWith(p);
       p.classList.add('mass-m-wrap');
       p.addEventListener('change', e => { m.merchantId = e.target.value; loadPreview(); });
@@ -876,24 +919,69 @@ export class JournalController {
     q('#mass-apply').addEventListener('click', async () => {
       const btn = q('#mass-apply');
       const t = targets();
-      if ((!t.length && !m.setDefault) || !m.coId) return;
-      const co = this.costObjects.find(c => c.id === m.coId);
+      const hasTarget = Boolean(m.accountId || (withCo && m.coId));
+      if (!hasTarget || !(t.acc.length || t.co.length || m.setDefault)) return;
+      const co = (withCo && m.coId) ? this.costObjects.find(c => c.id === m.coId) : null;
       const mname = m.merchants.find(x => x.id === m.merchantId)?.name || '';
-      if (!await confirmDialog({ title: 'Massenzuordnung', message: `${t.length} Position(en) von „${mname}“ → ${co.code}${m.accrual > 1 ? `, verteilt auf ${m.accrual} Monate` : ''} zuordnen${m.setDefault ? ' und als Händler-Standard merken' : ''}?`, confirmLabel: 'Zuordnen' })) return;
+      const msgParts = [];
+      if (m.accountId) {
+        const accDocs = new Set(t.acc.map(i => i.docId)).size;
+        msgParts.push(`${t.acc.length} Position(en) (${accDocs} Beleg(e)) → Konto ${m.accountId}`);
+      }
+      if (co) {
+        msgParts.push(`${t.co.length} Position(en) → ${co.code}${m.accrual > 1 ? ` (auf ${m.accrual} Monate)` : ''}`);
+      }
+      if (!await confirmDialog({
+        title: 'Massenzuordnung',
+        message: `„${mname}“: ${msgParts.join(' und ')} zuordnen${m.setDefault ? ' und als Händler-Standard merken' : ''}?`,
+        confirmLabel: 'Zuordnen'
+      })) return;
       btn.disabled = true;
       try {
-        const ids = t.map(i => i.id);
-        for (let i = 0; i < ids.length; i += 100) {
+        const accTargetIds = new Set(t.acc.map(i => i.id));
+        const coTargetIds = new Set(t.co.map(i => i.id));
+        const reclassifiedDocIds = new Set(t.acc.map(i => i.docId));
+
+        for (const docId of reclassifiedDocIds) {
+          const docInfo = m.preview.docsById.get(docId);
+          if (!docInfo) continue;
+          const newSplits = docInfo.counterItems.map(i => ({
+            account_id: accTargetIds.has(i.id) ? m.accountId : i.account_id,
+            amount: Number(i.amount),
+            description: i.description || '',
+            cost_object_id: coTargetIds.has(i.id) ? m.coId : (i.cost_object_id || null),
+            accrual_months: coTargetIds.has(i.id) ? m.accrual : (i.accrual_months || 1)
+          }));
+          await this.ledger.reclassifyOrSplitDocument(
+            docInfo.id,
+            docInfo.bankItem.account_id,
+            Number(docInfo.bankItem.amount),
+            newSplits
+          );
+        }
+
+        const remainingCoIds = t.co.filter(i => !reclassifiedDocIds.has(i.docId)).map(i => i.id);
+        for (let i = 0; i < remainingCoIds.length; i += 100) {
           const { error } = await this.sb.from('fin_document_items')
             .update({ cost_object_id: m.coId, accrual_months: m.accrual })
-            .in('id', ids.slice(i, i + 100));
+            .in('id', remainingCoIds.slice(i, i + 100));
           if (error) throw error;
         }
+
         if (m.setDefault) {
-          const { error: dErr } = await this.sb.from('fin_merchants').update({ default_cost_object_id: m.coId }).eq('id', m.merchantId);
-          if (dErr) throw new Error('Standard nicht gespeichert (CO-Migration eingespielt?): ' + dErr.message);
+          const patch = {};
+          if (m.accountId) patch.default_account_id = m.accountId;
+          if (co) patch.default_cost_object_id = m.coId;
+          if (Object.keys(patch).length) {
+            const { error: dErr } = await this.sb.from('fin_merchants').update(patch).eq('id', m.merchantId);
+            if (dErr) throw new Error('Standard nicht gespeichert: ' + dErr.message);
+          }
         }
-        this.onNotify(`${ids.length} Position(en) → ${co.code} zugeordnet${m.setDefault ? ', als Standard gemerkt' : ''}`);
+
+        const doneParts = [];
+        if (m.accountId) doneParts.push(`${t.acc.length} Position(en) → Konto ${m.accountId}`);
+        if (co) doneParts.push(`${t.co.length} Position(en) → ${co.code}`);
+        this.onNotify(`${doneParts.join(', ')} zugeordnet${m.setDefault ? ', als Standard gemerkt' : ''}`);
         m.preview = null; m.merchantId = '';
         await this.refresh();
       } catch (e) {
