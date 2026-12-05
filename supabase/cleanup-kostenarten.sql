@@ -1,19 +1,32 @@
 -- Bereinigung der ersten Kostenarten-Version (DB-Oberkonten 4010/4020/4030, Konten 4101-4122, Parent an 3000).
--- Im Supabase SQL-Editor ausführen. Bebuchte Konten werden NICHT gelöscht (Ergebnis der Vorabfrage prüfen).
+-- Im Supabase SQL-Editor in einem Rutsch ausführen. Bebuchte Konten werden NICHT gelöscht, sondern
+-- inaktiv gesetzt und aus der Hierarchie gelöst (Buchungen bleiben unverändert; Belege sind unveränderbar).
 
--- 1) Vorabfrage: welche der alten Konten haben Buchungen?
-select a.id, a.name, count(i.*) as positionen
-from fin_accounts a
-left join fin_document_items i on i.account_id = a.id
-where a.id in ('4010','4020','4030') or a.id ~ '^41(0[1-9]|1[0-9]|2[0-2])$'
-group by a.id, a.name order by a.id;
+begin;
 
--- 2) Parent von 3000 (Gehalt) wieder lösen
-update fin_accounts set parent_id = null where id = '3000' and parent_id in ('4010','4020','4030');
+-- 1) Parent von 3000 (Gehalt) wieder lösen
+update fin_accounts set parent_id = null
+where id = '3000' and parent_id in ('4010','4020','4030');
 
--- 3) Unbebuchte alte Konten löschen (Kinder zuerst)
+-- 2) Unbebuchte Kostenarten 4101-4122 löschen
 delete from fin_accounts a
-where (a.id ~ '^41(0[1-9]|1[0-9]|2[0-2])$' or a.id in ('4010','4020','4030'))
-  and not exists (select 1 from fin_document_items i where i.account_id = a.id)
-  and not exists (select 1 from fin_accounts c where c.parent_id = a.id and c.id <> a.id);
--- Falls Eltern (4010/4020/4030) wegen Kindern stehen blieben: Schritt 3 nach dem ersten Lauf wiederholen.
+where a.id ~ '^41(0[1-9]|1[0-9]|2[0-2])$'
+  and not exists (select 1 from fin_document_items i where i.account_id = a.id);
+
+-- 3) Bebuchte Reste: aus der Hierarchie lösen und inaktiv setzen
+update fin_accounts set parent_id = null, is_active = false
+where id ~ '^41(0[1-9]|1[0-9]|2[0-2])$';
+
+-- 4) DB-Oberkonten löschen, sobald nichts mehr daran hängt und nicht bebucht
+delete from fin_accounts a
+where a.id in ('4010','4020','4030')
+  and not exists (select 1 from fin_accounts c where c.parent_id = a.id)
+  and not exists (select 1 from fin_document_items i where i.account_id = a.id);
+
+-- Kontrolle: übrig gebliebene alte Konten (sollte leer sein, sonst waren sie bebucht)
+select a.id, a.name, a.is_active, (select count(*) from fin_document_items i where i.account_id = a.id) as positionen
+from fin_accounts a
+where a.id in ('4010','4020','4030') or a.id ~ '^41(0[1-9]|1[0-9]|2[0-2])$'
+order by a.id;
+
+commit;
