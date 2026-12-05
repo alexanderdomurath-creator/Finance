@@ -1,7 +1,7 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { decodeFileSmart } from './importer.js?v=67';
-import { confirmDialog } from './confirmDialog.js?v=67';
-import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=67';
+import { decodeFileSmart } from './importer.js?v=68';
+import { confirmDialog } from './confirmDialog.js?v=68';
+import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=68';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v1';
@@ -1655,6 +1655,7 @@ export class JournalController {
 
     document.getElementById('btn-save-splits')?.addEventListener('click', async () => {
       const saveBtn = document.getElementById('btn-save-splits');
+      if (saveBtn.disabled) return;
       saveBtn.disabled = true;
       try {
         const bankAmt = Number(this.activeBankItem.amount) || 0;
@@ -1697,6 +1698,7 @@ export class JournalController {
         );
 
         document.getElementById('doc-modal').classList.add('hidden');
+        this.activeDoc = null;
         if (this.ppPending && this.ppResult) {
           const pend = this.ppPending;
           // Aus der bestätigten Aufteilung lernen (best effort, die Buchung steht bereits)
@@ -1714,6 +1716,14 @@ export class JournalController {
         this.onNotify('Beleg umgebucht.');
         await this.refresh();
       } catch (e) {
+        if (/^Beleg gebucht/i.test(e.message || '')) {
+          document.getElementById('doc-modal').classList.add('hidden');
+          this.activeDoc = null;
+          this.ppPending = null;
+          this.onNotify(e.message);
+          await this.refresh();
+          return;
+        }
         this.onNotify('Buchen fehlgeschlagen: ' + (e.message || e));
         saveBtn.disabled = false;
       }

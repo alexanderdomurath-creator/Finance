@@ -297,6 +297,7 @@ export class LedgerService {
       }))
     ];
 
+    // Kein automatischer Retry bei p_raw_hash: null – ein Timeout-Retry könnte sonst einen zweiten Beleg erzeugen
     const { data, error } = await callWithRetry(
       () => this.sb.rpc('fin_post_document', {
         p_doc_date: origDoc.doc_date,
@@ -309,7 +310,7 @@ export class LedgerService {
         p_ember_receipt_id: origDoc.ember_receipt_id,
         p_items: items
       }),
-      { timeoutMs: 12000, retries: 1, label: 'Neuen Split-Beleg buchen' }
+      { timeoutMs: 20000, retries: 0, label: 'Neuen Split-Beleg buchen' }
     );
 
     if (error) throw error;
