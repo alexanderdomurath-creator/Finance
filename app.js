@@ -1,11 +1,12 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
-import { LedgerService, diag } from './ledger.js?v=63';
-import { BankImporter, BANK_PROFILES } from './importer.js?v=63';
-import { JournalController } from './journalView.js?v=63';
-import { DashboardController } from './dashboard.js?v=63';
-import { CostObjectController } from './costObjects.js?v=63';
-import { AssetsController } from './assetsView.js?v=63';
-import { showDrilldown } from './drilldown.js?v=63';
+import { LedgerService, diag } from './ledger.js?v=64';
+import { BankImporter, BANK_PROFILES } from './importer.js?v=64';
+import { JournalController } from './journalView.js?v=64';
+import { DashboardController } from './dashboard.js?v=64';
+import { CostObjectController } from './costObjects.js?v=64';
+import { AssetsController } from './assetsView.js?v=64';
+import { showDrilldown } from './drilldown.js?v=64';
+import { AI_DEFAULTS, getAiConfig, setAiConfig, clearAiConfig } from './aiSuggest.js?v=64';
 
 const SUPABASE_URL = 'https://odaxtofsxgzptrmwmpge.supabase.co';           // gleiches Projekt wie Fuel & Flow
 const SUPABASE_ANON_KEY = 'sb_publishable_g6QltrJ_o277vLibdAx8AQ_XY74jXcq'; // publishable Key, Schutz liegt in RLS
@@ -975,6 +976,51 @@ async function renderAccounts() {
         </table>
       </div>
     </div>`;
+
+  const aiCfg = getAiConfig();
+  tabContent.insertAdjacentHTML('beforeend', `
+    <div class="mt-4 bg-zinc-900 border border-zinc-800 rounded-xl p-4 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 class="text-sm font-medium text-white">KI-Vorschläge (eigener API-Key)</h3>
+          <p class="text-xs text-zinc-400">Optionaler Fallback für 4990-Klärfälle ohne Historien-Treffer. Der Key wird nur lokal in diesem Browser (<code class="text-zinc-300">localStorage</code>) gespeichert.</p>
+        </div>
+        <span id="ai-status" class="text-xs ${aiCfg.apiKey ? 'text-emerald-400' : 'text-zinc-500'}">${aiCfg.apiKey ? 'Aktiv' : 'Nicht konfiguriert'}</span>
+      </div>
+      <div class="grid grid-cols-12 gap-2 text-xs">
+        <select id="ai-provider" class="col-span-12 sm:col-span-3 bg-zinc-950 border border-zinc-800 rounded px-2.5 py-2 text-zinc-200">
+          <option value="gemini" ${aiCfg.provider === 'gemini' ? 'selected' : ''}>Google Gemini</option>
+          <option value="openai" ${aiCfg.provider === 'openai' ? 'selected' : ''}>OpenAI</option>
+        </select>
+        <input id="ai-model" type="text" value="${esc(aiCfg.model)}" placeholder="Modell (z. B. gemini-2.5-flash)" class="col-span-12 sm:col-span-4 bg-zinc-950 border border-zinc-800 rounded px-2.5 py-2 text-zinc-200 font-mono">
+        <input id="ai-key" type="password" value="${esc(aiCfg.apiKey)}" placeholder="API-Key einfügen…" autocomplete="off" class="col-span-12 sm:col-span-5 bg-zinc-950 border border-zinc-800 rounded px-2.5 py-2 text-zinc-200 font-mono">
+      </div>
+      <div class="flex justify-end gap-2">
+        ${aiCfg.apiKey ? '<button id="ai-clear" type="button" class="px-3 py-1.5 text-xs rounded border border-zinc-700 hover:bg-zinc-800 text-zinc-300">Key entfernen</button>' : ''}
+        <button id="ai-save" type="button" class="px-3 py-1.5 text-xs rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium">Lokal speichern</button>
+      </div>
+    </div>`);
+
+  $('ai-provider').onchange = () => {
+    const prov = $('ai-provider').value;
+    $('ai-model').value = AI_DEFAULTS[prov]?.model || '';
+  };
+  $('ai-save').onclick = () => {
+    const saved = setAiConfig({
+      provider: $('ai-provider').value,
+      model: $('ai-model').value,
+      apiKey: $('ai-key').value
+    });
+    toast(saved.apiKey ? `KI-Key lokal gespeichert (${AI_DEFAULTS[saved.provider].label})` : 'KI-Key entfernt');
+    renderAccounts();
+  };
+  if ($('ai-clear')) {
+    $('ai-clear').onclick = () => {
+      clearAiConfig();
+      toast('KI-Key aus diesem Browser entfernt');
+      renderAccounts();
+    };
+  }
 
   $('acc-seed').onclick = async () => {
     $('acc-seed').disabled = true;

@@ -1,6 +1,7 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { decodeFileSmart } from './importer.js?v=63';
-import { confirmDialog } from './confirmDialog.js?v=63';
+import { decodeFileSmart } from './importer.js?v=64';
+import { confirmDialog } from './confirmDialog.js?v=64';
+import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=64';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v1';
@@ -1352,45 +1353,94 @@ export class JournalController {
       const summaryIds = this.getSummaryIds();
       const validAccountIds = new Set(this.accounts.filter(a => !summaryIds.has(a.id)).map(a => a.id));
       const closedCoIds = new Set(this.costObjects.filter(c => c.status === 'CLOSED').map(c => c.id));
+      const purpose = openItem.description || this.findBankItem(doc).description || '';
+      const hasAiKey = Boolean(getAiConfig().apiKey);
+
+      const renderSuggestion = (sg) => {
+        const coText = sg.cost_object_id ? this.costObjectLabel(sg.cost_object_id) : '';
+        host.className = 'mb-3 flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg border border-emerald-800/70 bg-emerald-950/30 text-xs';
+        host.innerHTML = `
+          <div class="min-w-0">
+            <span class="font-medium text-emerald-300">Vorschlag (${esc(sg.confidence)}):</span>
+            <span class="text-white font-medium">${esc(this.getAccountName(sg.account_id))}</span>
+            ${coText ? `<span class="text-sky-300">· ${esc(coText)}${sg.accrual_months > 1 ? ` (${sg.accrual_months} Mon.)` : ''}</span>` : ''}
+            ${sg.reasons.length ? `<span class="text-zinc-400 ml-1">(${esc(sg.reasons.join(', '))})</span>` : ''}
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            ${hasAiKey && sg.source !== 'ai' ? '<button type="button" id="btn-ask-ai" class="px-2 py-1 rounded border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-sky-300">KI fragen</button>' : ''}
+            <button type="button" id="btn-apply-suggestion" class="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium">Übernehmen</button>
+          </div>`;
+        host.querySelector('#btn-apply-suggestion').addEventListener('click', () => {
+          const rowsEl = document.getElementById('split-rows');
+          rowsEl.innerHTML = '';
+          counterItems.forEach(item => {
+            if (item.account_id === '4990') {
+              this.appendSplitRow(
+                sg.account_id,
+                Math.abs(Number(item.amount)),
+                item.description || '',
+                sg.cost_object_id || item.cost_object_id || '',
+                sg.accrual_months || item.accrual_months || 1
+              );
+            } else {
+              this.appendSplitRow(item.account_id, Math.abs(Number(item.amount)), item.description || '', item.cost_object_id || '', item.accrual_months || 1);
+            }
+          });
+          this.recalcSplitBalance();
+          host.classList.add('hidden');
+        });
+        host.querySelector('#btn-ask-ai')?.addEventListener('click', runAi);
+      };
+
+      const runAi = async () => {
+        host.className = 'mb-3 px-3 py-2 rounded-lg border border-sky-900/60 bg-sky-950/20 text-xs text-sky-200';
+        host.textContent = 'Frage KI nach Vorschlag…';
+        try {
+          const aiSg = await suggestWithAi({
+            merchantName: doc.fin_merchants?.name || '',
+            purpose,
+            amount: Number(openItem.amount) || 0,
+            accounts: this.accounts,
+            costObjects: this.costObjects,
+            validAccountIds,
+            closedCoIds
+          });
+          if (this.activeDoc?.id !== doc.id) return;
+          if (!aiSg) {
+            host.className = 'mb-3 px-3 py-2 rounded-lg border border-zinc-800 bg-zinc-950/60 text-xs text-zinc-400';
+            host.textContent = 'KI konnte kein eindeutiges Konto zuordnen.';
+            return;
+          }
+          renderSuggestion(aiSg);
+        } catch (err) {
+          if (this.activeDoc?.id !== doc.id) return;
+          host.className = 'mb-3 px-3 py-2 rounded-lg border border-amber-900/60 bg-amber-950/20 text-xs text-amber-300';
+          host.textContent = 'KI-Anfrage fehlgeschlagen: ' + (err.message || err);
+        }
+      };
+
       const sg = window.FinSuggest.suggest({
         merchantId: doc.fin_merchants?.id || '',
         merchantName: doc.fin_merchants?.name || '',
-        purpose: openItem.description || this.findBankItem(doc).description || '',
+        purpose,
         amount: Number(openItem.amount) || 0,
         rules: this.rules,
         closedCoIds,
         validAccountIds
       }, index);
-      if (!sg) { host.classList.add('hidden'); host.innerHTML = ''; return; }
-      const coText = sg.cost_object_id ? this.costObjectLabel(sg.cost_object_id) : '';
-      host.className = 'mb-3 flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg border border-emerald-800/70 bg-emerald-950/30 text-xs';
-      host.innerHTML = `
-        <div class="min-w-0">
-          <span class="font-medium text-emerald-300">Vorschlag (${esc(sg.confidence)}):</span>
-          <span class="text-white font-medium">${esc(this.getAccountName(sg.account_id))}</span>
-          ${coText ? `<span class="text-sky-300">· ${esc(coText)}${sg.accrual_months > 1 ? ` (${sg.accrual_months} Mon.)` : ''}</span>` : ''}
-          ${sg.reasons.length ? `<span class="text-zinc-400 ml-1">(${esc(sg.reasons.join(', '))})</span>` : ''}
-        </div>
-        <button type="button" id="btn-apply-suggestion" class="shrink-0 px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium">Übernehmen</button>`;
-      host.querySelector('#btn-apply-suggestion').addEventListener('click', () => {
-        const rowsEl = document.getElementById('split-rows');
-        rowsEl.innerHTML = '';
-        counterItems.forEach(item => {
-          if (item.account_id === '4990') {
-            this.appendSplitRow(
-              sg.account_id,
-              Math.abs(Number(item.amount)),
-              item.description || '',
-              sg.cost_object_id || item.cost_object_id || '',
-              sg.accrual_months || item.accrual_months || 1
-            );
-          } else {
-            this.appendSplitRow(item.account_id, Math.abs(Number(item.amount)), item.description || '', item.cost_object_id || '', item.accrual_months || 1);
-          }
-        });
-        this.recalcSplitBalance();
-        host.classList.add('hidden');
-      });
+
+      if (sg) {
+        renderSuggestion(sg);
+      } else if (hasAiKey) {
+        host.className = 'mb-3 flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg border border-zinc-800 bg-zinc-950/60 text-xs';
+        host.innerHTML = `
+          <span class="text-zinc-400">Kein Treffer aus Historie oder Regeln.</span>
+          <button type="button" id="btn-ask-ai" class="shrink-0 px-2.5 py-1 rounded bg-sky-700 hover:bg-sky-600 text-white font-medium">KI-Vorschlag anfordern</button>`;
+        host.querySelector('#btn-ask-ai').addEventListener('click', runAi);
+      } else {
+        host.className = 'mb-3 px-3 py-2 rounded-lg border border-zinc-800 bg-zinc-950/40 text-[11px] text-zinc-500';
+        host.textContent = 'Kein Treffer aus Historie/Regeln · Optional: KI-API-Key unter „Konten“ hinterlegen.';
+      }
     } catch (e) {
       console.warn('Vorschlag fehlgeschlagen:', e);
       host.classList.add('hidden');
