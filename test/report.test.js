@@ -163,4 +163,15 @@ assert.strictEqual(rk.children.length, 1);
 assert.strictEqual(ri.ist, 1500);                 // Innenauftrag: Gesamt-Ist
 assert.strictEqual(ri.istPeriod, 600);
 
+// Jahresbudget: Kalenderjahr-Ist (inkl. Innenaufträge) gegen volles Jahresbudget
+const objs3 = [{ ...objs2[0], monthly_budget: null, annual_budget: 2400 }, objs2[1]];
+const ra = R.costObjectReport(rdocs, accts2, objs3, R.periodRange('month', '2026-11')).rows.find(r => r.code === '5000-REISEN');
+assert.strictEqual(ra.annual, true);
+assert.strictEqual(ra.budget, 2400);
+assert.strictEqual(ra.ist, 620);                  // bis Nov: 20 + 600, Hotel im Dez noch nicht
+assert.strictEqual(ra.diff, 1780);
+const rb = R.costObjectReport(rdocs, accts2, objs3, R.periodRange('month', '2026-12')).rows.find(r => r.code === '5000-REISEN');
+assert.strictEqual(rb.ist, 1520);                 // + Hotel 900
+assert.strictEqual(rb.istPeriod, 900);
+
 console.log('report: alle Tests ok');

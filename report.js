@@ -306,7 +306,7 @@
     const map = accounts instanceof Map ? accounts : accountMap(accounts);
     const months = monthRange(range.fromMonth, range.toMonth);
     const inPeriod = new Set(months);
-    const byObj = new Map((objects || []).map(o => [o.id, { total: 0, period: 0, byMonth: {}, count: 0 }]));
+    const byObj = new Map((objects || []).map(o => [o.id, { total: 0, period: 0, byMonth: {}, all: {}, count: 0 }]));
     let uncoded = 0;
     for (const d of live(docs)) {
       for (const it of d.fin_document_items || []) {
@@ -320,6 +320,7 @@
           const m = addMonths(start, i);
           if (agg) {
             agg.total += p;
+            agg.all[m] = r2((agg.all[m] || 0) + p);
             if (inPeriod.has(m)) { agg.period += p; agg.byMonth[m] = r2((agg.byMonth[m] || 0) + p); }
           } else if (inPeriod.has(m)) uncoded += p;
         });
@@ -342,13 +343,22 @@
       const kids = (children.get(o.id) || []).map(k => ({ id: k.id, code: k.code, name: k.name, status: k.status, istPeriod: r2(byObj.get(k.id).period), ist: r2(byObj.get(k.id).total) }));
       const byMonth = { ...a.byMonth };
       for (const k of children.get(o.id) || []) for (const [m, v] of Object.entries(byObj.get(k.id).byMonth)) byMonth[m] = r2((byMonth[m] || 0) + v);
+      // Jahresbudget (nur Kostenstelle): Ist = Kalenderjahr bis Ende des Zeitraums (inkl. Innenaufträge) gegen das volle Jahresbudget
+      const annual = isCC && o.annual_budget != null && o.annual_budget !== '' ? r2(Number(o.annual_budget)) : null;
+      let yearIst = null;
+      if (annual != null) {
+        const yr = range.toMonth.slice(0, 4);
+        const sumYear = agg => Object.entries(agg.all).reduce((s, [m, v]) => (m.slice(0, 4) === yr && m <= range.toMonth ? s + v : s), 0);
+        yearIst = r2(sumYear(a) + (children.get(o.id) || []).reduce((s, k) => s + sumYear(byObj.get(k.id)), 0));
+      }
       const ownPeriod = r2(a.period), childPeriod = r2(kids.reduce((s, k) => s + k.istPeriod, 0));
       const istPeriod = r2(ownPeriod + childPeriod);
-      const ist = isCC ? istPeriod : r2(a.total);   // Innenauftrag: Gesamt-Ist gegen Gesamtbudget
+      const ist = annual != null ? yearIst : isCC ? istPeriod : r2(a.total);   // Innenauftrag: Gesamt-Ist gegen Gesamtbudget
+      const bud = annual != null ? annual : budget;
       return {
         id: o.id, code: o.code, name: o.name, type: o.type, status: o.status, parentId: o.parent_cost_object_id || null,
-        ist, istPeriod, ownPeriod, childPeriod, children: kids, budget, diff: budget == null ? null : r2(budget - ist),
-        ratio: budget ? ist / budget : null, count: a.count, byMonth
+        ist, istPeriod, ownPeriod, childPeriod, children: kids, budget: bud, diff: bud == null ? null : r2(bud - ist),
+        ratio: bud ? ist / bud : null, annual: annual != null, year: range.toMonth.slice(0, 4), count: a.count, byMonth
       };
     }).filter(r => r.status !== 'CLOSED' || r.ist !== 0 || r.istPeriod !== 0)
       .sort((a, b) => (a.type === b.type ? a.code.localeCompare(b.code) : a.type === 'COST_CENTER' ? -1 : 1));

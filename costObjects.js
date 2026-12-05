@@ -67,6 +67,7 @@ export class CostObjectController {
     const e = this.objects.find(o => o.id === this.editId) || null;
     const used = e ? (this.usage.get(e.id) || 0) : 0;
     const typeOpts = Object.entries(TYPES).map(([k, v]) => `<option value="${k}" ${e?.type === k ? 'selected' : ''}>${v}</option>`).join('');
+    this.hasAnnual = this.objects.some(o => 'annual_budget' in o);
     this.hasParent = this.objects.some(o => 'parent_cost_object_id' in o);
     const curType = e?.type || 'COST_CENTER';
     const hasKids = e ? this.objects.some(o => o.parent_cost_object_id === e.id) : false;
@@ -85,6 +86,7 @@ export class CostObjectController {
           <input id="co-name" class="${INPUT} col-span-2 sm:col-span-6" placeholder="Bezeichnung" value="${esc(e?.name || '')}">
           ${this.hasParent ? `<label id="co-parent-wrap" class="text-xs text-zinc-400 col-span-2 sm:col-span-6 ${curType === 'INTERNAL_ORDER' ? '' : 'hidden'}">Zugehörige Kostenstelle (Innenauftrag wird dort mit ausgewertet)<select id="co-parent" class="${INPUT} mt-1">${parentOpts}</select></label>` : ''}
           <input id="co-monthly" inputmode="decimal" class="${INPUT} sm:col-span-3" placeholder="Monatsbudget € (Kostenstelle)" value="${e?.monthly_budget ?? ''}">
+          ${this.hasAnnual ? `<input id="co-annual" inputmode="decimal" class="${INPUT} col-span-2 sm:col-span-6 ${curType === 'COST_CENTER' ? '' : 'hidden'}" title="Ersetzt in der Auswertung das Monatsbudget: Ist im Kalenderjahr vs. Jahresbudget" placeholder="Jahresbudget € (Kostenstelle, optional – ersetzt das Monatsbudget, z. B. für Reisen)" value="${e?.annual_budget ?? ''}">` : ''}
           <input id="co-total" inputmode="decimal" class="${INPUT} sm:col-span-3" placeholder="Gesamtbudget € (Innenauftrag)" value="${e?.total_budget ?? ''}">
           <label class="text-xs text-zinc-400 sm:col-span-3">Gültig ab<input id="co-from" type="date" class="${INPUT} mt-1" value="${esc(e?.valid_from || '')}"></label>
           <label class="text-xs text-zinc-400 sm:col-span-3">Gültig bis<input id="co-to" type="date" class="${INPUT} mt-1" value="${esc(e?.valid_to || '')}"></label>
@@ -114,7 +116,7 @@ export class CostObjectController {
     const st = STATUS[o.status] || STATUS.ACTIVE;
     const used = this.usage.get(o.id) || 0;
     const budget = o.type === 'COST_CENTER'
-      ? (o.monthly_budget != null ? `${eur(o.monthly_budget)} / Monat` : '')
+      ? (o.annual_budget != null ? `${eur(o.annual_budget)} / Jahr` : o.monthly_budget != null ? `${eur(o.monthly_budget)} / Monat` : '')
       : (o.total_budget != null ? `${eur(o.total_budget)} gesamt` : '');
     const parent = o.parent_cost_object_id ? this.objects.find(x => x.id === o.parent_cost_object_id) : null;
     const kids = this.objects.filter(x => x.parent_cost_object_id === o.id).length;
@@ -144,7 +146,10 @@ export class CostObjectController {
 
   bind() {
     const $ = id => this.container.querySelector('#' + id);
-    $('co-type').addEventListener('change', () => $('co-parent-wrap')?.classList.toggle('hidden', $('co-type').value !== 'INTERNAL_ORDER'));
+    $('co-type').addEventListener('change', () => {
+      $('co-parent-wrap')?.classList.toggle('hidden', $('co-type').value !== 'INTERNAL_ORDER');
+      $('co-annual')?.classList.toggle('hidden', $('co-type').value !== 'COST_CENTER');
+    });
     $('co-save').onclick = () => this.save().catch(e => this.onNotify('Speichern fehlgeschlagen: ' + (e.message || e)));
     $('co-cancel')?.addEventListener('click', () => { this.editId = null; this.render(); });
     this.container.querySelectorAll('[data-co-edit]').forEach(b => b.onclick = () => {
@@ -173,6 +178,7 @@ export class CostObjectController {
       total_budget: type === 'INTERNAL_ORDER' ? numOrNull(v('co-total')) : null,
       valid_from: from, valid_to: to
     };
+    if (this.hasAnnual) payload.annual_budget = type === 'COST_CENTER' ? numOrNull(v('co-annual')) : null;
     if (this.hasParent) payload.parent_cost_object_id = type === 'INTERNAL_ORDER' ? (v('co-parent') || null) : null;
     const q = e ? this.sb.from('fin_cost_objects').update(payload).eq('id', e.id)
                 : this.sb.from('fin_cost_objects').insert(payload);

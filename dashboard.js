@@ -267,13 +267,14 @@ export class DashboardController {
       const diffTxt = r.diff == null ? '<span class="text-zinc-500">kein Budget</span>'
         : `<span class="${over ? 'text-red-400' : 'text-emerald-400'}">${over ? 'Überschreitung ' + eur(-r.diff) : 'Rest ' + eur(r.diff)}</span>`;
       const isIO = r.type === 'INTERNAL_ORDER';
+      const yearNote = r.annual ? `<span class="text-zinc-500">Jahr ${esc(r.year)} bis heute</span>` : '';
       return `<div>
         <div class="flex justify-between gap-2 text-sm">
           <span class="truncate text-zinc-200"><span class="font-mono text-xs text-zinc-500">${esc(r.code)}</span> ${esc(r.name)}${r.status === 'PLANNED' ? ' <span class="text-[10px] uppercase text-zinc-500">geplant</span>' : r.status === 'CLOSED' ? ' <span class="text-[10px] uppercase text-zinc-500">abgeschlossen</span>' : ''}</span>
           <span class="font-mono shrink-0">${eur(r.ist)}${r.budget != null ? ` <span class="text-xs text-zinc-500">/ ${eur(r.budget)}</span>` : ''}</span>
         </div>
         ${bar(r)}
-        <div class="text-[11px] mt-0.5 flex justify-between gap-2"><span>${diffTxt}${r.ratio != null ? ` <span class="text-zinc-500">· ${pct(r.ratio)}</span>` : ''}</span>${isIO ? `<span class="text-zinc-500">gesamt${r.istPeriod !== r.ist ? ', im Zeitraum ' + eur(r.istPeriod) : ''}</span>` : ''}</div>
+        <div class="text-[11px] mt-0.5 flex justify-between gap-2"><span>${diffTxt}${r.ratio != null ? ` <span class="text-zinc-500">· ${pct(r.ratio)}</span>` : ''}</span>${r.annual ? yearNote : isIO ? `<span class="text-zinc-500">gesamt${r.istPeriod !== r.ist ? ', im Zeitraum ' + eur(r.istPeriod) : ''}</span>` : ''}</div>
         ${isIO ? '' : drill(r)}
         ${isIO ? '' : trendChart(r)}
       </div>`;
@@ -291,7 +292,7 @@ export class DashboardController {
     const trendChart = r => {
       const co = this.costObjects.find(c => c.id === r.id), t = trend.get(r.id);
       if (!co || !t) return '';
-      const monthBudget = m => (co.monthly_budget == null || (co.valid_from && m < co.valid_from.slice(0, 7)) || (co.valid_to && m > co.valid_to.slice(0, 7)) ? null : Number(co.monthly_budget));
+      const monthBudget = m => co.annual_budget != null ? Number(co.annual_budget) / 12 : (co.monthly_budget == null || (co.valid_from && m < co.valid_from.slice(0, 7)) || (co.valid_to && m > co.valid_to.slice(0, 7)) ? null : Number(co.monthly_budget));
       const vals = trendMonths.map(m => ({ m, v: t.byMonth[m] || 0, b: monthBudget(m) }));
       if (!vals.some(x => x.v)) return '';
       const max = Math.max(1, ...vals.map(x => Math.max(x.v, x.b || 0)));
@@ -309,7 +310,7 @@ export class DashboardController {
       return `<details class="mt-1.5"><summary class="text-[11px] text-zinc-500 cursor-pointer hover:text-zinc-300">Monatsverlauf (12 Monate, Ø ${eur0(sum / vals.length)} / Monat)</summary>
         <svg viewBox="0 0 ${W} ${H}" class="w-full h-auto mt-1" role="img" aria-label="Monatsverlauf ${esc(r.code)}"><line x1="${pl}" x2="${W - pr}" y1="${H - pb}" y2="${H - pb}" stroke="#3f3f46"/>${bars}${budgetLine}
           <text x="${W - pr}" y="${pt + 8}" text-anchor="end" font-size="9" fill="#52525b">${eur0(max)}</text></svg>
-        <div class="text-[10px] text-zinc-500">gestrichelt = Monatsbudget · gelb = über Budget</div></details>`;
+        <div class="text-[10px] text-zinc-500">gestrichelt = Monatsbudget (bzw. Jahresbudget ÷ 12) · gelb = über Budget</div></details>`;
     };
     const group = (type, title) => {
       const g = rep.rows.filter(r => r.type === type);
@@ -317,7 +318,7 @@ export class DashboardController {
     };
     return `<div class="${CARD}">
       <h3 class="font-medium text-zinc-100 mb-3">Soll/Ist je Kontierungsobjekt</h3>
-      ${group('COST_CENTER', 'Kostenstellen – Ist im Zeitraum vs. Monatsbudget')}
+      ${group('COST_CENTER', 'Kostenstellen – Ist im Zeitraum vs. Monatsbudget (mit Jahresbudget: Kalenderjahr bis Zeitraumende)')}
       ${group('INTERNAL_ORDER', 'Innenaufträge – Gesamt-Ist vs. Gesamtbudget')}
       <p class="text-xs text-zinc-500 mt-1">Innenaufträge mit zugeordneter Kostenstelle sind dort bereits enthalten (Drilldown unter der Kostenstelle).</p>
       ${rep.uncoded > 0 ? `<p class="text-xs text-zinc-500 mt-3">Ohne Kontierung im Zeitraum: ${eur(rep.uncoded)}</p>` : ''}

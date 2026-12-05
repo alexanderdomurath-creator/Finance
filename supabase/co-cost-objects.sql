@@ -44,6 +44,10 @@ alter table fin_cost_objects add constraint fin_cost_objects_parent_chk
   check (parent_cost_object_id is null or (type = 'INTERNAL_ORDER' and parent_cost_object_id <> id));
 create index if not exists fin_cost_objects_parent_idx on fin_cost_objects (parent_cost_object_id) where parent_cost_object_id is not null;
 
+-- Jahresbudget für Kostenstellen mit unregelmäßigen Ausgaben (z. B. Reisen): Ist = Kalenderjahr bis Zeitraumende gegen das volle Jahresbudget.
+-- Hat eine Kostenstelle ein Jahresbudget, ersetzt es in der Auswertung das Monatsbudget.
+alter table fin_cost_objects add column if not exists annual_budget numeric(14,2);
+
 -- Bestehende Start-Kostenstellen auf das nummerierte Raster umbenennen (nur code/name; bebuchte Belege bleiben verknüpft).
 update fin_cost_objects set code = '1000-WOHNEN', name = 'Wohnen & Fixkosten' where code = 'KST-WOHNEN'
   and not exists (select 1 from fin_cost_objects x where x.user_id = fin_cost_objects.user_id and x.code = '1000-WOHNEN');
