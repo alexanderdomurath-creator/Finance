@@ -1,6 +1,6 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { decodeFileSmart } from './importer.js?v=52';
-import { confirmDialog } from './confirmDialog.js?v=52';
+import { decodeFileSmart } from './importer.js?v=53';
+import { confirmDialog } from './confirmDialog.js?v=53';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v1';
@@ -326,9 +326,8 @@ export class JournalController {
 
   renderCategoryOptions() {
     const sumIds = this.getSummaryIds();
-    const cats = this.accounts.filter(a => !sumIds.has(a.id));
-    return `<option value="">Alle Kategorien / Gegenkonten</option>${cats.map(a =>
-      `<option value="${esc(a.id)}" ${this.filters.category === a.id ? 'selected' : ''}>${esc(a.id)} ${esc(a.name)}</option>`
+    return `<option value="">Alle Kategorien / Gegenkonten</option>${this.accounts.map(a =>
+      `<option value="${esc(a.id)}" ${this.filters.category === a.id ? 'selected' : ''}>${esc(a.id)} ${esc(a.name)}${sumIds.has(a.id) ? ' (Sammelkonto)' : ''}</option>`
     ).join('')}`;
   }
 
