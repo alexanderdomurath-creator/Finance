@@ -1,9 +1,9 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
-import { LedgerService, diag } from './ledger.js?v=39';
-import { BankImporter, BANK_PROFILES } from './importer.js?v=39';
-import { JournalController } from './journalView.js?v=39';
-import { DashboardController } from './dashboard.js?v=39';
-import { CostObjectController } from './costObjects.js?v=39';
+import { LedgerService, diag } from './ledger.js?v=41';
+import { BankImporter, BANK_PROFILES } from './importer.js?v=41';
+import { JournalController } from './journalView.js?v=41';
+import { DashboardController } from './dashboard.js?v=41';
+import { CostObjectController } from './costObjects.js?v=41';
 
 const SUPABASE_URL = 'https://odaxtofsxgzptrmwmpge.supabase.co';           // gleiches Projekt wie Fuel & Flow
 const SUPABASE_ANON_KEY = 'sb_publishable_g6QltrJ_o277vLibdAx8AQ_XY74jXcq'; // publishable Key, Schutz liegt in RLS
@@ -840,7 +840,9 @@ async function renderAccounts() {
   const root = $('tab-content');
   root.innerHTML = `<div class="${CARD} text-sm text-zinc-400">Lade Kontenrahmen & Salden…</div>`;
 
-  const balances = new Map();
+  const balances = new Map(); // Soll − Haben (Beträge sind vorzeichenbehaftet: + Soll, − Haben)
+  const debits = new Map();
+  const credits = new Map();
   try {
     const docs = await fetchAll(() =>
       sb.from('fin_documents')
@@ -849,7 +851,10 @@ async function renderAccounts() {
     );
     for (const d of docs) {
       for (const it of (d.fin_document_items || [])) {
-        balances.set(it.account_id, (balances.get(it.account_id) || 0) + Number(it.amount || 0));
+        const amt = Number(it.amount || 0);
+        balances.set(it.account_id, (balances.get(it.account_id) || 0) + amt);
+        const side = amt >= 0 ? debits : credits;
+        side.set(it.account_id, (side.get(it.account_id) || 0) + Math.abs(amt));
       }
     }
   } catch (e) {
@@ -864,17 +869,22 @@ async function renderAccounts() {
       childrenOf.get(a.parent_id).push(a.id);
     }
   }
-  const rolled = new Map();
+  const rolled = new Map(), rolledDr = new Map(), rolledCr = new Map();
   const rollup = (id, seen = new Set()) => {
-    if (rolled.has(id)) return rolled.get(id);
-    if (seen.has(id)) return 0; // Zyklusschutz
+    if (rolled.has(id)) return;
+    if (seen.has(id)) return; // Zyklusschutz
     seen.add(id);
-    let sum = balances.get(id) || 0;
-    for (const c of (childrenOf.get(id) || [])) sum += rollup(c, seen);
-    rolled.set(id, sum);
-    return sum;
+    let net = balances.get(id) || 0, dr = debits.get(id) || 0, cr = credits.get(id) || 0;
+    for (const c of (childrenOf.get(id) || [])) {
+      rollup(c, seen);
+      net += rolled.get(c) || 0; dr += rolledDr.get(c) || 0; cr += rolledCr.get(c) || 0;
+    }
+    rolled.set(id, net); rolledDr.set(id, dr); rolledCr.set(id, cr);
   };
   accounts.forEach(a => rollup(a.id));
+  // Anzeige-Saldo in natürlicher Richtung: Aktiva/Aufwand = Soll − Haben, Passiva/Eigenkapital/Ertrag = Haben − Soll
+  const creditNature = a => ['liability', 'equity', 'income'].includes(window.FinReport.classify(a));
+  const CLS_LABEL = { asset: 'Aktiva', liability: 'Passiva', equity: 'Eigenkapital', income: 'Ertrag', expense: 'Aufwand', other: 'Sonstige' };
 
   const existingClasses = [...new Set(accounts.map(a => a.account_class).filter(Boolean))];
   const classList = existingClasses.length ? existingClasses : ['asset', 'liability', 'equity', 'income', 'expense'];
@@ -910,7 +920,7 @@ async function renderAccounts() {
     <div class="${CARD}">
       <div class="flex justify-between items-center mb-3">
         <h2 class="font-medium">Kontenrahmen (${accounts.length})</h2>
-        <span class="text-xs text-zinc-500">Salden aus aktiven Belegen, Oberkonten inkl. Unterkonten</span>
+        <span class="text-xs text-zinc-500">Aus aktiven Belegen, Oberkonten inkl. Unterkonten · Saldo in natürlicher Richtung (Aktiva/Aufwand: Soll − Haben, Passiva/Eigenkapital/Ertrag: Haben − Soll)</span>
       </div>
       <div class="overflow-auto">
         <table class="w-full text-sm">
@@ -918,24 +928,30 @@ async function renderAccounts() {
             <th class="pb-2 pr-3">Konto</th>
             <th class="pb-2 pr-3">Bezeichnung</th>
             <th class="pb-2 pr-3">Klasse</th>
+            <th class="pb-2 pr-3 text-right">Soll</th>
+            <th class="pb-2 pr-3 text-right">Haben</th>
             <th class="pb-2 pr-3 text-right">Saldo</th>
             <th class="pb-2 text-right">Status</th>
           </tr>
           ${accounts.map(a => {
-            const bal = rolled.get(a.id) || 0;
+            const net = rolled.get(a.id) || 0;
+            const bal = creditNature(a) ? -net : net;
+            const dr = rolledDr.get(a.id) || 0, cr = rolledCr.get(a.id) || 0;
+            const amtCell = v => `<td class="py-2 pr-3 text-right font-mono ${v < 0.005 ? 'text-zinc-600' : 'text-zinc-400'}">${eur(v)}</td>`;
             const active = a.is_active !== false;
             return `<tr class="border-t border-zinc-800 ${active ? '' : 'opacity-45'}">
               <td class="py-2 pr-3 font-mono text-xs text-zinc-300">${esc(a.id)}</td>
               <td class="py-2 pr-3">${esc(a.name)}${a.parent_id ? ` <span class="text-xs text-zinc-500">(↳ ${esc(a.parent_id)})</span>` : ''}</td>
-              <td class="py-2 pr-3 text-xs text-zinc-400">${esc(a.account_class || '')}</td>
-              <td class="py-2 pr-3 text-right font-mono ${Math.abs(bal) < 0.005 ? 'text-zinc-500' : bal > 0 ? 'text-emerald-400' : 'text-zinc-200'}">${eur(bal)}</td>
+              <td class="py-2 pr-3 text-xs text-zinc-400">${esc(CLS_LABEL[window.FinReport.classify(a)] || a.account_class || '')}</td>
+              ${amtCell(dr)}${amtCell(cr)}
+              <td class="py-2 pr-3 text-right font-mono ${Math.abs(bal) < 0.005 ? 'text-zinc-500' : bal > 0 ? 'text-emerald-400' : 'text-red-400'}">${eur(bal)}</td>
               <td class="py-2 text-right">
                 <button data-toggle-acc="${esc(a.id)}" class="text-xs underline text-zinc-400 hover:text-zinc-200">
                   ${active ? 'aktiv' : 'inaktiv'}
                 </button>
               </td>
             </tr>`;
-          }).join('') || '<tr><td colspan="5" class="text-zinc-500 py-3">Keine Konten vorhanden.</td></tr>'}
+          }).join('') || '<tr><td colspan="7" class="text-zinc-500 py-3">Keine Konten vorhanden.</td></tr>'}
         </table>
       </div>
     </div>`;
