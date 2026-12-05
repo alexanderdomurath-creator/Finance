@@ -1,4 +1,6 @@
 // importer.js – CSV-Parser & Hauptbuch-Belegbuchung
+import { callWithRetry } from './ledger.js?v=11';
+
 export const BANK_PROFILES = {
   dkb_giro: {
     label: 'DKB Girokonto',
@@ -126,10 +128,15 @@ export class BankImporter {
   }
 
   /**
-   * Hauptfunktion: CSV einlesen, gegen 1900-Bons prüfen und als Belege buchen
+   * Hauptfunktion: CSV einlesen, vorhandene Hashes & Händler vorab abgleichen,
+   * gegen 1900-Bons prüfen und parallelisiert mit Timeout-Schutz buchen.
    */
-  async importCsvFile(file, profileKey, { bankAccountId, previewData, onProgress } = {}) {
+  async importCsvFile(file, profileKey, { bankAccountId, previewData, signal, onProgress } = {}) {
     const emit = (payload) => { if (onProgress) onProgress(payload); };
+    const notifyRetry = (attempt, err) => emit({
+      phase: 'retry',
+      message: `Verbindung langsam – Wiederholung #${attempt} (${err.message || err})…`
+    });
 
     emit({ phase: 'parse', message: 'Lese und prüfe CSV-Umsätze…', done: 0, total: 0 });
     const preview = previewData || await this.previewCsvFile(file, profileKey);
@@ -148,120 +155,217 @@ export class BankImporter {
       ignoredZero: preview.ignoredZero,
       skippedInvalid: preview.skippedInvalid,
       openEmberCandidates: 0,
+      aborted: false,
       total: preview.rows.length
     };
-    const dailyCounters = new Map();
 
-    // Offene ember-Kassenbons (Konto 1900) einmalig vorladen
-    emit({ phase: 'ember', message: 'Lade offene Kassenbons (Konto 1900)…', done: 0, total: stats.total, stats: { ...stats } });
-    const openEmberDocs = await this.fetchOpenEmberReceipts();
+    if (!preview.rows.length) {
+      emit({ phase: 'done', done: 0, total: 0, stats: { ...stats } });
+      return stats;
+    }
+
+    // 1. Alle raw_hashes vorab im Speicher berechnen
+    const dailyCounters = new Map();
+    const prepared = [];
+    for (let idx = 0; idx < preview.rows.length; idx++) {
+      const tx = preview.rows[idx];
+      const baseKey = tx.ref || `${targetBankAccountId}|${tx.postingDate}|${tx.amount.toFixed(2)}|${tx.counterparty}|${tx.purpose}`;
+      const count = (dailyCounters.get(baseKey) || 0) + 1;
+      dailyCounters.set(baseKey, count);
+      const rawHash = await sha256(tx.ref ? baseKey : `${baseKey}#${count}`);
+      prepared.push({ idx, tx, rawHash });
+    }
+
+    // 2. Bereits gebuchte Hashes im Datumsbereich in einem Rutsch laden (überspringt bereits gebuchte Zeilen sofort!)
+    emit({ phase: 'dedupe', message: 'Prüfe bereits gebuchte Umsätze im Hauptbuch…', done: 0, total: stats.total, stats: { ...stats } });
+    const existingHashes = await this.fetchExistingHashes(prepared, notifyRetry);
+
+    // 3. Offene Ember-Kassenbons (1900) & Händler-Stammdaten vorladen
+    emit({ phase: 'ember', message: 'Lade offene Kassenbons (1900) & Händlerregeln…', done: 0, total: stats.total, stats: { ...stats } });
+    const openEmberDocs = await this.fetchOpenEmberReceipts(notifyRetry);
     stats.openEmberCandidates = openEmberDocs.length;
+
+    const newMerchantNames = prepared
+      .filter(p => !existingHashes.has(p.rawHash))
+      .map(p => p.tx.counterparty);
+    if (newMerchantNames.length && typeof this.ledger.preloadMerchants === 'function') {
+      await this.ledger.preloadMerchants(newMerchantNames, notifyRetry);
+    }
 
     emit({
       phase: 'booking',
-      message: stats.total ? `Starte Verbuchung von ${stats.total} Umsätzen…` : 'Keine buchbaren Umsätze.',
+      message: `Starte Verbuchung von ${stats.total} Umsätzen…`,
       done: 0,
       total: stats.total,
       stats: { ...stats }
     });
 
-    for (let idx = 0; idx < preview.rows.length; idx++) {
-      const tx = preview.rows[idx];
+    // 4. Verbuchung mit kontrollierter Parallelität (4 Worker)
+    // Synchroner Cursor + synchrones Reservieren von openEmberDocs verhindert Race-Conditions.
+    let cursor = 0;
+    let completed = 0;
+    const CONCURRENCY = 4;
 
-      // Deterministischer Hash inkl. Tageszähler bei identischen Mehrfachbuchungen
-      const baseKey = tx.ref || `${targetBankAccountId}|${tx.postingDate}|${tx.amount.toFixed(2)}|${tx.counterparty}|${tx.purpose}`;
-      const count = (dailyCounters.get(baseKey) || 0) + 1;
-      dailyCounters.set(baseKey, count);
-      const rawHash = await sha256(tx.ref ? baseKey : `${baseKey}#${count}`);
+    const worker = async () => {
+      while (cursor < prepared.length) {
+        if (signal?.aborted) {
+          stats.aborted = true;
+          return;
+        }
+        const entry = prepared[cursor++];
+        const { idx, tx, rawHash } = entry;
 
-      let outcome = 'booked';
-      let targetAccount = '4990';
-
-      // 1. Prüfen: Passt ein offener ember-Kassenbon auf Konto 1900? (Nur bei Abbuchungen)
-      const matchedReceipt = tx.amount < 0
-        ? this.findMatchingEmberReceipt(tx, openEmberDocs)
-        : null;
-
-      if (matchedReceipt) {
-        try {
-          await this.ledger.clearEmberReceiptWithBank({
-            emberDocId: matchedReceipt.id,
-            bankAccountId: targetBankAccountId,
-            bankAmount: tx.amount,
-            postingDate: tx.postingDate,
-            rawHash
+        // Vorab bekannter Hash -> 0 ms lokaler Skip ohne RPC!
+        if (existingHashes.has(rawHash)) {
+          stats.skippedDuplicates++;
+          completed++;
+          emit({
+            phase: 'booking',
+            done: completed,
+            total: stats.total,
+            stats: { ...stats },
+            item: {
+              index: idx + 1,
+              postingDate: tx.postingDate,
+              counterparty: tx.counterparty || 'Buchung',
+              purpose: tx.purpose || '',
+              amount: tx.amount,
+              outcome: 'duplicate',
+              targetAccount: '–'
+            }
           });
-          const mIdx = openEmberDocs.indexOf(matchedReceipt);
-          if (mIdx > -1) openEmberDocs.splice(mIdx, 1);
-          stats.clearedEmber++;
-          outcome = 'cleared_ember';
-          targetAccount = '1900';
-        } catch (err) {
-          if (err.code === '23505') {
+          continue;
+        }
+
+        // Synchron in JS reservieren, damit kein zweiter Worker denselben Bon greift
+        let matchedReceipt = null;
+        if (tx.amount < 0 && openEmberDocs.length) {
+          matchedReceipt = this.findMatchingEmberReceipt(tx, openEmberDocs);
+          if (matchedReceipt) {
+            const mIdx = openEmberDocs.indexOf(matchedReceipt);
+            if (mIdx > -1) openEmberDocs.splice(mIdx, 1);
+          }
+        }
+
+        let outcome = 'booked_4990';
+        let targetAccount = '4990';
+
+        if (matchedReceipt) {
+          try {
+            await this.ledger.clearEmberReceiptWithBank({
+              emberDocId: matchedReceipt.id,
+              bankAccountId: targetBankAccountId,
+              bankAmount: tx.amount,
+              postingDate: tx.postingDate,
+              rawHash,
+              onRetry: notifyRetry
+            });
+            stats.clearedEmber++;
+            outcome = 'cleared_ember';
+            targetAccount = '1900';
+          } catch (err) {
+            if (err.code === '23505') {
+              stats.skippedDuplicates++;
+              outcome = 'duplicate';
+              // Reservierung zurückgeben, da diese Bankzeile schon existierte
+              openEmberDocs.push(matchedReceipt);
+            } else {
+              openEmberDocs.push(matchedReceipt);
+              throw err;
+            }
+          }
+        } else {
+          const res = await this.ledger.postBankTransaction({
+            docDate: tx.docDate || tx.postingDate,
+            postingDate: tx.postingDate,
+            bankAccountId: targetBankAccountId,
+            amount: tx.amount,
+            counterparty: tx.counterparty,
+            purpose: tx.purpose,
+            rawHash,
+            onRetry: notifyRetry
+          });
+
+          targetAccount = res?.targetAccountId || '4990';
+          if (res?.skipped) {
             stats.skippedDuplicates++;
             outcome = 'duplicate';
-          } else {
-            throw err;
+          } else if (res?.id) {
+            stats.booked++;
+            if (targetAccount === '4990') {
+              stats.unassigned4990++;
+              outcome = 'booked_4990';
+            } else {
+              stats.autoCategorized++;
+              outcome = 'booked_rule';
+            }
           }
         }
-      } else {
-        // 2. Reguläre Belegbuchung (Soll/Haben gegen Händler-Konto oder 4990 Klärungskonto)
-        const res = await this.ledger.postBankTransaction({
-          docDate: tx.docDate || tx.postingDate,
-          postingDate: tx.postingDate,
-          bankAccountId: targetBankAccountId,
-          amount: tx.amount,
-          counterparty: tx.counterparty,
-          purpose: tx.purpose,
-          rawHash
+
+        existingHashes.add(rawHash);
+        completed++;
+        emit({
+          phase: 'booking',
+          done: completed,
+          total: stats.total,
+          stats: { ...stats },
+          item: {
+            index: idx + 1,
+            postingDate: tx.postingDate,
+            counterparty: tx.counterparty || 'Buchung',
+            purpose: tx.purpose || '',
+            amount: tx.amount,
+            outcome,
+            targetAccount
+          }
         });
-
-        targetAccount = res?.targetAccountId || '4990';
-        if (res?.skipped) {
-          stats.skippedDuplicates++;
-          outcome = 'duplicate';
-        } else if (res?.id) {
-          stats.booked++;
-          if (targetAccount === '4990') {
-            stats.unassigned4990++;
-            outcome = 'booked_4990';
-          } else {
-            stats.autoCategorized++;
-            outcome = 'booked_rule';
-          }
-        }
       }
+    };
 
-      emit({
-        phase: 'booking',
-        done: idx + 1,
-        total: stats.total,
-        stats: { ...stats },
-        item: {
-          index: idx + 1,
-          postingDate: tx.postingDate,
-          counterparty: tx.counterparty || 'Buchung',
-          purpose: tx.purpose || '',
-          amount: tx.amount,
-          outcome,
-          targetAccount
-        }
-      });
-    }
+    await Promise.all(Array.from({ length: Math.min(CONCURRENCY, prepared.length) }, () => worker()));
 
-    emit({ phase: 'done', done: stats.total, total: stats.total, stats: { ...stats } });
+    emit({ phase: stats.aborted ? 'aborted' : 'done', done: completed, total: stats.total, stats: { ...stats } });
     return stats;
+  }
+
+  /**
+   * Lädt vorhandene raw_hashes im relevanten Zeitraum (paginiert, mit Timeout)
+   */
+  async fetchExistingHashes(prepared, onRetry = null) {
+    const known = new Set();
+    try {
+      const dates = prepared.map(p => p.tx.postingDate).filter(Boolean).sort();
+      for (let from = 0; ; from += 1000) {
+        const { data, error } = await callWithRetry(
+          () => {
+            let q = this.sb.from('fin_documents').select('raw_hash').not('raw_hash', 'is', null);
+            if (dates.length) q = q.gte('posting_date', dates[0]).lte('posting_date', dates.at(-1));
+            return q.range(from, from + 999);
+          },
+          { timeoutMs: 12000, retries: 1, label: 'Duplikat-Vorabprüfung', onRetry }
+        );
+        if (error) throw error;
+        (data || []).forEach(r => { if (r.raw_hash) known.add(r.raw_hash); });
+        if (!data || data.length < 1000) break;
+      }
+    } catch (e) {
+      console.warn('Vorab-Hash-Prüfung übersprungen (DB-Constraint schützt weiterhin):', e.message || e);
+    }
+    return known;
   }
 
   /**
    * Lädt offene Kassenbon-Belege aus ember (Status 'open', Quelle 'ember_receipt')
    */
-  async fetchOpenEmberReceipts() {
-    const { data, error } = await this.sb
-      .from('fin_documents')
-      .select('id, doc_date, total_amount, fin_merchants(name)')
-      .eq('source', 'ember_receipt')
-      .eq('status', 'open');
+  async fetchOpenEmberReceipts(onRetry = null) {
+    const { data, error } = await callWithRetry(
+      () => this.sb
+        .from('fin_documents')
+        .select('id, doc_date, total_amount, fin_merchants(name)')
+        .eq('source', 'ember_receipt')
+        .eq('status', 'open'),
+      { timeoutMs: 12000, retries: 1, label: 'Offene Ember-Bons laden', onRetry }
+    );
 
     if (error) throw error;
     return data || [];

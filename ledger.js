@@ -1,4 +1,29 @@
 // ledger.js – Hauptbuch Service-Layer für Stash
+
+export async function callWithRetry(fn, { timeoutMs = 15000, retries = 2, label = 'Supabase-Anfrage', onRetry = null } = {}) {
+  let lastErr = null;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    let timer = null;
+    try {
+      const res = await Promise.race([
+        fn(),
+        new Promise((_, rej) => {
+          timer = setTimeout(() => rej(new Error(`${label}: Zeitüberschreitung nach ${Math.round(timeoutMs / 1000)} s`)), timeoutMs);
+        })
+      ]);
+      clearTimeout(timer);
+      return res;
+    } catch (err) {
+      clearTimeout(timer);
+      lastErr = err;
+      if (attempt === retries) throw err;
+      if (onRetry) onRetry(attempt + 1, err);
+      await new Promise(r => setTimeout(r, 1000 * (attempt + 1)));
+    }
+  }
+  throw lastErr;
+}
+
 export class LedgerService {
   constructor(supabase) {
     this.sb = supabase;
@@ -10,9 +35,51 @@ export class LedgerService {
   }
 
   /**
+   * Alle vorkommenden Händler vorab in 100er-Paketen anlegen & cachen
+   * (spart hunderte Einzel-Requests beim CSV-Import)
+   */
+  async preloadMerchants(names, onRetry = null) {
+    const uniqueNames = [...new Map(
+      (names || [])
+        .map(n => String(n || '').trim())
+        .filter(Boolean)
+        .map(n => [n.toLowerCase(), n])
+    ).values()];
+
+    if (!uniqueNames.length) return;
+
+    const CHUNK = 100;
+    for (let i = 0; i < uniqueNames.length; i += CHUNK) {
+      const batch = uniqueNames.slice(i, i + CHUNK).map(name => ({ name }));
+      try {
+        const { data } = await callWithRetry(
+          () => this.sb.from('fin_merchants').upsert(batch, { onConflict: 'user_id,name', ignoreDuplicates: true }).select(),
+          { timeoutMs: 15000, retries: 1, label: 'Händler anlegen', onRetry }
+        );
+        (data || []).forEach(m => {
+          if (m?.name) this.merchantCache.set(m.name.trim().toLowerCase(), m);
+        });
+      } catch (e) {
+        console.warn('Batch-Upsert fin_merchants übersprungen:', e.message || e);
+      }
+    }
+
+    // Alle vorhandenen Händler inkl. gespeicherter default_account_id laden
+    try {
+      const { data } = await callWithRetry(
+        () => this.sb.from('fin_merchants').select('id, name, default_account_id').limit(5000),
+        { timeoutMs: 15000, retries: 1, label: 'Händlerregeln laden', onRetry }
+      );
+      (data || []).forEach(m => {
+        if (m?.name) this.merchantCache.set(m.name.trim().toLowerCase(), m);
+      });
+    } catch (e) {
+      console.warn('Laden fin_merchants übersprungen:', e.message || e);
+    }
+  }
+
+  /**
    * 1. Einzelnen Bankumsatz als ausgeglichenen Beleg verbuchen
-   * bankAccountId: z.B. '1010' (DKB Giro) oder '2110' (DKB Visa)
-   * amount: Positiv = Eingang auf Bankkonto, Negativ = Abbuchung vom Bankkonto
    */
   async postBankTransaction({
     docDate,
@@ -22,17 +89,14 @@ export class LedgerService {
     counterparty,
     purpose,
     rawHash,
-    targetAccountId = '4990' // Standard: Klärungskonto bis zur Kategorisierung
+    targetAccountId = '4990',
+    onRetry = null
   }) {
-    if (amount === 0) return null; // 0,00 € DKB-Infozeilen überspringen
+    if (amount === 0) return null;
 
-    // Optional: Händler anlegen/finden & Default-Konto prüfen
-    const merchant = await this.upsertMerchant(counterparty);
+    const merchant = await this.upsertMerchant(counterparty, onRetry);
     const resolvedTarget = merchant?.default_account_id || targetAccountId;
 
-    // Soll = positiv, Haben = negativ
-    // Eingang auf Bank (+100): Soll Bank (+100), Haben Ertrag/Klärung (-100)
-    // Ausgang von Bank (-50): Soll Aufwand/Klärung (+50), Haben Bank (-50)
     const items = [
       {
         account_id: bankAccountId,
@@ -46,20 +110,22 @@ export class LedgerService {
       }
     ];
 
-    const { data, error } = await this.sb.rpc('fin_post_document', {
-      p_doc_date: docDate,
-      p_posting_date: postingDate || docDate,
-      p_merchant_id: merchant?.id || null,
-      p_total_amount: Math.abs(amount),
-      p_status: resolvedTarget === '4990' ? 'open' : 'cleared',
-      p_source: 'bank_import',
-      p_raw_hash: rawHash,
-      p_ember_receipt_id: null,
-      p_items: items
-    });
+    const { data, error } = await callWithRetry(
+      () => this.sb.rpc('fin_post_document', {
+        p_doc_date: docDate,
+        p_posting_date: postingDate || docDate,
+        p_merchant_id: merchant?.id || null,
+        p_total_amount: Math.abs(amount),
+        p_status: resolvedTarget === '4990' ? 'open' : 'cleared',
+        p_source: 'bank_import',
+        p_raw_hash: rawHash,
+        p_ember_receipt_id: null,
+        p_items: items
+      }),
+      { timeoutMs: 15000, retries: 2, label: 'Beleg buchen', onRetry }
+    );
 
     if (error) {
-      // Duplikat über raw_hash (Postgres Error 23505) still überspringen
       if (error.code === '23505') return { skipped: true, targetAccountId: resolvedTarget };
       throw error;
     }
@@ -68,24 +134,24 @@ export class LedgerService {
 
   /**
    * 2. Beleg neu kategorisieren oder splitten (Storno-Prinzip!)
-   * splits: Array von { account_id, amount, description } (Vorzeichen wie Bankbewegung oder als Soll/Haben)
    */
   async reclassifyOrSplitDocument(origDocId, bankAccountId, bankAmount, newSplits) {
-    // 1. Ursprungsbeleg lesen, bevor storniert wird
-    const { data: origDoc, error: origErr } = await this.sb
-      .from('fin_documents')
-      .select('doc_date, posting_date, merchant_id, source, ember_receipt_id')
-      .eq('id', origDocId)
-      .single();
+    const { data: origDoc, error: origErr } = await callWithRetry(
+      () => this.sb
+        .from('fin_documents')
+        .select('doc_date, posting_date, merchant_id, source, ember_receipt_id')
+        .eq('id', origDocId)
+        .single(),
+      { timeoutMs: 12000, retries: 1, label: 'Ursprungsbeleg lesen' }
+    );
     if (origErr) throw origErr;
 
-    // 2. Alten Beleg sauber stornieren
-    const { error: revErr } = await this.sb.rpc('fin_reverse_document', {
-      p_doc_id: origDocId
-    });
+    const { error: revErr } = await callWithRetry(
+      () => this.sb.rpc('fin_reverse_document', { p_doc_id: origDocId }),
+      { timeoutMs: 12000, retries: 1, label: 'Beleg stornieren' }
+    );
     if (revErr) throw revErr;
 
-    // 3. Neuen Split-Beleg aufbauen (Bankseite + Gegenpositionen)
     const items = [
       {
         account_id: bankAccountId,
@@ -94,22 +160,25 @@ export class LedgerService {
       },
       ...newSplits.map(s => ({
         account_id: s.account_id,
-        amount: Number(s.amount.toFixed(2)), // Muss in Summe -bankAmount ergeben!
+        amount: Number(s.amount.toFixed(2)),
         description: s.description || ''
       }))
     ];
 
-    const { data, error } = await this.sb.rpc('fin_post_document', {
-      p_doc_date: origDoc.doc_date,
-      p_posting_date: origDoc.posting_date,
-      p_merchant_id: origDoc.merchant_id,
-      p_total_amount: Math.abs(bankAmount),
-      p_status: 'cleared',
-      p_source: origDoc.source,
-      p_raw_hash: null, // Hash gehört dem Originalbeleg als Import-Sperre
-      p_ember_receipt_id: origDoc.ember_receipt_id,
-      p_items: items
-    });
+    const { data, error } = await callWithRetry(
+      () => this.sb.rpc('fin_post_document', {
+        p_doc_date: origDoc.doc_date,
+        p_posting_date: origDoc.posting_date,
+        p_merchant_id: origDoc.merchant_id,
+        p_total_amount: Math.abs(bankAmount),
+        p_status: 'cleared',
+        p_source: origDoc.source,
+        p_raw_hash: null,
+        p_ember_receipt_id: origDoc.ember_receipt_id,
+        p_items: items
+      }),
+      { timeoutMs: 12000, retries: 1, label: 'Neuen Split-Beleg buchen' }
+    );
 
     if (error) throw error;
     return data;
@@ -121,11 +190,11 @@ export class LedgerService {
   async clearEmberReceiptWithBank({
     emberDocId,
     bankAccountId,
-    bankAmount, // z.B. -45.20
+    bankAmount,
     postingDate,
-    rawHash
+    rawHash,
+    onRetry = null
   }) {
-    // Ausgleichsbuchung: Soll 1900 Verrechnungskonto (+45.20) an Haben 1010 Bank (-45.20)
     const items = [
       {
         account_id: '1900',
@@ -139,39 +208,44 @@ export class LedgerService {
       }
     ];
 
-    const { data: clearingDocId, error } = await this.sb.rpc('fin_post_document', {
-      p_doc_date: postingDate,
-      p_posting_date: postingDate,
-      p_merchant_id: null,
-      p_total_amount: Math.abs(bankAmount),
-      p_status: 'cleared',
-      p_source: 'bank_import',
-      p_raw_hash: rawHash,
-      p_ember_receipt_id: null,
-      p_items: items
-    });
+    const { data: clearingDocId, error } = await callWithRetry(
+      () => this.sb.rpc('fin_post_document', {
+        p_doc_date: postingDate,
+        p_posting_date: postingDate,
+        p_merchant_id: null,
+        p_total_amount: Math.abs(bankAmount),
+        p_status: 'cleared',
+        p_source: 'bank_import',
+        p_raw_hash: rawHash,
+        p_ember_receipt_id: null,
+        p_items: items
+      }),
+      { timeoutMs: 15000, retries: 2, label: 'Ember-Bon ausgleichen', onRetry }
+    );
     if (error) throw error;
 
-    // Ursprünglichen ember-Vorerfassungsbeleg auf 'cleared' setzen
-    await this.sb
-      .from('fin_documents')
-      .update({ status: 'cleared' })
-      .eq('id', emberDocId);
+    await callWithRetry(
+      () => this.sb.from('fin_documents').update({ status: 'cleared' }).eq('id', emberDocId),
+      { timeoutMs: 12000, retries: 1, label: 'Ember-Bon Status setzen', onRetry }
+    );
 
     return clearingDocId;
   }
 
-  async upsertMerchant(name) {
+  async upsertMerchant(name, onRetry = null) {
     if (!name) return null;
     const cleanName = name.trim();
     if (!cleanName) return null;
     const key = cleanName.toLowerCase();
     if (this.merchantCache.has(key)) return this.merchantCache.get(key);
-    const { data } = await this.sb
-      .from('fin_merchants')
-      .upsert({ name: cleanName }, { onConflict: 'user_id,name' })
-      .select()
-      .single();
+    const { data } = await callWithRetry(
+      () => this.sb
+        .from('fin_merchants')
+        .upsert({ name: cleanName }, { onConflict: 'user_id,name' })
+        .select()
+        .single(),
+      { timeoutMs: 12000, retries: 1, label: 'Händler speichern', onRetry }
+    );
     if (data) this.merchantCache.set(key, data);
     return data;
   }

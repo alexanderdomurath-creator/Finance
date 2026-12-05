@@ -1,7 +1,7 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
-import { LedgerService } from './ledger.js?v=10';
-import { BankImporter, BANK_PROFILES } from './importer.js?v=10';
-import { JournalController } from './journalView.js?v=10';
+import { LedgerService } from './ledger.js?v=11';
+import { BankImporter, BANK_PROFILES } from './importer.js?v=11';
+import { JournalController } from './journalView.js?v=11';
 
 const SUPABASE_URL = 'https://odaxtofsxgzptrmwmpge.supabase.co';           // gleiches Projekt wie Fuel & Flow
 const SUPABASE_ANON_KEY = 'sb_publishable_g6QltrJ_o277vLibdAx8AQ_XY74jXcq'; // publishable Key, Schutz liegt in RLS
@@ -393,6 +393,9 @@ async function runImport() {
   const total = p.preview.rows.length;
   const startedAt = performance.now();
   const recentItems = [];
+  const abortCtrl = new AbortController();
+  let wakeLock = null;
+  try { wakeLock = await navigator.wakeLock?.request('screen'); } catch {}
 
   // Steuerelemente während des Laufs sperren
   if ($('imp-profile')) $('imp-profile').disabled = true;
@@ -405,11 +408,11 @@ async function runImport() {
       <!-- Phasen-Stepper -->
       <div class="grid grid-cols-3 gap-2 text-xs">
         <div id="step-parse" class="flex items-center gap-2 px-3 py-2 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-300">
-          <span>✓</span><span class="truncate font-medium">1. CSV geprüft (${total})</span>
+          <span>✓</span><span class="truncate font-medium">1. CSV (${total})</span>
         </div>
-        <div id="step-ember" class="flex items-center gap-2 px-3 py-2 rounded-lg bg-zinc-950 border border-zinc-800 text-zinc-400">
+        <div id="step-ember" class="flex items-center gap-2 px-3 py-2 rounded-lg bg-zinc-950 border border-zinc-800 text-zinc-300">
           <span id="step-ember-icon" class="inline-block w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-          <span id="step-ember-text" class="truncate">2. Ember-Bons (1900)…</span>
+          <span id="step-ember-text" class="truncate">2. Vorabgleich…</span>
         </div>
         <div id="step-book" class="flex items-center gap-2 px-3 py-2 rounded-lg bg-zinc-950 border border-zinc-800 text-zinc-500">
           <span id="step-book-icon">3.</span>
@@ -424,12 +427,17 @@ async function runImport() {
             <span id="prog-pct" class="text-xl font-mono font-bold text-emerald-400">0 %</span>
             <span id="prog-count" class="text-xs font-mono text-zinc-400">0 / ${total} Belege</span>
           </div>
-          <span id="prog-eta" class="text-xs text-zinc-500 font-mono">Starte…</span>
+          <div class="flex items-center gap-3">
+            <span id="prog-eta" class="text-xs text-zinc-500 font-mono">Vorbereitung…</span>
+            <button type="button" id="btn-abort-import" class="text-xs px-2.5 py-1 rounded bg-zinc-800 hover:bg-red-950/60 hover:text-red-300 text-zinc-300 border border-zinc-700">
+              Pausieren / Stopp
+            </button>
+          </div>
         </div>
         <div class="h-2.5 w-full bg-zinc-950 rounded-full overflow-hidden border border-zinc-800">
           <div id="prog-bar" class="h-full bg-gradient-to-r from-emerald-600 to-emerald-400 transition-all duration-150" style="width: 0%"></div>
         </div>
-        <p id="prog-current" class="text-xs text-zinc-400 mt-2 truncate">Bereite Verbuchung vor…</p>
+        <p id="prog-current" class="text-xs text-zinc-400 mt-2 truncate">Prüfe vorhandene Buchungen im Hauptbuch…</p>
       </div>
 
       <!-- Live-Zähler -->
@@ -471,20 +479,36 @@ async function runImport() {
     if ($('imp-profile')) $('imp-profile').disabled = false;
     if ($('imp-acc')) $('imp-acc').disabled = false;
     if ($('imp-file-clear')) $('imp-file-clear').disabled = false;
+    if ($('btn-abort-import')) $('btn-abort-import').classList.add('hidden');
+    if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
   };
+
+  $('btn-abort-import').onclick = () => {
+    $('btn-abort-import').disabled = true;
+    $('btn-abort-import').textContent = 'Stoppe…';
+    abortCtrl.abort();
+  };
+
+  let bookingStartedAt = null;
 
   try {
     const stats = await importer.importCsvFile(p.file, p.profileKey, {
       bankAccountId: targetAcc,
       previewData: p.preview,
+      signal: abortCtrl.signal,
       onProgress: (ev) => {
+        if ((ev.phase === 'dedupe' || ev.phase === 'ember' || ev.phase === 'retry') && ev.message && $('prog-current')) {
+          $('prog-current').textContent = ev.message;
+        }
+
         if (ev.phase === 'booking' && ev.done === 0) {
+          bookingStartedAt = performance.now();
           const stEmber = $('step-ember');
           if (stEmber) {
             stEmber.className = 'flex items-center gap-2 px-3 py-2 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-300';
             $('step-ember-icon').className = '';
             $('step-ember-icon').textContent = '✓';
-            $('step-ember-text').textContent = `2. Bons (${ev.stats.openEmberCandidates} offen)`;
+            $('step-ember-text').textContent = `2. Abgleich (${ev.stats.openEmberCandidates} Bons)`;
           }
           const stBook = $('step-book');
           if (stBook) {
@@ -508,12 +532,13 @@ async function runImport() {
           if ($('prog-count')) $('prog-count').textContent = `${ev.done} / ${ev.total} Belege`;
           if ($('prog-bar')) $('prog-bar').style.width = `${pct}%`;
 
-          const elapsedSec = (performance.now() - startedAt) / 1000;
-          if (ev.done > 0 && ev.done < ev.total && elapsedSec > 0.4) {
-            const remSec = Math.max(1, Math.round(((ev.total - ev.done) / ev.done) * elapsedSec));
+          const elapsedTotal = (performance.now() - startedAt) / 1000;
+          const elapsedBook = ((performance.now() - (bookingStartedAt || startedAt)) / 1000);
+          if (ev.done > 0 && ev.done < ev.total && elapsedBook > 0.3) {
+            const remSec = Math.max(1, Math.round(((ev.total - ev.done) / ev.done) * elapsedBook));
             if ($('prog-eta')) $('prog-eta').textContent = `~${remSec} s verbleibend`;
           } else if (ev.done === ev.total) {
-            if ($('prog-eta')) $('prog-eta').textContent = `Fertig in ${elapsedSec.toFixed(1).replace('.', ',')} s`;
+            if ($('prog-eta')) $('prog-eta').textContent = `Fertig in ${elapsedTotal.toFixed(1).replace('.', ',')} s`;
           }
         }
 
@@ -521,37 +546,44 @@ async function runImport() {
           if ($('prog-current')) {
             $('prog-current').textContent = `Verarbeite #${ev.item.index}: ${ev.item.postingDate} · ${ev.item.counterparty} (${eur(ev.item.amount)})`;
           }
-          recentItems.unshift(ev.item);
-          if (recentItems.length > 6) recentItems.pop();
-          if ($('prog-feed')) {
-            $('prog-feed').innerHTML = recentItems.map(it => `
-              <div class="flex items-center justify-between gap-2 py-1 border-t border-zinc-900 first:border-t-0">
-                <div class="flex items-center gap-2 min-w-0">
-                  ${outcomeBadgeHtml(it)}
-                  <span class="text-zinc-500 shrink-0">${esc(it.postingDate)}</span>
-                  <span class="text-zinc-200 truncate font-sans">${esc(it.counterparty)}</span>
+          // Im Live-Feed echte Buchungen bevorzugen (oder Duplikate nur zeigen, solange noch nichts Neues kam)
+          if (ev.item.outcome !== 'duplicate' || recentItems.length < 3) {
+            recentItems.unshift(ev.item);
+            if (recentItems.length > 6) recentItems.pop();
+            if ($('prog-feed')) {
+              $('prog-feed').innerHTML = recentItems.map(it => `
+                <div class="flex items-center justify-between gap-2 py-1 border-t border-zinc-900 first:border-t-0">
+                  <div class="flex items-center gap-2 min-w-0">
+                    ${outcomeBadgeHtml(it)}
+                    <span class="text-zinc-500 shrink-0">${esc(it.postingDate)}</span>
+                    <span class="text-zinc-200 truncate font-sans">${esc(it.counterparty)}</span>
+                  </div>
+                  <span class="shrink-0 ${it.amount < 0 ? 'text-zinc-300' : 'text-emerald-400'}">${it.amount >= 0 ? '+' : ''}${eur(it.amount)}</span>
                 </div>
-                <span class="shrink-0 ${it.amount < 0 ? 'text-zinc-300' : 'text-emerald-400'}">${it.amount >= 0 ? '+' : ''}${eur(it.amount)}</span>
-              </div>
-            `).join('');
+              `).join('');
+            }
           }
         }
       }
     });
 
-    // Schritt 3 auf erledigt setzen
+    // Schritt 3 Status setzen
     const stBook = $('step-book');
     if (stBook) {
-      stBook.className = 'flex items-center gap-2 px-3 py-2 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-300';
+      stBook.className = stats.aborted
+        ? 'flex items-center gap-2 px-3 py-2 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-300'
+        : 'flex items-center gap-2 px-3 py-2 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-300';
       $('step-book-icon').className = '';
-      $('step-book-icon').textContent = '✓';
-      $('step-book-text').textContent = '3. Verbucht';
+      $('step-book-icon').textContent = stats.aborted ? '⏸' : '✓';
+      $('step-book-text').textContent = stats.aborted ? '3. Pausiert' : '3. Verbucht';
     }
     if ($('prog-current')) {
-      $('prog-current').innerHTML = `<span class="text-emerald-400 font-medium">✓ Verbuchung vollständig abgeschlossen.</span>`;
+      $('prog-current').innerHTML = stats.aborted
+        ? `<span class="text-amber-300 font-medium">⏸ Vorgang angehalten – bereits gebuchte Belege sind gespeichert. Ein erneuter Import setzt nahtlos beim Rest fort.</span>`
+        : `<span class="text-emerald-400 font-medium">✓ Verbuchung vollständig abgeschlossen.</span>`;
     }
 
-    pendingImport = null;
+    if (!stats.aborted) pendingImport = null;
     unlockControls();
 
     const act = $('prog-actions');
@@ -560,12 +592,14 @@ async function runImport() {
       act.innerHTML = `
         <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-zinc-800">
           <div class="flex flex-wrap gap-2">
-            <button id="btn-goto-journal" class="${BTN}">Zum Buchungsjournal →</button>
+            ${stats.aborted ? `<button id="btn-resume-import" class="${BTN}">Restliche Umsätze weiterbuchen</button>` : ''}
+            <button id="btn-goto-journal" class="${stats.aborted ? 'px-3 py-2 text-sm rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200' : BTN}">Zum Buchungsjournal →</button>
             ${stats.unassigned4990 > 0 ? `<button id="btn-goto-4990" class="bg-amber-600 hover:bg-amber-500 rounded px-3 py-2 text-sm text-white font-medium">${stats.unassigned4990} offene Belege (4990) klären →</button>` : ''}
           </div>
           <button id="btn-import-more" class="px-3 py-2 text-sm rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300">Weitere CSV importieren</button>
         </div>`;
 
+      if ($('btn-resume-import')) $('btn-resume-import').onclick = () => runImport();
       $('btn-goto-journal').onclick = () => {
         journal.filterMode = 'active';
         currentTab = 'tx';
