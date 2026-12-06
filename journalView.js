@@ -627,9 +627,10 @@ export class JournalController {
 
   async refresh() {
     const token = ++this.fetchToken;
+    const wasAllLoaded = !this.hasMoreDocs && this.rawDocuments.length > (Number(this.loadLimit) || 300);
     this.loadingAll = false;
     this.historyIndex = null;
-    const data = await this.fetchDocuments(this.hasActiveSearch());
+    const data = await this.fetchDocuments(this.hasActiveSearch() || wasAllLoaded);
     if (token !== this.fetchToken) return;
     this.rawDocuments = data;
     const activeDocIds = new Set(data.filter(d => d.status !== 'reversed').map(d => String(d.id)));
@@ -4168,9 +4169,23 @@ export class JournalController {
       this.setModalProgress(80, 'Belege werden aktualisiert…');
       await this.refresh();
       this.setModalProgress(100, 'Fertig.');
-      if (stayOpen && newDocId && !wasPpPending) {
-        const newDoc = this.documents.find(d => String(d.id) === String(newDocId))
+      if (stayOpen && newDocId) {
+        let newDoc = this.documents.find(d => String(d.id) === String(newDocId))
           || this.rawDocuments.find(d => String(d.id) === String(newDocId));
+        if (!newDoc) {
+          const coCol = this.hasCoColumn && this.coAvailable ? ', cost_object_id, accrual_months' : '';
+          const notesCol = this.hasNotesColumn ? ', notes' : '';
+          const { data: fetchedDoc } = await this.sb
+            .from('fin_documents')
+            .select(`
+              id, doc_date, posting_date, total_amount, status, source, ember_receipt_id${notesCol},
+              fin_merchants ( id, name, default_account_id ),
+              fin_document_items ( id, line_no, account_id, amount, description${coCol} )
+            `)
+            .eq('id', newDocId)
+            .single();
+          if (fetchedDoc) newDoc = fetchedDoc;
+        }
         if (newDoc) {
           const inFiltered = this.getNavigableDocs().some(d => String(d.id) === String(newDocId));
           this.openModal(newDoc, null, { navAnchorIdx: !inFiltered && prevIdx >= 0 ? prevIdx : null });
