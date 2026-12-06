@@ -558,9 +558,69 @@
     return sortInternalOrdersByProximity(open, refDate).slice(0, limit);
   }
 
+  function orderPeriodYM(co) {
+    const py = Number(co?.period_year) || 0;
+    const pm = Number(co?.period_month) || 0;
+    if (py >= 1900) {
+      return { year: py, month: (pm >= 1 && pm <= 12) ? pm : null, source: 'period' };
+    }
+    const parsed = parseYearMonth(co?.valid_to || co?.valid_from);
+    if (parsed) return { year: parsed.year, month: parsed.month, source: 'valid' };
+    return { year: null, month: null, source: 'none' };
+  }
+
+  function filterOrdersForBulkClose(costObjects, { year = '', month = '', mode = 'exact', refDate = '', onlyBooked = false, usageMap = null } = {}) {
+    const open = (costObjects || []).filter(c => c.type === 'INTERNAL_ORDER' && c.status !== 'CLOSED');
+    const ref = parseYearMonth(refDate);
+    const getUsage = id => (usageMap instanceof Map ? (usageMap.get(id) || 0) : Number(usageMap?.[id] || 0));
+    const filtered = open.filter(co => {
+      if (onlyBooked && usageMap && getUsage(co.id) <= 0) return false;
+      const p = orderPeriodYM(co);
+      if (mode === 'before') {
+        if (!ref || p.year == null) return false;
+        if (p.month != null) return (p.year * 12 + (p.month - 1)) < ref.ym;
+        return p.year < ref.year;
+      }
+      if (mode === 'expired') {
+        return Boolean(co.valid_to && refDate && String(co.valid_to).slice(0, 10) < String(refDate).slice(0, 10));
+      }
+      if (year === 'none') {
+        if (p.year != null) return false;
+      } else if (year !== '' && year != null) {
+        if (p.year !== Number(year)) return false;
+      }
+      if (month === 'none') {
+        if (p.month != null) return false;
+      } else if (month !== '' && month != null) {
+        if (p.month !== Number(month)) return false;
+      }
+      return true;
+    });
+    return sortInternalOrdersByProximity(filtered, refDate || '');
+  }
+
+  function buildBulkCloseSuggestions(costObjects, { refDate = '' } = {}) {
+    const ref = parseYearMonth(refDate);
+    if (!ref) return [];
+    const prevMonth = ref.month === 1 ? 12 : ref.month - 1;
+    const prevYear = ref.month === 1 ? ref.year - 1 : ref.year;
+    const specs = [
+      { id: 'before', mode: 'before', label: 'Abgelaufene Monate', hint: `vor ${MONTH_NAMES[ref.month - 1].slice(0, 3)} ${ref.year}`, year: '', month: '' },
+      { id: 'prev_month', mode: 'exact', label: `${MONTH_NAMES[prevMonth - 1].slice(0, 3)} ${prevYear}`, hint: 'Letzter Monat', year: String(prevYear), month: String(prevMonth) },
+      { id: 'cur_month', mode: 'exact', label: `${MONTH_NAMES[ref.month - 1].slice(0, 3)} ${ref.year}`, hint: 'Aktueller Monat', year: String(ref.year), month: String(ref.month) },
+      { id: 'prev_year', mode: 'exact', label: `Jahr ${ref.year - 1}`, hint: 'Vorjahr', year: String(ref.year - 1), month: '' },
+      { id: 'expired', mode: 'expired', label: 'Gültigkeit abgelaufen', hint: 'Gültig bis < heute', year: '', month: '' }
+    ];
+    return specs.map(s => {
+      const matches = filterOrdersForBulkClose(costObjects, { year: s.year, month: s.month, mode: s.mode, refDate });
+      return { ...s, ids: matches.map(m => m.id), count: matches.length };
+    }).filter(s => s.count > 0);
+  }
+
   const api = {
     spreadAmount, costObjectReport, importCoverage,
     formatOrderPeriod, orderDateDistance, sortInternalOrdersByProximity, buildInternalOrderOptions, suggestNearbyInternalOrders,
+    orderPeriodYM, filterOrdersForBulkClose, buildBulkCloseSuggestions,
     CLEARING_ACCOUNT, EMBER_ACCOUNT, DB_NAMES, dbLevel, classify, accountMap, summaryAccountIds, periodRange, previousRange, shiftAnchor, addMonths, monthRange, monthLabel, monthShort,
     summarize, monthlySeries, balances, netWorth, openClearing, monthMatrix, toCsv, monthMatrixCsv, documentsCsv
   };

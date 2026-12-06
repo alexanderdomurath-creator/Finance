@@ -29,6 +29,9 @@ export class CostObjectController {
     this.usage = new Map();   // cost_object_id -> Anzahl Positionen
     this.available = true;    // false, solange die Migration fehlt
     this.editId = null;
+    this.bulkCloseOpen = false;
+    this.bulkFilter = { year: '', month: '', mode: 'exact', onlyBooked: false, activeSuggestion: '' };
+    this.bulkSelected = new Set();
   }
 
   async init(containerEl) {
@@ -128,11 +131,124 @@ export class CostObjectController {
     if (type === 'INTERNAL_ORDER' && window.FinReport?.sortInternalOrdersByProximity) {
       rows = window.FinReport.sortInternalOrdersByProximity(rows, '');
     }
+    const openOrders = type === 'INTERNAL_ORDER' ? rows.filter(o => o.status !== 'CLOSED') : [];
+    const bulkBtn = type === 'INTERNAL_ORDER'
+      ? `<button type="button" id="co-bulk-close-toggle" class="text-xs px-2.5 py-1 rounded-lg border ${this.bulkCloseOpen ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300' : 'border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-zinc-200'} flex items-center gap-1.5">Massenabschluss <span class="font-mono text-amber-300">(${openOrders.length})</span></button>`
+      : '';
     return `
       <div id="co-group-${type}" class="${CARD} mb-4 scroll-mt-16">
-        <h2 class="font-medium mb-2">${groupTitle(type, label)} (${rows.length})</h2>
+        <div class="flex items-center justify-between gap-2 mb-2">
+          <h2 class="font-medium">${groupTitle(type, label)} (${rows.length})</h2>
+          ${bulkBtn}
+        </div>
+        ${type === 'INTERNAL_ORDER' && this.bulkCloseOpen ? this.renderBulkClosePanel() : ''}
         <div class="divide-y divide-zinc-800/80">
           ${rows.length ? rows.map(o => this.renderRow(o)).join('') : '<p class="text-sm text-zinc-500 py-2">Noch keine angelegt.</p>'}
+        </div>
+      </div>`;
+  }
+
+  getBulkMatches() {
+    const todayIso = new Date().toISOString().slice(0, 10);
+    if (window.FinReport?.filterOrdersForBulkClose) {
+      return window.FinReport.filterOrdersForBulkClose(this.objects, {
+        ...this.bulkFilter,
+        refDate: todayIso,
+        usageMap: this.usage
+      });
+    }
+    return this.objects.filter(o => o.type === 'INTERNAL_ORDER' && o.status !== 'CLOSED');
+  }
+
+  selectAllBulkMatches() {
+    this.bulkSelected = new Set(this.getBulkMatches().map(o => o.id));
+  }
+
+  renderBulkClosePanel() {
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const curYear = Number(todayIso.slice(0, 4));
+    const suggestions = window.FinReport?.buildBulkCloseSuggestions
+      ? window.FinReport.buildBulkCloseSuggestions(this.objects, { refDate: todayIso })
+      : [];
+    const openOrders = this.objects.filter(o => o.type === 'INTERNAL_ORDER' && o.status !== 'CLOSED');
+    const yearSet = new Set([curYear]);
+    openOrders.forEach(o => {
+      const p = window.FinReport?.orderPeriodYM ? window.FinReport.orderPeriodYM(o) : { year: o.period_year };
+      if (p.year) yearSet.add(Number(p.year));
+    });
+    const years = [...yearSet].sort((a, b) => b - a);
+    const matches = this.getBulkMatches();
+    const selectedCount = matches.filter(m => this.bulkSelected.has(m.id)).length;
+
+    const sugHtml = suggestions.length
+      ? `<div class="flex flex-wrap items-center gap-1.5 mb-3">
+          <span class="text-xs text-zinc-400 mr-1">Vorschläge:</span>
+          ${suggestions.map(s => {
+            const active = this.bulkFilter.activeSuggestion === s.id;
+            return `<button type="button" data-co-bulk-sug="${esc(s.id)}" title="${esc(s.hint)}" class="text-xs px-2.5 py-1 rounded-full border transition ${active ? 'border-emerald-500 bg-emerald-500/20 text-emerald-200' : 'border-zinc-700 bg-zinc-800/80 hover:bg-zinc-700 text-zinc-200'}">${esc(s.label)} <span class="font-mono text-amber-300">(${s.count})</span></button>`;
+          }).join('')}
+        </div>`
+      : '';
+
+    const yearOpts = `<option value="" ${this.bulkFilter.year === '' ? 'selected' : ''}>Alle Jahre</option>` +
+      `<option value="none" ${this.bulkFilter.year === 'none' ? 'selected' : ''}>Ohne Jahr</option>` +
+      years.map(y => `<option value="${y}" ${String(this.bulkFilter.year) === String(y) ? 'selected' : ''}>${y}</option>`).join('');
+
+    const monthOpts = `<option value="" ${this.bulkFilter.month === '' ? 'selected' : ''}>Alle Monate</option>` +
+      `<option value="none" ${this.bulkFilter.month === 'none' ? 'selected' : ''}>Ohne Monat</option>` +
+      MONTHS.map((m, i) => `<option value="${i + 1}" ${String(this.bulkFilter.month) === String(i + 1) ? 'selected' : ''}>${String(i + 1).padStart(2, '0')} – ${m}</option>`).join('');
+
+    const rowsHtml = matches.length
+      ? matches.map(o => {
+          const checked = this.bulkSelected.has(o.id);
+          const used = this.usage.get(o.id) || 0;
+          const st = STATUS[o.status] || STATUS.ACTIVE;
+          const orderPeriod = formatPeriod(o);
+          const parent = o.parent_cost_object_id ? this.objects.find(x => x.id === o.parent_cost_object_id) : null;
+          return `<label class="py-2 px-2 flex items-center justify-between gap-2 hover:bg-zinc-900/70 cursor-pointer">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <input type="checkbox" class="co-bulk-cb rounded border-zinc-700 bg-zinc-950 text-emerald-500 focus:ring-emerald-500" data-id="${esc(o.id)}" ${checked ? 'checked' : ''}>
+              <div class="min-w-0">
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <span class="font-mono text-xs text-white">${esc(o.code)}</span>
+                  <span class="text-sm text-zinc-200 truncate">${esc(o.name)}</span>
+                  ${orderPeriod ? `<span class="inline-flex px-1.5 py-0.5 rounded text-[10px] font-mono border border-sky-500/30 bg-sky-500/10 text-sky-300">${esc(orderPeriod)}</span>` : ''}
+                  <span class="inline-flex px-1.5 py-0.5 rounded text-[10px] uppercase border ${st.cls}">${st.label}</span>
+                </div>
+                <div class="text-[11px] text-zinc-400">${used ? `${used} ${used === 1 ? 'Position' : 'Positionen'}` : '<span class="text-zinc-500">unbebucht</span>'}${parent ? ` · → ${esc(parent.code)}` : ''}</div>
+              </div>
+            </div>
+          </label>`;
+        }).join('')
+      : '<div class="py-4 text-center text-xs text-zinc-500">Keine offenen Innenaufträge für diese Auswahl.</div>';
+
+    return `
+      <div id="co-bulk-panel" class="mb-4 p-3 rounded-xl bg-zinc-950/70 border border-zinc-800">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+          <div class="text-sm font-medium text-white">Massenabschluss Innenaufträge</div>
+          <button type="button" id="co-bulk-cancel" class="text-xs text-zinc-400 hover:text-zinc-200">Schließen</button>
+        </div>
+        ${sugHtml}
+        <div class="grid grid-cols-2 sm:grid-cols-6 gap-2 mb-3 items-center">
+          <select id="co-bulk-month" class="${INPUT} sm:col-span-2">${monthOpts}</select>
+          <select id="co-bulk-year" class="${INPUT} sm:col-span-2">${yearOpts}</select>
+          <label class="col-span-2 flex items-center gap-2 text-xs text-zinc-300 cursor-pointer px-1">
+            <input type="checkbox" id="co-bulk-only-booked" class="rounded border-zinc-700 bg-zinc-950 text-emerald-500" ${this.bulkFilter.onlyBooked ? 'checked' : ''}>
+            Nur bebuchte Aufträge
+          </label>
+        </div>
+        <div class="flex items-center justify-between gap-2 text-xs text-zinc-400 mb-1.5 px-1">
+          <span id="co-bulk-count">${selectedCount} von ${matches.length} ausgewählt</span>
+          <div class="flex gap-2">
+            <button type="button" id="co-bulk-all" class="hover:text-emerald-300">Alle auswählen</button>
+            <button type="button" id="co-bulk-none" class="hover:text-zinc-200">Keine</button>
+          </div>
+        </div>
+        <div class="max-h-64 overflow-y-auto divide-y divide-zinc-800/60 border border-zinc-800/80 rounded-lg bg-zinc-950/50 mb-3">
+          ${rowsHtml}
+        </div>
+        <div class="flex items-center justify-end gap-2">
+          <button type="button" id="co-bulk-run" class="${BTN}" ${selectedCount ? '' : 'disabled'}>${selectedCount} ${selectedCount === 1 ? 'Auftrag' : 'Aufträge'} abschließen</button>
         </div>
       </div>`;
   }
@@ -199,6 +315,56 @@ export class CostObjectController {
     });
     this.container.querySelectorAll('[data-co-del]').forEach(b => b.onclick = () =>
       this.remove(b.dataset.coDel).catch(e => this.onNotify('Löschen fehlgeschlagen: ' + (e.message || e))));
+
+    $('co-bulk-close-toggle')?.addEventListener('click', () => {
+      this.bulkCloseOpen = !this.bulkCloseOpen;
+      if (this.bulkCloseOpen) this.selectAllBulkMatches();
+      this.render();
+    });
+    $('co-bulk-cancel')?.addEventListener('click', () => { this.bulkCloseOpen = false; this.render(); });
+    $('co-bulk-year')?.addEventListener('change', e => {
+      this.bulkFilter = { ...this.bulkFilter, year: e.target.value, mode: 'exact', activeSuggestion: '' };
+      this.selectAllBulkMatches();
+      this.render();
+    });
+    $('co-bulk-month')?.addEventListener('change', e => {
+      this.bulkFilter = { ...this.bulkFilter, month: e.target.value, mode: 'exact', activeSuggestion: '' };
+      this.selectAllBulkMatches();
+      this.render();
+    });
+    $('co-bulk-only-booked')?.addEventListener('change', e => {
+      this.bulkFilter = { ...this.bulkFilter, onlyBooked: e.target.checked };
+      this.selectAllBulkMatches();
+      this.render();
+    });
+    this.container.querySelectorAll('[data-co-bulk-sug]').forEach(b => b.addEventListener('click', () => {
+      const todayIso = new Date().toISOString().slice(0, 10);
+      const sugs = window.FinReport?.buildBulkCloseSuggestions
+        ? window.FinReport.buildBulkCloseSuggestions(this.objects, { refDate: todayIso })
+        : [];
+      const sug = sugs.find(s => s.id === b.dataset.coBulkSug);
+      if (!sug) return;
+      this.bulkFilter = { ...this.bulkFilter, year: sug.year, month: sug.month, mode: sug.mode, activeSuggestion: sug.id };
+      this.selectAllBulkMatches();
+      this.render();
+    }));
+    $('co-bulk-all')?.addEventListener('click', () => { this.selectAllBulkMatches(); this.render(); });
+    $('co-bulk-none')?.addEventListener('click', () => { this.bulkSelected.clear(); this.render(); });
+    this.container.querySelectorAll('.co-bulk-cb').forEach(cb => cb.addEventListener('change', () => {
+      if (cb.checked) this.bulkSelected.add(cb.dataset.id);
+      else this.bulkSelected.delete(cb.dataset.id);
+      const matches = this.getBulkMatches();
+      const cnt = matches.filter(m => this.bulkSelected.has(m.id)).length;
+      const countEl = $('co-bulk-count');
+      if (countEl) countEl.textContent = `${cnt} von ${matches.length} ausgewählt`;
+      const runBtn = $('co-bulk-run');
+      if (runBtn) {
+        runBtn.disabled = cnt === 0;
+        runBtn.textContent = `${cnt} ${cnt === 1 ? 'Auftrag' : 'Aufträge'} abschließen`;
+      }
+    }));
+    $('co-bulk-run')?.addEventListener('click', () =>
+      this.bulkCloseSelected().catch(e => this.onNotify('Massenabschluss fehlgeschlagen: ' + (e.message || e))));
   }
 
   async save() {
@@ -257,6 +423,28 @@ export class CostObjectController {
     if (error) throw error;
     await this.load();
     this.render();
+  }
+
+  async bulkCloseSelected() {
+    const matches = this.getBulkMatches();
+    const targets = matches.filter(m => this.bulkSelected.has(m.id));
+    if (!targets.length) return;
+    const preview = targets.slice(0, 5).map(t => `${t.code} · ${t.name}`).join('\n');
+    const extra = targets.length > 5 ? `\n… und ${targets.length - 5} weitere` : '';
+    const ok = await confirmDialog({
+      title: `${targets.length} ${targets.length === 1 ? 'Innenauftrag' : 'Innenaufträge'} abschließen?`,
+      message: `Folgende Aufträge werden auf „Abgeschlossen“ gesetzt (bestehende Buchungen bleiben erhalten):\n\n${preview}${extra}`,
+      confirmLabel: 'Abschließen'
+    });
+    if (!ok) return;
+    const ids = targets.map(t => t.id);
+    const { error } = await this.sb.from('fin_cost_objects').update({ status: 'CLOSED' }).in('id', ids);
+    if (error) throw error;
+    this.bulkSelected.clear();
+    this.bulkCloseOpen = false;
+    await this.load();
+    this.render();
+    this.onNotify(`${ids.length} ${ids.length === 1 ? 'Innenauftrag' : 'Innenaufträge'} abgeschlossen`);
   }
 
   async remove(id) {

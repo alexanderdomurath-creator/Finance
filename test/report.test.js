@@ -246,4 +246,32 @@ assert.ok(!opts.some(o => o.value === 'io_closed')); // abgeschlossener Auftrag 
 const nearby = R.suggestNearbyInternalOrders(periodCos, { refDate: '2026-12-06', parentCcId: 'cc1', limit: 3 });
 assert.deepStrictEqual(nearby.map(o => o.id), ['io_exact', 'io_prev']);
 
+// Massenabschluss: Monats-/Jahresselektion & Vorschläge
+const bulkCos = [
+  ...periodCos,
+  { id: 'io_2025', code: '10007', name: 'Altjahr', type: 'INTERNAL_ORDER', status: 'ACTIVE', parent_cost_object_id: 'cc1', period_year: 2025 },
+  { id: 'io_expired', code: '10008', name: 'Kurzprojekt', type: 'INTERNAL_ORDER', status: 'ACTIVE', parent_cost_object_id: 'cc1', valid_from: '2026-10-01', valid_to: '2026-11-15' }
+];
+assert.deepStrictEqual(R.orderPeriodYM(bulkCos.find(c => c.id === 'io_expired')), { year: 2026, month: 11, source: 'valid' });
+assert.deepStrictEqual(R.orderPeriodYM(bulkCos.find(c => c.id === 'io_2025')), { year: 2025, month: null, source: 'period' });
+
+const novMatches = R.filterOrdersForBulkClose(bulkCos, { year: '2026', month: '11', refDate: '2026-12-06' });
+assert.deepStrictEqual(novMatches.map(o => o.id), ['io_prev', 'io_expired']);
+
+const beforeMatches = R.filterOrdersForBulkClose(bulkCos, { mode: 'before', refDate: '2026-12-06' });
+assert.deepStrictEqual(beforeMatches.map(o => o.id), ['io_prev', 'io_expired', 'io_far', 'io_2025']);
+
+const noMonthMatches = R.filterOrdersForBulkClose(bulkCos, { year: 'none', refDate: '2026-12-06' });
+assert.deepStrictEqual(noMonthMatches.map(o => o.id), ['io_none']);
+
+const bookedOnly = R.filterOrdersForBulkClose(bulkCos, { year: '2026', month: '11', refDate: '2026-12-06', onlyBooked: true, usageMap: new Map([['io_prev', 3]]) });
+assert.deepStrictEqual(bookedOnly.map(o => o.id), ['io_prev']);
+
+const bulkSugs = R.buildBulkCloseSuggestions(bulkCos, { refDate: '2026-12-06' });
+assert.strictEqual(bulkSugs.find(s => s.id === 'before').count, 4);
+assert.strictEqual(bulkSugs.find(s => s.id === 'prev_month').count, 2);
+assert.strictEqual(bulkSugs.find(s => s.id === 'cur_month').count, 1);
+assert.strictEqual(bulkSugs.find(s => s.id === 'prev_year').count, 1);
+assert.strictEqual(bulkSugs.find(s => s.id === 'expired').count, 1);
+
 console.log('report: alle Tests ok');
