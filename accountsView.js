@@ -126,7 +126,7 @@ async function renderAccounts() {
 
   // Sammelkonten (z. B. 1000) zeigen die Summe ihrer Unterkonten (rekursiv) plus eigene Buchungen
   const childrenOf = new Map();
-  for (const a of accounts) {
+  for (const a of ctx.accounts) {
     if (a.parent_id) {
       if (!childrenOf.has(a.parent_id)) childrenOf.set(a.parent_id, []);
       childrenOf.get(a.parent_id).push(a.id);
@@ -390,7 +390,7 @@ async function renderAccounts() {
       showDrilldown(sb, {
         title: `${acc.id} – ${acc.name}`,
         subtitle: ids.length > 1 ? `Belegpositionen inkl. ${ids.length - 1} Unterkonto/-konten · Saldo ${eur(creditNature(acc) ? -(rolled.get(acc.id) || 0) : (rolled.get(acc.id) || 0))}` : `Belegpositionen · Saldo ${eur(creditNature(acc) ? -(rolled.get(acc.id) || 0) : (rolled.get(acc.id) || 0))}`,
-        accountIds: ids, accounts: window.FinReport.accountMap(accounts), creditNature: creditNature(acc),
+        accountIds: ids, accounts: window.FinReport.accountMap(ctx.accounts), creditNature: creditNature(acc),
         onSelectDoc: (docId) => openDocumentInJournal(docId)
       }).catch(e => toast('Drilldown fehlgeschlagen: ' + (e.message || e)));
     };
