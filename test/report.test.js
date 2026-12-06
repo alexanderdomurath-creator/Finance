@@ -189,4 +189,23 @@ const rb = R.costObjectReport(rdocs, accts2, objs3, R.periodRange('month', '2026
 assert.strictEqual(rb.ist, 1520);                 // + Hotel 900
 assert.strictEqual(rb.istPeriod, 900);
 
+// Import-Vollständigkeit (Jahre, Monate, Konten)
+const covEmpty = R.importCoverage([], ['1010']);
+assert.deepStrictEqual(covEmpty, { years: [], months: {}, accountTotals: {}, totalDocs: 0 });
+
+const covDocs = [
+  { posting_date: '2026-03-10', status: 'cleared', source: 'bank_import', fin_document_items: [{ account_id: '1010' }, { account_id: '4310' }] },
+  { posting_date: '2026-03-15', status: 'open', source: 'bank_import', fin_document_items: [{ account_id: '2110' }, { account_id: '4990' }] },
+  { posting_date: '2026-03-20', status: 'reversed', source: 'bank_import', fin_document_items: [{ account_id: '1010' }] }, // storniert -> ignoriert
+  { posting_date: '2026-01-05', status: 'cleared', source: 'ember_receipt', fin_document_items: [{ account_id: '1900' }] }, // kein Bankimport -> ignoriert
+  { posting_date: '2024-12-01', status: 'cleared', source: 'bank_import', fin_document_items: [{ account_id: '1010' }, { account_id: '1010' }] }, // gleiches Konto 2x -> 1x gezählt
+];
+const cov = R.importCoverage(covDocs, ['1010', '2110']);
+assert.deepStrictEqual(cov.years, ['2026', '2025', '2024']); // fehlendes Zwischenjahr 2025 sichtbar
+assert.strictEqual(cov.totalDocs, 3);
+assert.deepStrictEqual(cov.months['2026-03'], { total: 2, byAccount: { '1010': 1, '2110': 1 } });
+assert.strictEqual(cov.months['2026-01'], undefined);
+assert.deepStrictEqual(cov.months['2024-12'], { total: 1, byAccount: { '1010': 1 } });
+assert.deepStrictEqual(cov.accountTotals, { '1010': 2, '2110': 1 });
+
 console.log('report: alle Tests ok');

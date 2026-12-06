@@ -1,13 +1,13 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
-import { LedgerService, diag } from './ledger.js?v=80';
-import { BankImporter, BANK_PROFILES } from './importer.js?v=80';
-import { JournalController } from './journalView.js?v=80';
-import { DashboardController } from './dashboard.js?v=80';
-import { CostObjectController } from './costObjects.js?v=80';
-import { AssetsController } from './assetsView.js?v=80';
-import { CarbonController } from './carbonView.js?v=80';
-import { showDrilldown } from './drilldown.js?v=80';
-import { AI_DEFAULTS, getAiConfig, setAiConfig, clearAiConfig } from './aiSuggest.js?v=80';
+import { LedgerService, diag } from './ledger.js?v=81';
+import { BankImporter, BANK_PROFILES } from './importer.js?v=81';
+import { JournalController } from './journalView.js?v=81';
+import { DashboardController } from './dashboard.js?v=81';
+import { CostObjectController } from './costObjects.js?v=81';
+import { AssetsController } from './assetsView.js?v=81';
+import { CarbonController } from './carbonView.js?v=81';
+import { showDrilldown } from './drilldown.js?v=81';
+import { AI_DEFAULTS, getAiConfig, setAiConfig, clearAiConfig } from './aiSuggest.js?v=81';
 
 const SUPABASE_URL = 'https://odaxtofsxgzptrmwmpge.supabase.co';           // gleiches Projekt wie Fuel & Flow
 const SUPABASE_ANON_KEY = 'sb_publishable_g6QltrJ_o277vLibdAx8AQ_XY74jXcq'; // publishable Key, Schutz liegt in RLS
@@ -53,6 +53,7 @@ const dashboard = new DashboardController(sb, toast, (tab, filter) => {
 let accounts = [];
 let currentTab = ['dash', 'import', 'tx', 'depot', 'assets', 'co', 'co2', 'accounts'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'dash';
 let pendingImport = null; // { file, profileKey, bankAccountId, rows }
+let coverageAccountFilter = 'all';
 
 // ---------- Auth ----------
 async function boot() {
@@ -264,7 +265,8 @@ function renderImport() {
         </label>
       </div>
     </div>
-    <div id="imp-preview" class="mt-4"></div>`;
+    <div id="imp-preview" class="mt-4"></div>
+    <div id="imp-coverage" class="mt-4"></div>`;
 
   let selectedFile = null;
 
@@ -343,6 +345,166 @@ function renderImport() {
       }
     }
   };
+
+  loadImportCoverage();
+}
+
+async function loadImportCoverage() {
+  const box = $('imp-coverage');
+  if (!box) return;
+  if (!box.innerHTML.trim()) {
+    box.innerHTML = `<div class="${CARD} text-xs text-zinc-400 flex items-center gap-2"><span class="inline-block w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span> Prüfe importierte Zeiträume…</div>`;
+  }
+  try {
+    const docs = await fetchAll(() =>
+      sb.from('fin_documents')
+        .select('id, posting_date, status, source, fin_document_items ( account_id )')
+        .eq('source', 'bank_import')
+        .neq('status', 'reversed')
+        .order('posting_date', { ascending: false })
+        .order('id')
+    );
+    if (!box.isConnected) return;
+    const payAccounts = getPaymentAccounts();
+    const cov = window.FinReport.importCoverage(docs, payAccounts.map(a => a.id));
+    renderImportCoverage(box, cov, payAccounts);
+  } catch (e) {
+    if (!box.isConnected) return;
+    box.innerHTML = `<div class="${CARD} border-amber-500/40 text-amber-300 text-xs flex items-center justify-between gap-2">
+      <span>Import-Übersicht konnte nicht geladen werden: ${esc(e.message || e)}</span>
+      <button type="button" id="imp-cov-retry" class="px-2.5 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 shrink-0">Erneut versuchen</button>
+    </div>`;
+    if ($('imp-cov-retry')) $('imp-cov-retry').onclick = () => loadImportCoverage();
+  }
+}
+
+function renderImportCoverage(box, cov, payAccounts) {
+  const validAccIds = new Set(payAccounts.map(a => String(a.id)));
+  if (coverageAccountFilter !== 'all' && !validAccIds.has(coverageAccountFilter)) {
+    coverageAccountFilter = 'all';
+  }
+
+  const accNameById = new Map(payAccounts.map(a => [String(a.id), a.name]));
+  const now = new Date();
+  const curYear = String(now.getFullYear());
+  const curMonth = now.getMonth() + 1;
+  const curYm = `${curYear}-${String(curMonth).padStart(2, '0')}`;
+  const MONTHS_SHORT = ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
+
+  const filterPills = payAccounts.length > 1 ? `
+    <div class="flex flex-wrap gap-1.5">
+      <button type="button" data-cov-acc="all" class="px-2.5 py-1 rounded-lg text-xs border transition ${coverageAccountFilter === 'all' ? 'bg-emerald-600 border-emerald-500 text-white font-medium' : 'bg-zinc-950 border-zinc-800 text-zinc-300 hover:bg-zinc-800'}">
+        Alle Konten <span class="opacity-75">(${cov.totalDocs.toLocaleString('de-DE')})</span>
+      </button>
+      ${payAccounts.map(a => {
+        const cnt = cov.accountTotals[String(a.id)] || 0;
+        const on = coverageAccountFilter === String(a.id);
+        return `<button type="button" data-cov-acc="${esc(a.id)}" class="px-2.5 py-1 rounded-lg text-xs border transition ${on ? 'bg-emerald-600 border-emerald-500 text-white font-medium' : 'bg-zinc-950 border-zinc-800 text-zinc-300 hover:bg-zinc-800'}">
+          ${esc(a.id)} · ${esc(a.name)} <span class="opacity-75">(${cnt.toLocaleString('de-DE')})</span>
+        </button>`;
+      }).join('')}
+    </div>` : '';
+
+  const yearsHtml = !cov.years.length
+    ? `<div class="text-xs text-zinc-500 py-2">Noch keine Kontoauszüge importiert.</div>`
+    : cov.years.map(y => {
+        const expected = y === curYear ? curMonth : (y < curYear ? 12 : 0);
+        let covered = 0;
+        let yearTotal = 0;
+        const tiles = [];
+
+        for (let m = 1; m <= 12; m++) {
+          const ym = `${y}-${String(m).padStart(2, '0')}`;
+          const entry = cov.months[ym];
+          const count = coverageAccountFilter === 'all'
+            ? (entry?.total || 0)
+            : (entry?.byAccount?.[coverageAccountFilter] || 0);
+          yearTotal += count;
+          const isFuture = ym > curYm;
+          if (count > 0 && (m <= expected || expected === 0)) covered++;
+
+          let cls = 'bg-zinc-950 border-zinc-800 text-zinc-500';
+          if (count > 0) {
+            cls = 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300';
+          } else if (isFuture) {
+            cls = 'bg-zinc-950/40 border-zinc-900 text-zinc-700';
+          }
+
+          let tip = `${window.FinReport.monthLabel(ym)}: ${count} ${count === 1 ? 'Beleg' : 'Belege'}`;
+          if (count === 0) tip = `${window.FinReport.monthLabel(ym)}: ${isFuture ? 'Zukünftiger Monat' : 'Keine Importe'}`;
+          else if (coverageAccountFilter === 'all' && entry?.byAccount) {
+            const parts = Object.entries(entry.byAccount)
+              .sort(([a], [b]) => a.localeCompare(b))
+              .map(([aid, c]) => `${aid}${accNameById.has(aid) ? ' ' + accNameById.get(aid) : ''}: ${c}`);
+            if (parts.length) tip += ` (${parts.join(', ')})`;
+          }
+
+          tiles.push(`
+            <div title="${esc(tip)}" data-ym="${esc(ym)}" data-empty="${count === 0 && !isFuture ? '1' : '0'}" class="cov-tile rounded-lg border px-1.5 py-1.5 text-center select-none ${cls}">
+              <div class="text-[11px] font-medium leading-tight">${MONTHS_SHORT[m - 1]}</div>
+              <div class="text-[11px] font-mono mt-0.5 leading-tight">${count > 0 ? count : '–'}</div>
+            </div>
+          `);
+        }
+
+        const badgeCls = expected > 0 && covered === expected
+          ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+          : covered > 0
+            ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+            : 'bg-zinc-800 text-zinc-400 border-zinc-700';
+        const badgeText = expected > 0
+          ? `${covered === expected ? '✓ ' : ''}${covered}/${expected} Monate`
+          : `${covered}/12 Monate`;
+
+        return `
+          <div class="bg-zinc-950/60 border border-zinc-800/80 rounded-xl p-3 space-y-2.5" data-year-total="${yearTotal}">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <span class="text-sm font-semibold text-zinc-100 font-mono">${esc(y)}</span>
+                <span class="px-2 py-0.5 rounded-full text-[11px] border ${badgeCls}">${badgeText}</span>
+              </div>
+              <span class="text-xs text-zinc-400 font-mono">${yearTotal.toLocaleString('de-DE')} ${yearTotal === 1 ? 'Beleg' : 'Belege'}</span>
+            </div>
+            <div class="grid grid-cols-4 sm:grid-cols-6 md:grid-cols-12 gap-1.5">
+              ${tiles.join('')}
+            </div>
+          </div>`;
+      }).join('');
+
+  box.innerHTML = `
+    <div class="${CARD} space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 class="font-medium text-zinc-100">Import-Vollständigkeit</h3>
+          <p class="text-xs text-zinc-400">Bereits importierte Jahre &amp; Monate aus Kontoauszügen (ohne stornierte Belege)</p>
+        </div>
+        <button type="button" id="imp-cov-refresh" class="text-xs px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700">
+          Aktualisieren
+        </button>
+      </div>
+      ${filterPills}
+      <div class="space-y-2.5">${yearsHtml}</div>
+    </div>`;
+
+  // Lücken in Jahren mit mindestens einem Import dezent hervorheben
+  box.querySelectorAll('[data-year-total]').forEach(yrEl => {
+    if (Number(yrEl.dataset.yearTotal) > 0) {
+      yrEl.querySelectorAll('.cov-tile[data-empty="1"]').forEach(t => {
+        t.className = 'cov-tile rounded-lg border px-1.5 py-1.5 text-center select-none bg-amber-500/5 border-amber-500/30 text-amber-300/75';
+      });
+    }
+  });
+
+  box.querySelectorAll('[data-cov-acc]').forEach(btn => {
+    btn.onclick = () => {
+      coverageAccountFilter = btn.dataset.covAcc;
+      renderImportCoverage(box, cov, payAccounts);
+    };
+  });
+
+  if ($('imp-cov-refresh')) {
+    $('imp-cov-refresh').onclick = () => loadImportCoverage();
+  }
 }
 
 async function handlePreviewFile(file) {
@@ -726,6 +888,7 @@ async function runImport() {
 
     if (!stats.aborted) pendingImport = null;
     unlockControls();
+    loadImportCoverage();
 
     const act = $('prog-actions');
     if (act) {

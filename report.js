@@ -399,8 +399,52 @@
     return { rows, uncoded: r2(uncoded) };
   }
 
+  /**
+   * Aggregiert importierte Kontoauszugs-Belege nach Jahr, Monat und Zahlungskonto.
+   * Ignoriert stornierte Belege (status === 'reversed') und Nicht-Bankimporte (falls source gesetzt und != 'bank_import').
+   */
+  function importCoverage(docs, paymentAccountIds = []) {
+    const paySet = new Set((paymentAccountIds || []).map(String));
+    const months = {};        // 'YYYY-MM' -> { total, byAccount: { accId: count } }
+    const accountTotals = {}; // accId -> count
+    let totalDocs = 0;
+    let minYear = null;
+    let maxYear = null;
+
+    for (const d of docs || []) {
+      if (!d || d.status === 'reversed') continue;
+      if (d.source && d.source !== 'bank_import') continue;
+      const ym = monthKey(d.posting_date || '');
+      if (!/^\d{4}-\d{2}$/.test(ym)) continue;
+      const yr = Number(ym.slice(0, 4));
+      if (minYear === null || yr < minYear) minYear = yr;
+      if (maxYear === null || yr > maxYear) maxYear = yr;
+
+      if (!months[ym]) months[ym] = { total: 0, byAccount: {} };
+      months[ym].total += 1;
+      totalDocs += 1;
+
+      const docAccs = new Set();
+      for (const it of d.fin_document_items || []) {
+        const aid = String(it.account_id || '');
+        if (!aid) continue;
+        if (!paySet.size || paySet.has(aid)) docAccs.add(aid);
+      }
+      for (const aid of docAccs) {
+        months[ym].byAccount[aid] = (months[ym].byAccount[aid] || 0) + 1;
+        accountTotals[aid] = (accountTotals[aid] || 0) + 1;
+      }
+    }
+
+    const years = [];
+    if (minYear !== null && maxYear !== null) {
+      for (let y = maxYear; y >= minYear; y--) years.push(String(y));
+    }
+    return { years, months, accountTotals, totalDocs };
+  }
+
   const api = {
-    spreadAmount, costObjectReport,
+    spreadAmount, costObjectReport, importCoverage,
     CLEARING_ACCOUNT, EMBER_ACCOUNT, DB_NAMES, dbLevel, classify, accountMap, summaryAccountIds, periodRange, previousRange, shiftAnchor, addMonths, monthRange, monthLabel, monthShort,
     summarize, monthlySeries, balances, netWorth, openClearing, monthMatrix, toCsv, monthMatrixCsv, documentsCsv
   };
