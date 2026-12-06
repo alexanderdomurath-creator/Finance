@@ -3571,7 +3571,9 @@ export class JournalController {
     const desc = String(bankItem.description || '');
     const sepIdx = desc.indexOf(' – ');
     const descParty = sepIdx > 0 ? desc.slice(0, sepIdx).trim() : '';
-    const descPurpose = sepIdx > 0 ? desc.slice(sepIdx + 3).trim() : desc;
+    const rawPurpose = sepIdx > 0 ? desc.slice(sepIdx + 3).trim() : desc;
+    const counterPurpose = counterItems.map(i => i.description).filter(Boolean).join(' · ');
+    const descPurpose = (desc === 'Split-Buchung Bankseite' && counterPurpose) ? counterPurpose : rawPurpose;
     const docNote = String(doc.notes || '').trim();
     const creditor = doc.fin_merchants?.name || descParty || '';
     const creditorHtml = creditor
