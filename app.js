@@ -1,17 +1,17 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
-import { LedgerService, diag } from './ledger.js?v=20261206-171';
-import { BankImporter, BANK_PROFILES } from './importer.js?v=20261206-171';
-import { JournalController } from './journalView.js?v=20261206-171';
-import { DashboardController } from './dashboard.js?v=20261206-171';
-import { CostObjectController } from './costObjects.js?v=20261206-171';
-import { AssetsController } from './assetsView.js?v=20261206-171';
-import { CarbonController } from './carbonView.js?v=20261206-171';
-import { showDrilldown } from './drilldown.js?v=20261206-171';
-import { AI_DEFAULTS, getAiConfig } from './aiSuggest.js?v=20261206-171';
-import { ChatController } from './chatView.js?v=20261206-171';
-import { loadUserProfile, saveTimelineSyncKeyToProfile, saveAiConfigToProfile, clearProfileLocalCache, isProfileSyncAvailable } from './profile.js?v=20261206-171';
-import { createImportView } from './importView.js?v=20261206-171';
-import { createAccountsView } from './accountsView.js?v=20261206-171';
+import { LedgerService, diag } from './ledger.js?v=20261206-172';
+import { BankImporter, BANK_PROFILES } from './importer.js?v=20261206-172';
+import { JournalController } from './journalView.js?v=20261206-172';
+import { DashboardController } from './dashboard.js?v=20261206-172';
+import { CostObjectController } from './costObjects.js?v=20261206-172';
+import { AssetsController } from './assetsView.js?v=20261206-172';
+import { CarbonController } from './carbonView.js?v=20261206-172';
+import { showDrilldown } from './drilldown.js?v=20261206-172';
+import { AI_DEFAULTS, getAiConfig } from './aiSuggest.js?v=20261206-172';
+import { ChatController } from './chatView.js?v=20261206-172';
+import { loadUserProfile, saveTimelineSyncKeyToProfile, saveAiConfigToProfile, clearProfileLocalCache, isProfileSyncAvailable } from './profile.js?v=20261206-172';
+import { createImportView } from './importView.js?v=20261206-172';
+import { createAccountsView } from './accountsView.js?v=20261206-172';
 
 const APP_VERSION = 'v20261206-156';
 

@@ -35,6 +35,8 @@ export class DashboardController {
     catch { this.includeRealAssets = false; }
     try { this.collapsed = new Set(JSON.parse(localStorage.getItem('stash_dash_collapsed_v1') || '[]')); }
     catch { this.collapsed = new Set(); }
+    try { this.openDbBlocks = new Set(JSON.parse(localStorage.getItem('stash_dash_open_db_v1') || '[]')); }
+    catch { this.openDbBlocks = new Set(); }
     this.hasCo = true; // false, solange die CO-Migration fehlt
     this.coFilter = { q: '', type: 'all', status: 'all', budget: 'all', sort: 'code' };
     try { this.coCompact = localStorage.getItem('stash_dash_co_compact_v1') === '1'; }
@@ -249,6 +251,12 @@ export class DashboardController {
     this.el.querySelectorAll('[data-nav]').forEach(b => b.onclick = () => { this.anchor = R.shiftAnchor(this.kind, this.anchor, Number(b.dataset.nav)); this.render(); });
     this.el.querySelectorAll('[data-drill-co]').forEach(b => b.onclick = e => { e.preventDefault(); e.stopPropagation(); this.drillCo(b.dataset.drillCo, b.dataset.drillMode); });
     this.el.querySelectorAll('[data-drill-acc]').forEach(b => b.onclick = e => { e.preventDefault(); e.stopPropagation(); this.drillAcc(b.dataset.drillAcc); });
+    this.el.querySelectorAll('[data-db-toggle]').forEach(el => el.onclick = () => {
+      const k = el.dataset.dbToggle;
+      if (this.openDbBlocks.has(k)) this.openDbBlocks.delete(k); else this.openDbBlocks.add(k);
+      try { localStorage.setItem('stash_dash_open_db_v1', JSON.stringify([...this.openDbBlocks])); } catch {}
+      this.render();
+    });
     this.el.querySelectorAll('[data-drill-acc-co]').forEach(b => b.onclick = e => {
       e.preventDefault(); e.stopPropagation();
       const [accId, coId] = b.dataset.drillAccCo.split('|');
@@ -430,31 +438,83 @@ export class DashboardController {
       : `<svg viewBox="0 0 ${W} ${H}" class="w-full h-auto" role="img" aria-label="Balkendiagramm Einnahmen und Ausgaben je Monat">${gridV}<line x1="${pl}" x2="${W - pr}" y1="${H - pb}" y2="${H - pb}" stroke="#3f3f46"/>${bars}</svg>`;
   }
 
-  /** Kaskade Einnahmen → DB I → DB II → Rest; Beträge mit Anteil an den Einnahmen und Vorperiode. */
+  /** Kaskade Einnahmen → DB I → DB II → Rest; Beträge mit Anteil an den Einnahmen, Vorperiode und aufklappbaren Kostenarten. */
   dbCascade(cur, old) {
     const N = R.DB_NAMES;
     const share = v => (cur.income > 0 ? pct(v / cur.income) : '–');
     const prevOf = v => (old == null || v == null ? '' : eur0(v));
+    const tone = v => (v < 0 ? 'text-amber-400' : 'text-emerald-400');
+
+    const oldExpById = new Map((old?.byCategory || []).map(c => [c.id, c.amount]));
+    const oldIncById = new Map((old?.incomeByCategory || []).map(c => [c.id, c.amount]));
+    const expByLevel = lvl => (cur.byCategory || []).filter(c => c.db === lvl);
+
+    const previewText = items => {
+      if (!items.length) return '';
+      const countLbl = `${items.length} ${items.length === 1 ? 'Kostenart' : 'Kostenarten'}`;
+      const top = items.slice(0, 3).map(c => `${esc(c.name)} ${eur0(c.amount)}`).join(', ');
+      const more = items.length > 3 ? `, +${items.length - 3} weitere` : '';
+      return `${countLbl} · ${top}${more}`;
+    };
+
     const row = (label, v, o, { sub = false, bold = false, tone = '' } = {}) => `<tr class="border-t border-zinc-800/80 ${bold ? 'font-semibold' : ''}">
-      <td class="py-1.5 pr-2 ${sub ? 'text-zinc-400' : 'text-zinc-100'} ${sub ? 'pl-3' : ''}">${label}</td>
+      <td class="py-1.5 pr-2 ${sub ? 'text-zinc-400 pl-3' : 'text-zinc-100'}">${label}</td>
       <td class="py-1.5 px-2 text-right font-mono ${tone}">${eur(v)}</td>
       <td class="py-1.5 px-2 text-right text-xs text-zinc-500 w-14">${share(v)}</td>
       <td class="py-1.5 pl-2 text-right text-xs text-zinc-500 font-mono hidden sm:table-cell">${prevOf(o)}</td></tr>`;
+
+    const blockRows = (key, label, v, o, items, oldMap, { sub = true, bold = false, toneCls = '' } = {}) => {
+      if (!items.length) return row(label, v, o, { sub, bold, tone: toneCls });
+      const open = this.openDbBlocks.has(key);
+      const blockTotal = items.reduce((s, c) => s + c.amount, 0);
+      const head = `<tr data-db-toggle="${esc(key)}" class="border-t border-zinc-800/80 cursor-pointer hover:bg-zinc-800/40 transition-colors ${bold ? 'font-semibold' : ''}">
+        <td class="py-1.5 pr-2 ${sub ? 'text-zinc-300 pl-3' : 'text-zinc-100'}">
+          <button type="button" aria-expanded="${open}" class="flex items-start gap-1.5 text-left w-full">
+            <span class="text-zinc-500 text-xs mt-0.5 inline-block transition-transform ${open ? 'rotate-90' : ''}">›</span>
+            <span class="min-w-0">
+              <span class="block">${label}</span>
+              <span class="block text-[11px] font-normal text-zinc-500 truncate max-w-[36rem]">${previewText(items)}</span>
+            </span>
+          </button>
+        </td>
+        <td class="py-1.5 px-2 text-right font-mono align-top ${toneCls}">${eur(v)}</td>
+        <td class="py-1.5 px-2 text-right text-xs text-zinc-500 w-14 align-top">${share(v)}</td>
+        <td class="py-1.5 pl-2 text-right text-xs text-zinc-500 font-mono hidden sm:table-cell align-top">${prevOf(o)}</td>
+      </tr>`;
+      if (!open) return head;
+      const details = items.map(c => {
+        const blockShare = Math.abs(blockTotal) >= 0.005 ? pct(c.amount / blockTotal) : '–';
+        return `<tr class="border-t border-zinc-800/40 bg-zinc-950/50 text-xs">
+          <td class="py-1 pr-2 pl-8 text-zinc-300">
+            <span class="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+              <span class="font-mono text-[11px] text-zinc-500">${esc(c.id)}</span>
+              <span>${esc(c.name)}</span>
+              <span class="text-[11px] text-zinc-500">(${c.count}× · ${blockShare})</span>
+              <button type="button" data-drill-acc="${esc(c.id)}" class="px-1.5 py-0 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[10px] text-zinc-400 hover:text-zinc-100">Belege</button>
+            </span>
+          </td>
+          <td class="py-1 px-2 text-right font-mono text-zinc-300">${eur(c.amount)}</td>
+          <td class="py-1 px-2 text-right text-zinc-500">${share(c.amount)}</td>
+          <td class="py-1 pl-2 text-right text-zinc-500 font-mono hidden sm:table-cell">${prevOf(oldMap.get(c.id))}</td>
+        </tr>`;
+      }).join('');
+      return head + details;
+    };
+
     const c = cur.cascade, oc = old?.cascade, od = old?.db;
-    const tone = v => (v < 0 ? 'text-amber-400' : 'text-emerald-400');
     return `<div class="overflow-auto"><table class="w-full text-sm">
       <thead><tr class="text-left text-xs text-zinc-500"><th class="pb-1 font-normal"></th><th class="pb-1 px-2 font-normal text-right">Betrag</th><th class="pb-1 px-2 font-normal text-right">% Einn.</th><th class="pb-1 pl-2 font-normal text-right hidden sm:table-cell">Vorperiode</th></tr></thead>
       <tbody>
-      ${row('Einnahmen', cur.income, old?.income, { bold: true, tone: 'text-emerald-400' })}
-      ${row('– ' + N[1], cur.db[1], od?.[1], { sub: true })}
+      ${blockRows('inc', 'Einnahmen', cur.income, old?.income, cur.incomeByCategory || [], oldIncById, { sub: false, bold: true, toneCls: 'text-emerald-400' })}
+      ${blockRows('1', '– ' + N[1], cur.db[1], od?.[1], expByLevel(1), oldExpById)}
       ${row('= DB I', c.db1, oc?.db1, { bold: true, tone: tone(c.db1) })}
-      ${row('– ' + N[2], cur.db[2], od?.[2], { sub: true })}
+      ${blockRows('2', '– ' + N[2], cur.db[2], od?.[2], expByLevel(2), oldExpById)}
       ${row('= DB II', c.db2, oc?.db2, { bold: true, tone: tone(c.db2) })}
-      ${row('– ' + N[3], cur.db[3], od?.[3], { sub: true })}
-      ${cur.db[0] ? row('– ' + N[0] + ' (z. B. ungeklärt 4990)', cur.db[0], od?.[0], { sub: true }) : ''}
+      ${blockRows('3', '– ' + N[3], cur.db[3], od?.[3], expByLevel(3), oldExpById)}
+      ${cur.db[0] ? blockRows('0', '– ' + N[0] + ' (z. B. ungeklärt 4990)', cur.db[0], od?.[0], expByLevel(0), oldExpById) : ''}
       ${row('= Rest (Saldo)', c.rest, oc?.rest, { bold: true, tone: tone(c.rest) })}
       </tbody></table></div>
-      <p class="text-xs text-zinc-500 mt-2">Die Stufe einer Kostenart ist je Konto hinterlegt (je Konto in report.js; sonst DB II). Einnahmen nur aus Ertragskonten, Umbuchungen zählen nicht.</p>`;
+      <p class="text-xs text-zinc-500 mt-2">Klick auf einen Block zeigt alle enthaltenen Kostenarten. Die Stufe einer Kostenart ist je Konto hinterlegt (je Konto in report.js; sonst DB II). Einnahmen nur aus Ertragskonten, Umbuchungen zählen nicht.</p>`;
   }
 
   /** Soll/Ist je Kostenstelle (Monatsbudget × Monate) und Innenauftrag (Gesamt-Ist vs. Gesamtbudget). */
