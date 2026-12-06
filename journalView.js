@@ -60,6 +60,8 @@ export class JournalController {
     this.historyIndex = null;       // Zwischenspeicher für Historien-Vorschläge (FinSuggest)
     this.selectedDocIds = new Set();
     this._bulkReversing = false;
+    this._bulkAssigning = false;
+    this.bulkCoId = '';
     this.undoStack = [];
     this._undoing = false;
     this.pendingDocId = null;
@@ -1104,18 +1106,19 @@ export class JournalController {
     const selectableDocs = this.documents.filter(d => d.status !== 'reversed');
     const allVisibleSelected = selectableDocs.length > 0 && selectableDocs.every(d => this.selectedDocIds.has(String(d.id)));
     const someVisibleSelected = selectableDocs.some(d => this.selectedDocIds.has(String(d.id)));
+    const busy = this._bulkReversing || this._bulkAssigning;
 
     const selectAll = this.container?.querySelector('#select-all-docs');
     if (selectAll) {
       selectAll.checked = allVisibleSelected;
       selectAll.indeterminate = !allVisibleSelected && someVisibleSelected;
-      selectAll.disabled = selectableDocs.length === 0 || this._bulkReversing;
+      selectAll.disabled = selectableDocs.length === 0 || busy;
     }
 
     const bar = this.container?.querySelector('#bulk-action-bar');
     if (!bar) return;
     const count = this.selectedDocIds.size;
-    if (count === 0 && !this._bulkReversing) {
+    if (count === 0 && !busy) {
       bar.innerHTML = '';
       return;
     }
@@ -1125,28 +1128,40 @@ export class JournalController {
     for (const id of this.selectedDocIds) {
       if (!visibleIdSet.has(id)) hiddenCount++;
     }
+    const withCo = this.coAvailable && this.hasCoColumn;
 
     bar.innerHTML = `
-      <div class="mb-3 px-3 py-2.5 rounded-lg bg-zinc-950 border border-zinc-700 flex flex-wrap items-center justify-between gap-2">
-        <div class="flex flex-wrap items-center gap-2 text-xs sm:text-sm text-zinc-200">
-          <span class="font-medium">${count} ${count === 1 ? 'Beleg' : 'Belege'} ausgewählt</span>
-          ${hiddenCount > 0 ? `<span class="text-xs text-zinc-400">(${hiddenCount} durch Filter ausgeblendet)</span>` : ''}
-          ${progressText ? `<span id="bulk-reverse-status" class="text-xs text-amber-300 font-medium">${esc(progressText)}</span>` : ''}
+      <div class="mb-3 px-3 py-2.5 rounded-lg bg-zinc-950 border border-zinc-700 space-y-2.5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex flex-wrap items-center gap-2 text-xs sm:text-sm text-zinc-200">
+            <span class="font-medium">${count} ${count === 1 ? 'Beleg' : 'Belege'} ausgewählt</span>
+            ${hiddenCount > 0 ? `<span class="text-xs text-zinc-400">(${hiddenCount} durch Filter ausgeblendet)</span>` : ''}
+            ${progressText ? `<span id="bulk-reverse-status" class="text-xs text-amber-300 font-medium">${esc(progressText)}</span>` : ''}
+          </div>
+          <div class="flex items-center gap-2">
+            <button id="btn-bulk-clear" type="button" ${busy ? 'disabled' : ''} class="px-2.5 py-1.5 rounded-lg text-xs text-zinc-300 hover:text-white bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 disabled:opacity-50 transition">
+              Auswahl aufheben
+            </button>
+            <button id="btn-bulk-reverse" type="button" ${busy || count === 0 ? 'disabled' : ''} class="px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium text-white bg-red-600 hover:bg-red-500 disabled:opacity-50 transition">
+              ${this._bulkReversing ? 'Wird storniert…' : `Ausgewählte stornieren (${count})`}
+            </button>
+          </div>
         </div>
-        <div class="flex items-center gap-2">
-          <button id="btn-bulk-clear" type="button" ${this._bulkReversing ? 'disabled' : ''} class="px-2.5 py-1.5 rounded-lg text-xs text-zinc-300 hover:text-white bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 disabled:opacity-50 transition">
-            Auswahl aufheben
+        ${withCo ? `
+        <div class="pt-2 border-t border-zinc-800 flex flex-col sm:flex-row sm:items-center gap-2">
+          <span class="text-xs text-zinc-400 shrink-0">Kontierung zuordnen:</span>
+          <div id="bulk-co-slot" class="flex flex-col sm:flex-row sm:flex-wrap gap-1.5 flex-1 min-w-0"></div>
+          <button id="btn-bulk-assign-co" type="button" ${busy || !this.bulkCoId || count === 0 ? 'disabled' : ''} class="px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium text-white bg-sky-600 hover:bg-sky-500 disabled:opacity-40 disabled:cursor-not-allowed transition shrink-0">
+            ${this._bulkAssigning ? 'Wird zugeordnet…' : `Auf Kontierung zuordnen (${count})`}
           </button>
-          <button id="btn-bulk-reverse" type="button" ${this._bulkReversing || count === 0 ? 'disabled' : ''} class="px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium text-white bg-red-600 hover:bg-red-500 disabled:opacity-50 transition">
-            ${this._bulkReversing ? 'Wird storniert…' : `Ausgewählte stornieren (${count})`}
-          </button>
-        </div>
+        </div>` : ''}
       </div>
     `;
 
     bar.querySelector('#btn-bulk-clear')?.addEventListener('click', () => {
-      if (this._bulkReversing) return;
+      if (this._bulkReversing || this._bulkAssigning) return;
       this.selectedDocIds.clear();
+      this.bulkCoId = '';
       this.container?.querySelectorAll('.doc-select').forEach(cb => {
         cb.checked = false;
         cb.closest('.doc-row')?.classList.remove('bg-zinc-800/60');
@@ -1157,6 +1172,107 @@ export class JournalController {
     bar.querySelector('#btn-bulk-reverse')?.addEventListener('click', () => {
       this.reverseSelectedDocuments().catch(e => this.onNotify('Massenstorno fehlgeschlagen: ' + (e.message || e)));
     });
+
+    if (withCo) {
+      const slot = bar.querySelector('#bulk-co-slot');
+      const assignBtn = bar.querySelector('#btn-bulk-assign-co');
+      if (slot) {
+        const rawById = new Map(this.rawDocuments.map(d => [String(d.id), d]));
+        let refDate = '';
+        for (const id of this.selectedDocIds) {
+          const pd = String(rawById.get(id)?.posting_date || '').slice(0, 10);
+          if (pd && pd > refDate) refDate = pd;
+        }
+        this.mountCoTriplePickers(slot, {
+          coId: this.bulkCoId,
+          refDate,
+          onChange: (id) => {
+            this.bulkCoId = id;
+            if (assignBtn) assignBtn.disabled = this._bulkReversing || this._bulkAssigning || !this.bulkCoId || this.selectedDocIds.size === 0;
+          }
+        });
+      }
+      assignBtn?.addEventListener('click', () => {
+        this.assignSelectedToCostObject().catch(e => this.onNotify('Kontierungs-Zuordnung fehlgeschlagen: ' + (e.message || e)));
+      });
+    }
+  }
+
+  async assignSelectedToCostObject() {
+    if (this._bulkReversing || this._bulkAssigning) return;
+    const coId = this.bulkCoId;
+    if (!coId) return;
+    const co = this.costObjects.find(c => c.id === coId);
+    if (!co) return;
+
+    const rawById = new Map(this.rawDocuments.map(d => [String(d.id), d]));
+    const selectedDocs = [...this.selectedDocIds]
+      .map(id => rawById.get(id))
+      .filter(doc => doc && doc.status !== 'reversed');
+
+    if (!selectedDocs.length) {
+      this.selectedDocIds.clear();
+      this.updateSelectionUi();
+      return;
+    }
+
+    const targetItems = [];
+    for (const doc of selectedDocs) {
+      const bankItem = this.findBankItem(doc);
+      const counterItems = (doc.fin_document_items || []).filter(i => i.id !== bankItem.id);
+      for (const item of counterItems) {
+        if ((item.cost_object_id || '') !== coId) {
+          targetItems.push(item);
+        }
+      }
+    }
+
+    if (!targetItems.length) {
+      this.onNotify(`Alle ausgewählten Positionen sind bereits auf ${this.costObjectLabel(coId) || co.code} kontiert.`);
+      return;
+    }
+
+    this._bulkAssigning = true;
+    const total = targetItems.length;
+    const coRestores = targetItems.map(i => ({
+      id: i.id,
+      cost_object_id: i.cost_object_id || null,
+      accrual_months: i.accrual_months || 1
+    }));
+
+    this.updateSelectionUi(`Ordne ${total} Position${total === 1 ? '' : 'en'} zu…`);
+    this.setJournalProgress(0, `Ordne ${total} Position${total === 1 ? '' : 'en'} zu…`);
+
+    try {
+      const targetIds = targetItems.map(i => i.id);
+      for (let i = 0; i < targetIds.length; i += 100) {
+        const chunk = targetIds.slice(i, i + 100);
+        const { error } = await this.sb
+          .from('fin_document_items')
+          .update({ cost_object_id: coId })
+          .in('id', chunk);
+        if (error) throw error;
+        const done = Math.min(i + 100, targetIds.length);
+        this.updateSelectionUi(`Ordne ${done} von ${total}…`);
+        this.setJournalProgress(Math.round((done / total) * 90), `Ordne ${done} von ${total} Positionen zu…`);
+      }
+
+      const label = this.costObjectLabel(coId) || co.code;
+      this.pushUndo({
+        label: `${total} Position${total === 1 ? '' : 'en'} → ${label}`,
+        restoreCoItems: coRestores
+      });
+
+      this.selectedDocIds.clear();
+      this.bulkCoId = '';
+      this.setJournalProgress(95, 'Belege werden aktualisiert…');
+      await this.refresh();
+      this.onNotify(`${total} Position${total === 1 ? '' : 'en'} auf ${label} zugeordnet.`);
+    } finally {
+      this._bulkAssigning = false;
+      this.setJournalProgress(null);
+      this.updateSelectionUi();
+    }
   }
 
   async reverseSelectedDocuments() {
