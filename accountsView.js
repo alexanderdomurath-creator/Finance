@@ -1,0 +1,480 @@
+// accountsView.js – Depot- & Kontenrahmen-Tab für Stash
+export function createAccountsView(ctx) {
+  const { sb, $, esc, eur, CARD, INPUT, BTN, toast, fetchAll, loadAccounts } = ctx;
+
+// ----- Depot -----
+async function renderDepot() {
+  const root = $('tab-content');
+  root.innerHTML = `<div class="${CARD} text-sm text-zinc-400">Lade Depot…</div>`;
+  try {
+    const [events, inst, prices] = await Promise.all([
+      fetchAll(() => sb.from('fin_depot_events').select('id,account_id,isin,event_date,kind,quantity,amount')),
+      fetchAll(() => sb.from('fin_instruments').select('*')),
+      fetchAll(() => sb.from('fin_prices').select('*').order('price_date', { ascending: false }))
+    ]);
+    const unpaired = events.filter(e => e.kind.startsWith('transfer_'));
+    const dpairs = window.FinParse ? window.FinParse.pairDepotTransfers(unpaired) : [];
+    const name = isin => (inst.find(i => i.isin === isin) || {}).name || isin;
+    const latest = {};
+    prices.forEach(p => { if (!latest[p.isin]) latest[p.isin] = p; });
+    const byIsin = {};
+    events.forEach(e => {
+      const h = byIsin[e.isin] ||= { qty: 0, invested: 0 };
+      h.qty += +e.quantity;
+      if (e.kind === 'buy') h.invested -= +e.amount;
+    });
+    const rows = Object.entries(byIsin).filter(([, h]) => Math.abs(h.qty) > 1e-6);
+    const total = rows.reduce((s, [isin, h]) => s + (latest[isin] ? h.qty * +latest[isin].price : 0), 0);
+    root.innerHTML = `<div class="${CARD}">
+      <div class="flex justify-between mb-3"><h2 class="font-medium">Bestände (alle Depots)</h2><span class="text-sm text-zinc-400">Marktwert: <b class="text-zinc-200">${eur(total)}</b></span></div>
+      <table class="w-full text-sm"><tr class="text-zinc-500 text-left"><th>Wertpapier</th><th class="text-right">Stück</th><th class="text-right">Investiert</th><th class="text-right">Kurs (€)</th></tr>
+      ${rows.map(([isin, h]) => `<tr class="border-t border-zinc-800"><td class="py-1">${esc(name(isin))}<div class="text-xs text-zinc-500">${esc(isin)}</div></td><td class="text-right">${h.qty.toFixed(4)}</td><td class="text-right">${eur(h.invested)}</td>
+        <td class="text-right"><input data-price="${esc(isin)}" value="${latest[isin] ? latest[isin].price : ''}" placeholder="Kurs" class="${INPUT} w-24 text-right py-1"></td></tr>`).join('') || '<tr><td colspan="4" class="text-zinc-500 py-2">Keine Bestände vorhanden.</td></tr>'}</table>
+      <p class="text-xs text-zinc-500 mt-3">${dpairs.length} Depotübertrag(e) erkannt. Kurse werden manuell gepflegt.</p></div>`;
+    document.querySelectorAll('[data-price]').forEach(inp => inp.onchange = async () => {
+      const price = window.FinParse ? window.FinParse.parseNumber(inp.value) : parseFloat(String(inp.value).replace(',', '.'));
+      if (isNaN(price)) return;
+      const { error } = await sb.from('fin_prices').upsert({ isin: inp.dataset.price, price_date: new Date().toISOString().slice(0, 10), price }, { onConflict: 'user_id,isin,price_date' });
+      toast(error ? error.message : 'Kurs gespeichert');
+      if (!error) renderDepot();
+    });
+  } catch (e) {
+    const msg = String(e.message || e);
+    if (/does not exist|schema cache/i.test(msg)) {
+      root.innerHTML = `<div class="${CARD} text-sm text-zinc-400">Depot-Tabellen (<code class="text-zinc-300">fin_depot_events</code>) sind im aktuellen Hauptbuch-Schema nicht aktiv.</div>`;
+    } else {
+      root.innerHTML = `<div class="${CARD} text-amber-400 text-sm">${esc(msg)}</div>`;
+    }
+  }
+}
+
+// ----- Kostenarten (Kontenrahmen nach Art der Ausgabe) & Deckungsbeitrag -----
+// Hierarchie = Art der Ausgabe (parent_id auf bestehende Gruppen 4300/4400/4500 bzw. neue 4600/4700).
+// Die DB-Stufe ist eine reine Auswertungsdimension (DB_BY_ACCOUNT in report.js), keine Hierarchie.
+// Lebensmittel = vorhandenes 4100, Lohn = vorhandenes 3000, Sparen = Umbuchung (kein Aufwand).
+// Urlaub kommt später als Innenauftrag, nicht als Konto.
+const KOSTENARTEN = [
+  { id: '1400', name: 'Sachanlagen', parent: null, cls: 'asset' },
+  { id: '1410', name: 'Fahrräder & Fahrzeuge', parent: '1400', cls: 'asset' },
+  { id: '1420', name: 'Elektronik & Geräte', parent: '1400', cls: 'asset' },
+  { id: '1430', name: 'Möbel & Einrichtung', parent: '1400', cls: 'asset' },
+  { id: '1490', name: 'Sonstige Sachanlagen', parent: '1400', cls: 'asset' },
+  { id: '4600', name: 'Persönliches & Familie', parent: null },
+  { id: '4700', name: 'Versicherungen', parent: null },
+  { id: '4800', name: 'Abschreibungen', parent: null },
+  { id: '4310', name: 'Miete', parent: '4300' },
+  { id: '4320', name: 'Strom/Gas', parent: '4300' },
+  { id: '4330', name: 'Handy/Internet', parent: '4300' },
+  { id: '4340', name: 'GEZ', parent: '4300' },
+  { id: '4350', name: 'Wohnung', parent: '4300' },
+  { id: '4410', name: 'Auto', parent: '4400' },
+  { id: '4420', name: 'Transport', parent: '4400' },
+  { id: '4430', name: 'Unterkunft / Hotels', parent: '4400' },
+  { id: '4510', name: 'Essen', parent: '4500' },
+  { id: '4520', name: 'Feiern', parent: '4500' },
+  { id: '4540', name: 'Sport', parent: '4500' },
+  { id: '4550', name: 'Vape', parent: '4500' },
+  { id: '4560', name: 'Alkohol', parent: '4500' },
+  { id: '4570', name: 'Events/Tickets', parent: '4500' },
+  { id: '4610', name: 'Shopping', parent: '4600' },
+  { id: '4620', name: 'Abos', parent: '4600' },
+  { id: '4630', name: 'Gesundheit', parent: '4600' },
+  { id: '4640', name: 'Lily & Marli', parent: '4600' },
+  { id: '4650', name: 'Spenden', parent: '4600' },
+  { id: '4690', name: 'Sonstiges', parent: '4600' },
+  { id: '4710', name: 'Versicherungen', parent: '4700' }
+];
+
+async function seedKostenarten() {
+  const have = new Set(ctx.accounts.map(a => String(a.id)));
+  const rows = KOSTENARTEN.filter(k => !have.has(k.id))
+    .map(k => ({ id: k.id, name: k.name, account_class: k.cls || 'expense', parent_id: k.parent, is_active: true }));
+  if (!rows.length) return toast('Alle Standardkonten sind bereits angelegt.');
+  // Eltern vor Kindern (1400 und 4600/4700 stehen vorn)
+  const { error } = await sb.from('fin_accounts').insert(rows);
+  if (error) throw error;
+  await loadAccounts();
+  renderAccounts();
+  toast(`${rows.length} Konten angelegt`);
+}
+
+// ----- Kontenrahmen (fin_accounts & Salden) -----
+async function renderAccounts() {
+  const root = $('tab-content');
+  root.innerHTML = `<div class="${CARD} text-sm text-zinc-400">Lade Kontenrahmen & Salden…</div>`;
+
+  const balances = new Map(); // Soll − Haben (Beträge sind vorzeichenbehaftet: + Soll, − Haben)
+  const debits = new Map();
+  const credits = new Map();
+  try {
+    const docs = await fetchAll(() =>
+      sb.from('fin_documents')
+        .select('id, status, fin_document_items ( account_id, amount )')
+        .neq('status', 'reversed')
+    );
+    for (const d of docs) {
+      for (const it of (d.fin_document_items || [])) {
+        const amt = Number(it.amount || 0);
+        balances.set(it.account_id, (balances.get(it.account_id) || 0) + amt);
+        const side = amt >= 0 ? debits : credits;
+        side.set(it.account_id, (side.get(it.account_id) || 0) + Math.abs(amt));
+      }
+    }
+  } catch (e) {
+    console.warn('Salden konnten nicht berechnet werden:', e);
+  }
+
+  // Sammelkonten (z. B. 1000) zeigen die Summe ihrer Unterkonten (rekursiv) plus eigene Buchungen
+  const childrenOf = new Map();
+  for (const a of accounts) {
+    if (a.parent_id) {
+      if (!childrenOf.has(a.parent_id)) childrenOf.set(a.parent_id, []);
+      childrenOf.get(a.parent_id).push(a.id);
+    }
+  }
+  const rolled = new Map(), rolledDr = new Map(), rolledCr = new Map();
+  const rollup = (id, seen = new Set()) => {
+    if (rolled.has(id)) return;
+    if (seen.has(id)) return; // Zyklusschutz
+    seen.add(id);
+    let net = balances.get(id) || 0, dr = debits.get(id) || 0, cr = credits.get(id) || 0;
+    for (const c of (childrenOf.get(id) || [])) {
+      rollup(c, seen);
+      net += rolled.get(c) || 0; dr += rolledDr.get(c) || 0; cr += rolledCr.get(c) || 0;
+    }
+    rolled.set(id, net); rolledDr.set(id, dr); rolledCr.set(id, cr);
+  };
+  ctx.accounts.forEach(a => rollup(a.id));
+  // Anzeige-Saldo in natürlicher Richtung: Aktiva/Aufwand = Soll − Haben, Passiva/Eigenkapital/Ertrag = Haben − Soll
+  const creditNature = a => ['liability', 'equity', 'income'].includes(window.FinReport.classify(a));
+  const CLS_LABEL = { asset: 'Aktiva', liability: 'Passiva', equity: 'Eigenkapital', income: 'Ertrag', expense: 'Aufwand', other: 'Sonstige' };
+
+  const existingClasses = [...new Set(ctx.accounts.map(a => a.account_class).filter(Boolean))];
+  const classList = existingClasses.length ? existingClasses : ['asset', 'liability', 'equity', 'income', 'expense'];
+  const classOpts = classList.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
+  const parentOpts = '<option value="">(kein Oberkonto)</option>' +
+    ctx.accounts.map(a => `<option value="${esc(a.id)}">${esc(a.id)} – ${esc(a.name)}</option>`).join('');
+
+  const haveIds = new Set(ctx.accounts.map(a => String(a.id)));
+  const missingKostenarten = KOSTENARTEN.filter(k => !haveIds.has(k.id));
+  const seedSample = missingKostenarten.slice(0, 3).map(k => `${esc(k.id)} ${esc(k.name)}`).join(', ');
+  const seedMore = missingKostenarten.length > 3 ? ' …' : '';
+  const seedCountLabel = missingKostenarten.length === 1
+    ? '1 fehlendes Standardkonto'
+    : `${missingKostenarten.length} fehlende Standardkonten`;
+  const seedBtnLabel = missingKostenarten.length === 1
+    ? '1 Konto ergänzen'
+    : `${missingKostenarten.length} Konten ergänzen`;
+  const seedCardHtml = missingKostenarten.length ? `
+    <div class="${CARD} mb-4">
+      <div class="flex justify-between items-center gap-3">
+        <div>
+          <h2 class="font-medium">Standard-Kontenrahmen</h2>
+          <p class="text-xs text-zinc-500">Legt ${seedCountLabel} an (z. B. ${seedSample}${seedMore}). Vorhandene Nummern werden übersprungen.</p>
+        </div>
+        <button id="acc-seed" class="${BTN}">${seedBtnLabel}</button>
+      </div>
+    </div>` : '';
+
+  root.innerHTML = `${seedCardHtml}
+
+    <div class="${CARD} mb-4">
+      <h2 class="font-medium mb-3">Neues Konto im Kontenrahmen</h2>
+      <div class="grid sm:grid-cols-5 gap-2">
+        <input id="acc-id" placeholder="Nr. (z. B. 4350)" class="${INPUT} font-mono text-sm">
+        <input id="acc-name" placeholder="Bezeichnung" autocomplete="off" class="${INPUT} sm:col-span-2 text-sm">
+        <select id="acc-class" class="${INPUT} text-sm">${classOpts}</select>
+        <select id="acc-parent" class="${INPUT} text-sm">${parentOpts}</select>
+      </div>
+      <div class="mt-2 flex justify-between items-center">
+        <span class="text-xs text-zinc-500">Kontonummern folgen dem Kontenrahmen (1xxx Aktiva/Bank, 2xxx Passiva/Karte, 3xxx Ertrag, 4xxx Aufwand).</span>
+        <button id="acc-add" class="${BTN}">Konto anlegen</button>
+      </div>
+    </div>
+
+    <div class="${CARD}">
+      <div class="flex justify-between items-center mb-3">
+        <h2 class="font-medium">Kontenrahmen (${ctx.accounts.length})</h2>
+        <span class="text-xs text-zinc-500">Aus aktiven Belegen, Oberkonten inkl. Unterkonten · Saldo in natürlicher Richtung (Aktiva/Aufwand: Soll − Haben, Passiva/Eigenkapital/Ertrag: Haben − Soll)</span>
+      </div>
+      <div class="overflow-auto">
+        <table class="w-full text-sm">
+          <tr class="text-left text-xs text-zinc-500">
+            <th class="pb-2 pr-3">Konto</th>
+            <th class="pb-2 pr-3">Bezeichnung</th>
+            <th class="pb-2 pr-3">Klasse</th>
+            <th class="pb-2 pr-3 text-right">Soll</th>
+            <th class="pb-2 pr-3 text-right">Haben</th>
+            <th class="pb-2 pr-3 text-right">Saldo</th>
+            <th class="pb-2 text-right">Aktion</th>
+          </tr>
+          ${ctx.accounts.map(a => {
+            const net = rolled.get(a.id) || 0;
+            const bal = creditNature(a) ? -net : net;
+            const dr = rolledDr.get(a.id) || 0, cr = rolledCr.get(a.id) || 0;
+            const amtCell = v => `<td class="py-2 pr-3 text-right font-mono ${v < 0.005 ? 'text-zinc-600' : 'text-zinc-400'}">${eur(v)}</td>`;
+            const active = a.is_active !== false;
+            return `<tr class="border-t border-zinc-800 ${active ? '' : 'opacity-45'}">
+              <td class="py-2 pr-3 font-mono text-xs"><button data-drill-acc="${esc(a.id)}" class="text-zinc-300 underline decoration-dotted hover:text-emerald-400" title="Belege anzeigen">${esc(a.id)}</button></td>
+              <td class="py-2 pr-3">${esc(a.name)}${a.parent_id ? ` <span class="text-xs text-zinc-500">(↳ ${esc(a.parent_id)})</span>` : ''}${childrenOf.has(a.id) ? ` <span class="text-[10px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400">Sammelkonto</span>` : ''}</td>
+              <td class="py-2 pr-3 text-xs text-zinc-400">${esc(CLS_LABEL[window.FinReport.classify(a)] || a.account_class || '')}</td>
+              ${amtCell(dr)}${amtCell(cr)}
+              <td class="py-2 pr-3 text-right font-mono ${Math.abs(bal) < 0.005 ? 'text-zinc-500' : bal > 0 ? 'text-emerald-400' : 'text-red-400'}">${eur(bal)}</td>
+              <td class="py-2 text-right whitespace-nowrap space-x-2">
+                <button data-edit-acc="${esc(a.id)}" class="text-xs underline text-zinc-400 hover:text-emerald-400">bearbeiten</button>
+                <button data-toggle-acc="${esc(a.id)}" class="text-xs underline text-zinc-400 hover:text-zinc-200">
+                  ${active ? 'aktiv' : 'inaktiv'}
+                </button>
+              </td>
+            </tr>`;
+          }).join('') || '<tr><td colspan="7" class="text-zinc-500 py-3">Keine Konten vorhanden.</td></tr>'}
+        </table>
+      </div>
+    </div>`;
+
+  const aiCfg = getAiConfig();
+  const profileSynced = isProfileSyncAvailable();
+  const storageHint = profileSynced
+    ? 'Wird zentral in deinem Supabase-Profil (<code class="text-zinc-300">user_profiles</code>) gespeichert.'
+    : 'Tabelle <code class="text-zinc-300">user_profiles</code> nicht gefunden – aktuell nur lokal (<code class="text-zinc-300">localStorage</code>) gespeichert.';
+  root.insertAdjacentHTML('beforeend', `
+    <div class="mt-4 bg-zinc-900 border border-zinc-800 rounded-xl p-4 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 class="text-sm font-medium text-white">KI-Vorschläge (eigener API-Key)</h3>
+          <p class="text-xs text-zinc-400">Optionaler Fallback für 4990-Klärfälle &amp; Stash-Chat. ${storageHint}</p>
+        </div>
+        <span id="ai-status" class="text-xs ${aiCfg.apiKey ? 'text-emerald-400' : 'text-zinc-500'}">${aiCfg.apiKey ? 'Aktiv' : 'Nicht konfiguriert'}</span>
+      </div>
+      <div class="grid grid-cols-12 gap-2 text-xs">
+        <select id="ai-provider" class="col-span-12 sm:col-span-3 bg-zinc-950 border border-zinc-800 rounded px-2.5 py-2 text-zinc-200">
+          <option value="gemini" ${aiCfg.provider === 'gemini' ? 'selected' : ''}>Google Gemini</option>
+          <option value="openai" ${aiCfg.provider === 'openai' ? 'selected' : ''}>OpenAI</option>
+        </select>
+        <input id="ai-model" type="text" value="${esc(aiCfg.model)}" placeholder="Modell (z. B. gemini-3.5-flash-lite)" class="col-span-12 sm:col-span-4 bg-zinc-950 border border-zinc-800 rounded px-2.5 py-2 text-zinc-200 font-mono">
+        <input id="ai-key" type="text" value="${esc(aiCfg.apiKey)}" placeholder="API-Key einfügen…" autocomplete="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" style="-webkit-text-security:disc" class="col-span-12 sm:col-span-5 bg-zinc-950 border border-zinc-800 rounded px-2.5 py-2 text-zinc-200 font-mono">
+      </div>
+      <div class="flex justify-end gap-2">
+        ${aiCfg.apiKey ? '<button id="ai-clear" type="button" class="px-3 py-1.5 text-xs rounded border border-zinc-700 hover:bg-zinc-800 text-zinc-300">Key entfernen</button>' : ''}
+        <button id="ai-save" type="button" class="px-3 py-1.5 text-xs rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium">${profileSynced ? 'Im Profil speichern' : 'Lokal speichern'}</button>
+      </div>
+    </div>`);
+
+  $('ai-provider').onchange = () => {
+    const prov = $('ai-provider').value;
+    $('ai-model').value = AI_DEFAULTS[prov]?.model || '';
+  };
+  $('ai-save').onclick = async () => {
+    const btn = $('ai-save');
+    btn.disabled = true;
+    try {
+      const res = await saveAiConfigToProfile(sb, {
+        provider: $('ai-provider').value,
+        model: $('ai-model').value,
+        apiKey: $('ai-key').value
+      });
+      chat.renderSettings();
+      const where = res.synced ? 'im Profil' : 'lokal';
+      toast(res.config.apiKey ? `KI-Key ${where} gespeichert (${AI_DEFAULTS[res.config.provider].label})` : `KI-Key ${res.synced ? 'aus dem Profil' : 'lokal'} entfernt`);
+      renderAccounts();
+    } catch (e) {
+      toast('KI-Key speichern fehlgeschlagen: ' + (e.message || e));
+      btn.disabled = false;
+    }
+  };
+  if ($('ai-clear')) {
+    $('ai-clear').onclick = async () => {
+      const btn = $('ai-clear');
+      btn.disabled = true;
+      try {
+        const res = await saveAiConfigToProfile(sb, {
+          provider: $('ai-provider').value,
+          model: $('ai-model').value,
+          apiKey: ''
+        });
+        chat.renderSettings();
+        toast(res.synced ? 'KI-Key aus dem Profil entfernt' : 'KI-Key aus diesem Browser entfernt');
+        renderAccounts();
+      } catch (e) {
+        toast('KI-Key entfernen fehlgeschlagen: ' + (e.message || e));
+        btn.disabled = false;
+      }
+    };
+  }
+
+  const syncKey = window.FinTimeline?.getTimelineSyncKey() || '';
+  root.insertAdjacentHTML('beforeend', `
+    <div class="mt-4 bg-zinc-900 border border-zinc-800 rounded-xl p-4 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 class="text-sm font-medium text-white">Timeline-Sync (Ember / Stash-Chat)</h3>
+          <p class="text-xs text-zinc-400">Verbindet den Stash-Chat mit <code class="text-zinc-300">public.timeline_visits</code> über deinen <code class="text-zinc-300">sync_key</code>. ${storageHint}</p>
+        </div>
+        <span class="text-xs ${syncKey ? 'text-emerald-400' : 'text-zinc-500'}">${syncKey ? 'Aktiv' : 'Nicht konfiguriert'}</span>
+      </div>
+      <div class="flex flex-wrap gap-2 text-xs">
+        <input id="acc-sync-key" type="text" value="${esc(syncKey)}" placeholder="sync_key aus Ember einfügen…" autocomplete="off" class="flex-1 min-w-[14rem] bg-zinc-950 border border-zinc-800 rounded px-2.5 py-2 text-zinc-200 font-mono">
+        ${syncKey ? '<button id="acc-sync-clear" type="button" class="px-3 py-1.5 rounded border border-zinc-700 hover:bg-zinc-800 text-zinc-300">Entfernen</button>' : ''}
+        <button id="acc-sync-save" type="button" class="px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium">${profileSynced ? 'Im Profil speichern' : 'Lokal speichern'}</button>
+      </div>
+    </div>`);
+
+  $('acc-sync-save').onclick = async () => {
+    const btn = $('acc-sync-save');
+    btn.disabled = true;
+    try {
+      const res = await saveTimelineSyncKeyToProfile(sb, $('acc-sync-key').value);
+      chat.renderSettings();
+      const where = res.synced ? 'im Profil' : 'lokal';
+      toast(res.value ? `Timeline sync_key ${where} gespeichert` : `Timeline sync_key ${res.synced ? 'aus dem Profil' : 'lokal'} entfernt`);
+      renderAccounts();
+    } catch (e) {
+      toast('Timeline sync_key speichern fehlgeschlagen: ' + (e.message || e));
+      btn.disabled = false;
+    }
+  };
+  if ($('acc-sync-clear')) {
+    $('acc-sync-clear').onclick = async () => {
+      const btn = $('acc-sync-clear');
+      btn.disabled = true;
+      try {
+        const res = await saveTimelineSyncKeyToProfile(sb, '');
+        chat.renderSettings();
+        toast(res.synced ? 'Timeline sync_key aus dem Profil entfernt' : 'Timeline sync_key aus diesem Browser entfernt');
+        renderAccounts();
+      } catch (e) {
+        toast('Timeline sync_key entfernen fehlgeschlagen: ' + (e.message || e));
+        btn.disabled = false;
+      }
+    };
+  }
+
+  if ($('acc-seed')) {
+    $('acc-seed').onclick = async () => {
+      $('acc-seed').disabled = true;
+      try { await seedKostenarten(); }
+      catch (e) { toast('Kostenarten anlegen fehlgeschlagen: ' + (e.message || e)); if ($('acc-seed')) $('acc-seed').disabled = false; }
+    };
+  }
+
+  $('acc-add').onclick = async () => {
+    const id = $('acc-id').value.trim();
+    const name = $('acc-name').value.trim();
+    if (!id || !name) return toast('Bitte Kontonummer und Bezeichnung eingeben.');
+    $('acc-add').disabled = true;
+    try {
+      const payload = {
+        id,
+        name,
+        account_class: $('acc-class').value,
+        parent_id: $('acc-parent').value || null,
+        is_active: true
+      };
+      const { error } = await sb.from('fin_accounts').insert(payload);
+      if (error) throw error;
+      await loadAccounts();
+      renderAccounts();
+      toast(`Konto ${id} „${name}“ angelegt`);
+    } catch (e) {
+      toast('Konto anlegen fehlgeschlagen: ' + (e.message || e));
+      if ($('acc-add')) $('acc-add').disabled = false;
+    }
+  };
+
+  document.querySelectorAll('[data-drill-acc]').forEach(btn => {
+    btn.onclick = () => {
+      const acc = ctx.accounts.find(x => String(x.id) === btn.dataset.drillAcc);
+      if (!acc) return;
+      const ids = [], stack = [acc.id], seen = new Set();
+      while (stack.length) { const id = stack.pop(); if (seen.has(id)) continue; seen.add(id); ids.push(id); stack.push(...(childrenOf.get(id) || [])); }
+      showDrilldown(sb, {
+        title: `${acc.id} – ${acc.name}`,
+        subtitle: ids.length > 1 ? `Belegpositionen inkl. ${ids.length - 1} Unterkonto/-konten · Saldo ${eur(creditNature(acc) ? -(rolled.get(acc.id) || 0) : (rolled.get(acc.id) || 0))}` : `Belegpositionen · Saldo ${eur(creditNature(acc) ? -(rolled.get(acc.id) || 0) : (rolled.get(acc.id) || 0))}`,
+        accountIds: ids, accounts: window.FinReport.accountMap(accounts), creditNature: creditNature(acc),
+        onSelectDoc: (docId) => openDocumentInJournal(docId)
+      }).catch(e => toast('Drilldown fehlgeschlagen: ' + (e.message || e)));
+    };
+  });
+
+  document.querySelectorAll('[data-edit-acc]').forEach(btn => {
+    btn.onclick = () => {
+      const acc = ctx.accounts.find(x => String(x.id) === btn.dataset.editAcc);
+      if (!acc) return;
+      const existing = root.querySelector('[data-edit-row]');
+      const wasSame = existing && existing.dataset.editRow === String(acc.id);
+      if (existing) existing.remove();
+      if (wasSame) return;
+
+      const editClassOpts = classList.map(c =>
+        `<option value="${esc(c)}" ${c === acc.account_class ? 'selected' : ''}>${esc(c)}</option>`
+      ).join('');
+      const editParentOpts = '<option value="">(kein Oberkonto)</option>' +
+        ctx.accounts.filter(x => x.id !== acc.id).map(x =>
+          `<option value="${esc(x.id)}" ${x.id === acc.parent_id ? 'selected' : ''}>${esc(x.id)} – ${esc(x.name)}</option>`
+        ).join('');
+
+      const tr = btn.closest('tr');
+      tr.insertAdjacentHTML('afterend', `
+        <tr data-edit-row="${esc(acc.id)}" class="border-t border-zinc-800 bg-zinc-950/70">
+          <td colspan="7" class="py-2.5 px-2">
+            <div class="grid sm:grid-cols-12 gap-2 items-center">
+              <input data-edit-name type="text" value="${esc(acc.name)}" placeholder="Bezeichnung" autocomplete="off" class="${INPUT} text-sm sm:col-span-5">
+              <select data-edit-class class="${INPUT} text-sm sm:col-span-2">${editClassOpts}</select>
+              <select data-edit-parent class="${INPUT} text-sm sm:col-span-3">${editParentOpts}</select>
+              <div class="sm:col-span-2 flex justify-end gap-1.5">
+                <button data-save-acc type="button" class="${BTN} text-xs px-2.5 py-1.5">Speichern</button>
+                <button data-cancel-acc type="button" class="px-2.5 py-1.5 text-xs rounded border border-zinc-700 hover:bg-zinc-800 text-zinc-300">Abbrechen</button>
+              </div>
+            </div>
+          </td>
+        </tr>`);
+
+      const editRow = tr.nextElementSibling;
+      const nameInput = editRow.querySelector('[data-edit-name]');
+      const saveBtn = editRow.querySelector('[data-save-acc]');
+      const save = async () => {
+        const name = nameInput.value.trim();
+        if (!name) return toast('Bitte Bezeichnung eingeben.');
+        saveBtn.disabled = true;
+        try {
+          const { error } = await sb.from('fin_accounts').update({
+            name,
+            account_class: editRow.querySelector('[data-edit-class]').value,
+            parent_id: editRow.querySelector('[data-edit-parent]').value || null
+          }).eq('id', acc.id);
+          if (error) throw error;
+          await loadAccounts();
+          renderAccounts();
+          toast(`Konto ${acc.id} aktualisiert`);
+        } catch (e) {
+          toast('Konto speichern fehlgeschlagen: ' + (e.message || e));
+          saveBtn.disabled = false;
+        }
+      };
+
+      saveBtn.onclick = save;
+      editRow.querySelector('[data-cancel-acc]').onclick = () => editRow.remove();
+      nameInput.onkeydown = (ev) => {
+        if (ev.key === 'Enter') { ev.preventDefault(); save(); }
+        if (ev.key === 'Escape') editRow.remove();
+      };
+      nameInput.focus();
+      nameInput.select();
+    };
+  });
+
+  document.querySelectorAll('[data-toggle-acc]').forEach(btn => {
+    btn.onclick = async () => {
+      const acc = ctx.accounts.find(x => String(x.id) === btn.dataset.toggleAcc);
+      if (!acc) return;
+      const next = acc.is_active === false;
+      const { error } = await sb.from('fin_accounts').update({ is_active: next }).eq('id', acc.id);
+      if (error) return toast('Status-Update fehlgeschlagen: ' + error.message);
+      await loadAccounts();
+      renderAccounts();
+    };
+  });
+}
+
+  return { renderDepot, renderAccounts };
+}

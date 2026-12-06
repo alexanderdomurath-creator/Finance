@@ -1,6 +1,7 @@
 // carbonView.js – Tab „CO₂e“: CO₂-Cockpit (Sektor, Kostenträger, Status, Quelle, Verlauf), Rechner & Ledger
-import { confirmDialog } from './confirmDialog.js?v=20261206-167';
-import { makePicker, closePicker } from './picker.js?v=20261206-167';
+import { confirmDialog } from './confirmDialog.js?v=20261206-169';
+import { makePicker, closePicker } from './picker.js?v=20261206-169';
+import { carbonCardMixins } from './carbonCards.js?v=20261206-169';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const numFmt = (n, d = 1) => Number(n || 0).toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -397,187 +398,6 @@ export class CarbonController {
         </div>
         <button type="button" id="c-reset-filters" class="underline text-emerald-300 hover:text-white">Filter zurücksetzen</button>
       </div>`;
-  }
-
-  renderChartLegend() {
-    if (this.chartMode === 'status') {
-      return `<div class="flex gap-3 text-zinc-400">
-        <span class="flex items-center gap-1"><i class="inline-block w-2.5 h-2.5 rounded-sm bg-emerald-500"></i>verified</span>
-        <span class="flex items-center gap-1"><i class="inline-block w-2.5 h-2.5 rounded-sm bg-amber-500"></i>estimated</span>
-      </div>`;
-    }
-    return `<div class="flex flex-wrap gap-2.5 text-zinc-400">
-      <span class="flex items-center gap-1"><i class="inline-block w-2.5 h-2.5 rounded-sm bg-sky-400"></i>Mobilität</span>
-      <span class="flex items-center gap-1"><i class="inline-block w-2.5 h-2.5 rounded-sm bg-amber-500"></i>Wohnen</span>
-      <span class="flex items-center gap-1"><i class="inline-block w-2.5 h-2.5 rounded-sm bg-emerald-500"></i>Ernährung</span>
-      <span class="flex items-center gap-1"><i class="inline-block w-2.5 h-2.5 rounded-sm bg-violet-400"></i>Konsum</span>
-    </div>`;
-  }
-
-  renderChart(series, range) {
-    const R = window.FinReport;
-    const C = window.FinCarbon;
-    const total = series.reduce((a, s) => a + s.grossKg, 0);
-    if (!series.length || total === 0) {
-      return '<p class="text-sm text-zinc-500 py-6 text-center">Noch keine CO₂e-Buchungen im Zeitraum.</p>';
-    }
-    const max = Math.max(10, ...series.map(s => s.grossKg));
-    const W = 640, H = 195, pl = 8, pr = 8, pt = 10, pb = 24;
-    const bw = (W - pl - pr) / series.length;
-    const y = v => pt + (H - pt - pb) * (1 - Math.max(0, v) / max);
-    const inRange = m => m >= range.fromMonth && m <= range.toMonth;
-    const monthlyBudget = Math.round((C.TARGET_15C_TONS * 1000) / 12);
-
-    const bars = series.map((s, i) => {
-      const x = pl + i * bw;
-      const w = Math.max(4, Math.min(34, bw * 0.56));
-      const bx = x + (bw - w) / 2;
-      const o = inRange(s.month) ? 1 : 0.35;
-
-      const segments = this.chartMode === 'status'
-        ? [
-            { val: Math.max(0, s.verifiedKg), color: '#10b981', label: 'Verifiziert' },
-            { val: Math.max(0, s.estimatedKg), color: '#f59e0b', label: 'Geschätzt' }
-          ]
-        : [
-            { val: s.bySector.mobility, color: SECTOR_COLORS.mobility.hex, label: 'Mobilität' },
-            { val: s.bySector.housing, color: SECTOR_COLORS.housing.hex, label: 'Wohnen' },
-            { val: s.bySector.nutrition, color: SECTOR_COLORS.nutrition.hex, label: 'Ernährung' },
-            { val: s.bySector.consumption, color: SECTOR_COLORS.consumption.hex, label: 'Konsum' }
-          ];
-
-      let curTop = H - pb;
-      const rects = segments.filter(seg => seg.val > 0).map(seg => {
-        const segH = (H - pt - pb) * (seg.val / max);
-        curTop -= segH;
-        return `<rect x="${bx.toFixed(1)}" y="${curTop.toFixed(1)}" width="${w.toFixed(1)}" height="${Math.max(1, segH).toFixed(1)}" rx="1.5" fill="${seg.color}"/>`;
-      }).join('');
-
-      const tipLines = [
-        `Brutto: ${numFmt(s.grossKg, 1)} kg`,
-        s.offsetKg > 0 ? `Offset: −${numFmt(s.offsetKg, 1)} kg` : null,
-        `Netto: ${numFmt(s.netKg, 1)} kg (${s.count} Buch.)`,
-        ...segments.filter(seg => seg.val > 0).map(seg => `${seg.label}: ${numFmt(seg.val, 1)} kg`)
-      ].filter(Boolean).join('||');
-
-      return `<g opacity="${o}" class="group/bar cursor-default" data-c-tip-title="${esc(R.monthLabel(s.month))}" data-c-tip-lines="${esc(tipLines)}">
-        <rect x="${x.toFixed(1)}" y="${pt}" width="${bw.toFixed(1)}" height="${H - pt - pb}" rx="3" fill="#27272a" class="opacity-0 group-hover/bar:opacity-40 transition-opacity"/>
-        ${rects}
-        <text x="${(x + bw / 2).toFixed(1)}" y="${H - 8}" text-anchor="middle" font-size="${series.length > 18 ? 8 : 10}" fill="#71717a">${R.monthShort(s.month)}${s.month.endsWith('-01') || i === 0 ? ' ' + s.month.slice(2, 4) : ''}</text>
-      </g>`;
-    }).join('');
-
-    const gridV = [0.5, 1].map(f => `<line x1="${pl}" x2="${W - pr}" y1="${y(max * f).toFixed(1)}" y2="${y(max * f).toFixed(1)}" stroke="#27272a" stroke-dasharray="3 3"/>
-      <text x="${W - pr}" y="${(y(max * f) - 3).toFixed(1)}" text-anchor="end" font-size="9" fill="#52525b">${numFmt(max * f, 0)} kg</text>`).join('');
-
-    const budgetLine = monthlyBudget <= max
-      ? `<line x1="${pl}" x2="${W - pr}" y1="${y(monthlyBudget).toFixed(1)}" y2="${y(monthlyBudget).toFixed(1)}" stroke="#10b981" stroke-opacity="0.5" stroke-dasharray="4 3"/>
-         <text x="${pl + 2}" y="${(y(monthlyBudget) - 3).toFixed(1)}" font-size="9" fill="#10b981">1,5°-Ziel (~${monthlyBudget} kg/M)</text>`
-      : '';
-
-    return `<svg viewBox="0 0 ${W} ${H}" class="w-full h-auto" role="img" aria-label="Balkendiagramm CO₂e je Monat">${gridV}${budgetLine}<line x1="${pl}" x2="${W - pr}" y1="${H - pb}" y2="${H - pb}" stroke="#3f3f46"/>${bars}</svg>`;
-  }
-
-  renderSectorCard(sum) {
-    const C = window.FinCarbon;
-    return `<div class="space-y-2.5 text-sm">
-      ${Object.entries(C.SECTORS).map(([k, label]) => {
-        const s = sum.bySector[k];
-        const share = sum.grossKg > 0 ? Math.round((s.grossKg / sum.grossKg) * 100) : 0;
-        const col = SECTOR_COLORS[k] || SECTOR_COLORS.consumption;
-        const active = this.filterSector === k;
-        return `
-          <button type="button" data-c-pick-sector="${k}" class="w-full text-left rounded-lg p-1.5 -mx-1.5 transition-colors ${active ? 'bg-zinc-800/80 ring-1 ring-emerald-500/40' : 'hover:bg-zinc-800/40'}">
-            <div class="flex justify-between items-center text-xs mb-1 gap-2">
-              <span class="flex items-center gap-1.5 text-zinc-200">
-                <i class="inline-block w-2 h-2 rounded-full ${col.bg}"></i>
-                ${esc(label)}
-                <span class="text-zinc-500">(${s.count})</span>
-              </span>
-              <span class="font-mono text-zinc-200">${numFmt(s.grossKg, 1)} kg <span class="text-zinc-500">(${share}%)</span></span>
-            </div>
-            <div class="w-full bg-zinc-800 h-1.5 rounded-full overflow-hidden">
-              <div class="${col.bg} h-full" style="width:${share}%"></div>
-            </div>
-          </button>`;
-      }).join('')}
-    </div>`;
-  }
-
-  renderSourceCard(sum) {
-    const entries = Object.values(sum.bySource).sort((a, b) => b.grossKg - a.grossKg);
-    if (!entries.length) return '<p class="text-xs text-zinc-500">Noch keine Buchungen im Zeitraum.</p>';
-    return `<div class="divide-y divide-zinc-800/80 text-xs">
-      ${entries.map(s => {
-        const badge = SOURCE_BADGES[s.source] || { short: s.source, cls: 'bg-zinc-800 text-zinc-300 border-zinc-700' };
-        const active = this.filterSource === s.source;
-        return `
-          <button type="button" data-c-pick-source="${esc(s.source)}" class="w-full text-left py-2 px-1.5 -mx-1.5 rounded flex items-center justify-between gap-2 ${active ? 'bg-zinc-800/80' : 'hover:bg-zinc-800/40'}">
-            <div class="flex items-center gap-2 min-w-0">
-              <span class="px-1.5 py-0.5 rounded border text-[10px] shrink-0 ${badge.cls}">${esc(badge.short)}</span>
-              <span class="text-zinc-200 truncate">${esc(s.label)}</span>
-              <span class="text-zinc-500">(${s.count})</span>
-            </div>
-            <div class="text-right shrink-0 font-mono">
-              <span class="text-zinc-100">${numFmt(s.netKg, 1)} kg</span>
-              ${s.estimatedCount > 0 ? `<span class="text-amber-400 ml-1.5">${s.estimatedCount} est.</span>` : ''}
-            </div>
-          </button>`;
-      }).join('')}
-    </div>`;
-  }
-
-  renderCostObjectCard(sum) {
-    if (!sum.byCostObject.length) return '<p class="text-xs text-zinc-500">Noch keine CO₂e-Buchungen im Zeitraum.</p>';
-    return `<div class="divide-y divide-zinc-800/80 text-xs">
-      ${sum.byCostObject.map(r => {
-        const active = this.filterCostObject === r.costObjectId;
-        const typeTag = r.type === 'INTERNAL_ORDER' ? 'IA' : 'KST';
-        return `
-          <button type="button" data-c-pick-co="${esc(r.costObjectId || '')}" class="w-full text-left py-2 px-1.5 -mx-1.5 rounded flex items-center justify-between gap-2 ${active ? 'bg-zinc-800/80' : 'hover:bg-zinc-800/40'}">
-            <div class="min-w-0">
-              <div class="flex items-center gap-1.5">
-                <span class="px-1 py-0.5 rounded text-[9px] bg-zinc-800 text-zinc-400 border border-zinc-700">${typeTag}</span>
-                <span class="font-mono text-white">${esc(r.code)}</span>
-                <span class="text-zinc-400 truncate">${esc(r.name)}</span>
-              </div>
-              <div class="text-[11px] text-zinc-500 mt-0.5">
-                ${r.count} Buchung${r.count === 1 ? '' : 'en'}
-                ${r.estimatedCount > 0 ? ` · <span class="text-amber-400">${r.estimatedCount} geschätzt</span>` : ''}
-              </div>
-            </div>
-            <div class="text-right shrink-0 font-mono">
-              <div class="text-zinc-100">${numFmt(r.netKg, 1)} kg</div>
-              ${r.spendEur > 0 ? `<div class="text-[11px] text-zinc-500">${eur(r.spendEur)} · ${numFmt(r.kgPerEur, 2)} kg/€</div>` : ''}
-            </div>
-          </button>`;
-      }).join('')}
-    </div>`;
-  }
-
-  renderActivityCard(sum) {
-    if (!sum.byActivity.length) return '<p class="text-xs text-zinc-500">Noch keine Aktivitäten im Zeitraum.</p>';
-    const top = sum.byActivity.slice(0, 8);
-    return `<div class="divide-y divide-zinc-800/80 text-xs">
-      ${top.map(a => {
-        const share = sum.grossKg > 0 ? Math.round((a.grossKg / sum.grossKg) * 100) : 0;
-        const col = SECTOR_COLORS[a.sector] || SECTOR_COLORS.consumption;
-        return `
-          <div class="py-1.5 flex items-center justify-between gap-2">
-            <div class="min-w-0 flex items-center gap-2">
-              <i class="inline-block w-2 h-2 rounded-full shrink-0 ${col.bg}"></i>
-              <div class="min-w-0">
-                <div class="text-zinc-200 truncate">${esc(a.label)}</div>
-                <div class="text-[11px] text-zinc-500 font-mono">${numFmt(a.quantity, 1)} ${esc(a.unit)} · ${a.count}×</div>
-              </div>
-            </div>
-            <div class="text-right shrink-0 font-mono">
-              <span class="text-zinc-100">${numFmt(a.netKg, 1)} kg</span>
-              <span class="text-zinc-500 ml-1">(${share}%)</span>
-            </div>
-          </div>`;
-      }).join('')}
-    </div>`;
   }
 
   renderJournalBody(visibleEntries, periodEstCount, coById, range) {
@@ -1189,3 +1009,5 @@ export class CarbonController {
     this.onNotify('CO₂e-Buchung gelöscht');
   }
 }
+
+Object.assign(CarbonController.prototype, carbonCardMixins);

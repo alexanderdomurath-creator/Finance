@@ -537,6 +537,7 @@
       const periodShort = formatOrderPeriod(c);
       const periodNum = formatOrderPeriod(c, { numeric: true });
       const d = orderDateDistance(c, refDate);
+      const p = orderPeriodYM(c);
       const parent = c.parent_cost_object_id ? ccById.get(c.parent_cost_object_id) : null;
       const subParts = [];
       if (periodShort) subParts.push(periodShort);
@@ -546,12 +547,26 @@
       const group = ref
         ? (d.near ? `In der Nähe (${ref.label})` : d.hasDate ? 'Weitere Aufträge' : 'Ohne Monatsbezug')
         : (c.period_year ? `Jahr ${c.period_year}` : 'Ohne Monatsbezug');
+      const statusKey = c.status || 'ACTIVE';
+      const statusLabel = statusKey === 'CLOSED' ? 'Abgeschlossen' : statusKey === 'PLANNED' ? 'Geplant' : 'Aktiv';
       return {
         value: c.id,
         label: `${c.code} · ${c.name}${c.status === 'CLOSED' ? ' (abgeschlossen)' : ''}`,
         sub: subParts.join(' · '),
         search: [periodNum, c.period_year ? `${c.period_year}${c.period_month ? `-${pad(c.period_month)}` : ''}` : '', parent?.name || ''].filter(Boolean).join(' '),
-        group
+        group,
+        facets: {
+          month: (p.year && p.month)
+            ? { value: `${p.year}-${pad(p.month)}`, label: `${MONTH_NAMES[p.month - 1].slice(0, 3)} ${p.year}` }
+            : { value: '__none__', label: 'Ohne Monatsbezug' },
+          cc: parent
+            ? { value: String(parent.id), label: `${parent.code} · ${parent.name}` }
+            : { value: '__none__', label: 'Ohne Kostenstelle' },
+          year: p.year
+            ? { value: String(p.year), label: String(p.year) }
+            : { value: '__none__', label: 'Ohne Jahr' },
+          status: { value: statusKey, label: statusLabel }
+        }
       };
     });
     return [{ value: '', label: emptyLabel }, ...opts];
