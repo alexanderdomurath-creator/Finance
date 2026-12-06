@@ -34,7 +34,7 @@ export class CostObjectController {
     this.bulkCloseOpen = false;
     this.bulkFilter = { year: '', month: '', mode: 'exact', onlyBooked: false, activeSuggestion: '' };
     this.bulkSelected = new Set();
-    this.orderFilter = { query: '', month: '', year: '', sort: 'proximity' };
+    this.orderFilter = { query: '', month: '', year: '', parent: '', sort: 'proximity' };
   }
 
   async init(containerEl) {
@@ -155,7 +155,7 @@ export class CostObjectController {
   }
 
   getFilteredOrders(allOrders = this.objects.filter(o => o.type === 'INTERNAL_ORDER')) {
-    const { query, month, year, sort } = this.orderFilter;
+    const { query, month, year, parent, sort } = this.orderFilter;
     const q = query.trim().toLowerCase();
     let rows = allOrders.filter(o => {
       const p = this.getOrderPeriod(o);
@@ -169,9 +169,14 @@ export class CostObjectController {
       } else if (month !== '') {
         if (p.month !== Number(month)) return false;
       }
+      if (parent === 'none') {
+        if (o.parent_cost_object_id) return false;
+      } else if (parent !== '') {
+        if (o.parent_cost_object_id !== parent) return false;
+      }
       if (q) {
-        const parent = o.parent_cost_object_id ? this.objects.find(x => x.id === o.parent_cost_object_id) : null;
-        const hay = `${o.code || ''} ${o.name || ''} ${parent?.code || ''} ${parent?.name || ''} ${formatPeriod(o)}`.toLowerCase();
+        const pObj = o.parent_cost_object_id ? this.objects.find(x => x.id === o.parent_cost_object_id) : null;
+        const hay = `${o.code || ''} ${o.name || ''} ${pObj?.code || ''} ${pObj?.name || ''} ${formatPeriod(o)}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -188,10 +193,49 @@ export class CostObjectController {
         if (ka !== kb) return (ka - kb) * dir;
         return String(a.code || '').localeCompare(String(b.code || ''));
       });
+    } else if (sort === 'cost_center') {
+      const parentCode = o => {
+        const p = o.parent_cost_object_id ? this.objects.find(x => x.id === o.parent_cost_object_id) : null;
+        return p ? String(p.code || '') : '\uffff';
+      };
+      rows = [...rows].sort((a, b) => {
+        const ca = parentCode(a), cb = parentCode(b);
+        if (ca !== cb) return ca.localeCompare(cb);
+        const pa = this.getOrderPeriod(a), pb = this.getOrderPeriod(b);
+        if (pa.year != null && pb.year != null) {
+          const ka = pa.year * 100 + (pa.month || 0);
+          const kb = pb.year * 100 + (pb.month || 0);
+          if (ka !== kb) return kb - ka;
+        } else if (pa.year != null || pb.year != null) {
+          return pa.year != null ? -1 : 1;
+        }
+        return String(a.code || '').localeCompare(String(b.code || ''));
+      });
     } else if (window.FinReport?.sortInternalOrdersByProximity) {
       rows = window.FinReport.sortInternalOrdersByProximity(rows, '');
     }
     return rows;
+  }
+
+  renderOrderRows(rows, emptyMsg) {
+    if (!rows.length) return `<p class="text-sm text-zinc-500 py-2">${emptyMsg}</p>`;
+    if (this.orderFilter.sort !== 'cost_center') return rows.map(o => this.renderRow(o)).join('');
+    const groups = new Map();
+    rows.forEach(o => {
+      const key = o.parent_cost_object_id || '';
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(o);
+    });
+    return [...groups.entries()].map(([pid, groupRows]) => {
+      const parent = pid ? this.objects.find(x => x.id === pid) : null;
+      const label = parent ? `${esc(parent.code)} · ${esc(parent.name)}` : 'Ohne Kostenstelle';
+      return `
+        <div class="pt-3 pb-1 px-1 text-xs font-medium text-emerald-400/90 flex items-center justify-between bg-zinc-950/40">
+          <span>${label}</span>
+          <span class="font-mono text-zinc-400">(${groupRows.length})</span>
+        </div>
+        ${groupRows.map(o => this.renderRow(o)).join('')}`;
+    }).join('');
   }
 
   renderOrderToolbar(allOrders) {
@@ -202,6 +246,10 @@ export class CostObjectController {
       if (p.year) yearSet.add(Number(p.year));
     });
     const years = [...yearSet].sort((a, b) => b - a);
+    const costCenters = this.objects.filter(o => o.type === 'COST_CENTER');
+    const parentOpts = `<option value="" ${this.orderFilter.parent === '' ? 'selected' : ''}>Alle Kostenstellen</option>` +
+      `<option value="none" ${this.orderFilter.parent === 'none' ? 'selected' : ''}>Ohne Kostenstelle</option>` +
+      costCenters.map(c => `<option value="${esc(c.id)}" ${this.orderFilter.parent === c.id ? 'selected' : ''}>${esc(c.code)} – ${esc(c.name)}</option>`).join('');
     const monthOpts = `<option value="" ${this.orderFilter.month === '' ? 'selected' : ''}>Alle Monate</option>` +
       `<option value="none" ${this.orderFilter.month === 'none' ? 'selected' : ''}>Ohne Monat</option>` +
       MONTHS.map((m, i) => `<option value="${i + 1}" ${String(this.orderFilter.month) === String(i + 1) ? 'selected' : ''}>${String(i + 1).padStart(2, '0')} – ${m}</option>`).join('');
@@ -211,14 +259,16 @@ export class CostObjectController {
     const sortOpts = [
       ['proximity', 'Sortierung: Standard'],
       ['month_desc', 'Monat: neueste zuerst'],
-      ['month_asc', 'Monat: älteste zuerst']
+      ['month_asc', 'Monat: älteste zuerst'],
+      ['cost_center', 'Nach Kostenstelle']
     ].map(([v, l]) => `<option value="${v}" ${this.orderFilter.sort === v ? 'selected' : ''}>${l}</option>`).join('');
     return `
       <div class="grid grid-cols-2 sm:grid-cols-12 gap-2 mb-3">
-        <input id="co-order-search" type="search" class="${INPUT} col-span-2 sm:col-span-5" placeholder="Auftrag suchen (Nr., Name, Kostenstelle…)" value="${esc(this.orderFilter.query)}">
+        <input id="co-order-search" type="search" class="${INPUT} col-span-2 sm:col-span-4" placeholder="Auftrag suchen (Nr., Name, Kostenstelle…)" value="${esc(this.orderFilter.query)}">
+        <select id="co-order-parent" class="${INPUT} col-span-2 sm:col-span-2">${parentOpts}</select>
         <select id="co-order-month" class="${INPUT} sm:col-span-2">${monthOpts}</select>
         <select id="co-order-year" class="${INPUT} sm:col-span-2">${yearOpts}</select>
-        <select id="co-order-sort" class="${INPUT} col-span-2 sm:col-span-3">${sortOpts}</select>
+        <select id="co-order-sort" class="${INPUT} col-span-2 sm:col-span-2">${sortOpts}</select>
       </div>`;
   }
 
@@ -227,7 +277,7 @@ export class CostObjectController {
     const isOrder = type === 'INTERNAL_ORDER';
     const rows = isOrder ? this.getFilteredOrders(allRows) : allRows;
     const openOrders = isOrder ? allRows.filter(o => o.status !== 'CLOSED') : [];
-    const hasFilter = isOrder && (this.orderFilter.query.trim() || this.orderFilter.month !== '' || this.orderFilter.year !== '' || this.orderFilter.sort !== 'proximity');
+    const hasFilter = isOrder && (this.orderFilter.query.trim() || this.orderFilter.month !== '' || this.orderFilter.year !== '' || this.orderFilter.parent !== '' || this.orderFilter.sort !== 'proximity');
     const titleCount = isOrder && rows.length !== allRows.length ? `${rows.length} / ${allRows.length}` : `${allRows.length}`;
     const bulkBtn = isOrder
       ? `<div class="flex items-center gap-2">
@@ -245,7 +295,7 @@ export class CostObjectController {
         ${isOrder && this.bulkCloseOpen ? this.renderBulkClosePanel() : ''}
         ${isOrder && allRows.length ? this.renderOrderToolbar(allRows) : ''}
         <div id="co-group-list-${type}" class="divide-y divide-zinc-800/80">
-          ${rows.length ? rows.map(o => this.renderRow(o)).join('') : `<p class="text-sm text-zinc-500 py-2">${emptyMsg}</p>`}
+          ${isOrder ? this.renderOrderRows(rows, emptyMsg) : (rows.length ? rows.map(o => this.renderRow(o)).join('') : `<p class="text-sm text-zinc-500 py-2">${emptyMsg}</p>`)}
         </div>
       </div>`;
   }
@@ -261,7 +311,7 @@ export class CostObjectController {
     }
     if (listEl) {
       const emptyMsg = allRows.length ? 'Keine passenden Innenaufträge gefunden.' : 'Noch keine angelegt.';
-      listEl.innerHTML = rows.length ? rows.map(o => this.renderRow(o)).join('') : `<p class="text-sm text-zinc-500 py-2">${emptyMsg}</p>`;
+      listEl.innerHTML = this.renderOrderRows(rows, emptyMsg);
       this.bindRowActions(listEl);
     }
   }
@@ -461,6 +511,10 @@ export class CostObjectController {
       this.orderFilter = { ...this.orderFilter, query: e.target.value };
       this.updateOrderList();
     });
+    $('co-order-parent')?.addEventListener('change', e => {
+      this.orderFilter = { ...this.orderFilter, parent: e.target.value };
+      this.render();
+    });
     $('co-order-month')?.addEventListener('change', e => {
       this.orderFilter = { ...this.orderFilter, month: e.target.value };
       this.render();
@@ -474,7 +528,7 @@ export class CostObjectController {
       this.render();
     });
     $('co-order-reset')?.addEventListener('click', () => {
-      this.orderFilter = { query: '', month: '', year: '', sort: 'proximity' };
+      this.orderFilter = { query: '', month: '', year: '', parent: '', sort: 'proximity' };
       this.render();
     });
 
