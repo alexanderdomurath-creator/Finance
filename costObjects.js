@@ -60,8 +60,10 @@ export class CostObjectController {
     this.usageKnown = false;
     for (let from = 0; ; from += 1000) {
       const { data: rows, error: e2 } = await this.sb
-        .from('fin_document_items').select('cost_object_id')
-        .not('cost_object_id', 'is', null).order('id').range(from, from + 999);
+        .from('fin_document_items').select('cost_object_id, fin_documents!inner(status)')
+        .not('cost_object_id', 'is', null)
+        .neq('fin_documents.status', 'reversed')
+        .order('id').range(from, from + 999);
       if (e2) break; // Spalte fehlt o. Ä.: Verwendung unbekannt, Löschen dann nicht anbieten
       (rows || []).forEach(r => this.usage.set(r.cost_object_id, (this.usage.get(r.cost_object_id) || 0) + 1));
       if (!rows || rows.length < 1000) { this.usageKnown = true; return; }
@@ -671,7 +673,9 @@ export class CostObjectController {
 Das Objekt wird dauerhaft entfernt. Das kann nicht rückgängig gemacht werden.`, confirmLabel: 'Löschen', danger: true })) return;
     // Frische Prüfung direkt vor dem Löschen: bebuchte Objekte nie löschen (nur abschließen)
     const { count, error: cErr } = await this.sb.from('fin_document_items')
-      .select('id', { count: 'exact', head: true }).eq('cost_object_id', id);
+      .select('id, fin_documents!inner(status)', { count: 'exact', head: true })
+      .eq('cost_object_id', id)
+      .neq('fin_documents.status', 'reversed');
     if (cErr) throw cErr;
     if (count) return this.onNotify(`${o.code} ist bebucht (${count} Positionen) – bitte stattdessen abschließen.`);
     const { error } = await this.sb.from('fin_cost_objects').delete().eq('id', id);
