@@ -1542,7 +1542,7 @@ export class JournalController {
 
   openModal(doc, paypalPayment = null) {
     this.activeDoc = doc;
-    this.ppPending = paypalPayment ? { code: paypalPayment.code, date: paypalPayment.date } : null;
+    this.ppPending = paypalPayment ? { code: paypalPayment.code, date: paypalPayment.date, docId: doc.id } : null;
     const bankItem = this.findBankItem(doc);
     const counterItems = (doc.fin_document_items || []).filter(i => i.id !== bankItem.id);
 
@@ -2014,8 +2014,9 @@ export class JournalController {
           }
         }
 
+        const bookedDocId = this.activeDoc.id;
         await this.ledger.reclassifyOrSplitDocument(
-          this.activeDoc.id,
+          bookedDocId,
           this.activeBankItem.account_id,
           bankAmt,
           splits
@@ -2024,7 +2025,6 @@ export class JournalController {
         document.getElementById('doc-modal').classList.add('hidden');
         this.activeDoc = null;
         if (this.ppPending && this.ppResult) {
-          const pend = this.ppPending;
           // Aus der bestätigten Aufteilung lernen (best effort, die Buchung steht bereits)
           try {
             const learnRows = new Map();
@@ -2034,16 +2034,22 @@ export class JournalController {
             }
             await this.saveRuleRows([...learnRows.values()]);
           } catch (e) { console.warn('Regeln lernen fehlgeschlagen:', e); }
-          this.ppResult.matches = this.ppResult.matches.filter(x => !(x.payment.code === pend.code && x.payment.date === pend.date));
-          this.ppPending = null;
         }
+        if (this.ppResult) {
+          this.ppResult.matches = this.ppResult.matches.filter(x => x.doc.id !== bookedDocId);
+        }
+        this.ppPending = null;
         this.onNotify('Beleg umgebucht.');
         await this.refresh();
       } catch (e) {
         if (/^Beleg gebucht|^Beleg wurde bereits storniert|^Beleg wird bereits umgebucht/i.test(e.message || '')) {
+          const staleDocId = this.activeDoc?.id;
           document.getElementById('doc-modal').classList.add('hidden');
           this.activeDoc = null;
           this.ppPending = null;
+          if (this.ppResult && staleDocId) {
+            this.ppResult.matches = this.ppResult.matches.filter(x => x.doc.id !== staleDocId);
+          }
           this.onNotify(e.message);
           await this.refresh();
           return;
