@@ -1841,10 +1841,11 @@ export class JournalController {
       const rows = window.Papa.parse(text, { skipEmptyLines: true }).data;
       // Quelle an der Kopfzeile erkennen
       mod = window.FinPayPal.findHeader(rows) >= 0 ? window.FinPayPal
+        : window.FinMyprotein && window.FinMyprotein.findHeader(rows) >= 0 ? window.FinMyprotein
         : window.FinAmazon.findHeader(rows) >= 0 ? window.FinAmazon
         : window.FinBahn.findHeader(rows) >= 0 ? window.FinBahn : null;
-      if (!mod) throw new Error('Weder PayPal-, Amazon- noch DB-Export erkannt.');
-      label = mod === window.FinAmazon ? 'Amazon' : mod === window.FinBahn ? 'Deutsche Bahn' : 'PayPal';
+      if (!mod) throw new Error('Weder PayPal-, Amazon-, Myprotein- noch DB-Export erkannt.');
+      label = mod === window.FinMyprotein ? 'Myprotein' : mod === window.FinAmazon ? 'Amazon' : mod === window.FinBahn ? 'Deutsche Bahn' : 'PayPal';
       parsed = mod.parseRows(rows);
     }
 
