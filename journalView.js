@@ -36,7 +36,7 @@ export class JournalController {
     this.activeDoc = null;
     this.filterMode = 'active'; // 'active' | 'unassigned' | 'all'
     this.loadLimit = this.loadLoadLimit(); // '300' | '1000' | '3000' | 'all'
-    this.filters = { creditor: '', purpose: '', amount: '', year: '', dateFrom: '', dateTo: '', account: '', category: '', accountClass: '', costCenter: '', internalOrder: '', profitCenter: '' };
+    this.filters = { creditor: '', purpose: '', amount: '', year: '', dateFrom: '', dateTo: '', account: [], accountExclude: false, category: [], categoryExclude: false, accountClass: '', costCenter: '', internalOrder: '', profitCenter: '' };
     this.visibleFilters = this.loadVisibleFilters();
     this.filterConfigOpen = false;
     this.mobileFiltersOpen = false;
@@ -511,9 +511,10 @@ export class JournalController {
 
   hasActiveSearch() {
     const f = this.filters;
+    const has = v => Array.isArray(v) ? v.length > 0 : Boolean(v);
     return !!(
       f.creditor.trim() || f.purpose.trim() || f.amount.trim() ||
-      f.year || f.dateFrom || f.dateTo || f.account || f.category || f.accountClass ||
+      f.year || f.dateFrom || f.dateTo || has(f.account) || has(f.category) || f.accountClass ||
       f.costCenter || f.internalOrder || f.profitCenter
     );
   }
@@ -627,8 +628,15 @@ export class JournalController {
     }
     if (window.FinParse?.filterDocuments) {
       const filters = { ...this.filters };
-      if (this.filters.category && window.FinParse.expandAccountIds) {
-        filters.categoryIds = window.FinParse.expandAccountIds(this.filters.category, this.accounts);
+      const catIds = Array.isArray(this.filters.category)
+        ? this.filters.category
+        : (this.filters.category ? [this.filters.category] : []);
+      if (catIds.length && window.FinParse.expandAccountIds) {
+        const merged = new Set();
+        for (const id of catIds) {
+          for (const exp of window.FinParse.expandAccountIds(id, this.accounts)) merged.add(exp);
+        }
+        filters.categoryIds = merged;
       }
       if (this.filters.accountClass) {
         filters.accountClassIds = new Set(
@@ -744,13 +752,21 @@ export class JournalController {
         </div>`;
       case 'account':
         return `<div>
-          <label for="f-account" class="block text-[11px] text-zinc-400 mb-1">Konto</label>
-          <select id="f-account" class="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-100">${this.renderAccountOptions()}</select>
+          <div class="flex items-center justify-between gap-1 mb-1">
+            <span class="block text-[11px] text-zinc-400">Konto</span>
+            <button id="btn-account-exclude" type="button" title="Zwischen Einschließen und Ausschließen wechseln"
+              class="px-1.5 py-0.5 rounded border text-[10px] leading-none transition ${this.filters.accountExclude ? 'bg-rose-950/70 border-rose-500/60 text-rose-300' : 'bg-zinc-900 border-zinc-700 text-zinc-400 hover:text-zinc-200'}">${this.filters.accountExclude ? 'exkl.' : 'inkl.'}</button>
+          </div>
+          <div id="f-account-slot"></div>
         </div>`;
       case 'category':
         return `<div>
-          <label for="f-category" class="block text-[11px] text-zinc-400 mb-1">Gegenkonto</label>
-          <select id="f-category" class="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-100">${this.renderCategoryOptions()}</select>
+          <div class="flex items-center justify-between gap-1 mb-1">
+            <span class="block text-[11px] text-zinc-400">Gegenkonto</span>
+            <button id="btn-category-exclude" type="button" title="Zwischen Einschließen und Ausschließen wechseln"
+              class="px-1.5 py-0.5 rounded border text-[10px] leading-none transition ${this.filters.categoryExclude ? 'bg-rose-950/70 border-rose-500/60 text-rose-300' : 'bg-zinc-900 border-zinc-700 text-zinc-400 hover:text-zinc-200'}">${this.filters.categoryExclude ? 'exkl.' : 'inkl.'}</button>
+          </div>
+          <div id="f-category-slot"></div>
         </div>`;
       case 'accountClass':
         return `<div>
@@ -794,7 +810,10 @@ export class JournalController {
 
   activeFilterCount() {
     return this.availableFilterDefs()
-      .filter(f => !!this.filters[f.key])
+      .filter(f => {
+        const v = this.filters[f.key];
+        return Array.isArray(v) ? v.length > 0 : !!v;
+      })
       .length;
   }
 
@@ -1517,8 +1536,6 @@ export class JournalController {
     bindSearch('#f-creditor', 'creditor', 'input');
     bindSearch('#f-purpose', 'purpose', 'input');
     bindSearch('#f-amount', 'amount', 'input');
-    bindSearch('#f-account', 'account', 'change');
-    bindSearch('#f-category', 'category', 'change');
     bindSearch('#f-account-class', 'accountClass', 'change');
     bindSearch('#f-cost-center', 'costCenter', 'change');
     bindSearch('#f-internal-order', 'internalOrder', 'change');
@@ -1527,16 +1544,50 @@ export class JournalController {
     bindSearch('#f-date-from', 'dateFrom', 'change');
     bindSearch('#f-date-to', 'dateTo', 'change');
 
-    const resetFilters = () => {
-      this.filters = { creditor: '', purpose: '', amount: '', year: '', dateFrom: '', dateTo: '', account: '', category: '', accountClass: '', costCenter: '', internalOrder: '', profitCenter: '' };
-      ['#f-creditor', '#f-purpose', '#f-amount', '#f-account', '#f-category', '#f-account-class', '#f-cost-center', '#f-internal-order', '#f-profit-center', '#f-year', '#f-date-from', '#f-date-to'].forEach(sel => {
-        const el = this.container.querySelector(sel);
-        if (el) el.value = '';
+    const accSlot = this.container.querySelector('#f-account-slot');
+    if (accSlot) {
+      const accOpts = this.accounts
+        .filter(a => this.isPaymentAccount(a.id))
+        .map(a => ({ value: String(a.id), label: `${a.id} ${a.name}` }));
+      const accPicker = makePicker({
+        id: 'f-account',
+        options: accOpts,
+        value: Array.isArray(this.filters.account) ? this.filters.account : (this.filters.account ? [this.filters.account] : []),
+        placeholder: this.filters.accountExclude ? 'Ausschließen…' : 'Alle Konten',
+        surfaceCls: 'bg-zinc-900 border-zinc-800 hover:border-zinc-700 px-2.5 py-1.5 rounded-lg',
+        btnCls: 'text-xs text-zinc-100',
+        multi: true,
       });
-      this.applyFilters(true);
-    };
-    this.container.querySelector('#btn-filter-reset')?.addEventListener('click', resetFilters);
-    this.container.querySelector('#btn-filter-reset-mobile')?.addEventListener('click', resetFilters);
+      accSlot.replaceWith(accPicker);
+      accPicker.addEventListener('change', () => {
+        this.filters.account = accPicker.getValues();
+        onSearchChange();
+      });
+    }
+
+    const catSlot = this.container.querySelector('#f-category-slot');
+    if (catSlot) {
+      const sumIds = this.getSummaryIds();
+      const catOpts = this.accounts.map(a => ({
+        value: String(a.id),
+        label: `${a.id} ${a.name}${sumIds.has(a.id) ? ' (Sammelkonto)' : ''}`,
+        group: this.accountGroup(a),
+      }));
+      const catPicker = makePicker({
+        id: 'f-category',
+        options: catOpts,
+        value: Array.isArray(this.filters.category) ? this.filters.category : (this.filters.category ? [this.filters.category] : []),
+        placeholder: this.filters.categoryExclude ? 'Ausschließen…' : 'Alle Gegenkonten',
+        surfaceCls: 'bg-zinc-900 border-zinc-800 hover:border-zinc-700 px-2.5 py-1.5 rounded-lg',
+        btnCls: 'text-xs text-zinc-100',
+        multi: true,
+      });
+      catSlot.replaceWith(catPicker);
+      catPicker.addEventListener('change', () => {
+        this.filters.category = catPicker.getValues();
+        onSearchChange();
+      });
+    }
 
     const refreshFilterBar = () => {
       const bar = this.container.querySelector('#journal-filter-bar');
@@ -1544,6 +1595,25 @@ export class JournalController {
       bar.innerHTML = this.renderFilterBar();
       this.bindFilterBar();
     };
+
+    this.container.querySelector('#btn-account-exclude')?.addEventListener('click', () => {
+      this.filters.accountExclude = !this.filters.accountExclude;
+      refreshFilterBar();
+      if (this.filters.account.length) onSearchChange();
+    });
+    this.container.querySelector('#btn-category-exclude')?.addEventListener('click', () => {
+      this.filters.categoryExclude = !this.filters.categoryExclude;
+      refreshFilterBar();
+      if (this.filters.category.length) onSearchChange();
+    });
+
+    const resetFilters = () => {
+      this.filters = { creditor: '', purpose: '', amount: '', year: '', dateFrom: '', dateTo: '', account: [], accountExclude: false, category: [], categoryExclude: false, accountClass: '', costCenter: '', internalOrder: '', profitCenter: '' };
+      refreshFilterBar();
+      this.applyFilters(true);
+    };
+    this.container.querySelector('#btn-filter-reset')?.addEventListener('click', resetFilters);
+    this.container.querySelector('#btn-filter-reset-mobile')?.addEventListener('click', resetFilters);
 
     this.container.querySelector('#btn-filter-config')?.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -1559,7 +1629,9 @@ export class JournalController {
       // Versteckte Filter zurücksetzen
       for (const def of this.availableFilterDefs()) {
         if (!this.visibleFilters.has(def.key)) {
-          this.filters[def.key] = '';
+          this.filters[def.key] = (def.key === 'account' || def.key === 'category') ? [] : '';
+          if (def.key === 'account') this.filters.accountExclude = false;
+          if (def.key === 'category') this.filters.categoryExclude = false;
         }
       }
       refreshFilterBar();
@@ -1573,7 +1645,9 @@ export class JournalController {
           this.visibleFilters.add(key);
         } else {
           this.visibleFilters.delete(key);
-          this.filters[key] = '';
+          this.filters[key] = (key === 'account' || key === 'category') ? [] : '';
+          if (key === 'account') this.filters.accountExclude = false;
+          if (key === 'category') this.filters.categoryExclude = false;
         }
         this.saveVisibleFilters();
         refreshFilterBar();

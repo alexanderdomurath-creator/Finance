@@ -355,20 +355,25 @@
     const yearQ = String(f.year || '').trim();
     const fromQ = parseDate(f.dateFrom) || String(f.dateFrom || '').trim();
     const toQ = parseDate(f.dateTo) || String(f.dateTo || '').trim();
-    const accQ = String(f.account || '').trim();
-    const catQ = String(f.category || '').trim();
-    const catSet = catQ
+    const accList = Array.isArray(f.account) ? f.account.map(String).filter(Boolean)
+      : (String(f.account || '').trim() ? [String(f.account).trim()] : []);
+    const accSet = accList.length ? new Set(accList) : null;
+    const accExclude = Boolean(f.accountExclude);
+    const catList = Array.isArray(f.category) ? f.category.map(String).filter(Boolean)
+      : (String(f.category || '').trim() ? [String(f.category).trim()] : []);
+    const catSet = catList.length
       ? (f.categoryIds instanceof Set ? f.categoryIds
         : Array.isArray(f.categoryIds) ? new Set(f.categoryIds.map(String))
-        : new Set([catQ]))
+        : new Set(catList))
       : null;
+    const catExclude = Boolean(f.categoryExclude);
     const clsQ = String(f.accountClass || '').trim();
     const clsSet = clsQ
       ? (f.accountClassIds instanceof Set ? f.accountClassIds
         : Array.isArray(f.accountClassIds) ? new Set(f.accountClassIds.map(String))
         : null)
       : null;
-    if (!credQ && !purpQ && !amtParsed && !yearQ && !fromQ && !toQ && !accQ && !catSet && !clsSet) return docs;
+    if (!credQ && !purpQ && !amtParsed && !yearQ && !fromQ && !toQ && !accSet && !catSet && !clsSet) return docs;
 
     return docs.filter(doc => {
       const bankItem = findBankItem ? findBankItem(doc) : ((doc.fin_document_items || [])[0] || {});
@@ -376,12 +381,15 @@
       if (yearQ && d.slice(0, 4) !== yearQ) return false;
       if (fromQ && (!d || d < fromQ)) return false;
       if (toQ && (!d || d > toQ)) return false;
-      if (accQ && String(bankItem?.account_id || '') !== accQ) return false;
+      if (accSet) {
+        const matchesAcc = accSet.has(String(bankItem?.account_id || ''));
+        if (accExclude ? matchesAcc : !matchesAcc) return false;
+      }
       if (catSet) {
         const hasCat = (doc.fin_document_items || []).some(i =>
           i !== bankItem && (!bankItem?.id || i.id !== bankItem.id) && catSet.has(String(i.account_id || ''))
         );
-        if (!hasCat) return false;
+        if (catExclude ? hasCat : !hasCat) return false;
       }
       if (clsSet) {
         const hasCls = (doc.fin_document_items || []).some(i =>
