@@ -97,6 +97,27 @@ async function run() {
   }
   assert.ok(/sync_key/i.test(errMsg));
 
+  // 6. Reverse Geocoding + Caching
+  let fetchCount = 0;
+  const mockFetch = async () => {
+    fetchCount++;
+    return {
+      ok: true,
+      async json() {
+        return {
+          name: 'Café Beispiel',
+          address: { road: 'Friedrichstraße', house_number: '10', city: 'Berlin' }
+        };
+      }
+    };
+  };
+  const enriched = await T.queryTimelineByDate(sb, 'ember-123', { date: '2026-12-01', fetchFn: mockFetch });
+  assert.strictEqual(enriched.days[0].visits[0].address, 'Café Beispiel, Friedrichstraße 10, Berlin');
+  // Zweiter Aufruf nutzt den Cache (fetchCount steigt nicht für gleiche Koordinate)
+  const beforeSecond = fetchCount;
+  await T.queryTimelineByDate(sb, 'ember-123', { date: '2026-12-01', fetchFn: mockFetch });
+  assert.strictEqual(fetchCount, beforeSecond);
+
   console.log('timeline: alle Tests ok');
 }
 
