@@ -1,13 +1,13 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
-import { LedgerService, diag } from './ledger.js?v=83';
-import { BankImporter, BANK_PROFILES } from './importer.js?v=83';
-import { JournalController } from './journalView.js?v=83';
-import { DashboardController } from './dashboard.js?v=83';
-import { CostObjectController } from './costObjects.js?v=83';
-import { AssetsController } from './assetsView.js?v=83';
-import { CarbonController } from './carbonView.js?v=83';
-import { showDrilldown } from './drilldown.js?v=83';
-import { AI_DEFAULTS, getAiConfig, setAiConfig, clearAiConfig } from './aiSuggest.js?v=83';
+import { LedgerService, diag } from './ledger.js?v=84';
+import { BankImporter, BANK_PROFILES } from './importer.js?v=84';
+import { JournalController } from './journalView.js?v=84';
+import { DashboardController } from './dashboard.js?v=84';
+import { CostObjectController } from './costObjects.js?v=84';
+import { AssetsController } from './assetsView.js?v=84';
+import { CarbonController } from './carbonView.js?v=84';
+import { showDrilldown } from './drilldown.js?v=84';
+import { AI_DEFAULTS, getAiConfig, setAiConfig, clearAiConfig } from './aiSuggest.js?v=84';
 
 const SUPABASE_URL = 'https://odaxtofsxgzptrmwmpge.supabase.co';           // gleiches Projekt wie Fuel & Flow
 const SUPABASE_ANON_KEY = 'sb_publishable_g6QltrJ_o277vLibdAx8AQ_XY74jXcq'; // publishable Key, Schutz liegt in RLS
@@ -385,6 +385,8 @@ function renderImportCoverage(box, cov, payAccounts) {
   }
 
   const accNameById = new Map(payAccounts.map(a => [String(a.id), a.name]));
+  const importedAccounts = payAccounts.filter(a => (cov.accountTotals[String(a.id)] || 0) > 0);
+  const unimportedAccounts = payAccounts.filter(a => (cov.accountTotals[String(a.id)] || 0) === 0);
   const now = new Date();
   const curYear = String(now.getFullYear());
   const curMonth = now.getMonth() + 1;
@@ -405,11 +407,14 @@ function renderImportCoverage(box, cov, payAccounts) {
       }).join('')}
     </div>` : '';
 
+  const showMultiAcc = coverageAccountFilter === 'all' && importedAccounts.length > 1;
+
   const yearsHtml = !cov.years.length
     ? `<div class="text-xs text-zinc-500 py-2">Noch keine Kontoauszüge importiert.</div>`
     : cov.years.map(y => {
         const expected = y === curYear ? curMonth : (y < curYear ? 12 : 0);
         let covered = 0;
+        let fullMonths = 0;
         let yearTotal = 0;
         const tiles = [];
 
@@ -421,40 +426,80 @@ function renderImportCoverage(box, cov, payAccounts) {
             : (entry?.byAccount?.[coverageAccountFilter] || 0);
           yearTotal += count;
           const isFuture = ym > curYm;
-          if (count > 0 && (m <= expected || expected === 0)) covered++;
+
+          const presentAccs = showMultiAcc ? importedAccounts.filter(a => (entry?.byAccount?.[String(a.id)] || 0) > 0) : [];
+          const missingAccs = showMultiAcc ? importedAccounts.filter(a => !(entry?.byAccount?.[String(a.id)] > 0)) : [];
+          const isPartial = showMultiAcc && count > 0 && missingAccs.length > 0 && !isFuture;
+
+          if (count > 0 && (m <= expected || expected === 0)) {
+            covered++;
+            if (!isPartial) fullMonths++;
+          }
 
           let cls = 'bg-zinc-950 border-zinc-800 text-zinc-500';
           if (count > 0) {
-            cls = 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300';
+            cls = isPartial
+              ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+              : 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300';
           } else if (isFuture) {
             cls = 'bg-zinc-950/40 border-zinc-900 text-zinc-700';
           }
 
           let tip = `${window.FinReport.monthLabel(ym)}: ${count} ${count === 1 ? 'Beleg' : 'Belege'}`;
-          if (count === 0) tip = `${window.FinReport.monthLabel(ym)}: ${isFuture ? 'Zukünftiger Monat' : 'Keine Importe'}`;
-          else if (coverageAccountFilter === 'all' && entry?.byAccount) {
+          if (count === 0) {
+            tip = `${window.FinReport.monthLabel(ym)}: ${isFuture ? 'Zukünftiger Monat' : 'Keine Importe'}`;
+            if (!isFuture && showMultiAcc) tip += ` (fehlt: ${importedAccounts.map(a => `${a.id} ${a.name}`).join(', ')})`;
+          } else if (coverageAccountFilter === 'all' && entry?.byAccount) {
             const parts = Object.entries(entry.byAccount)
               .sort(([a], [b]) => a.localeCompare(b))
               .map(([aid, c]) => `${aid}${accNameById.has(aid) ? ' ' + accNameById.get(aid) : ''}: ${c}`);
             if (parts.length) tip += ` (${parts.join(', ')})`;
+            if (isPartial) tip += ` · Fehlt: ${missingAccs.map(a => `${a.id} ${a.name}`).join(', ')}`;
           }
+
+          const subBadge = showMultiAcc && count > 0
+            ? `<div class="text-[10px] font-mono leading-tight mt-0.5 ${isPartial ? 'text-amber-400' : 'text-emerald-400/75'}">${presentAccs.length}/${importedAccounts.length} Kto</div>`
+            : '';
 
           tiles.push(`
             <div title="${esc(tip)}" data-ym="${esc(ym)}" data-empty="${count === 0 && !isFuture ? '1' : '0'}" class="cov-tile rounded-lg border px-1.5 py-1.5 text-center select-none ${cls}">
               <div class="text-[11px] font-medium leading-tight">${MONTHS_SHORT[m - 1]}</div>
               <div class="text-[11px] font-mono mt-0.5 leading-tight">${count > 0 ? count : '–'}</div>
+              ${subBadge}
             </div>
           `);
         }
 
-        const badgeCls = expected > 0 && covered === expected
+        const allDone = expected > 0 && (showMultiAcc ? fullMonths === expected : covered === expected);
+        const badgeCls = allDone
           ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
           : covered > 0
             ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
             : 'bg-zinc-800 text-zinc-400 border-zinc-700';
-        const badgeText = expected > 0
-          ? `${covered === expected ? '✓ ' : ''}${covered}/${expected} Monate`
-          : `${covered}/12 Monate`;
+        const badgeText = showMultiAcc && expected > 0
+          ? `${allDone ? '✓ ' : ''}${fullMonths}/${expected} Monate komplett`
+          : expected > 0
+            ? `${covered === expected ? '✓ ' : ''}${covered}/${expected} Monate`
+            : `${covered}/12 Monate`;
+
+        const accBreakdownHtml = showMultiAcc && expected > 0 ? `
+          <div class="flex flex-wrap gap-1.5 pt-0.5">
+            ${importedAccounts.map(a => {
+              const aid = String(a.id);
+              const missing = [];
+              for (let m = 1; m <= expected; m++) {
+                const ym = `${y}-${String(m).padStart(2, '0')}`;
+                if (!(cov.months[ym]?.byAccount?.[aid] > 0)) missing.push(MONTHS_SHORT[m - 1]);
+              }
+              if (!missing.length) {
+                return `<button type="button" data-cov-acc="${esc(aid)}" class="px-2 py-0.5 rounded-md text-[11px] border bg-emerald-500/10 border-emerald-500/25 text-emerald-300 hover:bg-emerald-500/20 transition">✓ ${esc(aid)} ${esc(a.name)}</button>`;
+              }
+              const detail = missing.length === expected
+                ? `fehlt komplett (0/${expected})`
+                : `fehlt: ${missing.join(', ')}`;
+              return `<button type="button" data-cov-acc="${esc(aid)}" class="px-2 py-0.5 rounded-md text-[11px] border bg-amber-500/10 border-amber-500/30 text-amber-300 hover:bg-amber-500/20 transition">● ${esc(aid)} ${esc(a.name)} · ${esc(detail)}</button>`;
+            }).join('')}
+          </div>` : '';
 
         return `
           <div class="bg-zinc-950/60 border border-zinc-800/80 rounded-xl p-3 space-y-2.5" data-year-total="${yearTotal}">
@@ -468,8 +513,15 @@ function renderImportCoverage(box, cov, payAccounts) {
             <div class="grid grid-cols-4 sm:grid-cols-6 md:grid-cols-12 gap-1.5">
               ${tiles.join('')}
             </div>
+            ${accBreakdownHtml}
           </div>`;
       }).join('');
+
+  const unimportedHtml = unimportedAccounts.length ? `
+    <div class="text-xs text-zinc-400 flex flex-wrap items-center gap-1.5 pt-1">
+      <span class="text-zinc-500">Konten ohne Bank-Importe:</span>
+      ${unimportedAccounts.map(a => `<span class="px-2 py-0.5 rounded bg-zinc-950 border border-zinc-800 text-zinc-400">${esc(a.id)} · ${esc(a.name)}</span>`).join('')}
+    </div>` : '';
 
   box.innerHTML = `
     <div class="${CARD} space-y-3">
@@ -484,6 +536,7 @@ function renderImportCoverage(box, cov, payAccounts) {
       </div>
       ${filterPills}
       <div class="space-y-2.5">${yearsHtml}</div>
+      ${unimportedHtml}
     </div>`;
 
   // Lücken in Jahren mit mindestens einem Import dezent hervorheben
