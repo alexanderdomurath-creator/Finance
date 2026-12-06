@@ -1,7 +1,7 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { decodeFileSmart } from './importer.js?v=75';
-import { confirmDialog } from './confirmDialog.js?v=75';
-import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=75';
+import { decodeFileSmart } from './importer.js?v=76';
+import { confirmDialog } from './confirmDialog.js?v=76';
+import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=76';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v1';
@@ -157,6 +157,8 @@ export class JournalController {
     this.showRules = false;
     this.ppPending = null;          // PayPal-/Amazon-Zahlung (code, date), deren Vorschlag gerade im Split-Editor offen ist
     this.historyIndex = null;       // Zwischenspeicher für Historien-Vorschläge (FinSuggest)
+    this.selectedDocIds = new Set();
+    this._bulkReversing = false;
     this.bindModalEvents();
     if (typeof document !== 'undefined') {
       document.addEventListener('click', (e) => {
@@ -321,6 +323,10 @@ export class JournalController {
     const data = await this.fetchDocuments(this.hasActiveSearch());
     if (token !== this.fetchToken) return;
     this.rawDocuments = data;
+    const activeDocIds = new Set(data.filter(d => d.status !== 'reversed').map(d => String(d.id)));
+    for (const id of this.selectedDocIds) {
+      if (!activeDocIds.has(id)) this.selectedDocIds.delete(id);
+    }
     this.applyFilters(false);
     this.renderList();
   }
@@ -504,15 +510,154 @@ export class JournalController {
       ? this.documents.map(doc => this.renderRow(doc)).join('')
       : '<p class="text-sm text-zinc-500 py-4">Keine Belege für diesen Filter vorhanden.</p>';
     this.bindRowClicks();
+    this.updateSelectionUi();
   }
 
   bindRowClicks() {
     this.container?.querySelectorAll('.doc-row').forEach(row => {
-      row.addEventListener('click', () => {
+      row.addEventListener('click', (e) => {
+        if (e.target.closest('.doc-select-wrap')) return;
         const doc = this.documents.find(d => String(d.id) === row.dataset.docId);
         if (doc && doc.status !== 'reversed') this.openModal(doc);
       });
     });
+    this.container?.querySelectorAll('.doc-select').forEach(cb => {
+      cb.addEventListener('change', () => {
+        const id = String(cb.dataset.docId || '');
+        if (!id) return;
+        if (cb.checked) this.selectedDocIds.add(id);
+        else this.selectedDocIds.delete(id);
+        cb.closest('.doc-row')?.classList.toggle('bg-zinc-800/60', cb.checked);
+        this.updateSelectionUi();
+      });
+    });
+  }
+
+  updateSelectionUi(progressText = '') {
+    const selectableDocs = this.documents.filter(d => d.status !== 'reversed');
+    const allVisibleSelected = selectableDocs.length > 0 && selectableDocs.every(d => this.selectedDocIds.has(String(d.id)));
+    const someVisibleSelected = selectableDocs.some(d => this.selectedDocIds.has(String(d.id)));
+
+    const selectAll = this.container?.querySelector('#select-all-docs');
+    if (selectAll) {
+      selectAll.checked = allVisibleSelected;
+      selectAll.indeterminate = !allVisibleSelected && someVisibleSelected;
+      selectAll.disabled = selectableDocs.length === 0 || this._bulkReversing;
+    }
+
+    const bar = this.container?.querySelector('#bulk-action-bar');
+    if (!bar) return;
+    const count = this.selectedDocIds.size;
+    if (count === 0 && !this._bulkReversing) {
+      bar.innerHTML = '';
+      return;
+    }
+
+    const visibleIdSet = new Set(selectableDocs.map(d => String(d.id)));
+    let hiddenCount = 0;
+    for (const id of this.selectedDocIds) {
+      if (!visibleIdSet.has(id)) hiddenCount++;
+    }
+
+    bar.innerHTML = `
+      <div class="mb-3 px-3 py-2.5 rounded-lg bg-zinc-950 border border-zinc-700 flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center gap-2 text-xs sm:text-sm text-zinc-200">
+          <span class="font-medium">${count} ${count === 1 ? 'Beleg' : 'Belege'} ausgewählt</span>
+          ${hiddenCount > 0 ? `<span class="text-xs text-zinc-400">(${hiddenCount} durch Filter ausgeblendet)</span>` : ''}
+          ${progressText ? `<span id="bulk-reverse-status" class="text-xs text-amber-300 font-medium">${esc(progressText)}</span>` : ''}
+        </div>
+        <div class="flex items-center gap-2">
+          <button id="btn-bulk-clear" type="button" ${this._bulkReversing ? 'disabled' : ''} class="px-2.5 py-1.5 rounded-lg text-xs text-zinc-300 hover:text-white bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 disabled:opacity-50 transition">
+            Auswahl aufheben
+          </button>
+          <button id="btn-bulk-reverse" type="button" ${this._bulkReversing || count === 0 ? 'disabled' : ''} class="px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium text-white bg-red-600 hover:bg-red-500 disabled:opacity-50 transition">
+            ${this._bulkReversing ? 'Wird storniert…' : `Ausgewählte stornieren (${count})`}
+          </button>
+        </div>
+      </div>
+    `;
+
+    bar.querySelector('#btn-bulk-clear')?.addEventListener('click', () => {
+      if (this._bulkReversing) return;
+      this.selectedDocIds.clear();
+      this.container?.querySelectorAll('.doc-select').forEach(cb => {
+        cb.checked = false;
+        cb.closest('.doc-row')?.classList.remove('bg-zinc-800/60');
+      });
+      this.updateSelectionUi();
+    });
+
+    bar.querySelector('#btn-bulk-reverse')?.addEventListener('click', () => {
+      this.reverseSelectedDocuments().catch(e => this.onNotify('Massenstorno fehlgeschlagen: ' + (e.message || e)));
+    });
+  }
+
+  async reverseSelectedDocuments() {
+    if (this._bulkReversing) return;
+    const rawById = new Map(this.rawDocuments.map(d => [String(d.id), d]));
+    const ids = [...this.selectedDocIds].filter(id => {
+      const doc = rawById.get(id);
+      return !doc || doc.status !== 'reversed';
+    });
+    if (!ids.length) {
+      this.selectedDocIds.clear();
+      this.updateSelectionUi();
+      return;
+    }
+
+    const n = ids.length;
+    if (!await confirmDialog({
+      title: n === 1 ? 'Beleg stornieren?' : `${n} Belege stornieren?`,
+      message: n === 1
+        ? 'Der ausgewählte Beleg wird storniert und zählt danach in keiner Auswertung mehr. Der Vorgang bleibt als Storno nachvollziehbar.'
+        : `Alle ${n} ausgewählten Belege werden storniert und zählen danach in keiner Auswertung mehr. Die Vorgänge bleiben als Storno nachvollziehbar.`,
+      confirmLabel: n === 1 ? 'Stornieren' : `${n} Belege stornieren`,
+      danger: true
+    })) return;
+
+    this._bulkReversing = true;
+    let done = 0;
+    let ok = 0;
+    let already = 0;
+    let failed = 0;
+    let firstErr = null;
+    let nextIdx = 0;
+
+    this.updateSelectionUi(`Storniere 0 von ${n}…`);
+    const workers = Math.min(4, n);
+    try {
+      await Promise.all(Array.from({ length: workers }, async () => {
+        while (nextIdx < n) {
+          const id = ids[nextIdx++];
+          try {
+            await this.ledger.reverseDocument(id);
+            this.selectedDocIds.delete(id);
+            ok++;
+          } catch (e) {
+            if (/bereits storniert|already reversed/i.test(e?.message || '')) {
+              this.selectedDocIds.delete(id);
+              already++;
+            } else {
+              failed++;
+              if (!firstErr) firstErr = e;
+            }
+          } finally {
+            done++;
+            this.updateSelectionUi(`Storniere ${done} von ${n}…`);
+          }
+        }
+      }));
+    } finally {
+      this._bulkReversing = false;
+    }
+
+    await this.refresh();
+    if (failed === 0) {
+      const extra = already > 0 ? ` (${already} bereits storniert)` : '';
+      this.onNotify(`${ok} ${ok === 1 ? 'Beleg' : 'Belege'} storniert.${extra}`);
+    } else {
+      this.onNotify(`${ok} storniert, ${failed} fehlgeschlagen: ${firstErr?.message || firstErr}`);
+    }
   }
 
   getAccountName(id) {
@@ -554,9 +699,13 @@ export class JournalController {
         ${this.renderRulesPanel()}
         ${this.mass.open ? '<div id="mass-panel"></div>' : ''}
         ${this.renderPaypalPanel()}
+        <div id="bulk-action-bar"></div>
 
         <div class="flex items-center justify-between gap-2 sm:gap-4 px-2 pb-2 text-[11px] uppercase tracking-wide text-zinc-500 border-b border-zinc-800">
           <div class="flex items-center gap-2 sm:gap-4 min-w-0">
+            <label class="flex items-center shrink-0 cursor-pointer" title="Alle sichtbaren Belege auswählen">
+              <input id="select-all-docs" type="checkbox" class="rounded border-zinc-600 bg-zinc-950 text-emerald-500 focus:ring-0 cursor-pointer">
+            </label>
             <span class="sm:w-[5.5rem] shrink-0">Datum</span>
             <span class="hidden sm:block w-24 shrink-0">Konto</span>
             <span class="sm:w-48 shrink-0">Kreditor</span>
@@ -611,6 +760,22 @@ export class JournalController {
 
     this.bindFilterBar();
     this.bindRowClicks();
+    this.container.querySelector('#select-all-docs')?.addEventListener('change', (e) => {
+      if (this._bulkReversing) return;
+      const checked = e.target.checked;
+      for (const doc of this.documents) {
+        if (doc.status === 'reversed') continue;
+        const id = String(doc.id);
+        if (checked) this.selectedDocIds.add(id);
+        else this.selectedDocIds.delete(id);
+      }
+      this.container?.querySelectorAll('.doc-select:not(:disabled)').forEach(cb => {
+        cb.checked = checked;
+        cb.closest('.doc-row')?.classList.toggle('bg-zinc-800/60', checked);
+      });
+      this.updateSelectionUi();
+    });
+    this.updateSelectionUi();
   }
 
   bindFilterBar() {
@@ -1237,6 +1402,7 @@ export class JournalController {
     const counterItems = (doc.fin_document_items || []).filter(i => i.id !== bankItem.id);
 
     const isReversed = doc.status === 'reversed';
+    const isSelected = !isReversed && this.selectedDocIds.has(String(doc.id));
     const displayAmount = Number(bankItem.amount) || 0;
     const amountColor = isReversed
       ? 'text-zinc-500 line-through'
@@ -1263,8 +1429,11 @@ export class JournalController {
       : '<span class="block text-sm font-semibold text-amber-300 truncate">Kreditor unbekannt</span>';
 
     return `
-      <div data-doc-id="${esc(doc.id)}" class="doc-row py-3 px-2 flex items-center justify-between gap-4 hover:bg-zinc-800/40 rounded-lg cursor-pointer transition ${isReversed ? 'opacity-50' : ''}">
+      <div data-doc-id="${esc(doc.id)}" class="doc-row py-3 px-2 flex items-center justify-between gap-4 hover:bg-zinc-800/40 rounded-lg cursor-pointer transition ${isReversed ? 'opacity-50' : ''} ${isSelected ? 'bg-zinc-800/60' : ''}">
         <div class="flex items-center gap-2 sm:gap-4 min-w-0 flex-1">
+          <label class="doc-select-wrap flex items-center shrink-0 ${isReversed ? 'cursor-not-allowed' : 'cursor-pointer'}" title="${isReversed ? 'Bereits storniert' : 'Beleg auswählen'}">
+            <input type="checkbox" data-doc-id="${esc(doc.id)}" ${isReversed ? 'disabled' : ''} ${isSelected ? 'checked' : ''} class="doc-select rounded border-zinc-600 bg-zinc-950 text-emerald-500 focus:ring-0 ${isReversed ? 'opacity-30 cursor-not-allowed' : 'cursor-pointer'}">
+          </label>
           <span class="text-xs font-mono text-zinc-400 shrink-0 sm:w-[5.5rem]">${esc(doc.posting_date)}</span>
           <span class="hidden sm:block text-xs text-zinc-400 w-24 truncate shrink-0">${esc(this.getAccountName(bankItem.account_id).replace(/^\d+\s/, ''))}</span>
           <div class="flex-1 sm:flex-none sm:w-48 sm:shrink-0 min-w-0" title="${esc(creditor)}">
@@ -1660,8 +1829,8 @@ export class JournalController {
     document.getElementById('btn-reverse-only')?.addEventListener('click', async () => {
       if (!await confirmDialog({ title: 'Beleg stornieren?', message: 'Der Beleg wird storniert und zählt danach in keiner Auswertung mehr. Der Vorgang bleibt als Storno nachvollziehbar.', confirmLabel: 'Stornieren', danger: true })) return;
       try {
-        const { error } = await this.sb.rpc('fin_reverse_document', { p_doc_id: this.activeDoc.id });
-        if (error) throw error;
+        await this.ledger.reverseDocument(this.activeDoc.id);
+        this.selectedDocIds.delete(String(this.activeDoc.id));
         document.getElementById('doc-modal').classList.add('hidden');
         this.onNotify('Beleg storniert.');
         await this.refresh();

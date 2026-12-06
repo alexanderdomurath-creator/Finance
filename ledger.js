@@ -264,6 +264,23 @@ export class LedgerService {
   }
 
   /**
+   * Einzelnen Beleg stornieren (unveränderbar, Status -> reversed)
+   */
+  async reverseDocument(docId) {
+    if (!docId) throw new Error('Beleg-ID fehlt.');
+    const { error } = await callWithRetry(
+      () => this.sb.rpc('fin_reverse_document', { p_doc_id: docId }),
+      { timeoutMs: 12000, retries: 0, label: 'Beleg stornieren' }
+    );
+    if (error) {
+      if (/bereits storniert|already reversed/i.test(error.message || '')) {
+        throw new Error('Beleg wurde bereits storniert.');
+      }
+      throw error;
+    }
+  }
+
+  /**
    * 2. Beleg neu kategorisieren oder splitten (Storno-Prinzip!)
    */
   async reclassifyOrSplitDocument(origDocId, bankAccountId, bankAmount, newSplits) {
