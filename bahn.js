@@ -30,9 +30,20 @@
     if (!raw) return '';
     const d = P.parseDate(raw);
     if (d) return d;
+    const m = raw.match(/\b(\d{4}-\d{2}-\d{2}|\d{1,2}\.\d{1,2}\.(?:\d{4}|\d{2}))\b/);
+    if (m) return P.parseDate(m[1]) || '';
     const head = raw.split(/[\sT,]+/)[0];
     return P.parseDate(head) || '';
   };
+
+  function pickDate(o) {
+    for (const k of COLS.date) {
+      if (o[k] == null || String(o[k]).trim() === '') continue;
+      const d = parseFlexDate(o[k]);
+      if (d) return d;
+    }
+    return '';
+  }
 
   // Erkennt 9–12-stellige DB-Auftragsnummern nur im DB-Kontext (sonst null).
   function extractOrderNumber(text) {
@@ -118,7 +129,7 @@
       const cur = pick(o, 'currency');
       if (cur && cur.toUpperCase() !== 'EUR') { foreignCurrency++; continue; }
       const orderId = pick(o, 'order').toUpperCase();
-      const date = parseFlexDate(pick(o, 'date'));
+      const date = pickDate(o);
       const rawAmt = pick(o, 'amount');
       const amount = rawAmt ? Math.abs(P.parseNumber(rawAmt)) : 0;
       if ((!orderId && !date) || (rawAmt && isNaN(amount))) { skipped++; continue; }

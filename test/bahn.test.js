@@ -59,4 +59,17 @@ assert.deepStrictEqual(
 );
 assert.strictEqual(matched.unmatched.length, 0);
 
+// 2b. Echter DB-Reisen-CSV-Export mit Wochentag in "Abfahrt" ("So., 31.05.2026, 16:33") + "Datum"
+const dbRealRows = [
+  ['Datum', 'Abfahrt', 'Von', 'Nach', 'Auftragsnummer', 'Status'],
+  ['2026-05-31', 'So., 31.05.2026, 16:33', 'Dellbrück, Köln', 'Celle', '293956828658', ''],
+  ['2026-06-08', 'Mo., 08.06.2026, 18:56', 'Berlin Hbf (S-Bahn)', 'Berlin Jannowitzbrücke', '433538715289', ''],
+];
+const dbRealParsed = B.parseRows(dbRealRows);
+assert.strictEqual(dbRealParsed.payments.length, 2);
+assert.deepStrictEqual(
+  dbRealParsed.payments.map(p => [p.orderId, p.date]),
+  [['293956828658', '2026-05-31'], ['433538715289', '2026-06-08']]
+);
+
 console.log('bahn: alle Tests ok');
