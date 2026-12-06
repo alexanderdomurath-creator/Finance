@@ -79,29 +79,64 @@
     </section>
 
     <main id="view-main" class="hidden">
-      <nav class="flex flex-wrap gap-2 mb-5 text-sm" id="tabs">
-        <button data-tab="dash" class="tab px-3 py-1.5 rounded-lg">Übersicht</button>
-        <button data-tab="import" class="tab px-3 py-1.5 rounded-lg">Import</button>
-        <button data-tab="tx" class="tab px-3 py-1.5 rounded-lg">Buchungen</button>
-        <button data-tab="depot" class="tab px-3 py-1.5 rounded-lg">Depot</button>
-        <button data-tab="assets" class="tab px-3 py-1.5 rounded-lg">Sachwerte</button>
-        <button data-tab="co" class="tab px-3 py-1.5 rounded-lg">Kontierung</button>
-        <button data-tab="co2" class="tab px-3 py-1.5 rounded-lg">CO₂e</button>
-        <button data-tab="accounts" class="tab px-3 py-1.5 rounded-lg">Konten</button>
+      <nav class="mb-5 text-sm" id="tabs">
+        <div class="inline-flex flex-wrap items-center gap-1 max-w-full p-1 rounded-2xl bg-zinc-900/90 border border-zinc-800/90 shadow-sm">
+          <button type="button" data-tab="dash" class="tab flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-medium transition border border-transparent text-zinc-400">
+            <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>
+            <span>Übersicht</span>
+          </button>
+          <button type="button" data-tab="tx" class="tab flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-medium transition border border-transparent text-zinc-400">
+            <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+            <span>Buchungen</span>
+            <span id="tx-open-badge" class="hidden ml-0.5 px-1.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 text-[11px] leading-none font-mono"></span>
+          </button>
+          <button type="button" data-tab="import" class="tab flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-medium transition border border-transparent text-zinc-400">
+            <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg>
+            <span>Import</span>
+          </button>
+          <button type="button" data-tab="depot" class="tab flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-medium transition border border-transparent text-zinc-400">
+            <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17l6-6 4 4 8-8"/></svg>
+            <span>Depot</span>
+          </button>
+          <button type="button" data-tab="assets" class="tab flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-medium transition border border-transparent text-zinc-400">
+            <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 16V8a2 2 0 00-1-1.73l-7-4a2 2 0 00-2 0l-7 4A2 2 0 003 8v8a2 2 0 001 1.73l7 4a2 2 0 002 0l7-4A2 2 0 0021 16z"/></svg>
+            <span>Sachwerte</span>
+          </button>
+          <div class="relative" id="tabs-more-wrap">
+            <button type="button" id="tabs-more-btn" aria-expanded="false" aria-haspopup="menu" class="flex items-center gap-1 px-2.5 py-1.5 rounded-xl font-medium transition border border-transparent text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/60">
+              <span>Mehr</span>
+              <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg>
+            </button>
+            <div id="tabs-more-menu" role="menu" class="hidden absolute left-0 mt-1.5 w-44 rounded-xl bg-zinc-900 border border-zinc-800 shadow-xl p-1 z-30">
+              <button type="button" data-tab="co" role="menuitem" class="tab tab-more w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left transition text-zinc-300 hover:bg-zinc-800">
+                <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 7h10M7 12h6M5 4h14a2 2 0 012 2v12a2 2 0 01-2 2H5a2 2 0 01-2-2V6a2 2 0 012-2z"/></svg>
+                <span>Kontierung</span>
+              </button>
+              <button type="button" data-tab="co2" role="menuitem" class="tab tab-more w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left transition text-zinc-300 hover:bg-zinc-800">
+                <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 20A7 7 0 019.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10z"/><path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"/></svg>
+                <span>CO₂e</span>
+              </button>
+              <button type="button" data-tab="accounts" role="menuitem" class="tab tab-more w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left transition text-zinc-300 hover:bg-zinc-800">
+                <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 016.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 014 19.5v-15A2.5 2.5 0 016.5 2z"/></svg>
+                <span>Konten</span>
+              </button>
+            </div>
+          </div>
+        </div>
       </nav>
       <div id="tab-content"></div>
     </main>
     <div id="toast" class="fixed z-[100] bottom-4 left-1/2 -translate-x-1/2 bg-zinc-800 border border-zinc-700 rounded-lg px-4 py-2 text-sm hidden"></div>
   </div>
-  <script src="parse.js?v=85"></script>
-  <script src="report.js?v=85"></script>
-  <script src="paypal.js?v=85"></script>
-  <script src="amazon.js?v=85"></script>
-  <script src="rules.js?v=85"></script>
-  <script src="suggest.js?v=85"></script>
-  <script src="assets.js?v=85"></script>
-  <script src="carbon.js?v=85"></script>
-  <script type="module" src="app.js?v=85"></script>
+  <script src="parse.js?v=86"></script>
+  <script src="report.js?v=86"></script>
+  <script src="paypal.js?v=86"></script>
+  <script src="amazon.js?v=86"></script>
+  <script src="rules.js?v=86"></script>
+  <script src="suggest.js?v=86"></script>
+  <script src="assets.js?v=86"></script>
+  <script src="carbon.js?v=86"></script>
+  <script type="module" src="app.js?v=86"></script>
   
 <!-- Split- & Kategorisierungs-Modal -->
 <div id="doc-modal" class="fixed inset-0 z-50 hidden bg-black/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4">

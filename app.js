@@ -1,13 +1,13 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
-import { LedgerService, diag } from './ledger.js?v=85';
-import { BankImporter, BANK_PROFILES } from './importer.js?v=85';
-import { JournalController } from './journalView.js?v=85';
-import { DashboardController } from './dashboard.js?v=85';
-import { CostObjectController } from './costObjects.js?v=85';
-import { AssetsController } from './assetsView.js?v=85';
-import { CarbonController } from './carbonView.js?v=85';
-import { showDrilldown } from './drilldown.js?v=85';
-import { AI_DEFAULTS, getAiConfig, setAiConfig, clearAiConfig } from './aiSuggest.js?v=85';
+import { LedgerService, diag } from './ledger.js?v=86';
+import { BankImporter, BANK_PROFILES } from './importer.js?v=86';
+import { JournalController } from './journalView.js?v=86';
+import { DashboardController } from './dashboard.js?v=86';
+import { CostObjectController } from './costObjects.js?v=86';
+import { AssetsController } from './assetsView.js?v=86';
+import { CarbonController } from './carbonView.js?v=86';
+import { showDrilldown } from './drilldown.js?v=86';
+import { AI_DEFAULTS, getAiConfig, setAiConfig, clearAiConfig } from './aiSuggest.js?v=86';
 
 const SUPABASE_URL = 'https://odaxtofsxgzptrmwmpge.supabase.co';           // gleiches Projekt wie Fuel & Flow
 const SUPABASE_ANON_KEY = 'sb_publishable_g6QltrJ_o277vLibdAx8AQ_XY74jXcq'; // publishable Key, Schutz liegt in RLS
@@ -98,7 +98,70 @@ async function auth(kind) {
 }
 $('btn-login').onclick = () => auth('login');
 $('btn-signup').onclick = () => auth('signup');
-document.querySelectorAll('.tab').forEach(b => b.onclick = () => { currentTab = b.dataset.tab; render(); });
+const TAB_BASE = 'tab flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-medium transition border ';
+const TAB_ON = TAB_BASE + 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30 shadow-sm';
+const TAB_OFF = TAB_BASE + 'border-transparent text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/60';
+const MORE_ITEM_BASE = 'tab tab-more w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left transition ';
+const MORE_ITEM_ON = MORE_ITEM_BASE + 'bg-emerald-500/15 text-emerald-300 font-medium';
+const MORE_ITEM_OFF = MORE_ITEM_BASE + 'text-zinc-300 hover:bg-zinc-800';
+const MORE_TABS = new Set(['co', 'co2', 'accounts']);
+
+function closeMoreMenu() {
+  const menu = $('tabs-more-menu');
+  const btn = $('tabs-more-btn');
+  if (menu) menu.classList.add('hidden');
+  if (btn) btn.setAttribute('aria-expanded', 'false');
+}
+
+document.querySelectorAll('.tab').forEach(b => b.onclick = () => {
+  closeMoreMenu();
+  currentTab = b.dataset.tab;
+  render();
+});
+
+const moreBtn = $('tabs-more-btn');
+const moreMenu = $('tabs-more-menu');
+if (moreBtn && moreMenu) {
+  moreBtn.onclick = (e) => {
+    e.stopPropagation();
+    const opening = moreMenu.classList.contains('hidden');
+    if (opening) {
+      const rect = moreBtn.getBoundingClientRect();
+      const alignRight = rect.left + 176 > window.innerWidth - 8;
+      moreMenu.classList.toggle('right-0', alignRight);
+      moreMenu.classList.toggle('left-0', !alignRight);
+      moreMenu.classList.remove('hidden');
+      moreBtn.setAttribute('aria-expanded', 'true');
+    } else {
+      closeMoreMenu();
+    }
+  };
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('#tabs-more-wrap')) closeMoreMenu();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeMoreMenu();
+  });
+}
+
+let _openBadgeReq = 0;
+async function refreshOpenBadge() {
+  const badge = $('tx-open-badge');
+  if (!badge || !user) return;
+  const reqId = ++_openBadgeReq;
+  try {
+    const { count, error } = await sb.from('fin_documents')
+      .select('id', { count: 'exact', head: true })
+      .eq('status', 'open');
+    if (error || reqId !== _openBadgeReq) return;
+    if (count > 0) {
+      badge.textContent = count > 99 ? '99+' : String(count);
+      badge.classList.remove('hidden');
+    } else {
+      badge.classList.add('hidden');
+    }
+  } catch { /* Badge ist rein informativ */ }
+}
 
 // ---------- Daten ----------
 async function loadAccounts() {
@@ -126,10 +189,18 @@ function getPaymentAccounts() {
 
 // ---------- Rendering ----------
 function render() {
+  closeMoreMenu();
   document.querySelectorAll('.tab').forEach(b => {
     const on = b.dataset.tab === currentTab;
-    b.className = 'tab px-3 py-1.5 rounded-lg ' + (on ? 'bg-emerald-600 text-white' : 'bg-zinc-900 border border-zinc-800 hover:bg-zinc-800');
+    b.className = b.classList.contains('tab-more') ? (on ? MORE_ITEM_ON : MORE_ITEM_OFF) : (on ? TAB_ON : TAB_OFF);
   });
+  const moreBtnEl = $('tabs-more-btn');
+  if (moreBtnEl) {
+    const moreOn = MORE_TABS.has(currentTab);
+    moreBtnEl.className = 'flex items-center gap-1 px-2.5 py-1.5 rounded-xl font-medium transition border ' +
+      (moreOn ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30 shadow-sm' : 'border-transparent text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/60');
+  }
+  refreshOpenBadge();
   // Dashboard-Daten verwerfen, sobald man den Tab verlässt (Import/Umbuchen ändert das Hauptbuch) → beim Zurückkehren frisch laden
   if (currentTab !== 'dash') dashboard.docs = null;
   // Frischer Container je Render: ein noch ladender, vorheriger Tab schreibt danach nur in das abgehängte alte Element
