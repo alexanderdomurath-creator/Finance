@@ -1,5 +1,6 @@
 // carbonView.js – Tab „CO₂e“: CO₂-Cockpit (Sektor, Kostenträger, Status, Quelle, Verlauf), Rechner & Ledger
-import { confirmDialog } from './confirmDialog.js?v=71';
+import { confirmDialog } from './confirmDialog.js?v=79';
+import { makePicker, closePicker } from './picker.js?v=79';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const numFmt = (n, d = 1) => Number(n || 0).toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -188,6 +189,7 @@ export class CarbonController {
   }
 
   render() {
+    closePicker();
     if (!this.available) {
       this.container.innerHTML = `<div class="${CARD} text-sm text-amber-400">
         CO₂e-Ledger nicht verfügbar (${esc(this.error)}). Bitte zuerst <span class="font-mono">supabase/co2-carbon-ledger.sql</span> im Supabase SQL-Editor ausführen.
@@ -240,14 +242,6 @@ export class CarbonController {
     const coById = new Map(this.costObjects.map(c => [c.id, c]));
     const today = new Date().toISOString().slice(0, 10);
     const activeCos = this.costObjects.filter(o => o.status !== 'CLOSED' && o.type !== 'PROFIT_CENTER');
-    const ksts = activeCos.filter(o => o.type === 'COST_CENTER');
-    const ios = activeCos.filter(o => o.type === 'INTERNAL_ORDER');
-    const coOpts = (ksts.length
-      ? `<optgroup label="Kostenstellen">${ksts.map(o => `<option value="${esc(o.id)}" data-sector="${esc(o.default_sector || '')}">${esc(o.code)} – ${esc(o.name)}</option>`).join('')}</optgroup>`
-      : '') +
-      (ios.length
-        ? `<optgroup label="Innenaufträge">${ios.map(o => `<option value="${esc(o.id)}" data-sector="${esc(o.default_sector || '')}">${esc(o.code)} · ${esc(o.name)}</option>`).join('')}</optgroup>`
-        : '');
 
     const airportList = Object.entries(C.AIRPORTS)
       .map(([code, [, , city]]) => `<option value="${code}">${code} – ${esc(city)}</option>`)
@@ -341,13 +335,10 @@ export class CarbonController {
                 <input id="c-date" type="date" class="${INPUT} mt-1" value="${today}">
               </label>
               <label class="text-xs text-zinc-400 sm:col-span-2">Kontierungsobjekt (KST / IA)
-                <select id="c-co" class="${INPUT} mt-1">${coOpts || '<option value="">Keine Objekte angelegt</option>'}</select>
+                <span id="c-co-slot"></span>
               </label>
               <label class="text-xs text-zinc-400 sm:col-span-2">Status
-                <select id="c-status" class="${INPUT} mt-1">
-                  <option value="verified">Verifiziert (verified)</option>
-                  <option value="estimated">Geschätzt (estimated)</option>
-                </select>
+                <span id="c-status-slot"></span>
               </label>
               ${this.renderModeFields()}
               <input id="c-notes" class="${INPUT} col-span-2 sm:col-span-6" placeholder="Notiz (optional, z. B. Flugnummer, Zählerstand, Reise)">
@@ -678,9 +669,7 @@ export class CarbonController {
           <input id="c-to" list="iata-airports" class="${INPUT} mt-1 font-mono uppercase" placeholder="FUE" maxlength="3">
         </label>
         <label class="text-xs text-zinc-400 sm:col-span-2">Kabinenklasse
-          <select id="c-cabin" class="${INPUT} mt-1">
-            ${Object.entries(C.CABIN_LABELS).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}
-          </select>
+          <span id="c-cabin-slot"></span>
         </label>
         <label class="text-xs text-zinc-400 sm:col-span-1">Distanz km (Fallback)
           <input id="c-dist" inputmode="decimal" class="${INPUT} mt-1" placeholder="auto">
@@ -690,12 +679,9 @@ export class CarbonController {
         </label>`;
     }
     if (this.mode === 'mobility' || this.mode === 'housing') {
-      const opts = ACTIVITY_OPTIONS[this.mode];
       return `
         <label class="text-xs text-zinc-400 sm:col-span-3">Aktivität &amp; Einheit
-          <select id="c-act" class="${INPUT} mt-1">
-            ${opts.map(o => `<option value="${o.value}">${esc(o.label)}</option>`).join('')}
-          </select>
+          <span id="c-act-slot"></span>
         </label>
         <label class="text-xs text-zinc-400 sm:col-span-3">Menge (km / Liter / kWh)
           <input id="c-qty" inputmode="decimal" class="${INPUT} mt-1" placeholder="z. B. 45">
@@ -703,9 +689,7 @@ export class CarbonController {
     }
     return `
       <label class="text-xs text-zinc-400 sm:col-span-2">Sektor
-        <select id="c-sector" class="${INPUT} mt-1">
-          ${Object.entries(C.SECTORS).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}
-        </select>
+        <span id="c-sector-slot"></span>
       </label>
       <label class="text-xs text-zinc-400 sm:col-span-2">Aktivität / Bezeichnung
         <input id="c-manual-type" class="${INPUT} mt-1" placeholder="z. B. pv_feedin / atmosfair">
@@ -876,7 +860,48 @@ export class CarbonController {
     });
   }
 
+  mountEntryPickers() {
+    const C = window.FinCarbon;
+    const surfaceCls = 'bg-zinc-950 border-zinc-800 hover:border-zinc-600 px-3 py-2 text-sm text-white';
+    const mount = (slotId, id, options, value, placeholder = 'Auswählen…') => {
+      const slot = this.container.querySelector('#' + slotId);
+      if (!slot) return;
+      slot.replaceWith(makePicker({
+        id,
+        options,
+        value: value ?? (options[0]?.value || ''),
+        placeholder,
+        wrapCls: 'mt-1',
+        surfaceCls
+      }));
+    };
+
+    const activeCos = this.costObjects.filter(o => o.status !== 'CLOSED' && o.type !== 'PROFIT_CENTER');
+    const coOpts = [
+      ...activeCos.filter(o => o.type === 'COST_CENTER').map(o => ({ value: o.id, label: `${o.code} – ${o.name}`, group: 'Kostenstellen' })),
+      ...activeCos.filter(o => o.type === 'INTERNAL_ORDER').map(o => ({ value: o.id, label: `${o.code} · ${o.name}`, group: 'Innenaufträge' }))
+    ];
+    mount('c-co-slot', 'c-co', coOpts, coOpts[0]?.value || '', activeCos.length ? 'Objekt wählen…' : 'Keine Objekte angelegt');
+
+    mount('c-status-slot', 'c-status', [
+      { value: 'verified', label: 'Verifiziert (verified)' },
+      { value: 'estimated', label: 'Geschätzt (estimated)' }
+    ], 'verified');
+
+    if (this.mode === 'flight') {
+      const cabinOpts = Object.entries(C.CABIN_LABELS).map(([k, v]) => ({ value: k, label: v }));
+      mount('c-cabin-slot', 'c-cabin', cabinOpts, cabinOpts[0]?.value || 'economy');
+    } else if (this.mode === 'mobility' || this.mode === 'housing') {
+      const actOpts = ACTIVITY_OPTIONS[this.mode].map(o => ({ value: o.value, label: o.label }));
+      mount('c-act-slot', 'c-act', actOpts, actOpts[0]?.value || '');
+    } else {
+      const sectorOpts = Object.entries(C.SECTORS).map(([k, v]) => ({ value: k, label: v }));
+      mount('c-sector-slot', 'c-sector', sectorOpts, sectorOpts[0]?.value || 'mobility');
+    }
+  }
+
   bind(filteredEntries, range) {
+    this.mountEntryPickers();
     const R = window.FinReport;
     const C = window.FinCarbon;
 
