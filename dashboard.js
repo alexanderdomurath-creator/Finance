@@ -98,7 +98,7 @@ export class DashboardController {
   }
 
   collapsibleCard(key, titleHtml, bodyHtml, { rightHtml = '', cardClass = CARD } = {}) {
-    return `<details data-sec-key="${esc(key)}" ${this.isOpen(key) ? 'open' : ''} class="group/sec scroll-mt-16 ${cardClass}">
+    return `<details data-sec-key="${esc(key)}" ${this.isOpen(key) ? 'open' : ''} class="group/sec scroll-mt-32 ${cardClass}">
       <summary class="list-none [&::-webkit-details-marker]:hidden cursor-pointer select-none flex flex-wrap items-center justify-between gap-2">
         <div class="flex items-center gap-2 min-w-0">
           <span class="text-zinc-500 group-open/sec:rotate-90 transition-transform inline-block text-sm leading-none">›</span>
@@ -146,15 +146,24 @@ export class DashboardController {
 
     this.el.innerHTML = `
       <div class="space-y-4">
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <div class="flex items-center gap-2">
-            ${canNav ? `<button data-nav="-1" class="px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-800 hover:bg-zinc-800" aria-label="Zurück">‹</button>` : ''}
-            <h2 class="text-base font-medium text-zinc-100 min-w-[8rem] text-center">${esc(range.label)}</h2>
-            ${canNav ? `<button data-nav="1" ${atEnd ? 'disabled' : ''} class="px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 disabled:opacity-30" aria-label="Weiter">›</button>` : ''}
+        <div class="sticky top-2 z-20 bg-zinc-950/90 backdrop-blur border border-zinc-800 rounded-xl p-2.5 shadow-lg space-y-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              ${canNav ? `<button data-nav="-1" class="px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-800 hover:bg-zinc-800" aria-label="Zurück">‹</button>` : ''}
+              <h2 class="text-base font-medium text-zinc-100 min-w-[8rem] text-center">${esc(range.label)}</h2>
+              ${canNav ? `<button data-nav="1" ${atEnd ? 'disabled' : ''} class="px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 disabled:opacity-30" aria-label="Weiter">›</button>` : ''}
+            </div>
+            <div class="flex bg-zinc-900/90 p-1 rounded-lg border border-zinc-800 text-xs overflow-x-auto max-w-full">
+              ${KINDS.map(([k, l]) => `<button data-kind="${k}" class="px-2.5 py-1 rounded whitespace-nowrap ${this.kind === k ? SEG_ON : SEG_OFF}">${l}</button>`).join('')}
+            </div>
           </div>
-          <div class="flex bg-zinc-950 p-1 rounded-lg border border-zinc-800 text-xs">
-            ${KINDS.map(([k, l]) => `<button data-kind="${k}" class="px-2.5 py-1 rounded ${this.kind === k ? SEG_ON : SEG_OFF}">${l}</button>`).join('')}
-          </div>
+          <nav aria-label="Sektionen der Übersicht" class="flex items-center gap-1.5 pt-2 border-t border-zinc-800/80">
+            <span class="text-[11px] uppercase tracking-wider text-zinc-500 shrink-0 hidden sm:inline mr-1">Sektionen</span>
+            <div class="flex items-center gap-1.5 overflow-x-auto flex-1 min-w-0">
+              ${anchors.map(([k, label]) => `<button type="button" data-anchor-sec="${k}" class="px-2.5 py-1 rounded-lg text-xs whitespace-nowrap bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 hover:border-zinc-700 text-zinc-300 hover:text-white transition-colors shrink-0">${label}</button>`).join('')}
+            </div>
+            <button type="button" id="dash-scroll-top" title="Nach oben" aria-label="Nach oben" class="px-2 py-1 rounded-lg text-xs bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-400 hover:text-white transition-colors shrink-0">↑</button>
+          </nav>
         </div>
 
         ${hasRealAssets ? `
@@ -173,14 +182,6 @@ export class DashboardController {
         <button id="dash-clearing" class="w-full text-left bg-amber-500/10 border border-amber-500/30 text-amber-300 rounded-xl px-4 py-3 text-sm hover:bg-amber-500/15">
           <b>${clearing.count} Beleg${clearing.count === 1 ? '' : 'e'}</b> warten auf Zuordnung (Konto 4990, ${eur(clearing.sum)}) – ohne Zuordnung sind Kategorien unvollständig. <span class="underline">Jetzt klären →</span>
         </button>` : ''}
-
-        <nav aria-label="Sektionen der Übersicht" class="sticky top-2 z-20 flex items-center gap-1.5 bg-zinc-950/90 backdrop-blur border border-zinc-800 rounded-xl px-2.5 py-2 shadow-lg">
-          <span class="text-[11px] uppercase tracking-wider text-zinc-500 shrink-0 hidden sm:inline mr-1">Sektionen</span>
-          <div class="flex items-center gap-1.5 overflow-x-auto flex-1 min-w-0">
-            ${anchors.map(([k, label]) => `<button type="button" data-anchor-sec="${k}" class="px-2.5 py-1 rounded-lg text-xs whitespace-nowrap bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 hover:border-zinc-700 text-zinc-300 hover:text-white transition-colors shrink-0">${label}</button>`).join('')}
-          </div>
-          <button type="button" id="dash-scroll-top" title="Nach oben" aria-label="Nach oben" class="px-2 py-1 rounded-lg text-xs bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-400 hover:text-white transition-colors shrink-0">↑</button>
-        </nav>
 
         <div class="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
           ${this.tile('Einnahmen', eur(cur.income), 'text-emerald-400', this.delta(cur.income, old?.income, true))}

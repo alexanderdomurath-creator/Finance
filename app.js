@@ -2,7 +2,7 @@
 import { LedgerService, diag } from './ledger.js?v=20261206-126';
 import { BankImporter, BANK_PROFILES } from './importer.js?v=20261206-128';
 import { JournalController } from './journalView.js?v=20261206-132';
-import { DashboardController } from './dashboard.js?v=20261206-130';
+import { DashboardController } from './dashboard.js?v=20261206-132';
 import { CostObjectController } from './costObjects.js?v=20261206-126';
 import { AssetsController } from './assetsView.js?v=20261206-126';
 import { CarbonController } from './carbonView.js?v=20261206-126';
@@ -11,7 +11,7 @@ import { AI_DEFAULTS, getAiConfig } from './aiSuggest.js?v=20261206-126';
 import { ChatController } from './chatView.js?v=20261206-126';
 import { loadUserProfile, saveTimelineSyncKeyToProfile, saveAiConfigToProfile, clearProfileLocalCache, isProfileSyncAvailable } from './profile.js?v=20261206-119';
 
-const APP_VERSION = 'v20261206-130';
+const APP_VERSION = 'v20261206-132';
 
 const SUPABASE_URL = 'https://odaxtofsxgzptrmwmpge.supabase.co';           // gleiches Projekt wie Fuel & Flow
 const SUPABASE_ANON_KEY = 'sb_publishable_g6QltrJ_o277vLibdAx8AQ_XY74jXcq'; // publishable Key, Schutz liegt in RLS
