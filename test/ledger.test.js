@@ -1,0 +1,94 @@
+import assert from 'node:assert/strict';
+import { LedgerService } from '../ledger.js';
+
+// 1. Atomare Reklassifizierung über fin_reclassify_document
+{
+  const rpcCalls = [];
+  const sb = {
+    rpc: async (name, params) => {
+      rpcCalls.push({ name, params });
+      return { data: 'new-doc-uuid', error: null };
+    }
+  };
+  const ledger = new LedgerService(sb);
+  const newId = await ledger.reclassifyOrSplitDocument(
+    'orig-1',
+    '1010',
+    -42.5,
+    [
+      { account_id: '4310', amount: 30.0, description: 'Miete', cost_object_id: 'co-1', accrual_months: 3 },
+      { account_id: '4510', amount: 12.5, description: 'Freizeit' }
+    ],
+    { notes: '  Notiz mit Leerzeichen  ' }
+  );
+
+  assert.equal(newId, 'new-doc-uuid');
+  assert.equal(rpcCalls.length, 1);
+  assert.equal(rpcCalls[0].name, 'fin_reclassify_document');
+  assert.deepEqual(rpcCalls[0].params, {
+    p_orig_doc_id: 'orig-1',
+    p_bank_amount: 42.5,
+    p_notes: 'Notiz mit Leerzeichen',
+    p_items: [
+      { account_id: '1010', amount: -42.5, description: 'Split-Buchung Bankseite' },
+      { account_id: '4310', amount: 30, description: 'Miete', cost_object_id: 'co-1', accrual_months: 3 },
+      { account_id: '4510', amount: 12.5, description: 'Freizeit' }
+    ]
+  });
+}
+
+// 2. Bereits storniert -> verständlicher Fehler, kein Legacy-Fallback
+{
+  const rpcCalls = [];
+  const sb = {
+    rpc: async (name) => {
+      rpcCalls.push(name);
+      return { data: null, error: { message: 'Beleg orig-2 wurde bereits storniert.' } };
+    }
+  };
+  const ledger = new LedgerService(sb);
+  await assert.rejects(
+    () => ledger.reclassifyOrSplitDocument('orig-2', '1010', -10, [{ account_id: '4510', amount: 10 }]),
+    /bereits storniert/i
+  );
+  assert.deepEqual(rpcCalls, ['fin_reclassify_document']);
+}
+
+// 3. Fehlende RPC (PGRST202) -> automatischer Fallback auf Legacy-Flow
+{
+  const rpcCalls = [];
+  const sb = {
+    rpc: async (name) => {
+      rpcCalls.push(name);
+      if (name === 'fin_reclassify_document') {
+        return { data: null, error: { code: 'PGRST202', message: 'Could not find the function public.fin_reclassify_document' } };
+      }
+      if (name === 'fin_reverse_document') return { data: 'rev-1', error: null };
+      if (name === 'fin_post_document') return { data: 'legacy-new-1', error: null };
+      return { data: null, error: null };
+    },
+    from: () => ({
+      select: () => ({
+        eq: () => ({
+          single: async () => ({
+            data: {
+              status: 'open',
+              doc_date: '2026-12-01',
+              posting_date: '2026-12-01',
+              merchant_id: 'm-1',
+              source: 'bank_import',
+              ember_receipt_id: null
+            },
+            error: null
+          })
+        })
+      })
+    })
+  };
+  const ledger = new LedgerService(sb);
+  const id = await ledger.reclassifyOrSplitDocument('orig-3', '1010', -15, [{ account_id: '4510', amount: 15, description: 'Test' }]);
+  assert.equal(id, 'legacy-new-1');
+  assert.deepEqual(rpcCalls, ['fin_reclassify_document', 'fin_reverse_document', 'fin_post_document']);
+}
+
+console.log('ledger: alle Tests ok');

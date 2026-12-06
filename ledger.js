@@ -301,7 +301,7 @@ export class LedgerService {
   }
 
   /**
-   * 2. Beleg neu kategorisieren oder splitten (Storno-Prinzip!)
+   * 2. Beleg neu kategorisieren oder splitten (Storno-Prinzip, atomar über fin_reclassify_document)
    */
   async reclassifyOrSplitDocument(origDocId, bankAccountId, bankAmount, newSplits, options = {}) {
     if (!origDocId) throw new Error('Beleg-ID fehlt.');
@@ -310,33 +310,7 @@ export class LedgerService {
     }
     this._reclassifyingIds.add(origDocId);
     try {
-      const { data: origDoc, error: origErr } = await callWithRetry(
-        () => this.sb
-          .from('fin_documents')
-          .select('status, doc_date, posting_date, merchant_id, source, ember_receipt_id')
-          .eq('id', origDocId)
-          .single(),
-        { timeoutMs: 12000, retries: 1, label: 'Ursprungsbeleg lesen' }
-      );
-      if (origErr) throw origErr;
-      if (origDoc.status === 'reversed') {
-        diag.add(`reclassifyOrSplitDocument(${origDocId}): Ursprungsbeleg war bereits reversed`);
-        throw new Error('Beleg wurde bereits storniert oder umgebucht. Bitte Ansicht aktualisieren.');
-      }
-
-      // Kein automatischer Retry beim Storno; bereits stornierte Belege dürfen nie erneut gebucht werden
-      const { error: revErr } = await callWithRetry(
-        () => this.sb.rpc('fin_reverse_document', { p_doc_id: origDocId }),
-        { timeoutMs: 12000, retries: 0, label: 'Beleg stornieren' }
-      );
-      if (revErr) {
-        if (/bereits storniert|already reversed/i.test(revErr.message || '')) {
-          diag.add(`reclassifyOrSplitDocument(${origDocId}): fin_reverse_document meldete bereits storniert`);
-          throw new Error('Beleg wurde bereits storniert oder umgebucht. Bitte Ansicht aktualisieren.');
-        }
-        throw revErr;
-      }
-
+      const notes = options.notes && String(options.notes).trim() ? String(options.notes).trim() : null;
       const items = [
         {
           account_id: bankAccountId,
@@ -346,55 +320,126 @@ export class LedgerService {
         ...newSplits.map(s => ({
           account_id: s.account_id,
           amount: Number(s.amount.toFixed(2)),
-          description: s.description || ''
+          description: s.description || '',
+          ...(s.cost_object_id ? { cost_object_id: s.cost_object_id } : {}),
+          ...((s.accrual_months || 1) > 1 ? { accrual_months: s.accrual_months } : {})
         }))
       ];
 
-      // Eindeutiger Reklassifizierungs-Hash verhindert physisch per DB-Constraint (23505),
-      // dass derselbe Ursprungsbeleg jemals zweimal nachgebucht wird (auch bei Doppel-Request).
-      const reclassHash = `reclass:${origDocId}`;
-      let { data, error } = await callWithRetry(
-        () => this.sb.rpc('fin_post_document', {
-          p_doc_date: origDoc.doc_date,
-          p_posting_date: origDoc.posting_date,
-          p_merchant_id: origDoc.merchant_id,
-          p_total_amount: Math.abs(bankAmount),
-          p_status: 'cleared',
-          p_source: origDoc.source,
-          p_raw_hash: reclassHash,
-          p_ember_receipt_id: origDoc.ember_receipt_id,
-          p_items: items
+      const { data: atomicId, error: atomicErr } = await callWithRetry(
+        () => this.sb.rpc('fin_reclassify_document', {
+          p_orig_doc_id: origDocId,
+          p_bank_amount: Number(Math.abs(bankAmount).toFixed(2)),
+          p_items: items,
+          p_notes: notes
         }),
-        { timeoutMs: 20000, retries: 0, label: 'Neuen Split-Beleg buchen' }
+        { timeoutMs: 20000, retries: 0, label: 'Beleg atomar umbuchen' }
       );
 
-      if (error) {
-        if (error.code === '23505') {
+      if (!atomicErr && atomicId) return atomicId;
+
+      const msg = atomicErr?.message || '';
+      const isMissingRpc = atomicErr?.code === 'PGRST202'
+        || atomicErr?.code === '42883'
+        || /Could not find the function.*fin_reclassify_document|function .*fin_reclassify_document.*does not exist/i.test(msg);
+
+      if (!isMissingRpc) {
+        if (/bereits storniert|already reversed/i.test(msg)) {
+          diag.add(`reclassifyOrSplitDocument(${origDocId}): fin_reclassify_document meldete bereits storniert`);
+          throw new Error('Beleg wurde bereits storniert oder umgebucht. Bitte Ansicht aktualisieren.');
+        }
+        if (atomicErr?.code === '23505') {
+          const reclassHash = `reclass:${origDocId}`;
           const { data: existing } = await this.sb
             .from('fin_documents')
             .select('id')
             .eq('raw_hash', reclassHash)
             .maybeSingle();
-          if (!existing?.id) throw error;
-          diag.add(`Doppel-Buchung für ${origDocId} per DB-Constraint (23505) abgefangen -> nutze ${existing.id}`);
-          data = existing.id;
-        } else {
-          throw error;
+          if (existing?.id) {
+            diag.add(`Doppel-Buchung für ${origDocId} per DB-Constraint (23505) abgefangen -> nutze ${existing.id}`);
+            return existing.id;
+          }
         }
+        throw atomicErr || new Error('Atomare Umbuchung fehlgeschlagen.');
       }
-      // Bon-Positionen (Amber) wandern auf den neuen Beleg; nicht kritisch (Tabelle optional)
-      if (origDoc.source === 'ember_receipt') {
-        const { error: lErr } = await this.sb.from('fin_receipt_lines').update({ document_id: data }).eq('document_id', origDocId);
-        if (lErr) diag.add('Bon-Positionen nicht umgehängt: ' + (lErr.message || lErr));
-      }
-      await this.applyCostObjects(data, newSplits);
-      if (options.notes && String(options.notes).trim()) {
-        await this.updateDocumentNotes(data, options.notes);
-      }
-      return data;
+
+      // Fallback für Umgebungen, in denen supabase/reclassify-document.sql noch nicht eingespielt wurde
+      diag.add(`reclassifyOrSplitDocument(${origDocId}): fin_reclassify_document nicht gefunden, nutze Legacy-Flow`);
+      return await this._reclassifyLegacy(origDocId, bankAccountId, bankAmount, newSplits, options, items);
     } finally {
       this._reclassifyingIds.delete(origDocId);
     }
+  }
+
+  async _reclassifyLegacy(origDocId, bankAccountId, bankAmount, newSplits, options, items) {
+    const { data: origDoc, error: origErr } = await callWithRetry(
+      () => this.sb
+        .from('fin_documents')
+        .select('status, doc_date, posting_date, merchant_id, source, ember_receipt_id')
+        .eq('id', origDocId)
+        .single(),
+      { timeoutMs: 12000, retries: 1, label: 'Ursprungsbeleg lesen' }
+    );
+    if (origErr) throw origErr;
+    if (origDoc.status === 'reversed') {
+      diag.add(`reclassifyOrSplitDocument(${origDocId}): Ursprungsbeleg war bereits reversed`);
+      throw new Error('Beleg wurde bereits storniert oder umgebucht. Bitte Ansicht aktualisieren.');
+    }
+
+    // Kein automatischer Retry beim Storno; bereits stornierte Belege dürfen nie erneut gebucht werden
+    const { error: revErr } = await callWithRetry(
+      () => this.sb.rpc('fin_reverse_document', { p_doc_id: origDocId }),
+      { timeoutMs: 12000, retries: 0, label: 'Beleg stornieren' }
+    );
+    if (revErr) {
+      if (/bereits storniert|already reversed/i.test(revErr.message || '')) {
+        diag.add(`reclassifyOrSplitDocument(${origDocId}): fin_reverse_document meldete bereits storniert`);
+        throw new Error('Beleg wurde bereits storniert oder umgebucht. Bitte Ansicht aktualisieren.');
+      }
+      throw revErr;
+    }
+
+    const plainItems = items.map(({ account_id, amount, description }) => ({ account_id, amount, description }));
+    const reclassHash = `reclass:${origDocId}`;
+    let { data, error } = await callWithRetry(
+      () => this.sb.rpc('fin_post_document', {
+        p_doc_date: origDoc.doc_date,
+        p_posting_date: origDoc.posting_date,
+        p_merchant_id: origDoc.merchant_id,
+        p_total_amount: Math.abs(bankAmount),
+        p_status: 'cleared',
+        p_source: origDoc.source,
+        p_raw_hash: reclassHash,
+        p_ember_receipt_id: origDoc.ember_receipt_id,
+        p_items: plainItems
+      }),
+      { timeoutMs: 20000, retries: 0, label: 'Neuen Split-Beleg buchen' }
+    );
+
+    if (error) {
+      if (error.code === '23505') {
+        const { data: existing } = await this.sb
+          .from('fin_documents')
+          .select('id')
+          .eq('raw_hash', reclassHash)
+          .maybeSingle();
+        if (!existing?.id) throw error;
+        diag.add(`Doppel-Buchung für ${origDocId} per DB-Constraint (23505) abgefangen -> nutze ${existing.id}`);
+        data = existing.id;
+      } else {
+        throw error;
+      }
+    }
+    // Bon-Positionen (Amber) wandern auf den neuen Beleg; nicht kritisch (Tabelle optional)
+    if (origDoc.source === 'ember_receipt') {
+      const { error: lErr } = await this.sb.from('fin_receipt_lines').update({ document_id: data }).eq('document_id', origDocId);
+      if (lErr) diag.add('Bon-Positionen nicht umgehängt: ' + (lErr.message || lErr));
+    }
+    await this.applyCostObjects(data, newSplits);
+    if (options.notes && String(options.notes).trim()) {
+      await this.updateDocumentNotes(data, options.notes);
+    }
+    return data;
   }
 
   /**
