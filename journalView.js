@@ -65,6 +65,7 @@ export class JournalController {
     this.selectedDocIds = new Set();
     this._bulkReversing = false;
     this._bulkAssigning = false;
+    this.bulkAccountId = '';
     this.bulkCoId = '';
     this.undoStack = [];
     this._undoing = false;
@@ -1204,6 +1205,13 @@ export class JournalController {
             </button>
           </div>
         </div>
+        <div class="pt-2 border-t border-zinc-800 flex flex-col sm:flex-row sm:items-center gap-2">
+          <span class="text-xs text-zinc-400 shrink-0">Konto zuordnen:</span>
+          <div id="bulk-acc-slot" class="flex-1 min-w-0"></div>
+          <button id="btn-bulk-assign-acc" type="button" ${busy || !this.bulkAccountId || count === 0 ? 'disabled' : ''} class="px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium text-white bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed transition shrink-0">
+            ${this._bulkAssigning ? 'Wird zugeordnet…' : `Auf Konto zuordnen (${count})`}
+          </button>
+        </div>
         ${withCo ? `
         <div class="pt-2 border-t border-zinc-800 flex flex-col sm:flex-row sm:items-center gap-2">
           <span class="text-xs text-zinc-400 shrink-0">Kontierung zuordnen:</span>
@@ -1221,6 +1229,7 @@ export class JournalController {
     bar.querySelector('#btn-bulk-clear')?.addEventListener('click', () => {
       if (this._bulkReversing || this._bulkAssigning) return;
       this.selectedDocIds.clear();
+      this.bulkAccountId = '';
       this.bulkCoId = '';
       this.container?.querySelectorAll('.doc-select').forEach(cb => {
         cb.checked = false;
@@ -1231,6 +1240,27 @@ export class JournalController {
 
     bar.querySelector('#btn-bulk-reverse')?.addEventListener('click', () => {
       this.reverseSelectedDocuments().catch(e => this.onNotify('Massenstorno fehlgeschlagen: ' + (e.message || e)));
+    });
+
+    const accSlot = bar.querySelector('#bulk-acc-slot');
+    const assignAccBtn = bar.querySelector('#btn-bulk-assign-acc');
+    if (accSlot) {
+      const accOpts = [{ value: '', label: 'Zielkonto wählen…' }].concat(this.groupedAccountOptions());
+      const accPicker = makePicker({
+        cls: 'bulk-account',
+        options: accOpts,
+        value: this.bulkAccountId,
+        wrapCls: 'flex-1 min-w-0',
+        btnCls: 'text-xs text-white'
+      });
+      accSlot.replaceWith(accPicker);
+      accPicker.addEventListener('change', e => {
+        this.bulkAccountId = e.target.value;
+        if (assignAccBtn) assignAccBtn.disabled = this._bulkReversing || this._bulkAssigning || !this.bulkAccountId || this.selectedDocIds.size === 0;
+      });
+    }
+    assignAccBtn?.addEventListener('click', () => {
+      this.assignSelectedToAccount().catch(e => this.onNotify('Konto-Zuordnung fehlgeschlagen: ' + (e.message || e)));
     });
 
     if (withCo) {
@@ -1263,6 +1293,115 @@ export class JournalController {
       assignBtn?.addEventListener('click', () => {
         this.assignSelectedToCostObject().catch(e => this.onNotify('Kontierungs-Zuordnung fehlgeschlagen: ' + (e.message || e)));
       });
+    }
+  }
+
+  async assignSelectedToAccount() {
+    if (this._bulkReversing || this._bulkAssigning) return;
+    const accountId = this.bulkAccountId;
+    if (!accountId) return;
+
+    const rawById = new Map(this.rawDocuments.map(d => [String(d.id), d]));
+    const selectedDocs = [...this.selectedDocIds]
+      .map(id => rawById.get(id))
+      .filter(doc => doc && doc.status !== 'reversed');
+
+    if (!selectedDocs.length) {
+      this.selectedDocIds.clear();
+      this.updateSelectionUi();
+      return;
+    }
+
+    const targets = [];
+    for (const doc of selectedDocs) {
+      const bankItem = this.findBankItem(doc);
+      const counterItems = (doc.fin_document_items || []).filter(i => i.id !== bankItem.id);
+      if (!counterItems.length) continue;
+      if (counterItems.every(i => i.account_id === accountId)) continue;
+      targets.push({ doc, bankItem, counterItems });
+    }
+
+    const accLabel = this.getAccountName(accountId);
+    if (!targets.length) {
+      this.onNotify(`Alle ausgewählten Belege sind bereits auf Konto ${accLabel} gebucht.`);
+      return;
+    }
+
+    this._bulkAssigning = true;
+    const n = targets.length;
+    let done = 0;
+    let ok = 0;
+    let already = 0;
+    let failed = 0;
+    let firstErr = null;
+    let nextIdx = 0;
+    const newDocIds = [];
+    const revertedSnaps = [];
+
+    this.updateSelectionUi(`Ordne 0 von ${n} Belegen zu…`);
+    this.setJournalProgress(0, `Ordne 0 von ${n} Belegen zu…`);
+    const workers = Math.min(4, n);
+    try {
+      await Promise.all(Array.from({ length: workers }, async () => {
+        while (nextIdx < n) {
+          const { doc, bankItem, counterItems } = targets[nextIdx++];
+          const docId = String(doc.id);
+          const snap = this.snapshotDoc(doc, doc.id);
+          const newSplits = counterItems.map(i => ({
+            account_id: accountId,
+            amount: Number(i.amount),
+            description: i.description || '',
+            cost_object_id: i.cost_object_id || null,
+            accrual_months: i.accrual_months || 1
+          }));
+          try {
+            const newDocId = await this.ledger.reclassifyOrSplitDocument(
+              doc.id,
+              bankItem.account_id,
+              Number(bankItem.amount),
+              newSplits,
+              { notes: doc.notes }
+            );
+            this.selectedDocIds.delete(docId);
+            if (newDocId) newDocIds.push(newDocId);
+            if (snap) revertedSnaps.push(snap);
+            ok++;
+          } catch (e) {
+            if (/bereits storniert oder umgebucht|already reversed/i.test(e?.message || '')) {
+              this.selectedDocIds.delete(docId);
+              already++;
+            } else {
+              failed++;
+              if (!firstErr) firstErr = e;
+            }
+          } finally {
+            done++;
+            this.updateSelectionUi(`Ordne ${done} von ${n}…`);
+            this.setJournalProgress(Math.round((done / n) * 90), `Ordne ${done} von ${n} Belegen zu…`);
+          }
+        }
+      }));
+
+      if (revertedSnaps.length) {
+        this.pushUndo({
+          label: `${revertedSnaps.length} ${revertedSnaps.length === 1 ? 'Beleg' : 'Belege'} → ${accLabel}`,
+          reverseDocIds: newDocIds,
+          recreateDocs: revertedSnaps
+        });
+      }
+      if (failed === 0) this.bulkAccountId = '';
+      this.setJournalProgress(95, 'Belege werden aktualisiert…');
+      await this.refresh();
+      if (failed === 0) {
+        const extra = already > 0 ? ` (${already} bereits umgebucht)` : '';
+        this.onNotify(`${ok} ${ok === 1 ? 'Beleg' : 'Belege'} auf ${accLabel} zugeordnet.${extra}`);
+      } else {
+        this.onNotify(`${ok} zugeordnet, ${failed} fehlgeschlagen: ${firstErr?.message || firstErr}`);
+      }
+    } finally {
+      this._bulkAssigning = false;
+      this.setJournalProgress(null);
+      this.updateSelectionUi();
     }
   }
 
