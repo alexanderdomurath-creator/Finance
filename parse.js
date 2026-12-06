@@ -37,6 +37,89 @@
     return new Date(ms + deltaDays * 86400000).toISOString().slice(0, 10);
   }
 
+  function validIsoDate(y, m, d) {
+    if (y < 1990 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31) return null;
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) return null;
+    return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  }
+
+  /**
+   * Extrahiert das eigentliche Transaktionsdatum aus dem Verwendungszweck
+   * (z. B. "2026-11-28T14:23", "28.11.2026", "28.11.26", "28.11. 14:23", "28/11/2026").
+   * Wenn referenceDate (Buchungsdatum) übergeben wird, werden nur Daten <= referenceDate
+   * innerhalb von maxDaysBefore (Standard: 45 Tage) berücksichtigt.
+   */
+  function extractPurposeDate(text, referenceDate = null, maxDaysBefore = 45) {
+    const src = String(text || '');
+    if (!src) return null;
+    const ref = referenceDate ? parseDate(referenceDate) : null;
+    const refYear = ref ? Number(ref.slice(0, 4)) : null;
+    const cands = [];
+    const addCand = (date, hasTime) => {
+      if (!date) return;
+      if (ref) {
+        if (date > ref) return;
+        if (dayDiff(date, ref) > maxDaysBefore) return;
+      }
+      cands.push({ date, hasTime: Boolean(hasTime) });
+    };
+
+    // 1. ISO-Datum (optional mit Uhrzeit): 2026-11-28, 2026-11-28T14:23:10
+    for (const m of src.matchAll(/(?<!\d)(\d{4})-(\d{2})-(\d{2})(?:[T\s](\d{2}:\d{2})(?::\d{2})?)?(?!\d)/g)) {
+      addCand(validIsoDate(Number(m[1]), Number(m[2]), Number(m[3])), m[4]);
+    }
+    // 2. Deutsches Datum mit 2- oder 4-stelligem Jahr: 28.11.2026, 28.11.26
+    for (const m of src.matchAll(/(?<!\d)(\d{1,2})\.(\d{1,2})\.(\d{2}|\d{4})(?:\s+(\d{1,2}[:.]\d{2}))?(?!\d)/g)) {
+      const yRaw = Number(m[3]);
+      const y = m[3].length === 2 ? 2000 + yRaw : yRaw;
+      addCand(validIsoDate(y, Number(m[2]), Number(m[1])), m[4]);
+    }
+    // 3. Slash-Datum: 28/11/2026, 28/11/26
+    for (const m of src.matchAll(/(?<!\d)(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})(?!\d)/g)) {
+      const yRaw = Number(m[3]);
+      const y = m[3].length === 2 ? 2000 + yRaw : yRaw;
+      addCand(validIsoDate(y, Number(m[2]), Number(m[1])), false);
+    }
+    // 4. Kurzes deutsches Datum ohne Jahr (nur mit Referenzdatum): "28.11." oder "28.11 14:23"
+    if (refYear) {
+      const inferYear = (day, month) => {
+        let iso = validIsoDate(refYear, month, day);
+        if (iso && iso > ref) iso = validIsoDate(refYear - 1, month, day);
+        else if (!iso && month === 2 && day === 29) iso = validIsoDate(refYear - 1, 2, 29);
+        return iso;
+      };
+      for (const m of src.matchAll(/(?<!\d)(\d{1,2})\.(\d{1,2})\.(?:\s*(\d{1,2}[:.]\d{2}))?(?!\d)/g)) {
+        addCand(inferYear(Number(m[1]), Number(m[2])), m[3]);
+      }
+      for (const m of src.matchAll(/(?<!\d)(\d{1,2})\.(\d{1,2})(?!\.\d)(?=\s+\d{1,2}[:.]\d{2}(?!\d))/g)) {
+        addCand(inferYear(Number(m[1]), Number(m[2])), true);
+      }
+    }
+
+    if (!cands.length) return null;
+    cands.sort((a, b) => (Number(b.hasTime) - Number(a.hasTime)) || b.date.localeCompare(a.date));
+    return cands[0].date;
+  }
+
+  function effectiveDocDate(doc, bankItem) {
+    const postingDate = parseDate(doc?.posting_date);
+    const info = extractCreditorAndPurpose(doc, bankItem);
+    const counterText = (doc?.fin_document_items || [])
+      .filter(i => i !== bankItem && (!bankItem?.id || i.id !== bankItem.id))
+      .map(i => String(i.description || ''))
+      .filter(Boolean)
+      .join(' ');
+    const purposeText = [info.descPurpose, counterText].filter(Boolean).join(' ');
+    const fromPurpose = extractPurposeDate(purposeText, postingDate);
+    if (fromPurpose) return fromPurpose;
+    const docDate = parseDate(doc?.doc_date);
+    if (docDate && postingDate && docDate < postingDate && dayDiff(docDate, postingDate) <= 45) {
+      return docDate;
+    }
+    return postingDate || docDate || '';
+  }
+
   // ---------- Datenschutz: sensible Metadaten vor dem Upload entfernen ----------
   const IBAN_RE = /\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){3,7}(?:\s?[A-Z0-9]{1,4})?\b/g;
   const REF_RE = /\b(?:Mandatsreferenz|Mandatsref|MREF|Gl[aä]ubiger-?ID|CRED|EREF|Kundenreferenz|KREF|End-to-End-Ref(?:erenz)?)\s*[:+.]?\s*\S+/gi;
@@ -258,11 +341,11 @@
     if (!credQ && !purpQ && !amtParsed && !yearQ && !fromQ && !toQ && !accQ && !catQ) return docs;
 
     return docs.filter(doc => {
-      const d = String(doc.posting_date || '').slice(0, 10);
+      const bankItem = findBankItem ? findBankItem(doc) : ((doc.fin_document_items || [])[0] || {});
+      const d = effectiveDocDate(doc, bankItem) || String(doc.posting_date || '').slice(0, 10);
       if (yearQ && d.slice(0, 4) !== yearQ) return false;
       if (fromQ && (!d || d < fromQ)) return false;
       if (toQ && (!d || d > toQ)) return false;
-      const bankItem = findBankItem ? findBankItem(doc) : ((doc.fin_document_items || [])[0] || {});
       if (accQ && String(bankItem?.account_id || '') !== accQ) return false;
       if (catQ) {
         const hasCat = (doc.fin_document_items || []).some(i =>
@@ -454,7 +537,7 @@
   }
 
   const api = {
-    PROFILES, parseNumber, parseDate, shiftDate, stripSensitive, detectProfile, parseRows, looksLikeTransfer, pairTransfers, pairDepotTransfers,
+    PROFILES, parseNumber, parseDate, shiftDate, extractPurposeDate, effectiveDocDate, stripSensitive, detectProfile, parseRows, looksLikeTransfer, pairTransfers, pairDepotTransfers,
     extractCreditorAndPurpose, parseAmountFilter, matchesAmountFilter, filterDocuments,
     findDuplicateGroups, findImportDuplicates
   };

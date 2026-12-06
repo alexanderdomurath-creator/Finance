@@ -374,13 +374,25 @@ export class JournalController {
     if (window.FinParse?.filterDocuments) {
       docs = window.FinParse.filterDocuments(docs, this.filters, (d) => this.findBankItem(d));
     }
+    docs = [...docs].sort((a, b) => {
+      const da = this.getDisplayDate(a);
+      const db = this.getDisplayDate(b);
+      return db.localeCompare(da) || String(b.posting_date || '').localeCompare(String(a.posting_date || ''));
+    });
     this.documents = docs;
     if (updateDom) this.renderRowsOnly();
   }
 
+  getDisplayDate(doc, bankItem = null) {
+    if (window.FinParse?.effectiveDocDate) {
+      return window.FinParse.effectiveDocDate(doc, bankItem || this.findBankItem(doc)) || doc.posting_date || '';
+    }
+    return doc.posting_date || '';
+  }
+
   renderYearOptions() {
     const years = new Set(
-      this.rawDocuments.map(d => String(d.posting_date || '').slice(0, 4)).filter(y => /^\d{4}$/.test(y))
+      this.rawDocuments.map(d => String(this.getDisplayDate(d) || '').slice(0, 4)).filter(y => /^\d{4}$/.test(y))
     );
     if (this.filters.year) years.add(this.filters.year);
     const sorted = [...years].sort((a, b) => b.localeCompare(a));
@@ -2568,7 +2580,11 @@ export class JournalController {
           </div>
           ${descPurpose ? `<div class="text-xs text-zinc-400 truncate mt-0.5">${esc(descPurpose)}</div>` : ''}
           <div class="flex flex-wrap items-center gap-1.5 mt-1.5">
-            <span class="text-[11px] font-mono text-zinc-500">${esc(doc.posting_date)}</span>
+            ${(() => {
+              const displayDate = this.getDisplayDate(doc, bankItem);
+              const dateTitle = displayDate && doc.posting_date && displayDate !== doc.posting_date ? ` title="Buchungsdatum: ${esc(doc.posting_date)}"` : '';
+              return `<span class="text-[11px] font-mono text-zinc-500"${dateTitle}>${esc(displayDate)}</span>`;
+            })()}
             ${bankShort ? `<span class="text-[11px] text-zinc-500">· ${esc(bankShort)}</span>` : ''}
             ${isReversed ? '<span class="text-[10px] uppercase bg-red-950 text-red-400 px-1.5 py-0.5 rounded">Storniert</span>' : ''}
             ${dbBtnMobile}
@@ -2578,7 +2594,11 @@ export class JournalController {
 
         <div class="hidden sm:flex items-center justify-between gap-4 flex-1 min-w-0">
           <div class="flex items-center gap-4 min-w-0 flex-1">
-            <span class="text-xs font-mono text-zinc-400 shrink-0 w-[5.5rem]">${esc(doc.posting_date)}</span>
+            ${(() => {
+              const displayDate = this.getDisplayDate(doc, bankItem);
+              const dateTitle = displayDate && doc.posting_date && displayDate !== doc.posting_date ? ` title="Buchungsdatum: ${esc(doc.posting_date)}"` : '';
+              return `<span class="text-xs font-mono text-zinc-400 shrink-0 w-[5.5rem]"${dateTitle}>${esc(displayDate)}</span>`;
+            })()}
             <span class="text-xs text-zinc-400 w-24 truncate shrink-0">${esc(bankShort)}</span>
             <div class="w-48 shrink-0 min-w-0" title="${esc(creditor)}">${creditorHtml}</div>
             <div class="min-w-0 flex-1">
@@ -2607,8 +2627,12 @@ export class JournalController {
     this.activeBankItem = bankItem;
     const bankAmt = Number(bankItem.amount) || 0;
 
+    const displayDate = this.getDisplayDate(doc, bankItem);
+    const dateMeta = displayDate && doc.posting_date && displayDate !== doc.posting_date
+      ? `${displayDate} (gebucht ${doc.posting_date})`
+      : (displayDate || doc.posting_date);
     document.getElementById('modal-merchant').textContent = doc.fin_merchants?.name || 'Beleg aufteilen / kategorisieren';
-    document.getElementById('modal-meta').textContent = `${doc.posting_date} · ${this.getAccountName(bankItem.account_id)} · Quelle: ${doc.source}`;
+    document.getElementById('modal-meta').textContent = `${dateMeta} · ${this.getAccountName(bankItem.account_id)} · Quelle: ${doc.source}`;
     document.getElementById('modal-total').textContent = `${bankAmt >= 0 ? '+' : ''}${bankAmt.toFixed(2).replace('.', ',')} €`;
     const dbLookupEl = document.getElementById('modal-db-lookup');
     if (dbLookupEl) {

@@ -1,5 +1,5 @@
 // importer.js – CSV-Parser & Hauptbuch-Belegbuchung
-import { callWithRetry } from './ledger.js?v=20261206-114';
+import { callWithRetry } from './ledger.js?v=20261206-115';
 
 export const BANK_PROFILES = {
   dkb_giro: {
@@ -324,8 +324,12 @@ export class BankImporter {
             }
           }
         } else {
+          const extractedDate = globalThis.FinParse?.extractPurposeDate?.(tx.purpose, tx.postingDate);
+          const effectiveDocDate = extractedDate && (!tx.docDate || extractedDate < tx.docDate)
+            ? extractedDate
+            : (tx.docDate || tx.postingDate);
           const res = await this.ledger.postBankTransaction({
-            docDate: tx.docDate || tx.postingDate,
+            docDate: effectiveDocDate,
             postingDate: tx.postingDate,
             bankAccountId: targetBankAccountId,
             amount: tx.amount,

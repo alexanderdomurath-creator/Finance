@@ -1,14 +1,14 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
-import { LedgerService, diag } from './ledger.js?v=20261206-114';
-import { BankImporter, BANK_PROFILES } from './importer.js?v=20261206-114';
-import { JournalController } from './journalView.js?v=20261206-114';
-import { DashboardController } from './dashboard.js?v=20261206-114';
-import { CostObjectController } from './costObjects.js?v=20261206-114';
-import { AssetsController } from './assetsView.js?v=20261206-114';
-import { CarbonController } from './carbonView.js?v=20261206-114';
-import { showDrilldown } from './drilldown.js?v=20261206-114';
-import { AI_DEFAULTS, getAiConfig, setAiConfig, clearAiConfig } from './aiSuggest.js?v=20261206-114';
-import { ChatController } from './chatView.js?v=20261206-114';
+import { LedgerService, diag } from './ledger.js?v=20261206-115';
+import { BankImporter, BANK_PROFILES } from './importer.js?v=20261206-115';
+import { JournalController } from './journalView.js?v=20261206-115';
+import { DashboardController } from './dashboard.js?v=20261206-115';
+import { CostObjectController } from './costObjects.js?v=20261206-115';
+import { AssetsController } from './assetsView.js?v=20261206-115';
+import { CarbonController } from './carbonView.js?v=20261206-115';
+import { showDrilldown } from './drilldown.js?v=20261206-115';
+import { AI_DEFAULTS, getAiConfig, setAiConfig, clearAiConfig } from './aiSuggest.js?v=20261206-115';
+import { ChatController } from './chatView.js?v=20261206-115';
 
 const APP_VERSION = 'v20261206-97';
 

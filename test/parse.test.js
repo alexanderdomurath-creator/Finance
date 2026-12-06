@@ -222,5 +222,29 @@ const P = require('../parse.js');
   assert.strictEqual(impMatches[0].idx, 0);
   assert.strictEqual(impMatches[0].matchedDoc.id, 'ex1');
 
+  // --- Transaktionsdatum aus Verwendungszweck extrahieren ---
+  assert.strictEqual(P.extractPurposeDate('VISA Debitkartenumsatz vom 28.11.2026', '2026-12-01'), '2026-11-28');
+  assert.strictEqual(P.extractPurposeDate('2026-11-28T14:23:10 REWE Markt', '2026-12-01'), '2026-11-28');
+  assert.strictEqual(P.extractPurposeDate('EC-POS 28.11.26 14:23 Bäcker', '2026-12-01'), '2026-11-28');
+  assert.strictEqual(P.extractPurposeDate('KAUFUMSATZ 28.11. 14.23 UHR', '2026-12-01'), '2026-11-28');
+  assert.strictEqual(P.extractPurposeDate('KAUFUMSATZ 30.12. 18:10', '2026-01-03'), '2025-12-30');
+  assert.strictEqual(P.extractPurposeDate('Abrechnung 01.11.2026 - 30.11.2026', '2026-12-02'), '2026-11-30');
+  // Kein Fehlalarm bei Beträgen, zukünftigen Daten oder alten Vertragsdaten
+  assert.strictEqual(P.extractPurposeDate('Betrag 12.05 EUR', '2026-12-01'), null);
+  assert.strictEqual(P.extractPurposeDate('Vertrag vom 15.03.2020', '2026-12-01'), null);
+  assert.strictEqual(P.extractPurposeDate('Fällig am 10.12.2026', '2026-12-01'), null);
+
+  // effectiveDocDate + filterDocuments nutzen das extrahierte Transaktionsdatum
+  const docWithPurposeDate = {
+    id: 'ed1', posting_date: '2026-12-01', doc_date: '2026-12-01',
+    fin_merchants: { name: 'REWE' },
+    fin_document_items: [
+      { id: 'b1', account_id: '1010', amount: -25.00, description: 'REWE – VISA Debitkartenumsatz vom 29.11.2026' },
+      { id: 'c1', account_id: '4510', amount: 25.00, description: 'VISA Debitkartenumsatz vom 29.11.2026' }
+    ]
+  };
+  assert.strictEqual(P.effectiveDocDate(docWithPurposeDate, docWithPurposeDate.fin_document_items[0]), '2026-11-29');
+  assert.strictEqual(P.filterDocuments([docWithPurposeDate], { dateFrom: '2026-11-01', dateTo: '2026-11-30' }, d => d.fin_document_items[0]).length, 1);
+
   console.log('alle Tests ok');
 })().catch(e => { console.error(e); process.exit(1); });
