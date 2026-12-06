@@ -3301,10 +3301,10 @@ export class JournalController {
     const amznOrder = window.FinAmazon ? window.FinAmazon.extractOrderNumber(amznText) : null;
     const amznUrl = amznOrder ? window.FinAmazon.orderUrl(amznOrder) : '';
     const amznBtnMobile = amznUrl
-      ? `<a href="${esc(amznUrl)}" target="_blank" rel="noopener noreferrer" class="amzn-link inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] leading-tight border bg-amber-500/10 text-amber-300 border-amber-500/30 hover:bg-amber-500/20 transition" title="Amazon-Bestellung ${esc(amznOrder)} öffnen">Amazon ${esc(amznOrder)} ↗</a>`
+      ? `<a href="${esc(amznUrl)}" target="_blank" rel="noopener noreferrer" class="amzn-link inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] leading-tight border bg-amber-500/10 text-amber-300 border-amber-500/30 hover:bg-amber-500/20 transition whitespace-nowrap shrink-0" title="Amazon-Bestellung ${esc(amznOrder)} öffnen">Amazon ↗</a>`
       : '';
     const amznBtnDesktop = amznUrl
-      ? `<a href="${esc(amznUrl)}" target="_blank" rel="noopener noreferrer" class="amzn-link inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs border bg-amber-500/10 text-amber-300 border-amber-500/30 hover:bg-amber-500/20 transition" title="Amazon-Bestellung ${esc(amznOrder)} öffnen">Amazon ${esc(amznOrder)} ↗</a>`
+      ? `<a href="${esc(amznUrl)}" target="_blank" rel="noopener noreferrer" class="amzn-link inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs border bg-amber-500/10 text-amber-300 border-amber-500/30 hover:bg-amber-500/20 transition whitespace-nowrap shrink-0" title="Amazon-Bestellung ${esc(amznOrder)} öffnen">Amazon ↗</a>`
       : '';
     const roundedDisplayAmt = Math.round(displayAmount * 100) / 100 || 0;
     const amountText = `${roundedDisplayAmt >= 0 ? '+' : '-'}${Math.abs(roundedDisplayAmt).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
@@ -3345,7 +3345,7 @@ export class JournalController {
         </div>
 
         <div class="hidden sm:flex items-center justify-between gap-4 flex-1 min-w-0">
-          <div class="flex items-center gap-4 min-w-0 flex-1">
+          <div class="flex items-center gap-4 min-w-0 flex-1 overflow-hidden">
             ${(() => {
               const displayDate = this.getDisplayDate(doc, bankItem);
               const dateTitle = displayDate && doc.posting_date && displayDate !== doc.posting_date ? ` title="Buchungsdatum: ${esc(doc.posting_date)}"` : '';
@@ -3353,14 +3353,14 @@ export class JournalController {
             })()}
             <span class="text-xs text-zinc-400 w-24 truncate shrink-0">${esc(bankShort)}</span>
             <div class="w-48 shrink-0 min-w-0" title="${esc(creditor)}">${creditorHtml}</div>
-            <div class="min-w-0 flex-1">
-              <div class="text-xs text-zinc-400 truncate">${esc(descPurpose)}</div>
-              ${isReversed ? '<span class="text-[10px] uppercase bg-red-950 text-red-400 px-1.5 py-0.5 rounded">Storniert</span>' : ''}
+            <div class="min-w-0 flex-1 flex items-center gap-2">
+              ${descPurpose ? `<div class="text-xs text-zinc-400 truncate">${esc(descPurpose)}</div>` : ''}
+              ${amznBtnDesktop}
+              ${dbBtnDesktop}
+              ${isReversed ? '<span class="text-[10px] uppercase bg-red-950 text-red-400 px-1.5 py-0.5 rounded shrink-0">Storniert</span>' : ''}
             </div>
           </div>
           <div class="flex items-center gap-3 shrink-0">
-            ${dbBtnDesktop}
-            ${amznBtnDesktop}
             <div class="flex flex-wrap gap-1 justify-end">${categoryBadges}</div>
             <span class="font-mono text-sm font-semibold w-24 text-right tabular-nums ${amountColor}">${amountText}</span>
           </div>
