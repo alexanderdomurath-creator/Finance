@@ -29,4 +29,10 @@ assert.deepStrictEqual(R.learn('Kabel', '4600', rules), []);
 assert.strictEqual(R.suggest('Kochbuch', [{ keyword: 'koch', account_id: '4100', hits: 1, source: 'manual' }]).account_id, '4100');
 assert.deepStrictEqual(R.learn('Kabel', '', rules), []);
 
+// Feste Händler-Standardkonten (DB Vertrieb GmbH -> 4420 Transport, Kontierungsobjekt manuell)
+assert.deepStrictEqual(R.merchantDefault('DB Vertrieb GmbH'), { account_id: '4420', manualCostObject: true });
+assert.deepStrictEqual(R.merchantDefault('db vertrieb gmbh'), { account_id: '4420', manualCostObject: true });
+assert.strictEqual(R.merchantDefault('REWE Markt'), null);
+assert.strictEqual(R.merchantDefault(''), null);
+
 console.log('rules: alle Tests ok');

@@ -1477,13 +1477,18 @@ export class JournalController {
     const rowsEl = document.getElementById('split-rows');
     rowsEl.innerHTML = '';
 
+    const summaryIds = this.getSummaryIds();
+    const builtinDefault = window.FinRules?.merchantDefault ? window.FinRules.merchantDefault(doc.fin_merchants?.name) : null;
+    const builtinAcc = builtinDefault?.account_id && this.accounts.some(a => a.id === builtinDefault.account_id) && !summaryIds.has(builtinDefault.account_id)
+      ? builtinDefault.account_id
+      : '';
+
     if (paypalPayment) {
-      // Vorschlag aus PayPal-/Amazon-Datei: je Position eine Zeile; Konto aus Stichwortregeln, sonst leer (Auswahl durch den Nutzer)
+      // Vorschlag aus PayPal-/Amazon-Datei: je Position eine Zeile; Konto aus Stichwortregeln, sonst Händler-Standard oder leer
       let hits = 0;
-      const summaryIds = this.getSummaryIds();
       paypalPayment.positions.forEach(p => {
         const sg = window.FinRules && this.hasRules ? window.FinRules.suggest(p.description, this.rules) : null;
-        const acc = sg && this.accounts.some(a => a.id === sg.account_id) && !summaryIds.has(sg.account_id) ? sg.account_id : '';
+        const acc = (sg && this.accounts.some(a => a.id === sg.account_id) && !summaryIds.has(sg.account_id) ? sg.account_id : '') || builtinAcc;
         if (acc) hits++;
         this.appendSplitRow(acc, Math.abs(p.amount), p.description || '');
       });
@@ -1492,7 +1497,8 @@ export class JournalController {
         (paypalPayment.unsplit ? ' · Beträge je Artikel bitte selbst eintragen' : '');
     } else {
       counterItems.forEach(item => {
-        this.appendSplitRow(item.account_id, Math.abs(Number(item.amount)), item.description || '', item.cost_object_id || '', item.accrual_months || 1);
+        const acc = (item.account_id === '4990' && builtinAcc) ? builtinAcc : item.account_id;
+        this.appendSplitRow(acc, Math.abs(Number(item.amount)), item.description || '', item.cost_object_id || '', item.accrual_months || 1);
       });
     }
 
@@ -1542,7 +1548,10 @@ export class JournalController {
       const purpose = openItem.description || this.findBankItem(doc).description || '';
       const hasAiKey = Boolean(getAiConfig().apiKey);
 
+      const builtinDefault = window.FinRules?.merchantDefault ? window.FinRules.merchantDefault(doc.fin_merchants?.name) : null;
+
       const renderSuggestion = (sg) => {
+        if (builtinDefault?.manualCostObject) sg.cost_object_id = '';
         const coText = sg.cost_object_id ? this.costObjectLabel(sg.cost_object_id) : '';
         host.className = 'mb-3 flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg border border-emerald-800/70 bg-emerald-950/30 text-xs';
         host.innerHTML = `
@@ -1868,9 +1877,11 @@ export class JournalController {
             .update({ default_account_id: splits[0].account_id })
             .eq('id', this.activeDoc.fin_merchants.id);
           if (this.coAvailable && this.hasCoColumn) {
+            const builtinDefault = window.FinRules?.merchantDefault ? window.FinRules.merchantDefault(this.activeDoc.fin_merchants?.name) : null;
+            const defaultCo = builtinDefault?.manualCostObject ? null : (splits[0].cost_object_id || null);
             // Kontierung gehört zur gemerkten Zuordnung (leer = Standard entfernen)
             const { error: coErr } = await this.sb.from('fin_merchants')
-              .update({ default_cost_object_id: splits[0].cost_object_id || null })
+              .update({ default_cost_object_id: defaultCo })
               .eq('id', this.activeDoc.fin_merchants.id);
             if (coErr) this.onNotify('Standard-Kontierung nicht gespeichert (CO-Migration eingespielt?): ' + coErr.message);
           }

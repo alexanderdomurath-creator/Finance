@@ -214,10 +214,13 @@ export class LedgerService {
     if (amount === 0) return null;
 
     const merchant = await this.upsertMerchant(counterparty, onRetry);
+    const builtinDefault = globalThis.FinRules?.merchantDefault
+      ? globalThis.FinRules.merchantDefault(merchant?.name || counterparty)
+      : null;
     const ruleMatch = this.manualRules.length && globalThis.FinRules
       ? globalThis.FinRules.suggest(`${counterparty} ${purpose}`, this.manualRules)
       : null;
-    const resolvedTarget = ruleMatch?.account_id || merchant?.default_account_id || targetAccountId;
+    const resolvedTarget = ruleMatch?.account_id || merchant?.default_account_id || builtinDefault?.account_id || targetAccountId;
 
     const items = [
       {
@@ -251,8 +254,8 @@ export class LedgerService {
       if (error.code === '23505') return { skipped: true, targetAccountId: resolvedTarget };
       throw error;
     }
-    // Standard-Kontierungsobjekt des Händlers (nur auf echte Zielkonten, nicht auf das Klärungskonto)
-    const coId = merchant?.default_cost_object_id;
+    // Standard-Kontierungsobjekt des Händlers (nur auf echte Zielkonten, nicht auf das Klärungskonto oder bei manueller CO-Pflicht)
+    const coId = builtinDefault?.manualCostObject ? null : merchant?.default_cost_object_id;
     if (coId && resolvedTarget !== '4990' && !this.closedCostObjects.has(coId)) {
       try {
         await this.applyCostObjects(data, [{ cost_object_id: coId }]); // Positionsreihenfolge: [Bank, Gegenkonto]

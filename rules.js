@@ -49,6 +49,18 @@
     return rows;
   }
 
-  const api = { tokens, suggest, learn };
+  // Feste Händler-Standardkonten (manualCostObject: Kontierungsobjekt nie automatisch vorbelegen)
+  const MERCHANT_DEFAULTS = [
+    { pattern: /\bdb\s*vertrieb\b/i, account_id: '4420', manualCostObject: true }
+  ];
+
+  function merchantDefault(merchantName) {
+    const s = String(merchantName || '').trim();
+    if (!s) return null;
+    const hit = MERCHANT_DEFAULTS.find(m => m.pattern.test(s));
+    return hit ? { account_id: hit.account_id, manualCostObject: Boolean(hit.manualCostObject) } : null;
+  }
+
+  const api = { tokens, suggest, learn, merchantDefault };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.FinRules = api;
 })(typeof window !== 'undefined' ? window : globalThis);
