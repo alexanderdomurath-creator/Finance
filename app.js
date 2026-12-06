@@ -1,17 +1,17 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
-import { LedgerService, diag } from './ledger.js?v=20261206-118';
-import { BankImporter, BANK_PROFILES } from './importer.js?v=20261206-118';
-import { JournalController } from './journalView.js?v=20261206-118';
-import { DashboardController } from './dashboard.js?v=20261206-118';
-import { CostObjectController } from './costObjects.js?v=20261206-118';
-import { AssetsController } from './assetsView.js?v=20261206-118';
-import { CarbonController } from './carbonView.js?v=20261206-118';
-import { showDrilldown } from './drilldown.js?v=20261206-118';
-import { AI_DEFAULTS, getAiConfig } from './aiSuggest.js?v=20261206-118';
-import { ChatController } from './chatView.js?v=20261206-118';
-import { loadUserProfile, saveTimelineSyncKeyToProfile, saveAiConfigToProfile, clearProfileLocalCache, isProfileSyncAvailable } from './profile.js?v=20261206-118';
+import { LedgerService, diag } from './ledger.js?v=20261206-119';
+import { BankImporter, BANK_PROFILES } from './importer.js?v=20261206-119';
+import { JournalController } from './journalView.js?v=20261206-119';
+import { DashboardController } from './dashboard.js?v=20261206-119';
+import { CostObjectController } from './costObjects.js?v=20261206-119';
+import { AssetsController } from './assetsView.js?v=20261206-119';
+import { CarbonController } from './carbonView.js?v=20261206-119';
+import { showDrilldown } from './drilldown.js?v=20261206-119';
+import { AI_DEFAULTS, getAiConfig } from './aiSuggest.js?v=20261206-119';
+import { ChatController } from './chatView.js?v=20261206-119';
+import { loadUserProfile, saveTimelineSyncKeyToProfile, saveAiConfigToProfile, clearProfileLocalCache, isProfileSyncAvailable } from './profile.js?v=20261206-119';
 
-const APP_VERSION = 'v20261206-118';
+const APP_VERSION = 'v20261206-119';
 
 const SUPABASE_URL = 'https://odaxtofsxgzptrmwmpge.supabase.co';           // gleiches Projekt wie Fuel & Flow
 const SUPABASE_ANON_KEY = 'sb_publishable_g6QltrJ_o277vLibdAx8AQ_XY74jXcq'; // publishable Key, Schutz liegt in RLS
@@ -1497,7 +1497,7 @@ async function renderAccounts() {
       <h2 class="font-medium mb-3">Neues Konto im Kontenrahmen</h2>
       <div class="grid sm:grid-cols-5 gap-2">
         <input id="acc-id" placeholder="Nr. (z. B. 4350)" class="${INPUT} font-mono text-sm">
-        <input id="acc-name" placeholder="Bezeichnung" class="${INPUT} sm:col-span-2 text-sm">
+        <input id="acc-name" placeholder="Bezeichnung" autocomplete="off" class="${INPUT} sm:col-span-2 text-sm">
         <select id="acc-class" class="${INPUT} text-sm">${classOpts}</select>
         <select id="acc-parent" class="${INPUT} text-sm">${parentOpts}</select>
       </div>
@@ -1567,7 +1567,7 @@ async function renderAccounts() {
           <option value="openai" ${aiCfg.provider === 'openai' ? 'selected' : ''}>OpenAI</option>
         </select>
         <input id="ai-model" type="text" value="${esc(aiCfg.model)}" placeholder="Modell (z. B. gemini-3.5-flash-lite)" class="col-span-12 sm:col-span-4 bg-zinc-950 border border-zinc-800 rounded px-2.5 py-2 text-zinc-200 font-mono">
-        <input id="ai-key" type="password" value="${esc(aiCfg.apiKey)}" placeholder="API-Key einfügen…" autocomplete="off" class="col-span-12 sm:col-span-5 bg-zinc-950 border border-zinc-800 rounded px-2.5 py-2 text-zinc-200 font-mono">
+        <input id="ai-key" type="text" value="${esc(aiCfg.apiKey)}" placeholder="API-Key einfügen…" autocomplete="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" style="-webkit-text-security:disc" class="col-span-12 sm:col-span-5 bg-zinc-950 border border-zinc-800 rounded px-2.5 py-2 text-zinc-200 font-mono">
       </div>
       <div class="flex justify-end gap-2">
         ${aiCfg.apiKey ? '<button id="ai-clear" type="button" class="px-3 py-1.5 text-xs rounded border border-zinc-700 hover:bg-zinc-800 text-zinc-300">Key entfernen</button>' : ''}
@@ -1730,7 +1730,7 @@ async function renderAccounts() {
         <tr data-edit-row="${esc(acc.id)}" class="border-t border-zinc-800 bg-zinc-950/70">
           <td colspan="7" class="py-2.5 px-2">
             <div class="grid sm:grid-cols-12 gap-2 items-center">
-              <input data-edit-name type="text" value="${esc(acc.name)}" placeholder="Bezeichnung" class="${INPUT} text-sm sm:col-span-5">
+              <input data-edit-name type="text" value="${esc(acc.name)}" placeholder="Bezeichnung" autocomplete="off" class="${INPUT} text-sm sm:col-span-5">
               <select data-edit-class class="${INPUT} text-sm sm:col-span-2">${editClassOpts}</select>
               <select data-edit-parent class="${INPUT} text-sm sm:col-span-3">${editParentOpts}</select>
               <div class="sm:col-span-2 flex justify-end gap-1.5">
