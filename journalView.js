@@ -2259,6 +2259,9 @@ export class JournalController {
         setProgress('Starte Zuordnung…');
 
         let docIdx = 0;
+        let skippedReversed = 0;
+        let appliedAccCount = 0;
+        let appliedCoCount = 0;
         const massNewDocIds = [];
         const massRevertedSnaps = [];
         const massCoRestores = [];
@@ -2275,14 +2278,26 @@ export class JournalController {
             accrual_months: coTargetIds.has(i.id) ? m.accrual : (i.accrual_months || 1)
           }));
           const snap = this.snapshotDoc(docInfo.doc, docInfo.id);
-          const newDocId = await this.ledger.reclassifyOrSplitDocument(
-            docInfo.id,
-            docInfo.bankItem.account_id,
-            Number(docInfo.bankItem.amount),
-            newSplits
-          );
-          if (newDocId) massNewDocIds.push(newDocId);
-          if (snap) massRevertedSnaps.push(snap);
+          try {
+            const newDocId = await this.ledger.reclassifyOrSplitDocument(
+              docInfo.id,
+              docInfo.bankItem.account_id,
+              Number(docInfo.bankItem.amount),
+              newSplits
+            );
+            if (newDocId) massNewDocIds.push(newDocId);
+            if (snap) massRevertedSnaps.push(snap);
+            appliedAccCount += docInfo.counterItems.filter(i => accTargetIds.has(i.id)).length;
+            appliedCoCount += docInfo.counterItems.filter(i => coTargetIds.has(i.id)).length;
+          } catch (docErr) {
+            if (/bereits storniert oder umgebucht|already reversed/i.test(docErr?.message || '')) {
+              skippedReversed++;
+              doneSteps++;
+              setProgress(`Beleg ${docIdx} von ${reclassifiedDocIds.size} übersprungen (bereits umgebucht)`);
+              continue;
+            }
+            throw docErr;
+          }
           doneSteps++;
           setProgress(`Beleg ${docIdx} von ${reclassifiedDocIds.size} umgebucht`);
         }
@@ -2301,6 +2316,7 @@ export class JournalController {
           doneSteps++;
           setProgress('Kontierung aktualisiert');
         }
+        appliedCoCount += remainingCoIds.length;
 
         let ruleSavedNote = '';
         if (m.setDefault) {
@@ -2328,8 +2344,8 @@ export class JournalController {
         setProgress('Abgeschlossen');
 
         const doneParts = [];
-        if (m.accountId) doneParts.push(`${t.acc.length} Position(en) → Konto ${m.accountId}`);
-        if (co) doneParts.push(`${t.co.length} Position(en) → ${co.code}`);
+        if (m.accountId) doneParts.push(`${appliedAccCount} Position(en) → Konto ${m.accountId}`);
+        if (co) doneParts.push(`${appliedCoCount} Position(en) → ${co.code}`);
         if (massRevertedSnaps.length || massCoRestores.length) {
           this.pushUndo({
             label: `Massenzuordnung (${doneParts.join(', ')})`,
@@ -2338,7 +2354,10 @@ export class JournalController {
             restoreCoItems: massCoRestores
           });
         }
-        this.onNotify(`${doneParts.join(', ')} zugeordnet${ruleSavedNote}`);
+        const skippedNote = skippedReversed
+          ? ` (${skippedReversed} bereits stornierte/umgebuchte Beleg${skippedReversed === 1 ? '' : 'e'} übersprungen)`
+          : '';
+        this.onNotify(`${doneParts.length ? doneParts.join(', ') + ' zugeordnet' : 'Keine offenen Positionen geändert'}${ruleSavedNote}${skippedNote}`);
         m.preview = null; m.merchantIds = []; m.purposeFilter = '';
         await this.refresh();
       } catch (e) {
