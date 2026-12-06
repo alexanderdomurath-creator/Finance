@@ -8,7 +8,7 @@ import { AssetsController } from './assetsView.js?v=20261206-126';
 import { CarbonController } from './carbonView.js?v=20261206-126';
 import { showDrilldown } from './drilldown.js?v=20261206-133';
 import { AI_DEFAULTS, getAiConfig } from './aiSuggest.js?v=20261206-126';
-import { ChatController } from './chatView.js?v=20261206-126';
+import { ChatController } from './chatView.js?v=20261206-141';
 import { loadUserProfile, saveTimelineSyncKeyToProfile, saveAiConfigToProfile, clearProfileLocalCache, isProfileSyncAvailable } from './profile.js?v=20261206-119';
 
 const APP_VERSION = 'v20261206-133';
