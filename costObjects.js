@@ -29,6 +29,8 @@ export class CostObjectController {
     this.usage = new Map();   // cost_object_id -> Anzahl Positionen
     this.available = true;    // false, solange die Migration fehlt
     this.editId = null;
+    this.dialogOpen = false;
+    this._onEsc = null;
     this.bulkCloseOpen = false;
     this.bulkFilter = { year: '', month: '', mode: 'exact', onlyBooked: false, activeSuggestion: '' };
     this.bulkSelected = new Set();
@@ -72,12 +74,38 @@ export class CostObjectController {
         Kontierungsobjekte nicht verfügbar (${esc(this.error)}). Bitte zuerst <span class="font-mono">supabase/co-cost-objects.sql</span> im Supabase SQL-Editor ausführen.</div>`;
       return;
     }
-    const e = this.objects.find(o => o.id === this.editId) || null;
-    const used = e ? (this.usage.get(e.id) || 0) : 0;
-    const typeOpts = Object.entries(TYPES).map(([k, v]) => `<option value="${k}" ${e?.type === k ? 'selected' : ''}>${v}</option>`).join('');
     this.hasAnnual = this.objects.some(o => 'annual_budget' in o);
     this.hasParent = this.objects.some(o => 'parent_cost_object_id' in o);
     this.hasPeriod = this.objects.length === 0 || this.objects.some(o => 'period_year' in o);
+
+    const anchorBar = `
+      <nav aria-label="Kontierungsobjekte" class="sticky top-2 z-20 mb-4 flex flex-wrap items-center gap-1.5 p-1.5 rounded-xl bg-zinc-900/95 backdrop-blur border border-zinc-800 shadow-sm">
+        <span class="text-xs text-zinc-500 px-2">Springen zu:</span>
+        ${Object.entries(TYPES).map(([type, label]) => {
+          const count = this.objects.filter(o => o.type === type).length;
+          return `<button type="button" data-co-jump="co-group-${type}" class="px-2.5 py-1 rounded-lg text-xs font-medium bg-zinc-800/80 hover:bg-zinc-700 text-zinc-200 border border-zinc-700/70 transition">${groupTitle(type, label)} <span class="text-zinc-400 font-mono">(${count})</span></button>`;
+        }).join('')}
+        <button type="button" id="co-new" class="ml-auto px-3 py-1 rounded-lg text-xs font-medium bg-emerald-600 hover:bg-emerald-500 text-white transition">+ Neues Objekt</button>
+      </nav>`;
+
+    this.container.innerHTML = `
+      ${anchorBar}
+      ${Object.entries(TYPES).map(([type, label]) => this.renderGroup(type, label)).join('')}
+      ${this.dialogOpen ? this.renderDialog() : ''}
+    `;
+    this.bind();
+  }
+
+  closeDialog() {
+    this.dialogOpen = false;
+    this.editId = null;
+    this.render();
+  }
+
+  renderDialog() {
+    const e = this.objects.find(o => o.id === this.editId) || null;
+    const used = e ? (this.usage.get(e.id) || 0) : 0;
+    const typeOpts = Object.entries(TYPES).map(([k, v]) => `<option value="${k}" ${e?.type === k ? 'selected' : ''}>${v}</option>`).join('');
     const curType = e?.type || 'COST_CENTER';
     const hasKids = e ? this.objects.some(o => o.parent_cost_object_id === e.id) : false;
     const parentOpts = '<option value="">Kostenstelle wählen (Pflicht)</option>' + this.objects
@@ -87,43 +115,35 @@ export class CostObjectController {
       .map((m, i) => `<option value="${i + 1}" ${Number(e?.period_month) === i + 1 ? 'selected' : ''}>${String(i + 1).padStart(2, '0')} – ${m}</option>`).join('');
     const statusOpts = Object.entries(STATUS).map(([k, v]) => `<option value="${k}" ${(e?.status || 'ACTIVE') === k ? 'selected' : ''}>${v.label}</option>`).join('');
 
-    const anchorBar = `
-      <nav aria-label="Kontierungsobjekte" class="sticky top-2 z-20 mb-4 flex flex-wrap items-center gap-1.5 p-1.5 rounded-xl bg-zinc-900/95 backdrop-blur border border-zinc-800 shadow-sm">
-        <span class="text-xs text-zinc-500 px-2">Springen zu:</span>
-        ${Object.entries(TYPES).map(([type, label]) => {
-          const count = this.objects.filter(o => o.type === type).length;
-          return `<button type="button" data-co-jump="co-group-${type}" class="px-2.5 py-1 rounded-lg text-xs font-medium bg-zinc-800/80 hover:bg-zinc-700 text-zinc-200 border border-zinc-700/70 transition">${groupTitle(type, label)} <span class="text-zinc-400 font-mono">(${count})</span></button>`;
-        }).join('')}
-      </nav>`;
-
-    this.container.innerHTML = `
-      ${anchorBar}
-      <div class="${CARD} mb-4">
-        <h2 class="font-medium mb-3">${e ? `Bearbeiten: ${esc(e.code)}` : 'Neues Kontierungsobjekt'}</h2>
-        <div class="grid grid-cols-2 sm:grid-cols-6 gap-2">
-          <select id="co-type" class="${INPUT} sm:col-span-2" ${e && (used || hasKids) ? 'disabled' : ''}>${typeOpts}</select>
-          <input id="co-code" class="${INPUT} sm:col-span-2 font-mono uppercase" placeholder="${curType === 'INTERNAL_ORDER' ? 'Nummer wird automatisch vergeben' : 'Code (z. B. 1000-WOHNEN)'}" value="${esc(e?.code || '')}" ${(e && used) || curType === 'INTERNAL_ORDER' ? `disabled title="${curType === 'INTERNAL_ORDER' ? 'Auftragsnummer wird von der Datenbank vergeben' : 'Code ist bereits bebucht'}"` : ''}>
-          <select id="co-status" class="${INPUT} sm:col-span-2">${statusOpts}</select>
-          <input id="co-name" class="${INPUT} col-span-2 sm:col-span-6" placeholder="Bezeichnung" value="${esc(e?.name || '')}">
-          ${this.hasParent ? `<label id="co-parent-wrap" class="text-xs text-zinc-400 col-span-2 sm:col-span-6 ${curType === 'INTERNAL_ORDER' ? '' : 'hidden'}">Kostenstelle (Pflicht; der Innenauftrag ist statistischer Drilldown dieser Kostenstelle)<select id="co-parent" class="${INPUT} mt-1">${parentOpts}</select></label>` : ''}
-          ${this.hasPeriod ? `<div id="co-period-wrap" class="col-span-2 sm:col-span-6 grid grid-cols-2 gap-2 ${curType === 'INTERNAL_ORDER' ? '' : 'hidden'}">
-            <label class="text-xs text-zinc-400">Monat (Innenauftrag)<select id="co-month" class="${INPUT} mt-1">${monthOpts}</select></label>
-            <label class="text-xs text-zinc-400">Jahr (Innenauftrag)<input id="co-year" type="number" min="2000" max="2100" class="${INPUT} mt-1 font-mono" placeholder="z. B. ${new Date().getFullYear()}" value="${e?.period_year ?? ''}"></label>
-          </div>` : ''}
-          <input id="co-monthly" inputmode="decimal" class="${INPUT} sm:col-span-3" placeholder="Monatsbudget € (Kostenstelle)" value="${e?.monthly_budget ?? ''}">
-          ${this.hasAnnual ? `<input id="co-annual" inputmode="decimal" class="${INPUT} col-span-2 sm:col-span-6 ${curType === 'COST_CENTER' ? '' : 'hidden'}" title="Ersetzt in der Auswertung das Monatsbudget: Ist im Kalenderjahr vs. Jahresbudget" placeholder="Jahresbudget € (Kostenstelle, optional – ersetzt das Monatsbudget, z. B. für Reisen)" value="${e?.annual_budget ?? ''}">` : ''}
-          <input id="co-total" inputmode="decimal" class="${INPUT} sm:col-span-3" placeholder="Gesamtbudget € (Innenauftrag)" value="${e?.total_budget ?? ''}">
-          <label class="text-xs text-zinc-400 sm:col-span-3">Gültig ab<input id="co-from" type="date" class="${INPUT} mt-1" value="${esc(e?.valid_from || '')}"></label>
-          <label class="text-xs text-zinc-400 sm:col-span-3">Gültig bis<input id="co-to" type="date" class="${INPUT} mt-1" value="${esc(e?.valid_to || '')}"></label>
+    return `
+      <div id="co-modal" class="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3" role="dialog" aria-modal="true" aria-labelledby="co-modal-title">
+        <div class="bg-zinc-900 border border-zinc-800 rounded-xl w-full max-w-lg max-h-[90vh] overflow-y-auto p-5 text-zinc-100 shadow-2xl">
+          <div class="flex items-center justify-between mb-3">
+            <h2 id="co-modal-title" class="font-medium text-base">${e ? `Bearbeiten: ${esc(e.code)}` : 'Neues Kontierungsobjekt'}</h2>
+            <button type="button" id="co-modal-close" class="text-zinc-400 hover:text-white text-lg leading-none px-1" aria-label="Schließen">✕</button>
+          </div>
+          <div class="grid grid-cols-2 sm:grid-cols-6 gap-2">
+            <select id="co-type" class="${INPUT} sm:col-span-2" ${e && (used || hasKids) ? 'disabled' : ''}>${typeOpts}</select>
+            <input id="co-code" class="${INPUT} sm:col-span-2 font-mono uppercase" placeholder="${curType === 'INTERNAL_ORDER' ? 'Nummer wird automatisch vergeben' : 'Code (z. B. 1000-WOHNEN)'}" value="${esc(e?.code || '')}" ${(e && used) || curType === 'INTERNAL_ORDER' ? `disabled title="${curType === 'INTERNAL_ORDER' ? 'Auftragsnummer wird von der Datenbank vergeben' : 'Code ist bereits bebucht'}"` : ''}>
+            <select id="co-status" class="${INPUT} sm:col-span-2">${statusOpts}</select>
+            <input id="co-name" class="${INPUT} col-span-2 sm:col-span-6" placeholder="Bezeichnung" value="${esc(e?.name || '')}">
+            ${this.hasParent ? `<label id="co-parent-wrap" class="text-xs text-zinc-400 col-span-2 sm:col-span-6 ${curType === 'INTERNAL_ORDER' ? '' : 'hidden'}">Kostenstelle (Pflicht; der Innenauftrag ist statistischer Drilldown dieser Kostenstelle)<select id="co-parent" class="${INPUT} mt-1">${parentOpts}</select></label>` : ''}
+            ${this.hasPeriod ? `<div id="co-period-wrap" class="col-span-2 sm:col-span-6 grid grid-cols-2 gap-2 ${curType === 'INTERNAL_ORDER' ? '' : 'hidden'}">
+              <label class="text-xs text-zinc-400">Monat (Innenauftrag)<select id="co-month" class="${INPUT} mt-1">${monthOpts}</select></label>
+              <label class="text-xs text-zinc-400">Jahr (Innenauftrag)<input id="co-year" type="number" min="2000" max="2100" class="${INPUT} mt-1 font-mono" placeholder="z. B. ${new Date().getFullYear()}" value="${e?.period_year ?? ''}"></label>
+            </div>` : ''}
+            <input id="co-monthly" inputmode="decimal" class="${INPUT} sm:col-span-3" placeholder="Monatsbudget € (Kostenstelle)" value="${e?.monthly_budget ?? ''}">
+            ${this.hasAnnual ? `<input id="co-annual" inputmode="decimal" class="${INPUT} col-span-2 sm:col-span-6 ${curType === 'COST_CENTER' ? '' : 'hidden'}" title="Ersetzt in der Auswertung das Monatsbudget: Ist im Kalenderjahr vs. Jahresbudget" placeholder="Jahresbudget € (Kostenstelle, optional – ersetzt das Monatsbudget, z. B. für Reisen)" value="${e?.annual_budget ?? ''}">` : ''}
+            <input id="co-total" inputmode="decimal" class="${INPUT} sm:col-span-3" placeholder="Gesamtbudget € (Innenauftrag)" value="${e?.total_budget ?? ''}">
+            <label class="text-xs text-zinc-400 sm:col-span-3">Gültig ab<input id="co-from" type="date" class="${INPUT} mt-1" value="${esc(e?.valid_from || '')}"></label>
+            <label class="text-xs text-zinc-400 sm:col-span-3">Gültig bis<input id="co-to" type="date" class="${INPUT} mt-1" value="${esc(e?.valid_to || '')}"></label>
+          </div>
+          <div class="mt-4 flex justify-end gap-2">
+            <button type="button" id="co-cancel" class="px-3 py-2 text-sm rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300">Abbrechen</button>
+            <button type="button" id="co-save" class="${BTN}">${e ? 'Speichern' : 'Anlegen'}</button>
+          </div>
         </div>
-        <div class="mt-3 flex gap-2">
-          <button id="co-save" class="${BTN}">${e ? 'Speichern' : 'Anlegen'}</button>
-          ${e ? '<button id="co-cancel" class="px-3 py-2 text-sm rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300">Abbrechen</button>' : ''}
-        </div>
-      </div>
-      ${Object.entries(TYPES).map(([type, label]) => this.renderGroup(type, label)).join('')}
-    `;
-    this.bind();
+      </div>`;
   }
 
   renderGroup(type, label) {
@@ -291,22 +311,42 @@ export class CostObjectController {
 
   bind() {
     const $ = id => this.container.querySelector('#' + id);
-    $('co-type').addEventListener('change', () => {
-      $('co-parent-wrap')?.classList.toggle('hidden', $('co-type').value !== 'INTERNAL_ORDER');
-      $('co-period-wrap')?.classList.toggle('hidden', $('co-type').value !== 'INTERNAL_ORDER');
-      $('co-annual')?.classList.toggle('hidden', $('co-type').value !== 'COST_CENTER');
-      // Innenaufträge: Nummer vergibt die Datenbank, das Codefeld ist dann gesperrt
-      const io = $('co-type').value === 'INTERNAL_ORDER', code = $('co-code');
-      if (!this.objects.some(o => o.id === this.editId)) { code.disabled = io; if (io) code.value = ''; }
-      code.placeholder = io ? 'Nummer wird automatisch vergeben' : 'Code (z. B. 1000-WOHNEN)';
+    if (this._onEsc) { document.removeEventListener('keydown', this._onEsc); this._onEsc = null; }
+    $('co-new')?.addEventListener('click', () => {
+      this.editId = null;
+      this.dialogOpen = true;
+      this.render();
     });
-    $('co-month')?.addEventListener('change', () => {
-      if ($('co-month').value && $('co-year') && !$('co-year').value) $('co-year').value = String(new Date().getFullYear());
-    });
-    $('co-save').onclick = () => this.save().catch(e => this.onNotify('Speichern fehlgeschlagen: ' + (e.message || e)));
-    $('co-cancel')?.addEventListener('click', () => { this.editId = null; this.render(); });
+    if (this.dialogOpen) {
+      this._onEsc = ev => {
+        if (ev.key === 'Escape' && this.dialogOpen) {
+          ev.preventDefault();
+          this.closeDialog();
+        }
+      };
+      document.addEventListener('keydown', this._onEsc);
+      $('co-type')?.addEventListener('change', () => {
+        $('co-parent-wrap')?.classList.toggle('hidden', $('co-type').value !== 'INTERNAL_ORDER');
+        $('co-period-wrap')?.classList.toggle('hidden', $('co-type').value !== 'INTERNAL_ORDER');
+        $('co-annual')?.classList.toggle('hidden', $('co-type').value !== 'COST_CENTER');
+        // Innenaufträge: Nummer vergibt die Datenbank, das Codefeld ist dann gesperrt
+        const io = $('co-type').value === 'INTERNAL_ORDER', code = $('co-code');
+        if (!this.objects.some(o => o.id === this.editId)) { code.disabled = io; if (io) code.value = ''; }
+        code.placeholder = io ? 'Nummer wird automatisch vergeben' : 'Code (z. B. 1000-WOHNEN)';
+      });
+      $('co-month')?.addEventListener('change', () => {
+        if ($('co-month').value && $('co-year') && !$('co-year').value) $('co-year').value = String(new Date().getFullYear());
+      });
+      if ($('co-save')) $('co-save').onclick = () => this.save().catch(e => this.onNotify('Speichern fehlgeschlagen: ' + (e.message || e)));
+      $('co-cancel')?.addEventListener('click', () => this.closeDialog());
+      $('co-modal-close')?.addEventListener('click', () => this.closeDialog());
+      $('co-modal')?.addEventListener('click', ev => { if (ev.target.id === 'co-modal') this.closeDialog(); });
+      $('co-name')?.focus();
+    }
     this.container.querySelectorAll('[data-co-edit]').forEach(b => b.onclick = () => {
-      this.editId = b.dataset.coEdit; this.render(); window.scrollTo({ top: 0, behavior: 'smooth' });
+      this.editId = b.dataset.coEdit;
+      this.dialogOpen = true;
+      this.render();
     });
     this.container.querySelectorAll('[data-co-status]').forEach(b => b.onclick = () =>
       this.setStatus(b.dataset.coStatus, b.dataset.to).catch(e => this.onNotify('Status ändern fehlgeschlagen: ' + (e.message || e))));
@@ -413,6 +453,7 @@ export class CostObjectController {
       throw error;
     }
     this.editId = null;
+    this.dialogOpen = false;
     await this.load();
     this.render();
     this.onNotify(type === 'INTERNAL_ORDER' ? `Innenauftrag ${saved?.code || code} · ${name} gespeichert` : `${TYPES[type]} ${code} gespeichert`);
