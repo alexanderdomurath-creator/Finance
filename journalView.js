@@ -42,7 +42,7 @@ export class JournalController {
     this.fetchToken = 0;
     this.costObjects = [];          // fin_cost_objects (leer, solange die Tabelle fehlt)
     this.costObjectFilter = '';     // '' = alle, 'none' = ohne Kontierung, sonst cost_object_id
-    this.mass = { open: false, merchants: null, merchantIds: [], sourceAccountIds: [], purposeFilter: '', accountId: '', coId: '', accrual: 1, overwrite: false, setDefault: false, preview: null, token: 0 };
+    this.mass = { open: false, merchants: null, merchantIds: [], sourceAccountIds: [], purposeFilter: '', dateFrom: '', dateTo: '', accountId: '', coId: '', accrual: 1, overwrite: false, setDefault: false, preview: null, token: 0 };
     this.coAvailable = false;       // true, sobald fin_cost_objects lesbar ist (auch ohne Einträge)
     this.hasCoColumn = true;        // false, falls fin_document_items.cost_object_id noch nicht existiert
     this.ppResult = null;           // PayPal-/Amazon-Abgleich: { label, matches: [{ payment, doc, ambiguous }], unmatched, skipped, foreignCurrency }
@@ -2129,21 +2129,30 @@ export class JournalController {
     this.mass.merchants = rows;
   }
 
-  /** Gegenpositionen (nicht stornierter Belege) nach Händler(n), Quellkonto und/oder Verwendungszweck inkl. Bankzeile je Beleg. */
-  async fetchMassItems({ merchantIds, sourceAccountIds, purposeFilter }) {
+  /** Gegenpositionen (nicht stornierter Belege) nach Händler(n), Quellkonto, Zeitraum und/oder Verwendungszweck inkl. Bankzeile je Beleg. */
+  async fetchMassItems({ merchantIds, sourceAccountIds, purposeFilter, dateFrom, dateTo }) {
     const coCol = this.hasCoColumn ? ', cost_object_id, accrual_months' : '';
     const mIds = (merchantIds || []).filter(Boolean);
     const srcAccIds = (sourceAccountIds || []).map(String).filter(Boolean);
     const srcAccSet = srcAccIds.length ? new Set(srcAccIds) : null;
     const q = String(purposeFilter || '').trim().toLowerCase();
+    const df = String(dateFrom || '').trim();
+    const dt = String(dateTo || '').trim();
+    const applyDateRange = (query) => {
+      if (df) query = query.gte('posting_date', df);
+      if (dt) query = query.lte('posting_date', dt);
+      return query;
+    };
     const docs = [];
     if (mIds.length) {
       for (let i = 0; i < mIds.length; i += 100) {
         const chunk = mIds.slice(i, i + 100);
         for (let from = 0; ; from += 500) {
-          const { data, error } = await this.sb.from('fin_documents')
-            .select(`id, doc_date, posting_date, total_amount, status, source, ember_receipt_id, merchant_id, fin_document_items ( id, line_no, account_id, amount, description${coCol} )`)
-            .in('merchant_id', chunk).neq('status', 'reversed').order('id').range(from, from + 499);
+          const { data, error } = await applyDateRange(
+            this.sb.from('fin_documents')
+              .select(`id, doc_date, posting_date, total_amount, status, source, ember_receipt_id, merchant_id, fin_document_items ( id, line_no, account_id, amount, description${coCol} )`)
+              .in('merchant_id', chunk).neq('status', 'reversed')
+          ).order('id').range(from, from + 499);
           if (error) throw error;
           docs.push(...(data || []));
           if (!data || data.length < 500) break;
@@ -2155,9 +2164,11 @@ export class JournalController {
       if (mErr) throw mErr;
       const docIds = [...new Set((matchRows || []).map(r => r.document_id).filter(Boolean))];
       for (let i = 0; i < docIds.length; i += 200) {
-        const { data, error } = await this.sb.from('fin_documents')
-          .select(`id, doc_date, posting_date, total_amount, status, source, ember_receipt_id, merchant_id, fin_document_items ( id, line_no, account_id, amount, description${coCol} )`)
-          .in('id', docIds.slice(i, i + 200)).neq('status', 'reversed');
+        const { data, error } = await applyDateRange(
+          this.sb.from('fin_documents')
+            .select(`id, doc_date, posting_date, total_amount, status, source, ember_receipt_id, merchant_id, fin_document_items ( id, line_no, account_id, amount, description${coCol} )`)
+            .in('id', docIds.slice(i, i + 200)).neq('status', 'reversed')
+        );
         if (error) throw error;
         docs.push(...(data || []));
       }
@@ -2174,17 +2185,33 @@ export class JournalController {
       }
       const docIds = [...docIdSet];
       for (let i = 0; i < docIds.length; i += 200) {
-        const { data, error } = await this.sb.from('fin_documents')
-          .select(`id, doc_date, posting_date, total_amount, status, source, ember_receipt_id, merchant_id, fin_document_items ( id, line_no, account_id, amount, description${coCol} )`)
-          .in('id', docIds.slice(i, i + 200)).neq('status', 'reversed');
+        const { data, error } = await applyDateRange(
+          this.sb.from('fin_documents')
+            .select(`id, doc_date, posting_date, total_amount, status, source, ember_receipt_id, merchant_id, fin_document_items ( id, line_no, account_id, amount, description${coCol} )`)
+            .in('id', docIds.slice(i, i + 200)).neq('status', 'reversed')
+        );
         if (error) throw error;
         docs.push(...(data || []));
+      }
+    } else if (df || dt) {
+      for (let from = 0; ; from += 500) {
+        const { data, error } = await applyDateRange(
+          this.sb.from('fin_documents')
+            .select(`id, doc_date, posting_date, total_amount, status, source, ember_receipt_id, merchant_id, fin_document_items ( id, line_no, account_id, amount, description${coCol} )`)
+            .neq('status', 'reversed')
+        ).order('id').range(from, from + 499);
+        if (error) throw error;
+        docs.push(...(data || []));
+        if (!data || data.length < 500) break;
       }
     }
 
     const items = [];
     const docsById = new Map();
     for (const d of docs) {
+      const docDate = String(d.posting_date || '').slice(0, 10);
+      if (df && (!docDate || docDate < df)) continue;
+      if (dt && (!docDate || docDate > dt)) continue;
       const docItems = [...(d.fin_document_items || [])].sort((a, b) => (a.line_no || 0) - (b.line_no || 0));
       const bankItem = this.findBankItem({ fin_document_items: docItems });
       const counterItems = docItems.filter(i => i.id !== bankItem.id);
@@ -2219,6 +2246,13 @@ export class JournalController {
         <div id="mass-m" class="col-span-12 sm:col-span-4 min-w-0"></div>
         <div id="mass-src-a" class="col-span-12 sm:col-span-4 min-w-0"></div>
         <input id="mass-purpose" type="text" value="${esc(m.purposeFilter)}" placeholder="Verwendungszweck enthält… (optional)" class="col-span-12 sm:col-span-4 bg-zinc-900 border border-zinc-700 rounded px-2.5 py-1.5 text-xs text-white placeholder-zinc-500">
+        <div class="col-span-12 sm:col-span-6 flex items-center gap-2 min-w-0">
+          <span class="text-xs text-zinc-400 shrink-0">Zeitraum:</span>
+          <input id="mass-date-from" type="date" aria-label="Datum von" value="${esc(m.dateFrom)}" class="flex-1 min-w-0 bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs text-white">
+          <span class="text-xs text-zinc-500">–</span>
+          <input id="mass-date-to" type="date" aria-label="Datum bis" value="${esc(m.dateTo)}" class="flex-1 min-w-0 bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs text-white">
+        </div>
+        <div class="hidden sm:block sm:col-span-6"></div>
         <div id="mass-a" class="col-span-12 ${withCo ? 'sm:col-span-6' : ''} min-w-0"></div>
         ${withCo ? `<div class="col-span-12 sm:col-span-4 flex items-center gap-1 min-w-0"><div id="mass-c" class="flex-1 min-w-0"></div><button type="button" id="mass-new-co-btn" class="shrink-0 px-2 py-1.5 text-xs rounded border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-emerald-400" title="Neues Kontierungsobjekt anlegen">+ Neu</button></div>
         <label class="col-span-12 sm:col-span-2 flex items-center sm:justify-end gap-1.5 text-xs text-zinc-400">auf
@@ -2262,7 +2296,7 @@ export class JournalController {
         : [];
       return { acc, co };
     };
-    const hasSource = () => Boolean(m.merchantIds.length || m.sourceAccountIds.length || m.purposeFilter.trim().length >= 2);
+    const hasSource = () => Boolean(m.merchantIds.length || m.sourceAccountIds.length || m.purposeFilter.trim().length >= 2 || m.dateFrom || m.dateTo);
     const updatePreview = () => {
       const el = q('#mass-preview'), btn = q('#mass-apply');
       const p = m.preview;
@@ -2270,8 +2304,8 @@ export class JournalController {
       const hasTarget = Boolean(m.accountId || (withCo && m.coId));
       if (!hasSource() || !hasTarget) {
         el.textContent = withCo
-          ? 'Händler, Quellkonto und/oder Verwendungszweck (min. 2 Zeichen) sowie Zielkonto und/oder Kontierungsobjekt wählen.'
-          : 'Händler, Quellkonto und/oder Verwendungszweck (min. 2 Zeichen) sowie Zielkonto wählen.';
+          ? 'Händler, Quellkonto, Zeitraum und/oder Verwendungszweck (min. 2 Zeichen) sowie Zielkonto und/oder Kontierungsobjekt wählen.'
+          : 'Händler, Quellkonto, Zeitraum und/oder Verwendungszweck (min. 2 Zeichen) sowie Zielkonto wählen.';
         return;
       }
       if (!p) { el.textContent = 'Lade Positionen…'; return; }
@@ -2299,7 +2333,7 @@ export class JournalController {
       updatePreview();
       if (!hasSource()) return;
       try {
-        const r = await this.fetchMassItems({ merchantIds: m.merchantIds, sourceAccountIds: m.sourceAccountIds, purposeFilter: m.purposeFilter });
+        const r = await this.fetchMassItems({ merchantIds: m.merchantIds, sourceAccountIds: m.sourceAccountIds, purposeFilter: m.purposeFilter, dateFrom: m.dateFrom, dateTo: m.dateTo });
         if (token === m.token) { m.preview = r; updatePreview(); }
       } catch (e) {
         if (token === m.token) { m.preview = { error: 'Laden fehlgeschlagen: ' + (e.message || e), items: [], docs: 0, docsById: new Map() }; updatePreview(); }
@@ -2313,6 +2347,8 @@ export class JournalController {
       clearTimeout(purposeTimer);
       purposeTimer = setTimeout(() => loadPreview(), 250);
     });
+    q('#mass-date-from').addEventListener('change', e => { m.dateFrom = e.target.value; loadPreview(); });
+    q('#mass-date-to').addEventListener('change', e => { m.dateTo = e.target.value; loadPreview(); });
     q('#mass-accrual')?.addEventListener('input', e => { m.accrual = Math.max(1, parseInt(e.target.value, 10) || 1); });
     q('#mass-overwrite').addEventListener('change', e => { m.overwrite = e.target.checked; updatePreview(); });
     q('#mass-default').addEventListener('change', e => { m.setDefault = e.target.checked; updatePreview(); });
@@ -2368,7 +2404,8 @@ export class JournalController {
         ? `Quellkonto ${m.sourceAccountIds[0]}`
         : (m.sourceAccountIds.length > 1 ? `${m.sourceAccountIds.length} Quellkonten` : '');
       const pq = m.purposeFilter.trim();
-      const srcLabel = [mLabel, srcAccLabel, pq && `Verwendungszweck „${pq}“`].filter(Boolean).join(' + ');
+      const dateLabel = (m.dateFrom || m.dateTo) ? `Zeitraum ${m.dateFrom || '…'} – ${m.dateTo || '…'}` : '';
+      const srcLabel = [mLabel, srcAccLabel, pq && `Verwendungszweck „${pq}“`, dateLabel].filter(Boolean).join(' + ');
       const msgParts = [];
       if (m.accountId) {
         const accDocs = new Set(t.acc.map(i => i.docId)).size;
@@ -2504,7 +2541,7 @@ export class JournalController {
           ? ` (${skippedReversed} bereits stornierte/umgebuchte Beleg${skippedReversed === 1 ? '' : 'e'} übersprungen)`
           : '';
         this.onNotify(`${doneParts.length ? doneParts.join(', ') + ' zugeordnet' : 'Keine offenen Positionen geändert'}${ruleSavedNote}${skippedNote}`);
-        m.preview = null; m.merchantIds = []; m.sourceAccountIds = []; m.purposeFilter = '';
+        m.preview = null; m.merchantIds = []; m.sourceAccountIds = []; m.purposeFilter = ''; m.dateFrom = ''; m.dateTo = '';
         await this.refresh();
       } catch (e) {
         progWrap.classList.add('hidden');
