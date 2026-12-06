@@ -1,13 +1,13 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
-import { LedgerService, diag } from './ledger.js?v=82';
-import { BankImporter, BANK_PROFILES } from './importer.js?v=82';
-import { JournalController } from './journalView.js?v=82';
-import { DashboardController } from './dashboard.js?v=82';
-import { CostObjectController } from './costObjects.js?v=82';
-import { AssetsController } from './assetsView.js?v=82';
-import { CarbonController } from './carbonView.js?v=82';
-import { showDrilldown } from './drilldown.js?v=82';
-import { AI_DEFAULTS, getAiConfig, setAiConfig, clearAiConfig } from './aiSuggest.js?v=82';
+import { LedgerService, diag } from './ledger.js?v=83';
+import { BankImporter, BANK_PROFILES } from './importer.js?v=83';
+import { JournalController } from './journalView.js?v=83';
+import { DashboardController } from './dashboard.js?v=83';
+import { CostObjectController } from './costObjects.js?v=83';
+import { AssetsController } from './assetsView.js?v=83';
+import { CarbonController } from './carbonView.js?v=83';
+import { showDrilldown } from './drilldown.js?v=83';
+import { AI_DEFAULTS, getAiConfig, setAiConfig, clearAiConfig } from './aiSuggest.js?v=83';
 
 const SUPABASE_URL = 'https://odaxtofsxgzptrmwmpge.supabase.co';           // gleiches Projekt wie Fuel & Flow
 const SUPABASE_ANON_KEY = 'sb_publishable_g6QltrJ_o277vLibdAx8AQ_XY74jXcq'; // publishable Key, Schutz liegt in RLS
