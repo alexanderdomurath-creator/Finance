@@ -1,8 +1,8 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { decodeFileSmart } from './importer.js?v=90';
-import { confirmDialog } from './confirmDialog.js?v=90';
-import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=90';
-import { makePicker, closePicker } from './picker.js?v=90';
+import { decodeFileSmart } from './importer.js?v=91';
+import { confirmDialog } from './confirmDialog.js?v=91';
+import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=91';
+import { makePicker, closePicker } from './picker.js?v=91';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v1';
@@ -10,7 +10,7 @@ const LOAD_LIMIT_STORAGE_KEY = 'stash_journal_load_limit_v1';
 const VALID_LOAD_LIMITS = new Set(['300', '1000', '3000', 'all']);
 const DEFAULT_VISIBLE_FILTERS = ['creditor', 'purpose', 'amount', 'year', 'dateFrom', 'dateTo', 'costObject'];
 const FILTER_DEFS = [
-  { key: 'creditor', label: 'Kreditor' },
+  { key: 'creditor', label: 'Geschäftspartner' },
   { key: 'purpose', label: 'Verwendungszweck' },
   { key: 'amount', label: 'Betrag' },
   { key: 'account', label: 'Konto' },
@@ -328,7 +328,7 @@ export class JournalController {
     switch (key) {
       case 'creditor':
         return `<div>
-          <label for="f-creditor" class="block text-[11px] text-zinc-400 mb-1">Kreditor</label>
+          <label for="f-creditor" class="block text-[11px] text-zinc-400 mb-1">Geschäftspartner</label>
           <input id="f-creditor" type="text" value="${esc(this.filters.creditor)}" placeholder="Name…" class="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-100 placeholder-zinc-500">
         </div>`;
       case 'purpose':
@@ -683,7 +683,7 @@ export class JournalController {
             </label>
             <span class="hidden sm:block w-[5.5rem] shrink-0">Datum</span>
             <span class="hidden sm:block w-24 shrink-0">Konto</span>
-            <span class="hidden sm:block w-48 shrink-0">Kreditor</span>
+            <span class="hidden sm:block w-48 shrink-0">Geschäftspartner</span>
             <span class="hidden sm:inline">Verwendungszweck</span>
           </div>
           <span class="shrink-0 pr-1">Betrag</span>
@@ -1443,7 +1443,7 @@ export class JournalController {
     const creditor = doc.fin_merchants?.name || descParty || '';
     const creditorHtml = creditor
       ? `<span class="block text-sm font-semibold text-white truncate">${esc(creditor)}</span>`
-      : '<span class="block text-sm font-semibold text-amber-300 truncate">Kreditor unbekannt</span>';
+      : '<span class="block text-sm font-semibold text-amber-300 truncate">Geschäftspartner unbekannt</span>';
 
     const bankShort = this.getAccountName(bankItem.account_id).replace(/^\d+\s/, '');
     const amountText = `${displayAmount >= 0 ? '+' : ''}${displayAmount.toFixed(2).replace('.', ',')} €`;
