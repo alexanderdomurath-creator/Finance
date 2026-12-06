@@ -83,7 +83,7 @@
         }
         if (isNaN(amount)) return null;
         // Verrechnungskonto-Bewegung (Einzahlung, Karte, Zinsen …)
-        return { tx: { booking_date: d, amount, counterparty: o.name || type, purpose: o.description || '', ref } };
+        return { tx: { booking_date: d, amount, counterparty: o.name || 'Trade Republic', purpose: o.description || type, ref } };
       }
     }
     // dkb_depot: wird ergänzt, sobald eine Beispieldatei des DKB-Depots vorliegt.

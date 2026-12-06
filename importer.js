@@ -1,5 +1,5 @@
 // importer.js – CSV-Parser & Hauptbuch-Belegbuchung
-import { callWithRetry } from './ledger.js?v=92';
+import { callWithRetry } from './ledger.js?v=93';
 
 export const BANK_PROFILES = {
   dkb_giro: {
@@ -50,12 +50,24 @@ export const BANK_PROFILES = {
     mapRow: (row) => {
       const rawDate = row['Date'] || row['date'] || row['datetime'] || '';
       const rawAmount = row['Amount'] ?? row['amount'] ?? '';
+      const title = (row['Title'] || row['name'] || '').trim();
+      const note = (row['Note'] || row['description'] || '').trim();
+      const type = (row['Type'] || row['type'] || '').trim();
+      const category = (row['Category'] || row['category'] || '').trim().toUpperCase();
+      const hasAsset = Boolean((row['symbol'] || row['Symbol'] || row['asset_class'] || row['shares'] || '').trim());
+      const isTrOwn = category === 'TRADING' || hasAsset ||
+        /^(INTEREST|DIVIDEND|BUY|SELL|SAVINGS_PLAN|SAVINGS PLAN|TRADE|TAX|FEE|CASHBACK|SAVEBACK|ROUND_UP|REWARD|BONUS)/i.test(type);
+      const counterparty = !isTrOwn && title ? title : 'Trade Republic';
+      const detail = note || type;
+      const purposeParts = isTrOwn && title && title.toLowerCase() !== detail.toLowerCase()
+        ? [title, detail]
+        : [detail || title];
       return {
         docDate: parseGermanDate(rawDate),
         postingDate: parseGermanDate(rawDate),
         amount: typeof rawAmount === 'number' ? rawAmount : parseFloat(String(rawAmount).replace(',', '.')),
-        counterparty: (row['Title'] || row['name'] || row['Type'] || row['type'] || 'Trade Republic').trim(),
-        purpose: sanitizePurpose(row['Note'] || row['description'] || row['Type'] || row['type'] || ''),
+        counterparty,
+        purpose: sanitizePurpose(purposeParts.filter(Boolean).join(' · ')),
         ref: row['transaction_id'] ? `tr:${row['transaction_id']}` : null
       };
     }
