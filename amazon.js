@@ -21,6 +21,17 @@
     status: ['order status', 'bestellstatus']
   };
   const CANCELLED_RE = /cancel|storniert|abgebrochen/i;
+  const ORDER_ID_RE = /\b((?:D\d{2}|\d{3})-\d{7}-\d{7})\b/i;
+
+  function extractOrderNumber(text) {
+    const m = ORDER_ID_RE.exec(String(text || ''));
+    return m ? m[1].toUpperCase() : null;
+  }
+
+  function orderUrl(orderId) {
+    const id = String(orderId || '').trim();
+    return id ? `https://www.amazon.de/gp/your-account/order-details?orderID=${encodeURIComponent(id)}` : '';
+  }
 
   const clean = h => String(h || '').replace(/^﻿/, '').trim();
   function pick(o, key) {
@@ -149,6 +160,6 @@
     };
   }
 
-  const api = { parseRows, matchPayments, findHeader };
+  const api = { parseRows, matchPayments, findHeader, extractOrderNumber, orderUrl };
   if (isNode) module.exports = api; else root.FinAmazon = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -1080,6 +1080,7 @@ export class JournalController {
     this.container?.querySelectorAll('.doc-row').forEach(row => {
       row.addEventListener('click', (e) => {
         if (e.target.closest('.doc-select-wrap')) return;
+        if (e.target.closest('.amzn-link')) { e.stopPropagation(); return; }
         const dbBtn = e.target.closest('.db-lookup-btn');
         if (dbBtn) {
           e.stopPropagation();
@@ -2391,14 +2392,22 @@ export class JournalController {
       const displayAmt = (p.noAmount || p.bankAmount != null) && bankAmt ? bankAmt : p.amount;
       const partialNote = (p.bankAmount != null && Math.abs(p.bankAmount - p.amount) > 0.01)
         ? ` · Teilzahlung (Gesamt: ${eur(p.amount)})` : '';
-      const titleHead = [p.date || m.doc.posting_date, p.name || p.type, p.orderId].filter(Boolean).join(' · ');
+      const amznUrl = p.orderId && window.FinAmazon && (r.label === 'Amazon' || window.FinAmazon.extractOrderNumber(p.orderId))
+        ? window.FinAmazon.orderUrl(p.orderId) : '';
+      const headPrefix = [p.date || m.doc.posting_date, p.name || p.type].filter(Boolean).join(' · ');
+      const orderHtml = p.orderId
+        ? (amznUrl
+          ? `<a href="${esc(amznUrl)}" target="_blank" rel="noopener noreferrer" class="text-amber-300 hover:text-amber-200 underline decoration-amber-500/40" title="Amazon-Bestellung ${esc(p.orderId)} öffnen">${esc(p.orderId)} ↗</a>`
+          : esc(p.orderId))
+        : '';
+      const titleHtml = [headPrefix ? esc(headPrefix) : '', orderHtml].filter(Boolean).join(' · ');
       const docId = String(m.doc.id);
       const checked = this.ppBatch.selected.has(docId);
       return `<div class="pp-row flex items-center justify-between gap-3 py-2 px-2 ${checked ? 'bg-sky-500/10 rounded' : ''}">
         <div class="flex items-start gap-2.5 min-w-0">
           <input type="checkbox" data-doc-id="${esc(docId)}" class="pp-select mt-1 rounded bg-zinc-800 border-zinc-700 text-emerald-500 shrink-0 cursor-pointer" ${checked ? 'checked' : ''} aria-label="Treffer auswählen">
           <div class="min-w-0">
-            <div class="text-sm text-zinc-100 truncate">${esc(titleHead)}${esc(ship)}${esc(partialNote)}${many ? ` <span class="text-xs text-zinc-400">(${p.positions.length} Positionen)</span>` : ''}${m.ambiguous ? ' <span class="text-[10px] uppercase bg-amber-500/15 text-amber-300 px-1.5 py-0.5 rounded">mehrdeutig – bitte prüfen</span>' : ''}</div>
+            <div class="text-sm text-zinc-100 truncate">${titleHtml}${esc(ship)}${esc(partialNote)}${many ? ` <span class="text-xs text-zinc-400">(${p.positions.length} Positionen)</span>` : ''}${m.ambiguous ? ' <span class="text-[10px] uppercase bg-amber-500/15 text-amber-300 px-1.5 py-0.5 rounded">mehrdeutig – bitte prüfen</span>' : ''}</div>
             <div class="text-xs text-zinc-400 truncate">${esc(p.positions.map(x => x.description).join(' · '))}</div>
             <div class="text-[11px] text-zinc-500 truncate">Bankumsatz ${esc(m.doc.posting_date)} · ${esc(m.doc.fin_merchants?.name || bankItem.description || '')}</div>
           </div>
@@ -2446,7 +2455,12 @@ export class JournalController {
       ${batchBar}
       <div class="divide-y divide-zinc-800/80">${rows || '<p class="text-sm text-zinc-400 py-2">Keine Zahlung konnte einem offenen Klärungsumsatz (4990) zugeordnet werden.</p>'}</div>
       ${r.unmatched.length ? `<details class="mt-2 text-xs text-zinc-400"><summary class="cursor-pointer">Ohne Treffer (${r.unmatched.length})</summary>
-        <ul class="mt-1 space-y-0.5">${r.unmatched.map(p => `<li>${esc(p.date)} · ${esc(p.description || p.name)} · ${eur(p.amount)}</li>`).join('')}</ul></details>` : ''}
+        <ul class="mt-1 space-y-0.5">${r.unmatched.map(p => {
+          const u = p.orderId && window.FinAmazon && (r.label === 'Amazon' || window.FinAmazon.extractOrderNumber(p.orderId))
+            ? window.FinAmazon.orderUrl(p.orderId) : '';
+          const oid = u ? ` · <a href="${esc(u)}" target="_blank" rel="noopener noreferrer" class="text-amber-300 hover:text-amber-200 underline decoration-amber-500/40">${esc(p.orderId)} ↗</a>` : '';
+          return `<li>${esc(p.date)} · ${esc(p.description || p.name)}${oid} · ${eur(p.amount)}</li>`;
+        }).join('')}</ul></details>` : ''}
       <p class="mt-2 text-[11px] text-zinc-500">Nicht berücksichtigt: ${r.skipped} Zeilen (Umrechnung, Ausstehendes, Storniertes, Einbehalte …)${r.foreignCurrency ? `, ${r.foreignCurrency} Zahlung(en) in Fremdwährung` : ''}.</p>
     </div>`;
   }
@@ -3283,6 +3297,15 @@ export class JournalController {
     const dbBtnDesktop = dbOrder
       ? `<button type="button" data-order="${esc(dbOrder)}" class="db-lookup-btn inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs border bg-rose-500/10 text-rose-300 border-rose-500/30 hover:bg-rose-500/20 transition" title="Auftragsnummer ${esc(dbOrder)} kopieren &amp; auf bahn.de prüfen">DB ${esc(dbOrder)} ↗</button>`
       : '';
+    const amznText = `${creditor} ${desc} ${counterItems.map(i => i.description || '').join(' ')}`;
+    const amznOrder = window.FinAmazon ? window.FinAmazon.extractOrderNumber(amznText) : null;
+    const amznUrl = amznOrder ? window.FinAmazon.orderUrl(amznOrder) : '';
+    const amznBtnMobile = amznUrl
+      ? `<a href="${esc(amznUrl)}" target="_blank" rel="noopener noreferrer" class="amzn-link inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] leading-tight border bg-amber-500/10 text-amber-300 border-amber-500/30 hover:bg-amber-500/20 transition" title="Amazon-Bestellung ${esc(amznOrder)} öffnen">Amazon ${esc(amznOrder)} ↗</a>`
+      : '';
+    const amznBtnDesktop = amznUrl
+      ? `<a href="${esc(amznUrl)}" target="_blank" rel="noopener noreferrer" class="amzn-link inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs border bg-amber-500/10 text-amber-300 border-amber-500/30 hover:bg-amber-500/20 transition" title="Amazon-Bestellung ${esc(amznOrder)} öffnen">Amazon ${esc(amznOrder)} ↗</a>`
+      : '';
     const roundedDisplayAmt = Math.round(displayAmount * 100) / 100 || 0;
     const amountText = `${roundedDisplayAmt >= 0 ? '+' : '-'}${Math.abs(roundedDisplayAmt).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
     const mobileBadges = counterItems.map(ci => {
@@ -3316,6 +3339,7 @@ export class JournalController {
             ${bankShort ? `<span class="text-[11px] text-zinc-500">· ${esc(bankShort)}</span>` : ''}
             ${isReversed ? '<span class="text-[10px] uppercase bg-red-950 text-red-400 px-1.5 py-0.5 rounded">Storniert</span>' : ''}
             ${dbBtnMobile}
+            ${amznBtnMobile}
             ${mobileBadges}
           </div>
         </div>
@@ -3336,6 +3360,7 @@ export class JournalController {
           </div>
           <div class="flex items-center gap-3 shrink-0">
             ${dbBtnDesktop}
+            ${amznBtnDesktop}
             <div class="flex flex-wrap gap-1 justify-end">${categoryBadges}</div>
             <span class="font-mono text-sm font-semibold w-24 text-right tabular-nums ${amountColor}">${amountText}</span>
           </div>
@@ -3374,9 +3399,20 @@ export class JournalController {
     const dbLookupEl = document.getElementById('modal-db-lookup');
     if (dbLookupEl) {
       const dbOrder = window.FinBahn ? window.FinBahn.extractOrderNumber(`${doc.fin_merchants?.name || ''} ${bankItem.description || ''}`) : null;
+      const amznOrder = (paypalPayment?.orderId && window.FinAmazon && (this.ppResult?.label === 'Amazon' || window.FinAmazon.extractOrderNumber(paypalPayment.orderId))
+        ? paypalPayment.orderId : null)
+        || (window.FinAmazon ? window.FinAmazon.extractOrderNumber(`${doc.fin_merchants?.name || ''} ${bankItem.description || ''} ${counterItems.map(i => i.description || '').join(' ')}`) : null);
+      const amznUrl = amznOrder && window.FinAmazon ? window.FinAmazon.orderUrl(amznOrder) : '';
+      const parts = [];
       if (dbOrder) {
-        dbLookupEl.innerHTML = `<button type="button" data-order="${esc(dbOrder)}" class="inline-flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-lg border bg-rose-500/10 text-rose-300 border-rose-500/30 hover:bg-rose-500/20 transition">Auftragsnummer <span class="font-mono font-semibold">${esc(dbOrder)}</span> kopieren &amp; auf bahn.de prüfen ↗</button>`;
-        dbLookupEl.querySelector('button').addEventListener('click', () => this.openDbLookup(dbOrder));
+        parts.push(`<button type="button" data-order="${esc(dbOrder)}" class="db-modal-lookup inline-flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-lg border bg-rose-500/10 text-rose-300 border-rose-500/30 hover:bg-rose-500/20 transition">Auftragsnummer <span class="font-mono font-semibold">${esc(dbOrder)}</span> kopieren &amp; auf bahn.de prüfen ↗</button>`);
+      }
+      if (amznUrl) {
+        parts.push(`<a href="${esc(amznUrl)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-lg border bg-amber-500/10 text-amber-300 border-amber-500/30 hover:bg-amber-500/20 transition">Amazon-Bestellung <span class="font-mono font-semibold">${esc(amznOrder)}</span> öffnen ↗</a>`);
+      }
+      if (parts.length) {
+        dbLookupEl.innerHTML = `<div class="flex flex-wrap gap-2">${parts.join('')}</div>`;
+        dbLookupEl.querySelector('.db-modal-lookup')?.addEventListener('click', () => this.openDbLookup(dbOrder));
         dbLookupEl.classList.remove('hidden');
       } else {
         dbLookupEl.classList.add('hidden');

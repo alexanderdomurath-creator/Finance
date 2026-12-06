@@ -83,3 +83,13 @@ console.log('amazon: alle Tests ok');
   assert.strictEqual(r.payments[0].positions[0].description, '2× Kabel USB-C');
   console.log('amazon (Reporter-Artikel): alle Tests ok');
 })();
+
+// Bestellnummer-Erkennung & Direktlink
+(() => {
+  assert.strictEqual(A.extractOrderNumber('AMAZON PAYMENTS EUROPE 302-1234567-8901234'), '302-1234567-8901234');
+  assert.strictEqual(A.extractOrderNumber('Digital d01-7654321-1234567'), 'D01-7654321-1234567');
+  assert.strictEqual(A.extractOrderNumber('AMAZON PAYMENTS EUROPE'), null);
+  assert.strictEqual(A.orderUrl('302-1234567-8901234'), 'https://www.amazon.de/gp/your-account/order-details?orderID=302-1234567-8901234');
+  assert.strictEqual(A.orderUrl(''), '');
+  console.log('amazon (Order-Link): alle Tests ok');
+})();
