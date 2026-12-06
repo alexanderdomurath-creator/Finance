@@ -517,7 +517,7 @@ export class DashboardController {
       const hasAcc = !!r.accounts?.length;
       if (!hasKids && !hasAcc) return '';
       const sumLabel = hasKids
-        ? `Aufteilung · ${r.children.length} Innenauftrag${r.children.length === 1 ? '' : 'äge'} (${eur(r.childPeriod)})`
+        ? `Aufteilung · ${r.children.length} ${r.children.length === 1 ? 'Innenauftrag' : 'Innenaufträge'} (${eur(r.childPeriod)})`
         : `Kostenarten (${r.accounts.length})`;
       const refTotal = Math.max(1, r.istPeriod || r.ist || 1);
       const kidsHtml = hasKids ? `

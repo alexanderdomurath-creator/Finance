@@ -7,7 +7,7 @@ const INPUT = 'bg-zinc-950 border border-zinc-800 rounded px-3 py-2 text-sm text
 const BTN = 'bg-emerald-600 hover:bg-emerald-500 rounded px-3 py-2 text-sm text-white font-medium disabled:opacity-40 disabled:cursor-not-allowed';
 
 const TYPES = { COST_CENTER: 'Kostenstelle', INTERNAL_ORDER: 'Innenauftrag', PROFIT_CENTER: 'Profit Center' };
-const groupTitle = (type, label) => `${label}${type === 'COST_CENTER' ? 'n' : type === 'INTERNAL_ORDER' ? 'äge' : ''}`;
+const groupTitle = (type, label) => type === 'COST_CENTER' ? 'Kostenstellen' : type === 'INTERNAL_ORDER' ? 'Innenaufträge' : label;
 const STATUS = {
   PLANNED: { label: 'Geplant', cls: 'bg-zinc-800 text-zinc-300 border-zinc-700' },
   ACTIVE: { label: 'Aktiv', cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' },
@@ -163,7 +163,7 @@ export class CostObjectController {
             ${orderPeriod ? `<span class="inline-flex px-2 py-0.5 rounded text-[10px] font-mono border border-sky-500/30 bg-sky-500/10 text-sky-300">${esc(orderPeriod)}</span>` : ''}
             <span class="inline-flex px-2 py-0.5 rounded text-[10px] uppercase border ${st.cls}">${st.label}</span>
           </div>
-          <div class="text-xs text-zinc-400 truncate">${esc(o.name)}${budget ? ' · ' + esc(budget) : ''}${period ? ' · ' + period : ''}${parent ? ` · → ${esc(parent.code)}` : ''}${kids ? ` · ${kids} Innenauftrag${kids === 1 ? '' : 'äge'}` : ''}${used ? ` · ${used} Position${used === 1 ? '' : 'en'}` : ''}</div>
+          <div class="text-xs text-zinc-400 truncate">${esc(o.name)}${budget ? ' · ' + esc(budget) : ''}${period ? ' · ' + period : ''}${parent ? ` · → ${esc(parent.code)}` : ''}${kids ? ` · ${kids} ${kids === 1 ? 'Innenauftrag' : 'Innenaufträge'}` : ''}${used ? ` · ${used} Position${used === 1 ? '' : 'en'}` : ''}</div>
         </div>
         <div class="flex gap-1.5 shrink-0">
           ${transitions.map(([to, text]) => `<button class="${btn}" data-co-status="${esc(o.id)}" data-to="${to}">${text}</button>`).join('')}
