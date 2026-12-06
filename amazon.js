@@ -9,16 +9,16 @@
   const PP = isNode ? require('./paypal.js') : root.FinPayPal;
 
   const COLS = {
-    order: ['Order ID', 'Bestellnummer'],
-    orderDate: ['Order Date', 'Bestelldatum'],
-    shipDate: ['Ship Date', 'Versanddatum'],
-    currency: ['Currency', 'Währung'],
-    total: ['Total Owed', 'Gesamtbetrag'],
-    subtotal: ['Shipment Item Subtotal'],
-    tax: ['Shipment Item Subtotal Tax'],
-    product: ['Product Name', 'Produktname'],
-    qty: ['Quantity', 'Anzahl'],
-    status: ['Order Status', 'Bestellstatus']
+    order: ['order id', 'bestellnummer'],
+    orderDate: ['order date', 'bestelldatum'],
+    shipDate: ['ship date', 'versanddatum'],
+    currency: ['currency', 'währung'],
+    total: ['total owed', 'gesamtbetrag', 'total price'],
+    subtotal: ['shipment item subtotal'],
+    tax: ['shipment item subtotal tax'],
+    product: ['product name', 'produktname', 'description'],
+    qty: ['quantity', 'anzahl'],
+    status: ['order status', 'bestellstatus']
   };
   const CANCELLED_RE = /cancel|storniert|abgebrochen/i;
 
@@ -30,10 +30,9 @@
 
   function findHeader(rows) {
     for (let i = 0; i < Math.min(rows.length, 30); i++) {
-      const cells = rows[i].map(clean);
-      if (COLS.order.some(c => cells.includes(c)) && COLS.product.some(c => cells.includes(c)) &&
-          (COLS.total.some(c => cells.includes(c)) || cells.includes('Unit Price'))) return i;
-      const lc = cells.map(c => c.toLowerCase());
+      const lc = rows[i].map(c => clean(c).toLowerCase());
+      if (COLS.order.some(c => lc.includes(c)) && COLS.product.some(c => lc.includes(c)) &&
+          (COLS.total.some(c => lc.includes(c)) || lc.includes('unit price'))) return i;
       if (lc.includes('order id') && lc.includes('items') && lc.includes('total')) return i;
     }
     return -1;
@@ -77,8 +76,8 @@
     const hi = findHeader(rows);
     if (hi < 0) throw new Error('Kein Amazon-Bestellverlauf erkannt (Spalten „Order ID“ / „Product Name“ fehlen).');
     const lc = rows[hi].map(c => clean(c).toLowerCase());
-    if (lc.includes('items') && !lc.includes('product name')) return parseReporter(rows, hi);
-    const header = rows[hi].map(clean);
+    if (lc.includes('items') && !lc.includes('product name') && !lc.includes('description')) return parseReporter(rows, hi);
+    const header = lc;
     const objs = rows.slice(hi + 1)
       .filter(r => r.some(c => String(c).trim() !== ''))
       .map(r => { const o = {}; header.forEach((h, i) => { if (h) o[h] = r[i] == null ? '' : String(r[i]).trim(); }); return o; });
@@ -88,15 +87,19 @@
     for (const o of objs) {
       const orderId = pick(o, 'order');
       const orderDate = P.parseDate(pick(o, 'orderDate'));
+      const qty = parseInt(pick(o, 'qty'), 10) || 1;
       let amount = P.parseNumber(pick(o, 'total'));
       if (isNaN(amount)) amount = P.parseNumber(pick(o, 'subtotal')) + (P.parseNumber(pick(o, 'tax')) || 0);
-      if (!orderId || isNaN(amount) || amount <= 0 || CANCELLED_RE.test(pick(o, 'status'))) { skipped++; continue; }
+      if (isNaN(amount)) {
+        const up = P.parseNumber(o['unit price']);
+        if (!isNaN(up)) amount = up * qty;
+      }
+      if (!orderId || /^=/.test(orderId) || isNaN(amount) || amount <= 0 || CANCELLED_RE.test(pick(o, 'status'))) { skipped++; continue; }
       const cur = pick(o, 'currency');
       if (cur && cur !== 'EUR') { foreignCurrency++; continue; }
       // Lieferdatum; ohne Versand (z. B. „Not Available“) das Bestelldatum
       const date = P.parseDate(pick(o, 'shipDate')) || orderDate;
       if (!date) { skipped++; continue; }
-      const qty = parseInt(pick(o, 'qty'), 10) || 1;
       const name = P.stripSensitive(pick(o, 'product')).slice(0, 100);
       const key = orderId + '|' + date;
       if (!groups.has(key)) groups.set(key, { orderId, date, items: [] });

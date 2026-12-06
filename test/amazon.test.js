@@ -62,3 +62,24 @@ console.log('amazon: alle Tests ok');
   assert.deepStrictEqual(m.matches.map(x => [x.payment.orderId, x.docId]), [['306-0000002-0000002', 'b'], ['306-0000001-0000001', 'a']]);
   console.log('amazon (Reporter): alle Tests ok');
 })();
+
+// Format „Order History Reporter“ (Artikel-CSV: order id, order date, quantity, description, unit price, total price, …)
+(() => {
+  const rows = [
+    ['order id','order url','order date','quantity','description','item url','unit price','total price','subscribe & save','ASIN','category'],
+    ['302-1111111-1111111','https://x','2026-10-20','1','Handyhülle Schwarz','https://x','€10.98','€10.98','0','B01','Electronics'],
+    ['302-1111111-1111111','https://x','2026-10-20','1','Panzerglas 2er','https://x','€8.99','€8.99','0','B02','Electronics'],
+    ['D01-2222222-2222222','https://x','2026-09-28','2','Kabel USB-C','https://x','€7.50','€15.00','0','B03','Electronics'],
+    ['=SUBTOTAL(103, A2:A4) & " items"','','','','','','','','=SUBTOTAL(109,I2:I4)','',''],
+  ];
+  assert.strictEqual(A.findHeader(rows), 0);
+  const r = A.parseRows(rows);
+  assert.strictEqual(r.skipped, 1);
+  assert.strictEqual(r.foreignCurrency, 0);
+  assert.deepStrictEqual(r.payments.map(p => [p.orderId, p.date, p.amount, p.positions.length]),
+    [['D01-2222222-2222222', '2026-09-28', -15, 1], ['302-1111111-1111111', '2026-10-20', -19.97, 2]]);
+  assert.deepStrictEqual(r.payments[1].positions.map(p => [p.amount, p.description]),
+    [[-10.98, 'Handyhülle Schwarz'], [-8.99, 'Panzerglas 2er']]);
+  assert.strictEqual(r.payments[0].positions[0].description, '2× Kabel USB-C');
+  console.log('amazon (Reporter-Artikel): alle Tests ok');
+})();
