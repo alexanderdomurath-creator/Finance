@@ -1,8 +1,8 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { decodeFileSmart } from './importer.js?v=91';
-import { confirmDialog } from './confirmDialog.js?v=91';
-import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=91';
-import { makePicker, closePicker } from './picker.js?v=91';
+import { decodeFileSmart } from './importer.js?v=92';
+import { confirmDialog } from './confirmDialog.js?v=92';
+import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=92';
+import { makePicker, closePicker } from './picker.js?v=92';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v1';
@@ -127,18 +127,19 @@ export class JournalController {
   /** Legt direkt aus dem Split-Editor ein Kontierungsobjekt an (Status ACTIVE, sofort bebuchbar). */
   async createCostObject({ type, code, name, budget, parentId }) {
     const isCC = type === 'COST_CENTER';
+    const isIO = type === 'INTERNAL_ORDER';
     code = String(code || '').trim().toUpperCase();
     name = String(name || '').trim();
     // Innenaufträge: Nummer (ab 10001) vergibt die Datenbank, Kostenstelle ist Pflicht
-    if (!isCC && !parentId) throw new Error('Bitte eine Kostenstelle für den Innenauftrag wählen.');
-    if (isCC && !/^[A-Z0-9][A-Z0-9_-]{1,39}$/.test(code)) throw new Error('Code: 2–40 Zeichen, nur A–Z, 0–9, „-“ und „_“.');
+    if (isIO && !parentId) throw new Error('Bitte eine Kostenstelle für den Innenauftrag wählen.');
+    if (!isIO && !/^[A-Z0-9][A-Z0-9_-]{1,39}$/.test(code)) throw new Error('Code: 2–40 Zeichen, nur A–Z, 0–9, „-“ und „_“.');
     if (!name) throw new Error('Bitte eine Bezeichnung eingeben.');
     const b = parseFloat(String(budget ?? '').replace(',', '.'));
     const { data, error } = await this.sb.from('fin_cost_objects').insert({
-      ...(isCC ? { code } : {}), name, type, status: 'ACTIVE',
+      ...(!isIO ? { code } : {}), name, type, status: 'ACTIVE',
       monthly_budget: isCC && Number.isFinite(b) ? b : null,
-      total_budget: !isCC && Number.isFinite(b) ? b : null,
-      ...(!isCC && parentId ? { parent_cost_object_id: parentId } : {})
+      total_budget: isIO && Number.isFinite(b) ? b : null,
+      ...(isIO && parentId ? { parent_cost_object_id: parentId } : {})
     }).select().single();
     if (error) throw new Error(error.code === '23505' ? `Code ${code} existiert bereits.`
       : error.code === '23502' ? 'Auftragsnummer fehlt: bitte supabase/co-internal-order-numbers.sql im Supabase SQL-Editor ausführen.'
@@ -316,11 +317,13 @@ export class JournalController {
     const opt = c => `<option value="${esc(c.id)}" ${this.costObjectFilter === c.id ? 'selected' : ''}>${esc(c.code)} – ${esc(c.name)}${c.status === 'CLOSED' ? ' (abgeschlossen)' : ''}</option>`;
     const ccs = this.costObjects.filter(c => c.type === 'COST_CENTER');
     const ios = this.costObjects.filter(c => c.type === 'INTERNAL_ORDER');
-    const rest = this.costObjects.filter(c => c.type !== 'COST_CENTER' && c.type !== 'INTERNAL_ORDER');
+    const pcs = this.costObjects.filter(c => c.type === 'PROFIT_CENTER');
+    const rest = this.costObjects.filter(c => c.type !== 'COST_CENTER' && c.type !== 'INTERNAL_ORDER' && c.type !== 'PROFIT_CENTER');
     return `<option value="">Alle Kontierungen</option>
       <option value="none" ${this.costObjectFilter === 'none' ? 'selected' : ''}>Ohne Kontierung</option>
       ${ccs.length ? `<optgroup label="Kostenstellen">${ccs.map(opt).join('')}</optgroup>` : ''}
       ${ios.length ? `<optgroup label="Innenaufträge">${ios.map(opt).join('')}</optgroup>` : ''}
+      ${pcs.length ? `<optgroup label="Profit Center">${pcs.map(opt).join('')}</optgroup>` : ''}
       ${rest.map(opt).join('')}`;
   }
 
@@ -1201,7 +1204,8 @@ export class JournalController {
       const coOpts = [{ value: '', label: 'Kontierungsobjekt (optional)…' }]
         .concat(openCo.filter(c => c.type === 'COST_CENTER').map(c => ({ value: c.id, label: `${c.code} – ${c.name}`, group: 'Kostenstellen' })))
         .concat(openCo.filter(c => c.type === 'INTERNAL_ORDER').map(c => ({ value: c.id, label: `${c.code} – ${c.name}`, group: 'Innenaufträge' })))
-        .concat(openCo.filter(c => c.type !== 'COST_CENTER' && c.type !== 'INTERNAL_ORDER').map(c => ({ value: c.id, label: `${c.code} – ${c.name}`, group: 'Sonstige' })));
+        .concat(openCo.filter(c => c.type === 'PROFIT_CENTER').map(c => ({ value: c.id, label: `${c.code} – ${c.name}`, group: 'Profit Center' })))
+        .concat(openCo.filter(c => c.type !== 'COST_CENTER' && c.type !== 'INTERNAL_ORDER' && c.type !== 'PROFIT_CENTER').map(c => ({ value: c.id, label: `${c.code} – ${c.name}`, group: 'Sonstige' })));
       const cPicker = makePicker({ cls: 'mass-co', options: coOpts, value: m.coId, wrapCls: 'col-span-12 sm:col-span-4 min-w-0', btnCls: 'text-xs text-sky-200' });
       q('#mass-c').replaceWith(cPicker);
       cPicker.addEventListener('change', e => { m.coId = e.target.value; updatePreview(); });
@@ -1746,12 +1750,12 @@ export class JournalController {
       <input type="text" placeholder="Notiz (optional)" value="${esc(note)}" class="split-note col-span-7 sm:col-span-4 min-w-0 w-full bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs text-zinc-200">
       <input type="number" step="0.01" min="0.01" value="${absAmount ? absAmount.toFixed(2) : ''}" placeholder="0.00" class="split-amount col-span-4 sm:col-span-2 min-w-0 w-full bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs font-mono text-right text-white">
       <button type="button" class="btn-remove-row col-span-1 min-w-0 text-zinc-500 hover:text-red-400 text-center text-sm">✕</button>
-      ${withCo ? `<div class="co-slot col-span-12 sm:col-span-8 flex flex-col sm:flex-row gap-1.5 min-w-0"><button type="button" class="btn-new-co order-last shrink-0 px-2.5 py-1.5 text-xs rounded border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-emerald-400" title="Kostenstelle oder Innenauftrag neu anlegen">+ Neu</button></div>
-      <label class="col-span-12 sm:col-span-4 flex items-center sm:justify-end gap-1.5 text-xs text-zinc-400">auf
+      ${withCo ? `<div class="co-slot col-span-12 sm:col-span-9 flex flex-col sm:flex-row sm:flex-wrap gap-1.5 min-w-0"><button type="button" class="btn-new-co order-last shrink-0 px-2.5 py-1.5 text-xs rounded border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-emerald-400" title="Kostenstelle, Innenauftrag oder Profit Center neu anlegen">+ Neu</button></div>
+      <label class="col-span-12 sm:col-span-3 flex items-center sm:justify-end gap-1.5 text-xs text-zinc-400">auf
         <input type="number" min="1" step="1" value="${Number(accrualMonths) || 1}" class="split-accrual w-14 bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs font-mono text-right text-white">Monate
       </label>
       <div class="new-co hidden col-span-12 grid grid-cols-6 gap-1.5 border border-zinc-800 rounded-lg p-2 bg-zinc-900/60">
-        <select class="nc-type ${newCoCls} col-span-3 sm:col-span-2"><option value="INTERNAL_ORDER">Innenauftrag</option><option value="COST_CENTER">Kostenstelle</option></select>
+        <select class="nc-type ${newCoCls} col-span-3 sm:col-span-2"><option value="INTERNAL_ORDER">Innenauftrag</option><option value="COST_CENTER">Kostenstelle</option><option value="PROFIT_CENTER">Profit Center</option></select>
         <input class="nc-code ${newCoCls} col-span-3 sm:col-span-2 font-mono uppercase" placeholder="Nummer wird automatisch vergeben" disabled>
         <input class="nc-budget ${newCoCls} col-span-6 sm:col-span-2" inputmode="decimal" placeholder="Budget € (optional)">
         <input class="nc-name ${newCoCls} col-span-6" placeholder="Bezeichnung">
@@ -1766,14 +1770,18 @@ export class JournalController {
     if (withCo) {
       const slot = row.querySelector('.co-slot');
       // Kostenstelle bleibt das primäre Kontierungsobjekt; der Innenauftrag ist ein statistischer Drilldown darunter.
-      // Gespeichert wird weiterhin ein Objekt je Position: Innenauftrag, sonst Kostenstelle (siehe btn-save-splits).
+      // Alternativ kann ein Profit Center gewählt werden (schließt Kostenstelle/Innenauftrag aus).
+      // Gespeichert wird weiterhin ein Objekt je Position: Innenauftrag, Kostenstelle oder Profit Center (siehe btn-save-splits).
       const byId = id => this.costObjects.find(c => c.id === id);
-      const state = { cc: '', io: '' };
+      const state = { cc: '', io: '', pc: '' };
       const cur = byId(costObjectId);
-      if (cur?.type === 'INTERNAL_ORDER') { state.io = cur.id; state.cc = cur.parent_cost_object_id || ''; } else state.cc = costObjectId || '';
+      if (cur?.type === 'INTERNAL_ORDER') { state.io = cur.id; state.cc = cur.parent_cost_object_id || ''; }
+      else if (cur?.type === 'PROFIT_CENTER') state.pc = cur.id;
+      else state.cc = costObjectId || '';
       const mountPickers = () => {
         slot.querySelector('.cc-wrap')?.remove();
         slot.querySelector('.io-wrap')?.remove();
+        slot.querySelector('.pc-wrap')?.remove();
         const closedTag = c => c.status === 'CLOSED' ? ' (abgeschlossen)' : '';
         const ccOpts = [{ value: '', label: 'Keine Kostenstelle' }].concat(this.costObjects
           .filter(c => c.type === 'COST_CENTER' && (c.status !== 'CLOSED' || c.id === state.cc))
@@ -1782,19 +1790,30 @@ export class JournalController {
         const ioOpts = [{ value: '', label: 'Kein Innenauftrag' }].concat(this.costObjects
           .filter(c => c.type === 'INTERNAL_ORDER' && (c.status !== 'CLOSED' || c.id === state.io) && (!state.cc || c.parent_cost_object_id === state.cc || c.id === state.io))
           .map(c => ({ value: c.id, label: `${c.code} · ${c.name}${closedTag(c)}` })));
-        const ccP = makePicker({ cls: 'split-cc', options: ccOpts, value: state.cc, wrapCls: 'cc-wrap flex-1 min-w-0', btnCls: 'text-xs text-sky-200' });
-        const ioP = makePicker({ cls: 'split-io', options: ioOpts, value: state.io, wrapCls: 'io-wrap flex-1 min-w-0', btnCls: 'text-xs text-sky-200' });
+        const pcOpts = [{ value: '', label: 'Kein Profit Center' }].concat(this.costObjects
+          .filter(c => c.type === 'PROFIT_CENTER' && (c.status !== 'CLOSED' || c.id === state.pc))
+          .map(c => ({ value: c.id, label: `${c.code} – ${c.name}${closedTag(c)}` })));
+        const ccP = makePicker({ cls: 'split-cc', options: ccOpts, value: state.cc, wrapCls: 'cc-wrap flex-1 min-w-[7.5rem]', btnCls: 'text-xs text-sky-200' });
+        const ioP = makePicker({ cls: 'split-io', options: ioOpts, value: state.io, wrapCls: 'io-wrap flex-1 min-w-[7.5rem]', btnCls: 'text-xs text-sky-200' });
+        const pcP = makePicker({ cls: 'split-pc', options: pcOpts, value: state.pc, wrapCls: 'pc-wrap flex-1 min-w-[7.5rem]', btnCls: 'text-xs text-sky-200' });
         ccP.querySelector('input').addEventListener('change', ev => {
           state.cc = ev.target.value;
+          if (state.cc) state.pc = '';
           if (state.io && state.cc && byId(state.io)?.parent_cost_object_id !== state.cc) state.io = ''; // passt nicht mehr zur Kostenstelle
           mountPickers();
         });
         // Auto-Fill: Innenauftrag setzt (bzw. korrigiert) die Kostenstelle
         ioP.querySelector('input').addEventListener('change', ev => {
           state.io = ev.target.value;
-          if (state.io) state.cc = byId(state.io)?.parent_cost_object_id || '';
+          if (state.io) { state.cc = byId(state.io)?.parent_cost_object_id || ''; state.pc = ''; }
           mountPickers();
         });
+        pcP.querySelector('input').addEventListener('change', ev => {
+          state.pc = ev.target.value;
+          if (state.pc) { state.cc = ''; state.io = ''; }
+          mountPickers();
+        });
+        slot.prepend(pcP);
         slot.prepend(ioP);
         slot.prepend(ccP);
         const np = row.querySelector('.nc-parent');
@@ -1811,11 +1830,15 @@ export class JournalController {
       const q = sel => form.querySelector(sel);
       row.querySelector('.btn-new-co').addEventListener('click', () => { form.classList.toggle('hidden'); if (!form.classList.contains('hidden')) q('.nc-name').focus(); });
       q('.nc-type').addEventListener('change', () => {
-        const io = q('.nc-type').value === 'INTERNAL_ORDER';
-        q('.nc-parent').classList.toggle('hidden', !io);   // Kostenstellen haben keine Oberkostenstelle
+        const t = q('.nc-type').value;
+        const io = t === 'INTERNAL_ORDER';
+        const pc = t === 'PROFIT_CENTER';
+        q('.nc-parent').classList.toggle('hidden', !io);   // nur Innenaufträge haben eine Oberkostenstelle
+        q('.nc-budget').classList.toggle('hidden', pc);
         q('.nc-code').disabled = io;
-        q('.nc-code').placeholder = io ? 'Nummer wird automatisch vergeben' : 'Code, z. B. 1000-WOHNEN';
+        q('.nc-code').placeholder = io ? 'Nummer wird automatisch vergeben' : pc ? 'Code, z. B. PC_BERUF' : 'Code, z. B. 1000-WOHNEN';
         if (io) q('.nc-code').value = '';
+        if (pc) q('.nc-budget').value = '';
       });
       q('.nc-cancel').addEventListener('click', () => form.classList.add('hidden'));
       q('.nc-save').addEventListener('click', async () => {
@@ -1824,11 +1847,13 @@ export class JournalController {
         try {
           const co = await this.createCostObject({ type: q('.nc-type').value, code: q('.nc-code').value, name: q('.nc-name').value, budget: q('.nc-budget').value, parentId: q('.nc-parent').value });
           // In dieser Zeile direkt auswählen, in allen Zeilen die neue Option aufnehmen
-          if (co.type === 'INTERNAL_ORDER') { state.io = co.id; state.cc = co.parent_cost_object_id || ''; } else { state.cc = co.id; state.io = ''; }
+          if (co.type === 'INTERNAL_ORDER') { state.io = co.id; state.cc = co.parent_cost_object_id || ''; state.pc = ''; }
+          else if (co.type === 'PROFIT_CENTER') { state.pc = co.id; state.cc = ''; state.io = ''; }
+          else { state.cc = co.id; state.io = ''; state.pc = ''; }
           document.querySelectorAll('.split-row').forEach(r => r._refreshCo?.());
           form.classList.add('hidden');
           ['.nc-code', '.nc-name', '.nc-budget'].forEach(sel => { q(sel).value = ''; });
-          this.onNotify(co.type === 'COST_CENTER' ? `Kostenstelle ${co.code} angelegt` : `Innenauftrag ${co.code} · ${co.name} angelegt`);
+          this.onNotify(co.type === 'INTERNAL_ORDER' ? `Innenauftrag ${co.code} · ${co.name} angelegt` : `${co.type === 'PROFIT_CENTER' ? 'Profit Center' : 'Kostenstelle'} ${co.code} angelegt`);
           this.renderList(); // Filter-Dropdown der Belegliste aktualisieren
         } catch (e) {
           this.onNotify(e.message || String(e));
@@ -1908,8 +1933,8 @@ export class JournalController {
           account_id: row.querySelector('.split-account').value,
           amount: sign * Math.abs(parseFloat(row.querySelector('.split-amount').value)),
           description: row.querySelector('.split-note').value.trim(),
-          // Innenauftrag hat Vorrang (Kostenstelle ergibt sich über parent_cost_object_id), sonst Kostenstelle
-          cost_object_id: row.querySelector('.split-io')?.value || row.querySelector('.split-cc')?.value || null,
+          // Innenauftrag hat Vorrang (Kostenstelle ergibt sich über parent_cost_object_id), sonst Kostenstelle oder Profit Center
+          cost_object_id: row.querySelector('.split-io')?.value || row.querySelector('.split-cc')?.value || row.querySelector('.split-pc')?.value || null,
           accrual_months: Math.max(1, parseInt(row.querySelector('.split-accrual')?.value, 10) || 1)
         }));
 
