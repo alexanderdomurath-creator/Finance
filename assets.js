@@ -12,6 +12,20 @@
     OTHER:           { id: 'OTHER',           label: 'Sonstiges',             icon: '📦' }
   };
 
+  /** Standard-Abstimmkonto (14xx) im Hauptbuch je Sachwert-Kategorie. */
+  const CATEGORY_TO_ACCOUNT = {
+    MOBILITY:        '1410', // Fahrräder & Fahrzeuge
+    ELECTRONICS:     '1420', // Elektronik & Geräte
+    HOME_KITCHEN:    '1430', // Möbel & Einrichtung
+    MUSIC_ART:       '1490', // Sonstige Sachanlagen
+    JEWELRY_WATCHES: '1490',
+    OTHER:           '1490'
+  };
+
+  function defaultAccountForCategory(category) {
+    return CATEGORY_TO_ACCOUNT[category] || '1490';
+  }
+
   const VALUATION_MODELS = {
     LINEAR_DEPRECIATION:     { id: 'LINEAR_DEPRECIATION',     label: 'Linear abschreiben' },
     DEGRESSIVE_DEPRECIATION: { id: 'DEGRESSIVE_DEPRECIATION', label: 'Degressiv abschreiben' },
@@ -186,14 +200,66 @@
     } catch { /* Quota/Privacy-Modus ignorieren */ }
   }
 
+  /**
+   * Gleiche das Anlagen-Nebenbuch (`assets`) mit den Hauptbuch-Abstimmkonten (`14xx`) ab.
+   * `ledgerInput`: Map<accountId, balance> oder Array von { account_id, amount }.
+   */
+  function reconcileSubledger(assets, ledgerInput, targetDate = new Date()) {
+    const ledgerByAcc = new Map();
+    if (ledgerInput instanceof Map) {
+      for (const [id, v] of ledgerInput.entries()) {
+        if (/^14\d{2}$/.test(String(id))) ledgerByAcc.set(String(id), round2((ledgerByAcc.get(String(id)) || 0) + (Number(v) || 0)));
+      }
+    } else if (Array.isArray(ledgerInput)) {
+      for (const row of ledgerInput) {
+        const id = String(row?.account_id || '');
+        if (/^14\d{2}$/.test(id)) ledgerByAcc.set(id, round2((ledgerByAcc.get(id) || 0) + (Number(row.amount) || 0)));
+      }
+    }
+
+    const subByAcc = new Map();
+    const list = Array.isArray(assets) ? assets : [];
+    let subledgerTotal = 0;
+    for (const a of list) {
+      const val = calculateAssetValue(a, targetDate);
+      subledgerTotal += val;
+      const acc = defaultAccountForCategory(a.category);
+      subByAcc.set(acc, round2((subByAcc.get(acc) || 0) + val));
+    }
+    subledgerTotal = round2(subledgerTotal);
+
+    let ledgerTotal = 0;
+    for (const v of ledgerByAcc.values()) ledgerTotal += v;
+    ledgerTotal = round2(ledgerTotal);
+
+    const diff = round2(ledgerTotal - subledgerTotal);
+    const allIds = [...new Set([...ledgerByAcc.keys(), ...subByAcc.keys()])].sort();
+    const byAccount = allIds.map(accountId => {
+      const ledgerBalance = round2(ledgerByAcc.get(accountId) || 0);
+      const subledgerValue = round2(subByAcc.get(accountId) || 0);
+      return {
+        accountId,
+        ledgerBalance,
+        subledgerValue,
+        diff: round2(ledgerBalance - subledgerValue)
+      };
+    });
+
+    const status = Math.abs(diff) < 0.01 ? 'balanced' : (diff > 0 ? 'depreciation_due' : 'underbooked');
+    return { ledgerTotal, subledgerTotal, diff, status, byAccount };
+  }
+
   const api = {
     ASSETS_STORAGE_KEY,
     ASSET_CATEGORIES,
+    CATEGORY_TO_ACCOUNT,
     VALUATION_MODELS,
+    defaultAccountForCategory,
     monthsBetween,
     calculateAssetValue,
     getTotalAssetsValue,
     summarizeAssets,
+    reconcileSubledger,
     warrantyDaysRemaining,
     normalizeAsset,
     migrateAssetsState,

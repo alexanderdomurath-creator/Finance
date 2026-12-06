@@ -1,5 +1,6 @@
-// assetsView.js – Sachwerte-Übersicht & Create/Edit-Modal (Tab „Sachwerte“)
+// assetsView.js – Sachwerte-Übersicht, Anlagen-Nebenbuch & Create/Edit-Modal (Tab „Sachwerte“)
 import { confirmDialog } from './confirmDialog.js?v=60';
+import { callWithRetry } from './ledger.js?v=20261206-139';
 
 const FA = window.FinAssets;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -20,6 +21,8 @@ export class AssetsController {
     this.onChange = onChange || (() => {});
     this.assets = [];
     this.recentExpenses = [];
+    this.ledgerFixedItems = [];
+    this.assetAccounts = new Map();
     this.useLocalFallback = false;
     this.sortByValue = false;
     this.modalAsset = null;
@@ -48,12 +51,28 @@ export class AssetsController {
     // Letzte Ausgaben-Belege für Schritt 3 („Transaktion verknüpfen“) laden
     const { data: docs } = await this.sb
       .from('fin_documents')
-      .select('id, posting_date, total_amount, fin_merchants ( name )')
+      .select('id, posting_date, total_amount, fin_merchants ( name ), fin_document_items ( account_id, amount )')
       .neq('status', 'reversed')
       .lt('total_amount', 0)
       .order('posting_date', { ascending: false })
       .limit(40);
     this.recentExpenses = docs || [];
+
+    // Hauptbuch-Abstimmkonten (14xx) & Abschreibungskonto (4800) für Nebenbuch-Abgleich laden
+    const [{ data: fixedItems }, { data: accRows }] = await Promise.all([
+      this.sb
+        .from('fin_document_items')
+        .select('account_id, amount, fin_documents!inner(status)')
+        .like('account_id', '14%')
+        .neq('fin_documents.status', 'reversed'),
+      this.sb
+        .from('fin_accounts')
+        .select('id, name, account_class')
+        .or('id.like.14%,id.eq.4800')
+    ]);
+    this.ledgerFixedItems = fixedItems || [];
+    this.assetAccounts = new Map((accRows || []).map(a => [String(a.id), a]));
+
     this.onChange(this.assets);
   }
 
@@ -62,7 +81,9 @@ export class AssetsController {
     const d = this.recentExpenses.find(x => x.id === txId);
     if (!d) return `Transaktion ${String(txId).slice(0, 8)}…`;
     const m = d.fin_merchants?.name || 'Ausgabe';
-    return `${d.posting_date} · ${m} (${eur(Math.abs(Number(d.total_amount) || 0))})`;
+    const counter = (d.fin_document_items || []).find(it => Number(it.amount) > 0);
+    const accTag = counter?.account_id ? ` · Kto ${counter.account_id}` : '';
+    return `${d.posting_date} · ${m} (${eur(Math.abs(Number(d.total_amount) || 0))}${accTag})`;
   }
 
   render() {
@@ -116,6 +137,8 @@ export class AssetsController {
           </div>
         </div>
 
+        ${this.renderReconciliation(FA.reconcileSubledger(this.assets, this.ledgerFixedItems))}
+
         ${!this.assets.length ? `
           <div class="${CARD} text-center py-10 space-y-3">
             <div class="text-3xl">🎹</div>
@@ -134,6 +157,7 @@ export class AssetsController {
 
     this.el.querySelector('#asset-add-btn')?.addEventListener('click', () => this.openModal(null));
     this.el.querySelector('#asset-empty-add')?.addEventListener('click', () => this.openModal(null));
+    this.el.querySelector('#asset-book-dep')?.addEventListener('click', () => this.bookDepreciation());
     this.el.querySelectorAll('[data-asset-sort]').forEach(b => {
       b.onclick = () => { this.sortByValue = b.dataset.assetSort === 'val'; this.render(); };
     });
@@ -144,6 +168,101 @@ export class AssetsController {
       b.onclick = () => this.deleteAsset(b.dataset.assetDel);
     });
     if (this.modalOpen) this.bindModalEvents();
+  }
+
+  renderReconciliation(recon) {
+    if (Math.abs(recon.ledgerTotal) < 0.005 && Math.abs(recon.subledgerTotal) < 0.005) return '';
+    const badge = recon.status === 'balanced'
+      ? '<span class="px-2 py-0.5 rounded-full text-[11px] bg-emerald-500/15 border border-emerald-500/30 text-emerald-300">Abgestimmt ✓</span>'
+      : recon.status === 'depreciation_due'
+        ? '<span class="px-2 py-0.5 rounded-full text-[11px] bg-amber-500/15 border border-amber-500/30 text-amber-300">Abschreibung offen</span>'
+        : '<span class="px-2 py-0.5 rounded-full text-[11px] bg-sky-500/15 border border-sky-500/30 text-sky-300">Hauptbuch &lt; Nebenbuch</span>';
+
+    return `
+      <div class="${CARD} flex flex-wrap items-center justify-between gap-3">
+        <div class="space-y-1">
+          <div class="flex items-center gap-2">
+            <span class="text-xs font-medium uppercase tracking-wider text-zinc-400">Abstimmkonto Hauptbuch (1400) ↔ Nebenbuch</span>
+            ${badge}
+          </div>
+          <div class="text-xs text-zinc-400 flex flex-wrap gap-x-4 gap-y-1">
+            <span>Hauptbuch <span class="font-mono text-zinc-200">${eur(recon.ledgerTotal)}</span></span>
+            <span>Nebenbuch <span class="font-mono text-emerald-400">${eur(recon.subledgerTotal)}</span></span>
+            <span>Differenz <span class="font-mono ${Math.abs(recon.diff) < 0.01 ? 'text-emerald-400' : 'text-amber-300'}">${recon.diff > 0 ? '+' : ''}${eur(recon.diff)}</span></span>
+          </div>
+          ${recon.status === 'underbooked' ? '<p class="text-[11px] text-zinc-500">Hinweis: Im Nebenbuch steht mehr Wert als auf 14xx im Hauptbuch. Prüfe im Journal, ob die Anschaffung auf 1410–1490 gebucht ist.</p>' : ''}
+        </div>
+        ${recon.status === 'depreciation_due' ? `
+          <button id="asset-book-dep" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-amber-600 hover:bg-amber-500 text-white">
+            Abschreibung buchen (${eur(recon.diff)})
+          </button>
+        ` : ''}
+      </div>`;
+  }
+
+  async bookDepreciation() {
+    const recon = FA.reconcileSubledger(this.assets, this.ledgerFixedItems);
+    if (recon.diff < 0.01) return this.toast('Keine offene Abschreibung vorhanden.');
+    if (!this.assetAccounts.has('4800')) {
+      return this.toast('Konto 4800 (Abschreibungen) fehlt – bitte zuerst im Tab „Konten“ auf „Standardkonten anlegen“ klicken.');
+    }
+
+    // Haben-Zeilen auf die 14xx-Konten mit positivem Überschuss verteilen (Summe exakt = recon.diff)
+    let remaining = recon.diff;
+    const credits = [];
+    const positives = recon.byAccount.filter(r => r.diff > 0.005);
+    for (let i = 0; i < positives.length && remaining > 0.005; i++) {
+      const r = positives[i];
+      const take = i === positives.length - 1
+        ? Math.round(remaining * 100) / 100
+        : Math.round(Math.min(r.diff, remaining) * 100) / 100;
+      if (take > 0) {
+        credits.push({ account_id: r.accountId, amount: -take, description: `Abschreibung Sachanlagen (${r.accountId})` });
+        remaining = Math.round((remaining - take) * 100) / 100;
+      }
+    }
+    if (remaining > 0.005) {
+      const fallback = recon.byAccount.find(r => r.ledgerBalance > 0)?.accountId || '1490';
+      credits.push({ account_id: fallback, amount: -remaining, description: `Abschreibung Sachanlagen (${fallback})` });
+    }
+
+    const totalDep = Math.round(credits.reduce((s, c) => s + Math.abs(c.amount), 0) * 100) / 100;
+    const today = new Date().toISOString().slice(0, 10);
+    const creditSummary = credits.map(c => `${c.account_id} (${eur(Math.abs(c.amount))})`).join(', ');
+    const ok = await confirmDialog({
+      title: 'Abschreibung ins Hauptbuch buchen?',
+      message: `Am ${today} wird eine Abschreibung über ${eur(totalDep)} gebucht: Soll 4800 (Abschreibungen) an Haben ${creditSummary}.`,
+      confirmLabel: 'Abschreibung buchen'
+    });
+    if (!ok) return;
+
+    const items = [
+      { account_id: '4800', amount: totalDep, description: 'Planmäßige Abschreibung Sachanlagen (Nebenbuch)' },
+      ...credits
+    ];
+
+    try {
+      const { error } = await callWithRetry(
+        () => this.sb.rpc('fin_post_document', {
+          p_doc_date: today,
+          p_posting_date: today,
+          p_merchant_id: null,
+          p_total_amount: totalDep,
+          p_status: 'cleared',
+          p_source: 'manual',
+          p_raw_hash: null,
+          p_ember_receipt_id: null,
+          p_items: items
+        }),
+        { timeoutMs: 20000, retries: 0, label: 'Abschreibung buchen' }
+      );
+      if (error) throw error;
+      this.toast(`Abschreibung über ${eur(totalDep)} gebucht.`);
+      await this.load();
+      this.render();
+    } catch (e) {
+      this.toast('Abschreibung fehlgeschlagen: ' + (e.message || e));
+    }
   }
 
   renderGroup(catKey, items) {
@@ -242,7 +361,7 @@ export class AssetsController {
     const a = this.modalAsset;
     const isAuto = a.valuation_model !== 'MANUAL_CONSTANT';
     const catOpts = Object.values(FA.ASSET_CATEGORIES)
-      .map(c => `<option value="${c.id}" ${a.category === c.id ? 'selected' : ''}>${c.icon} ${esc(c.label)}</option>`).join('');
+      .map(c => `<option value="${c.id}" ${a.category === c.id ? 'selected' : ''}>${c.icon} ${esc(c.label)} (Kto ${FA.defaultAccountForCategory(c.id)})</option>`).join('');
     const lifeVal = Number(a.useful_life_years) || 10;
     const txOpts = `<option value="">— Keine Verknüpfung —</option>` + this.recentExpenses
       .map(d => `<option value="${esc(d.id)}" ${a.linked_transaction_id === d.id ? 'selected' : ''}>${esc(this.txLabel(d.id))}</option>`).join('');

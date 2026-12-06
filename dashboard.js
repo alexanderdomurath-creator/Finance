@@ -126,12 +126,13 @@ export class DashboardController {
     const old = prev ? R.summarize(docs, map, prev) : null;
     const clearing = R.openClearing(docs);
     const nw = R.netWorth(docs, map, this.realAssets);
-    const hasRealAssets = this.realAssets.length > 0;
+    const hasRealAssets = this.realAssets.length > 0 || Math.abs(nw.fixedAssets || 0) >= 0.005;
     const showTotalNw = hasRealAssets && this.includeRealAssets;
     const nwDisplay = showTotalNw ? nw.totalNet : nw.liquidNet;
+    const effectiveReal = nw.realAssets > 0 ? nw.realAssets : (nw.fixedAssets || 0);
     const nwSub = showTotalNw
-      ? `Konten ${eur0(nw.assets)} · Sachwerte ${eur0(nw.realAssets)} · Schulden ${eur0(nw.liabilities)}`
-      : `Konten ${eur0(nw.assets)} · Schulden ${eur0(nw.liabilities)}`;
+      ? `Konten ${eur0(nw.liquidAssets)} · Sachwerte ${eur0(effectiveReal)} · Schulden ${eur0(nw.liabilities)}`
+      : `Konten ${eur0(nw.liquidAssets)} · Schulden ${eur0(nw.liabilities)}`;
     const bal = R.balances(docs);
     const seriesFrom = range.kind === 'all' ? R.addMonths(range.toMonth, -Math.min(35, Math.max(11, R.monthRange(range.fromMonth, range.toMonth).length - 1))) : range.kind === 'last12' ? range.fromMonth : R.addMonths(range.toMonth, -11);
     const series = R.monthlySeries(docs, map, seriesFrom, range.toMonth);

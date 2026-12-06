@@ -198,22 +198,30 @@
     return b;
   }
 
+  const FIXED_ASSET_ID = /^14\d{2}$/;
+
   /**
    * Nettovermögen aus dem Hauptbuch: Summe der Aktiv- und Passivkonten (Kartenschuld ist negativ).
    * Offene, noch nicht von der Bank abgebuchte Kassenbons (1900, negativ) zählen als Verbindlichkeit mit.
    * Optional: `realAssets` (Array aus fin_assets oder vorab berechneter Gesamtwert) für totalNet.
+   * Sachanlagen-Konten (14xx) werden bei `realAssets != null` als Abstimmkonten vom liquiden Vermögen getrennt
+   * und nicht doppelt zum Nebenbuch-Zeitwert addiert.
    */
   function netWorth(docs, accounts, realAssets = null) {
     const map = accounts instanceof Map ? accounts : accountMap(accounts);
-    let assets = 0, liabilities = 0;
+    let assets = 0, fixedAssets = 0, liabilities = 0;
     for (const [id, v] of balances(docs)) {
       const a = accInfo(map, id);
-      if (a.cls === 'asset') assets += v; else if (a.cls === 'liability') liabilities += v;
+      if (a.cls === 'asset') {
+        assets += v;
+        if (FIXED_ASSET_ID.test(String(id))) fixedAssets += v;
+      } else if (a.cls === 'liability') liabilities += v;
     }
-    const liquidNet = r2(assets + liabilities);
     if (realAssets == null) {
-      return { assets: r2(assets), liabilities: r2(liabilities), net: liquidNet };
+      return { assets: r2(assets), liabilities: r2(liabilities), net: r2(assets + liabilities) };
     }
+    const liquidAssets = r2(assets - fixedAssets);
+    const liquidNet = r2(liquidAssets + liabilities);
     let realTotal = 0;
     if (typeof realAssets === 'number' && Number.isFinite(realAssets)) {
       realTotal = r2(Math.max(0, realAssets));
@@ -225,13 +233,16 @@
         realTotal = r2(realAssets.reduce((s, a) => s + FA.calculateAssetValue(a), 0));
       }
     }
+    const effectiveReal = realTotal > 0 ? realTotal : r2(fixedAssets);
     return {
       assets: r2(assets),
+      liquidAssets,
+      fixedAssets: r2(fixedAssets),
       liabilities: r2(liabilities),
       net: liquidNet,
       liquidNet,
       realAssets: realTotal,
-      totalNet: r2(liquidNet + realTotal)
+      totalNet: r2(liquidNet + effectiveReal)
     };
   }
 

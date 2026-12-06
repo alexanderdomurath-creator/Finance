@@ -303,4 +303,20 @@ assert.strictEqual(ceRep.rows[0].coded, 200);
 assert.strictEqual(ceRep.rows[0].uncoded, 50);
 assert.deepStrictEqual(ceRep.rows[0].objects.map(o => [o.code, o.ist]), [['MOBIL', 120], ['10001', 80]]);
 
+// Sachanlagen-Abstimmkonto (14xx): kein liquides Vermögen und keine Doppelzählung mit Nebenbuch (realAssets)
+const faAccs = [
+  { id: '1010', name: 'DKB Giro', account_class: 'asset' },
+  { id: '1410', name: 'Fahrräder & Fahrzeuge', account_class: 'asset', parent_id: '1400' }
+];
+const faDocs = [
+  doc('2026-01-01', null, [['1010', 5000], ['2000', -5000]]),
+  doc('2026-02-01', 'Radladen', [['1410', 2000], ['1010', -2000]])
+];
+const faNw = R.netWorth(faDocs, faAccs, [{ purchasePrice: 2000, valuationModel: 'MANUAL_CONSTANT', manualCurrentValue: 1800 }]);
+assert.strictEqual(faNw.liquidAssets, 3000);
+assert.strictEqual(faNw.fixedAssets, 2000);
+assert.strictEqual(faNw.liquidNet, 3000);
+assert.strictEqual(faNw.realAssets, 1800);
+assert.strictEqual(faNw.totalNet, 4800);
+
 console.log('report: alle Tests ok');
