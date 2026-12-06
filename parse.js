@@ -328,6 +328,25 @@
     return true;
   }
 
+  function expandAccountIds(rootId, accounts) {
+    const rootStr = String(rootId || '').trim();
+    if (!rootStr) return new Set();
+    const res = new Set([rootStr]);
+    let added = true;
+    while (added) {
+      added = false;
+      for (const a of accounts || []) {
+        const id = String(a?.id || '');
+        const pid = a?.parent_id != null ? String(a.parent_id) : '';
+        if (id && pid && res.has(pid) && !res.has(id)) {
+          res.add(id);
+          added = true;
+        }
+      }
+    }
+    return res;
+  }
+
   function filterDocuments(docs, filters, findBankItem) {
     const f = filters || {};
     const credQ = String(f.creditor || '').trim().toLowerCase();
@@ -338,7 +357,12 @@
     const toQ = parseDate(f.dateTo) || String(f.dateTo || '').trim();
     const accQ = String(f.account || '').trim();
     const catQ = String(f.category || '').trim();
-    if (!credQ && !purpQ && !amtParsed && !yearQ && !fromQ && !toQ && !accQ && !catQ) return docs;
+    const catSet = catQ
+      ? (f.categoryIds instanceof Set ? f.categoryIds
+        : Array.isArray(f.categoryIds) ? new Set(f.categoryIds.map(String))
+        : new Set([catQ]))
+      : null;
+    if (!credQ && !purpQ && !amtParsed && !yearQ && !fromQ && !toQ && !accQ && !catSet) return docs;
 
     return docs.filter(doc => {
       const bankItem = findBankItem ? findBankItem(doc) : ((doc.fin_document_items || [])[0] || {});
@@ -347,9 +371,9 @@
       if (fromQ && (!d || d < fromQ)) return false;
       if (toQ && (!d || d > toQ)) return false;
       if (accQ && String(bankItem?.account_id || '') !== accQ) return false;
-      if (catQ) {
+      if (catSet) {
         const hasCat = (doc.fin_document_items || []).some(i =>
-          i !== bankItem && (!bankItem?.id || i.id !== bankItem.id) && String(i.account_id || '') === catQ
+          i !== bankItem && (!bankItem?.id || i.id !== bankItem.id) && catSet.has(String(i.account_id || ''))
         );
         if (!hasCat) return false;
       }
@@ -361,6 +385,45 @@
       }
       return true;
     });
+  }
+
+  function filterDocumentsByCostObjects(docs, filters, costObjects, isPaymentAccount) {
+    const f = filters || {};
+    const ccF = String(f.costCenter || '').trim();
+    const ioF = String(f.internalOrder || '').trim();
+    const pcF = String(f.profitCenter || '').trim();
+    if (!ccF && !ioF && !pcF) return docs;
+
+    const coById = new Map((costObjects || []).map(c => [String(c.id), c]));
+    const isPay = isPaymentAccount || (() => false);
+
+    return docs.filter(doc => (doc.fin_document_items || []).some(i => {
+      const coId = i.cost_object_id ? String(i.cost_object_id) : '';
+      const co = coId ? coById.get(coId) : null;
+      const isCounter = String(i.account_id || '') !== '4990' && !isPay(i.account_id);
+
+      if (ccF === 'none') {
+        if (!isCounter || (co && co.type !== 'PROFIT_CENTER')) return false;
+      } else if (ccF) {
+        const matchesDirect = coId === ccF;
+        const matchesParent = co?.type === 'INTERNAL_ORDER' && String(co.parent_cost_object_id || '') === ccF;
+        if (!matchesDirect && !matchesParent) return false;
+      }
+
+      if (ioF === 'none') {
+        if (!isCounter || co?.type === 'INTERNAL_ORDER') return false;
+      } else if (ioF) {
+        if (coId !== ioF) return false;
+      }
+
+      if (pcF === 'none') {
+        if (!isCounter || co?.type === 'PROFIT_CENTER') return false;
+      } else if (pcF) {
+        if (coId !== pcF) return false;
+      }
+
+      return true;
+    }));
   }
 
   // ---------- Dublettenprüfung ----------
@@ -538,7 +601,7 @@
 
   const api = {
     PROFILES, parseNumber, parseDate, shiftDate, extractPurposeDate, effectiveDocDate, stripSensitive, detectProfile, parseRows, looksLikeTransfer, pairTransfers, pairDepotTransfers,
-    extractCreditorAndPurpose, parseAmountFilter, matchesAmountFilter, filterDocuments,
+    extractCreditorAndPurpose, parseAmountFilter, matchesAmountFilter, expandAccountIds, filterDocuments, filterDocumentsByCostObjects,
     findDuplicateGroups, findImportDuplicates
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.FinParse = api;

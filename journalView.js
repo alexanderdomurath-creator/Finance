@@ -5,17 +5,19 @@ import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261206-125';
 import { makePicker, closePicker } from './picker.js?v=20261206-121';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v1';
+const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v2';
 const LOAD_LIMIT_STORAGE_KEY = 'stash_journal_load_limit_v1';
 const VALID_LOAD_LIMITS = new Set(['300', '1000', '3000', 'all']);
-const DEFAULT_VISIBLE_FILTERS = ['creditor', 'purpose', 'amount', 'year', 'dateFrom', 'dateTo', 'costObject'];
+const DEFAULT_VISIBLE_FILTERS = ['creditor', 'purpose', 'amount', 'category', 'costCenter', 'internalOrder', 'profitCenter', 'year', 'dateFrom', 'dateTo'];
 const FILTER_DEFS = [
   { key: 'creditor', label: 'Geschäftspartner' },
   { key: 'purpose', label: 'Verwendungszweck' },
   { key: 'amount', label: 'Betrag' },
   { key: 'account', label: 'Konto' },
-  { key: 'category', label: 'Kategorie / Gegenkonto' },
-  { key: 'costObject', label: 'Kontierung' },
+  { key: 'category', label: 'Gegenkonto' },
+  { key: 'costCenter', label: 'Kostenstelle' },
+  { key: 'internalOrder', label: 'Innenauftrag' },
+  { key: 'profitCenter', label: 'Profit Center' },
   { key: 'year', label: 'Jahr' },
   { key: 'dateFrom', label: 'Datum von' },
   { key: 'dateTo', label: 'Datum bis' }
@@ -32,7 +34,7 @@ export class JournalController {
     this.activeDoc = null;
     this.filterMode = 'active'; // 'active' | 'unassigned' | 'all'
     this.loadLimit = this.loadLoadLimit(); // '300' | '1000' | '3000' | 'all'
-    this.filters = { creditor: '', purpose: '', amount: '', year: '', dateFrom: '', dateTo: '', account: '', category: '' };
+    this.filters = { creditor: '', purpose: '', amount: '', year: '', dateFrom: '', dateTo: '', account: '', category: '', costCenter: '', internalOrder: '', profitCenter: '' };
     this.visibleFilters = this.loadVisibleFilters();
     this.filterConfigOpen = false;
     this.mobileFiltersOpen = false;
@@ -41,7 +43,6 @@ export class JournalController {
     this.loadingAll = false;
     this.fetchToken = 0;
     this.costObjects = [];          // fin_cost_objects (leer, solange die Tabelle fehlt)
-    this.costObjectFilter = '';     // '' = alle, 'none' = ohne Kontierung, sonst cost_object_id
     this.mass = { open: false, merchants: null, merchantIds: [], sourceAccountIds: [], purposeFilter: '', dateFrom: '', dateTo: '', accountId: '', coId: '', accrual: 1, overwrite: false, setDefault: false, preview: null, token: 0 };
     this.coAvailable = false;       // true, sobald fin_cost_objects lesbar ist (auch ohne Einträge)
     this.hasCoColumn = true;        // false, falls fin_document_items.cost_object_id noch nicht existiert
@@ -57,6 +58,7 @@ export class JournalController {
     this._bulkReversing = false;
     this.undoStack = [];
     this._undoing = false;
+    this.pendingDocId = null;
     this.bindModalEvents();
     if (typeof document !== 'undefined') {
       document.addEventListener('keydown', (e) => {
@@ -105,7 +107,8 @@ export class JournalController {
 
   availableFilterDefs() {
     const hasCo = this.costObjects.length > 0 && this.hasCoColumn;
-    return FILTER_DEFS.filter(f => f.key !== 'costObject' || hasCo);
+    const coKeys = new Set(['costCenter', 'internalOrder', 'profitCenter']);
+    return FILTER_DEFS.filter(f => !coKeys.has(f.key) || hasCo);
   }
 
   getSummaryIds() {
@@ -130,6 +133,50 @@ export class JournalController {
     await this.loadCostObjects();
     await this.loadRules();
     await this.refresh();
+    if (this.pendingDocId) {
+      const targetId = this.pendingDocId;
+      this.pendingDocId = null;
+      await this.focusDocument(targetId);
+    }
+  }
+
+  async focusDocument(docId) {
+    if (!docId) return;
+    const idStr = String(docId);
+    let doc = this.rawDocuments.find(d => String(d.id) === idStr);
+    if (!doc) {
+      const coCol = this.hasCoColumn && this.coAvailable ? ', cost_object_id, accrual_months' : '';
+      const { data, error } = await this.sb
+        .from('fin_documents')
+        .select(`
+          id, doc_date, posting_date, total_amount, status, source, ember_receipt_id,
+          fin_merchants ( id, name, default_account_id ),
+          fin_document_items ( id, line_no, account_id, amount, description${coCol} )
+        `)
+        .eq('id', docId)
+        .maybeSingle();
+      if (error) {
+        this.onNotify('Beleg konnte nicht geladen werden: ' + (error.message || error));
+        return;
+      }
+      doc = data;
+    }
+    if (!doc) {
+      this.onNotify('Beleg nicht gefunden.');
+      return;
+    }
+    if (doc.status === 'reversed') {
+      this.onNotify('Dieser Beleg wurde bereits storniert.');
+      return;
+    }
+    const escId = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(idStr) : idStr.replace(/"/g, '\\"');
+    const row = this.container?.querySelector(`.doc-row[data-doc-id="${escId}"]`);
+    if (row) {
+      row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      row.classList.add('ring-2', 'ring-emerald-500/80', 'bg-zinc-800/60');
+      setTimeout(() => row.classList.remove('ring-2', 'ring-emerald-500/80', 'bg-zinc-800/60'), 2500);
+    }
+    this.openModal(doc);
   }
 
   async loadCostObjects() {
@@ -237,6 +284,69 @@ export class JournalController {
       .concat(openCo.filter(c => c.type !== 'COST_CENTER' && c.type !== 'INTERNAL_ORDER' && c.type !== 'PROFIT_CENTER').map(c => ({ value: c.id, label: `${c.code} – ${c.name}`, group: 'Sonstige' })));
   }
 
+  // Drei getrennte Kontierungs-Picker (Kostenstelle, Innenauftrag, Profit Center) in slot einhängen.
+  // Gibt { setCoId(id), getCoId() } zurück.
+  mountCoTriplePickers(slot, { coId = '', refDate = '', onChange = null, allowClosed = false, wrapCls = 'flex-1 min-w-[7.5rem]' } = {}) {
+    const byId = id => this.costObjects.find(c => c.id === id);
+    const state = { cc: '', io: '', pc: '' };
+    const setFromId = (id) => {
+      state.cc = ''; state.io = ''; state.pc = '';
+      const cur = id ? byId(id) : null;
+      if (cur?.type === 'INTERNAL_ORDER') { state.io = cur.id; state.cc = cur.parent_cost_object_id || ''; }
+      else if (cur?.type === 'PROFIT_CENTER') state.pc = cur.id;
+      else if (id) state.cc = id;
+    };
+    setFromId(coId);
+    const getCoId = () => state.io || state.cc || state.pc || '';
+    const emit = () => { if (onChange) onChange(getCoId()); };
+
+    const render = () => {
+      slot.querySelector('.cc-wrap')?.remove();
+      slot.querySelector('.io-wrap')?.remove();
+      slot.querySelector('.pc-wrap')?.remove();
+      const closedTag = c => c.status === 'CLOSED' ? ' (abgeschlossen)' : '';
+      const isAllowed = (c, selectedId) => c.status !== 'CLOSED' || (allowClosed && c.id === selectedId);
+      const ccOpts = [{ value: '', label: 'Keine Kostenstelle' }].concat(this.costObjects
+        .filter(c => c.type === 'COST_CENTER' && isAllowed(c, state.cc))
+        .map(c => ({ value: c.id, label: `${c.code} – ${c.name}${closedTag(c)}` })));
+      const ioOpts = window.FinReport?.buildInternalOrderOptions
+        ? window.FinReport.buildInternalOrderOptions(this.costObjects, { selectedId: allowClosed ? state.io : '', parentCcId: state.cc, refDate })
+        : [{ value: '', label: 'Kein Innenauftrag' }].concat(this.costObjects
+            .filter(c => c.type === 'INTERNAL_ORDER' && isAllowed(c, state.io) && (!state.cc || c.parent_cost_object_id === state.cc || c.id === state.io))
+            .map(c => ({ value: c.id, label: `${c.code} · ${c.name}${closedTag(c)}` })));
+      const pcOpts = [{ value: '', label: 'Kein Profit Center' }].concat(this.costObjects
+        .filter(c => c.type === 'PROFIT_CENTER' && isAllowed(c, state.pc))
+        .map(c => ({ value: c.id, label: `${c.code} – ${c.name}${closedTag(c)}` })));
+      const ccP = makePicker({ cls: 'co-cc', options: ccOpts, value: state.cc, wrapCls: `cc-wrap ${wrapCls}`, btnCls: 'text-xs text-sky-200' });
+      const ioP = makePicker({ cls: 'co-io', options: ioOpts, value: state.io, wrapCls: `io-wrap ${wrapCls}`, btnCls: 'text-xs text-sky-200' });
+      const pcP = makePicker({ cls: 'co-pc', options: pcOpts, value: state.pc, wrapCls: `pc-wrap ${wrapCls}`, btnCls: 'text-xs text-sky-200' });
+      ccP.querySelector('input').addEventListener('change', ev => {
+        state.cc = ev.target.value;
+        if (state.cc) state.pc = '';
+        if (state.io && state.cc && byId(state.io)?.parent_cost_object_id !== state.cc) state.io = '';
+        render();
+        emit();
+      });
+      ioP.querySelector('input').addEventListener('change', ev => {
+        state.io = ev.target.value;
+        if (state.io) { state.cc = byId(state.io)?.parent_cost_object_id || ''; state.pc = ''; }
+        render();
+        emit();
+      });
+      pcP.querySelector('input').addEventListener('change', ev => {
+        state.pc = ev.target.value;
+        if (state.pc) { state.cc = ''; state.io = ''; }
+        render();
+        emit();
+      });
+      slot.prepend(pcP);
+      slot.prepend(ioP);
+      slot.prepend(ccP);
+    };
+    render();
+    return { setCoId: (id) => { setFromId(id); render(); }, getCoId };
+  }
+
   orderMonthSelectHtml(cls, selectedMonth = '') {
     const months = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
     return `<select class="${cls}">` +
@@ -341,7 +451,8 @@ export class JournalController {
     const f = this.filters;
     return !!(
       f.creditor.trim() || f.purpose.trim() || f.amount.trim() ||
-      f.year || f.dateFrom || f.dateTo || f.account || f.category || this.costObjectFilter
+      f.year || f.dateFrom || f.dateTo || f.account || f.category ||
+      f.costCenter || f.internalOrder || f.profitCenter
     );
   }
 
@@ -446,17 +557,17 @@ export class JournalController {
 
   applyFilters(updateDom = true) {
     let docs = this.rawDocuments;
-    if (this.costObjectFilter) {
-      const f = this.costObjectFilter;
-      docs = docs.filter(d => (d.fin_document_items || []).some(i => f === 'none'
-        ? !i.cost_object_id && i.account_id !== '4990' && !this.isPaymentAccount(i.account_id)
-        : i.cost_object_id === f));
+    if (window.FinParse?.filterDocumentsByCostObjects) {
+      docs = window.FinParse.filterDocumentsByCostObjects(docs, this.filters, this.costObjects, (id) => this.isPaymentAccount(id));
     }
     if (this.filterMode === 'unassigned') {
       docs = docs.filter(d => (d.fin_document_items || []).some(i => i.account_id === '4990'));
     }
     if (window.FinParse?.filterDocuments) {
-      docs = window.FinParse.filterDocuments(docs, this.filters, (d) => this.findBankItem(d));
+      const filters = this.filters.category && window.FinParse.expandAccountIds
+        ? { ...this.filters, categoryIds: window.FinParse.expandAccountIds(this.filters.category, this.accounts) }
+        : this.filters;
+      docs = window.FinParse.filterDocuments(docs, filters, (d) => this.findBankItem(d));
     }
     docs = [...docs].sort((a, b) => {
       const da = this.getDisplayDate(a);
@@ -497,28 +608,35 @@ export class JournalController {
     const opt = a => `<option value="${esc(a.id)}" ${this.filters.category === a.id ? 'selected' : ''}>${esc(a.id)} ${esc(a.name)}${sumIds.has(a.id) ? ' (Sammelkonto)' : ''}</option>`;
     const groups = new Map([['Ergebniskonten', []], ['Bilanzkonten', []], ['Sonstige Konten', []]]);
     for (const a of this.accounts) groups.get(this.accountGroup(a)).push(a);
-    return `<option value="">Alle Kategorien / Gegenkonten</option>` + [...groups.entries()]
+    return `<option value="">Alle Gegenkonten</option>` + [...groups.entries()]
       .filter(([, list]) => list.length)
       .map(([g, list]) => `<optgroup label="${esc(g)}">${list.map(opt).join('')}</optgroup>`)
       .join('');
   }
 
-  renderCostObjectOptions() {
-    const opt = c => {
-      const p = c.type === 'INTERNAL_ORDER' ? this.orderPeriodText(c) : '';
-      return `<option value="${esc(c.id)}" ${this.costObjectFilter === c.id ? 'selected' : ''}>${esc(c.code)} – ${esc(c.name)}${p ? ` (${esc(p)})` : ''}${c.status === 'CLOSED' ? ' (abgeschlossen)' : ''}</option>`;
-    };
+  renderCostCenterOptions() {
     const ccs = this.costObjects.filter(c => c.type === 'COST_CENTER');
+    return `<option value="">Alle Kostenstellen</option>
+      <option value="none" ${this.filters.costCenter === 'none' ? 'selected' : ''}>Ohne Kostenstelle</option>
+      ${ccs.map(c => `<option value="${esc(c.id)}" ${this.filters.costCenter === c.id ? 'selected' : ''}>${esc(c.code)} – ${esc(c.name)}${c.status === 'CLOSED' ? ' (abgeschlossen)' : ''}</option>`).join('')}`;
+  }
+
+  renderInternalOrderOptions() {
     const iosRaw = this.costObjects.filter(c => c.type === 'INTERNAL_ORDER');
     const ios = window.FinReport?.sortInternalOrdersByProximity ? window.FinReport.sortInternalOrdersByProximity(iosRaw, '') : iosRaw;
+    return `<option value="">Alle Innenaufträge</option>
+      <option value="none" ${this.filters.internalOrder === 'none' ? 'selected' : ''}>Ohne Innenauftrag</option>
+      ${ios.map(c => {
+        const p = this.orderPeriodText(c);
+        return `<option value="${esc(c.id)}" ${this.filters.internalOrder === c.id ? 'selected' : ''}>${esc(c.code)} – ${esc(c.name)}${p ? ` (${esc(p)})` : ''}${c.status === 'CLOSED' ? ' (abgeschlossen)' : ''}</option>`;
+      }).join('')}`;
+  }
+
+  renderProfitCenterOptions() {
     const pcs = this.costObjects.filter(c => c.type === 'PROFIT_CENTER');
-    const rest = this.costObjects.filter(c => c.type !== 'COST_CENTER' && c.type !== 'INTERNAL_ORDER' && c.type !== 'PROFIT_CENTER');
-    return `<option value="">Alle Kontierungen</option>
-      <option value="none" ${this.costObjectFilter === 'none' ? 'selected' : ''}>Ohne Kontierung</option>
-      ${ccs.length ? `<optgroup label="Kostenstellen">${ccs.map(opt).join('')}</optgroup>` : ''}
-      ${ios.length ? `<optgroup label="Innenaufträge">${ios.map(opt).join('')}</optgroup>` : ''}
-      ${pcs.length ? `<optgroup label="Profit Center">${pcs.map(opt).join('')}</optgroup>` : ''}
-      ${rest.map(opt).join('')}`;
+    return `<option value="">Alle Profit Center</option>
+      <option value="none" ${this.filters.profitCenter === 'none' ? 'selected' : ''}>Ohne Profit Center</option>
+      ${pcs.map(c => `<option value="${esc(c.id)}" ${this.filters.profitCenter === c.id ? 'selected' : ''}>${esc(c.code)} – ${esc(c.name)}${c.status === 'CLOSED' ? ' (abgeschlossen)' : ''}</option>`).join('')}`;
   }
 
   renderFilterField(key) {
@@ -545,13 +663,23 @@ export class JournalController {
         </div>`;
       case 'category':
         return `<div>
-          <label for="f-category" class="block text-[11px] text-zinc-400 mb-1">Kategorie / Gegenkonto</label>
+          <label for="f-category" class="block text-[11px] text-zinc-400 mb-1">Gegenkonto</label>
           <select id="f-category" class="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-100">${this.renderCategoryOptions()}</select>
         </div>`;
-      case 'costObject':
+      case 'costCenter':
         return `<div>
-          <label for="f-cost-object" class="block text-[11px] text-zinc-400 mb-1">Kontierung</label>
-          <select id="f-cost-object" class="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-100">${this.renderCostObjectOptions()}</select>
+          <label for="f-cost-center" class="block text-[11px] text-zinc-400 mb-1">Kostenstelle</label>
+          <select id="f-cost-center" class="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-100">${this.renderCostCenterOptions()}</select>
+        </div>`;
+      case 'internalOrder':
+        return `<div>
+          <label for="f-internal-order" class="block text-[11px] text-zinc-400 mb-1">Innenauftrag</label>
+          <select id="f-internal-order" class="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-100">${this.renderInternalOrderOptions()}</select>
+        </div>`;
+      case 'profitCenter':
+        return `<div>
+          <label for="f-profit-center" class="block text-[11px] text-zinc-400 mb-1">Profit Center</label>
+          <select id="f-profit-center" class="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-100">${this.renderProfitCenterOptions()}</select>
         </div>`;
       case 'year':
         return `<div>
@@ -575,7 +703,7 @@ export class JournalController {
 
   activeFilterCount() {
     return this.availableFilterDefs()
-      .filter(f => f.key === 'costObject' ? !!this.costObjectFilter : !!this.filters[f.key])
+      .filter(f => !!this.filters[f.key])
       .length;
   }
 
@@ -590,7 +718,7 @@ export class JournalController {
         </div>` : ''}
         <div id="filter-fields-wrap" class="flex flex-wrap items-end gap-2">
           ${activeDefs.length
-            ? `<div class="flex-1 min-w-0 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 items-end">${activeDefs.map(f => this.renderFilterField(f.key)).join('')}</div>`
+            ? `<div class="flex-1 min-w-0 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 items-end">${activeDefs.map(f => this.renderFilterField(f.key)).join('')}</div>`
             : '<div class="flex-1 text-xs text-zinc-500 py-1">Keine Filter eingeblendet – über das Zahnrad aktivieren.</div>'}
           <div id="filter-config-wrap" class="relative flex items-center gap-1.5 shrink-0 ml-auto">
             <button id="btn-filter-reset" type="button" title="Filter zurücksetzen" class="${this.hasActiveSearch() ? '' : 'hidden '}hidden sm:inline-flex px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs text-zinc-300 shrink-0">✕</button>
@@ -622,7 +750,7 @@ export class JournalController {
 
   countLabel() {
     if (this.loadingAll) return 'Lade alle Belege…';
-    if (this.hasActiveSearch() || this.costObjectFilter || this.filterMode === 'unassigned') {
+    if (this.hasActiveSearch() || this.filterMode === 'unassigned') {
       return `${this.documents.length} von ${this.rawDocuments.length} Belegen`;
     }
     return this.hasMoreDocs ? `Letzte ${this.documents.length} Belege` : `${this.documents.length} Belege`;
@@ -638,8 +766,7 @@ export class JournalController {
     if (resetMobileBtn) resetMobileBtn.classList.toggle('hidden', !hasSearch);
     const mobileFilterBtn = this.container?.querySelector('#btn-mobile-filters');
     if (mobileFilterBtn) {
-      const defs = this.availableFilterDefs();
-      const activeCount = defs.filter(f => f.key === 'costObject' ? !!this.costObjectFilter : !!this.filters[f.key]).length;
+      const activeCount = this.activeFilterCount();
       const span = mobileFilterBtn.querySelector('span');
       if (span) span.textContent = `Filter${activeCount > 0 ? ` (${activeCount})` : ''}`;
       mobileFilterBtn.classList.toggle('border-emerald-500/60', activeCount > 0);
@@ -1126,19 +1253,16 @@ export class JournalController {
     bindSearch('#f-amount', 'amount', 'input');
     bindSearch('#f-account', 'account', 'change');
     bindSearch('#f-category', 'category', 'change');
+    bindSearch('#f-cost-center', 'costCenter', 'change');
+    bindSearch('#f-internal-order', 'internalOrder', 'change');
+    bindSearch('#f-profit-center', 'profitCenter', 'change');
     bindSearch('#f-year', 'year', 'change');
     bindSearch('#f-date-from', 'dateFrom', 'change');
     bindSearch('#f-date-to', 'dateTo', 'change');
 
-    this.container.querySelector('#f-cost-object')?.addEventListener('change', (e) => {
-      this.costObjectFilter = e.target.value;
-      onSearchChange();
-    });
-
     const resetFilters = () => {
-      this.filters = { creditor: '', purpose: '', amount: '', year: '', dateFrom: '', dateTo: '', account: '', category: '' };
-      this.costObjectFilter = '';
-      ['#f-creditor', '#f-purpose', '#f-amount', '#f-account', '#f-category', '#f-cost-object', '#f-year', '#f-date-from', '#f-date-to'].forEach(sel => {
+      this.filters = { creditor: '', purpose: '', amount: '', year: '', dateFrom: '', dateTo: '', account: '', category: '', costCenter: '', internalOrder: '', profitCenter: '' };
+      ['#f-creditor', '#f-purpose', '#f-amount', '#f-account', '#f-category', '#f-cost-center', '#f-internal-order', '#f-profit-center', '#f-year', '#f-date-from', '#f-date-to'].forEach(sel => {
         const el = this.container.querySelector(sel);
         if (el) el.value = '';
       });
@@ -1168,8 +1292,7 @@ export class JournalController {
       // Versteckte Filter zurücksetzen
       for (const def of this.availableFilterDefs()) {
         if (!this.visibleFilters.has(def.key)) {
-          if (def.key === 'costObject') this.costObjectFilter = '';
-          else this.filters[def.key] = '';
+          this.filters[def.key] = '';
         }
       }
       refreshFilterBar();
@@ -1183,8 +1306,7 @@ export class JournalController {
           this.visibleFilters.add(key);
         } else {
           this.visibleFilters.delete(key);
-          if (key === 'costObject') this.costObjectFilter = '';
-          else this.filters[key] = '';
+          this.filters[key] = '';
         }
         this.saveVisibleFilters();
         refreshFilterBar();
@@ -1817,11 +1939,13 @@ export class JournalController {
           <input type="checkbox" id="pp-select-all" class="rounded bg-zinc-800 border-zinc-700 text-emerald-500">
           <span id="pp-select-label">Alle wählen</span>
         </label>
-        <div id="pp-batch-acc" class="col-span-12 ${withCo ? 'sm:col-span-4' : 'sm:col-span-6'} min-w-0"></div>
-        ${withCo ? `<div class="col-span-9 sm:col-span-3 flex items-center gap-1 min-w-0"><div id="pp-batch-co" class="flex-1 min-w-0"></div><button type="button" id="pp-new-co-btn" class="shrink-0 px-2 py-1.5 text-xs rounded border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-emerald-400" title="Neues Kontierungsobjekt anlegen">+ Neu</button></div>
-        <label class="col-span-3 sm:col-span-2 flex items-center justify-end gap-1 text-xs text-zinc-400">auf
+        <div id="pp-batch-acc" class="col-span-12 ${withCo ? 'sm:col-span-7' : 'sm:col-span-9'} min-w-0"></div>
+        ${withCo ? `<label class="col-span-12 sm:col-span-2 flex items-center sm:justify-end gap-1 text-xs text-zinc-400">auf
           <input id="pp-batch-accrual" type="number" min="1" step="1" value="${Number(this.ppBatch.accrual) || 1}" class="w-12 bg-zinc-900 border border-zinc-700 rounded px-1.5 py-1.5 text-xs font-mono text-right text-white">Mon.
-        </label>` : ''}
+        </label>
+        <div id="pp-batch-co-slot" class="col-span-12 flex flex-col sm:flex-row sm:flex-wrap gap-1.5 min-w-0">
+          <button type="button" id="pp-new-co-btn" class="order-last shrink-0 px-2.5 py-1.5 text-xs rounded border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-emerald-400" title="Kostenstelle, Innenauftrag oder Profit Center neu anlegen">+ Neu</button>
+        </div>` : ''}
       </div>
       ${withCo ? this.newCoFormHtml('pp-new-co') : ''}
       <div class="flex flex-wrap items-center justify-between gap-2">
@@ -1869,21 +1993,20 @@ export class JournalController {
     const withCo = this.coAvailable && this.hasCoColumn;
     const accOpts = [{ value: '', label: this.hasRules ? 'Konto (oder per Regel)…' : 'Konto wählen…' }]
       .concat(this.groupedAccountOptions({ exclude: ['4990'] }));
-    const aPicker = makePicker({ cls: 'pp-batch-account', options: accOpts, value: this.ppBatch.accountId, wrapCls: `col-span-12 ${withCo ? 'sm:col-span-4' : 'sm:col-span-6'} min-w-0`, btnCls: 'text-xs text-white' });
+    const aPicker = makePicker({ cls: 'pp-batch-account', options: accOpts, value: this.ppBatch.accountId, wrapCls: `col-span-12 ${withCo ? 'sm:col-span-7' : 'sm:col-span-9'} min-w-0`, btnCls: 'text-xs text-white' });
     bar.querySelector('#pp-batch-acc')?.replaceWith(aPicker);
     aPicker.addEventListener('change', e => { this.ppBatch.accountId = e.target.value; updateUi(); });
 
     if (withCo) {
-      const mountCoPicker = () => {
-        const cPicker = makePicker({ cls: 'pp-batch-co', options: this.groupedCoOptions(), value: this.ppBatch.coId, wrapCls: 'pp-batch-co-wrap flex-1 min-w-0', btnCls: 'text-xs text-sky-200' });
-        bar.querySelector('#pp-batch-co, .pp-batch-co-wrap')?.replaceWith(cPicker);
-        cPicker.addEventListener('change', e => { this.ppBatch.coId = e.target.value; updateUi(); });
-      };
-      mountCoPicker();
+      const coSlot = bar.querySelector('#pp-batch-co-slot');
+      const coCtrl = coSlot ? this.mountCoTriplePickers(coSlot, {
+        coId: this.ppBatch.coId,
+        onChange: id => { this.ppBatch.coId = id; updateUi(); }
+      }) : null;
       this.bindNewCoForm(bar.querySelector('.pp-new-co'), bar.querySelector('#pp-new-co-btn'), {
         onCreated: co => {
           this.ppBatch.coId = co.id;
-          mountCoPicker();
+          coCtrl?.setCoId(co.id);
           updateUi();
         }
       });
@@ -2253,11 +2376,13 @@ export class JournalController {
           <input id="mass-date-to" type="date" aria-label="Datum bis" value="${esc(m.dateTo)}" class="flex-1 min-w-0 bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs text-white">
         </div>
         <div class="hidden sm:block sm:col-span-6"></div>
-        <div id="mass-a" class="col-span-12 ${withCo ? 'sm:col-span-6' : ''} min-w-0"></div>
-        ${withCo ? `<div class="col-span-12 sm:col-span-4 flex items-center gap-1 min-w-0"><div id="mass-c" class="flex-1 min-w-0"></div><button type="button" id="mass-new-co-btn" class="shrink-0 px-2 py-1.5 text-xs rounded border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-emerald-400" title="Neues Kontierungsobjekt anlegen">+ Neu</button></div>
-        <label class="col-span-12 sm:col-span-2 flex items-center sm:justify-end gap-1.5 text-xs text-zinc-400">auf
+        <div id="mass-a" class="col-span-12 ${withCo ? 'sm:col-span-10' : ''} min-w-0"></div>
+        ${withCo ? `<label class="col-span-12 sm:col-span-2 flex items-center sm:justify-end gap-1.5 text-xs text-zinc-400">auf
           <input id="mass-accrual" type="number" min="1" step="1" value="${Number(m.accrual) || 1}" class="w-14 bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs font-mono text-right text-white">Mon.
         </label>
+        <div id="mass-c-slot" class="col-span-12 flex flex-col sm:flex-row sm:flex-wrap gap-1.5 min-w-0">
+          <button type="button" id="mass-new-co-btn" class="order-last shrink-0 px-2.5 py-1.5 text-xs rounded border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-emerald-400" title="Kostenstelle, Innenauftrag oder Profit Center neu anlegen">+ Neu</button>
+        </div>
         ${this.newCoFormHtml('mass-new-co col-span-12')}` : ''}
       </div>
       <label class="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer"><input id="mass-overwrite" type="checkbox" class="rounded bg-zinc-800 border-zinc-700 text-emerald-500" ${m.overwrite ? 'checked' : ''}>Bereits zugeordnete / kontierte Positionen überschreiben</label>
@@ -2359,21 +2484,20 @@ export class JournalController {
     srcAccPicker.addEventListener('change', () => { m.sourceAccountIds = srcAccPicker.getValues(); loadPreview(); });
 
     const accOpts = [{ value: '', label: withCo ? 'Zielkonto wählen (optional)…' : 'Zielkonto wählen…' }].concat(selectableAccounts);
-    const aPicker = makePicker({ cls: 'mass-account', options: accOpts, value: m.accountId, wrapCls: `col-span-12 ${withCo ? 'sm:col-span-6' : ''} min-w-0`, btnCls: 'text-xs text-white' });
+    const aPicker = makePicker({ cls: 'mass-account', options: accOpts, value: m.accountId, wrapCls: `col-span-12 ${withCo ? 'sm:col-span-10' : ''} min-w-0`, btnCls: 'text-xs text-white' });
     q('#mass-a').replaceWith(aPicker);
     aPicker.addEventListener('change', e => { m.accountId = e.target.value; updatePreview(); });
 
     if (withCo) {
-      const mountMassCo = () => {
-        const cPicker = makePicker({ cls: 'mass-co', options: this.groupedCoOptions(), value: m.coId, wrapCls: 'mass-c-wrap flex-1 min-w-0', btnCls: 'text-xs text-sky-200' });
-        host.querySelector('#mass-c, .mass-c-wrap')?.replaceWith(cPicker);
-        cPicker.addEventListener('change', e => { m.coId = e.target.value; updatePreview(); });
-      };
-      mountMassCo();
+      const coSlot = host.querySelector('#mass-c-slot');
+      const coCtrl = coSlot ? this.mountCoTriplePickers(coSlot, {
+        coId: m.coId,
+        onChange: id => { m.coId = id; updatePreview(); }
+      }) : null;
       this.bindNewCoForm(host.querySelector('.mass-new-co'), host.querySelector('#mass-new-co-btn'), {
         onCreated: co => {
           m.coId = co.id;
-          mountMassCo();
+          coCtrl?.setCoId(co.id);
           updatePreview();
         }
       });

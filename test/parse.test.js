@@ -246,5 +246,45 @@ const P = require('../parse.js');
   assert.strictEqual(P.effectiveDocDate(docWithPurposeDate, docWithPurposeDate.fin_document_items[0]), '2026-11-29');
   assert.strictEqual(P.filterDocuments([docWithPurposeDate], { dateFrom: '2026-11-01', dateTo: '2026-11-30' }, d => d.fin_document_items[0]).length, 1);
 
+  // expandAccountIds & Sammelkonto-Filter
+  const testAccounts = [
+    { id: '4300', name: 'Wohnen', parent_id: null },
+    { id: '4310', name: 'Miete', parent_id: '4300' },
+    { id: '4320', name: 'Strom', parent_id: '4300' },
+    { id: '4510', name: 'Lebensmittel', parent_id: null }
+  ];
+  assert.deepStrictEqual([...P.expandAccountIds('4300', testAccounts)].sort(), ['4300', '4310', '4320']);
+  assert.deepStrictEqual([...P.expandAccountIds('4510', testAccounts)], ['4510']);
+  const docMiete = { id: 'm1', fin_document_items: [{ id: 'mb', account_id: '1010', amount: -800 }, { id: 'mc', account_id: '4310', amount: 800 }] };
+  const docEssen = { id: 'e1', fin_document_items: [{ id: 'eb', account_id: '1010', amount: -50 }, { id: 'ec', account_id: '4510', amount: 50 }] };
+  assert.deepStrictEqual(
+    P.filterDocuments([docMiete, docEssen], { category: '4300', categoryIds: P.expandAccountIds('4300', testAccounts) }, d => d.fin_document_items[0]).map(d => d.id),
+    ['m1']
+  );
+
+  // filterDocumentsByCostObjects: Kostenstelle, Innenauftrag, Profit Center getrennt
+  const cos = [
+    { id: 'cc-reisen', code: '5000-REISEN', type: 'COST_CENTER', parent_cost_object_id: null },
+    { id: 'cc-wohnen', code: '1000-WOHNEN', type: 'COST_CENTER', parent_cost_object_id: null },
+    { id: 'io-argentinien', code: '10001', type: 'INTERNAL_ORDER', parent_cost_object_id: 'cc-reisen' },
+    { id: 'pc-beratung', code: 'PC-BERATUNG', type: 'PROFIT_CENTER', parent_cost_object_id: null }
+  ];
+  const isPay = id => id === '1010';
+  const coDocs = [
+    { id: 'd-cc', fin_document_items: [{ account_id: '1010', amount: -800 }, { account_id: '4310', amount: 800, cost_object_id: 'cc-wohnen' }] },
+    { id: 'd-io', fin_document_items: [{ account_id: '1010', amount: -500 }, { account_id: '4540', amount: 500, cost_object_id: 'io-argentinien' }] },
+    { id: 'd-pc', fin_document_items: [{ account_id: '1010', amount: 1200 }, { account_id: '3000', amount: -1200, cost_object_id: 'pc-beratung' }] },
+    { id: 'd-none', fin_document_items: [{ account_id: '1010', amount: -20 }, { account_id: '4510', amount: 20, cost_object_id: null }] },
+    { id: 'd-4990', fin_document_items: [{ account_id: '1010', amount: -15 }, { account_id: '4990', amount: 15, cost_object_id: null }] }
+  ];
+  assert.deepStrictEqual(P.filterDocumentsByCostObjects(coDocs, { costCenter: 'cc-reisen' }, cos, isPay).map(d => d.id), ['d-io']);
+  assert.deepStrictEqual(P.filterDocumentsByCostObjects(coDocs, { costCenter: 'cc-wohnen' }, cos, isPay).map(d => d.id), ['d-cc']);
+  assert.deepStrictEqual(P.filterDocumentsByCostObjects(coDocs, { internalOrder: 'io-argentinien' }, cos, isPay).map(d => d.id), ['d-io']);
+  assert.deepStrictEqual(P.filterDocumentsByCostObjects(coDocs, { profitCenter: 'pc-beratung' }, cos, isPay).map(d => d.id), ['d-pc']);
+  assert.deepStrictEqual(P.filterDocumentsByCostObjects(coDocs, { costCenter: 'cc-reisen', internalOrder: 'io-argentinien' }, cos, isPay).map(d => d.id), ['d-io']);
+  assert.deepStrictEqual(P.filterDocumentsByCostObjects(coDocs, { costCenter: 'none' }, cos, isPay).map(d => d.id), ['d-pc', 'd-none']);
+  assert.deepStrictEqual(P.filterDocumentsByCostObjects(coDocs, { internalOrder: 'none' }, cos, isPay).map(d => d.id), ['d-cc', 'd-pc', 'd-none']);
+  assert.deepStrictEqual(P.filterDocumentsByCostObjects(coDocs, { profitCenter: 'none' }, cos, isPay).map(d => d.id), ['d-cc', 'd-io', 'd-none']);
+
   console.log('alle Tests ok');
 })().catch(e => { console.error(e); process.exit(1); });

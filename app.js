@@ -1,14 +1,14 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
-import { LedgerService, diag } from './ledger.js?v=20261206-125';
-import { BankImporter, BANK_PROFILES } from './importer.js?v=20261206-125';
-import { JournalController } from './journalView.js?v=20261206-125';
-import { DashboardController } from './dashboard.js?v=20261206-125';
-import { CostObjectController } from './costObjects.js?v=20261206-125';
-import { AssetsController } from './assetsView.js?v=20261206-125';
-import { CarbonController } from './carbonView.js?v=20261206-125';
-import { showDrilldown } from './drilldown.js?v=20261206-125';
-import { AI_DEFAULTS, getAiConfig } from './aiSuggest.js?v=20261206-125';
-import { ChatController } from './chatView.js?v=20261206-125';
+import { LedgerService, diag } from './ledger.js?v=20261206-126';
+import { BankImporter, BANK_PROFILES } from './importer.js?v=20261206-126';
+import { JournalController } from './journalView.js?v=20261206-126';
+import { DashboardController } from './dashboard.js?v=20261206-126';
+import { CostObjectController } from './costObjects.js?v=20261206-126';
+import { AssetsController } from './assetsView.js?v=20261206-126';
+import { CarbonController } from './carbonView.js?v=20261206-126';
+import { showDrilldown } from './drilldown.js?v=20261206-126';
+import { AI_DEFAULTS, getAiConfig } from './aiSuggest.js?v=20261206-126';
+import { ChatController } from './chatView.js?v=20261206-126';
 import { loadUserProfile, saveTimelineSyncKeyToProfile, saveAiConfigToProfile, clearProfileLocalCache, isProfileSyncAvailable } from './profile.js?v=20261206-119';
 
 const APP_VERSION = 'v20261206-125';
@@ -57,8 +57,20 @@ const realAssets = new AssetsController(sb, toast, (list) => {
   dashboard.realAssets = list;
 });
 
-const dashboard = new DashboardController(sb, toast, (tab, filter) => {
-  if (filter) journal.filterMode = filter;
+function openDocumentInJournal(docId) {
+  journal.pendingDocId = docId;
+  journal.filterMode = 'active';
+  currentTab = 'tx';
+  render();
+}
+
+const dashboard = new DashboardController(sb, toast, (tab, navOpts) => {
+  if (typeof navOpts === 'string') {
+    journal.filterMode = navOpts;
+  } else if (navOpts && typeof navOpts === 'object') {
+    if (navOpts.filter) journal.filterMode = navOpts.filter;
+    if (navOpts.docId) journal.pendingDocId = navOpts.docId;
+  }
   currentTab = tab;
   render();
 });
@@ -1703,7 +1715,8 @@ async function renderAccounts() {
       showDrilldown(sb, {
         title: `${acc.id} – ${acc.name}`,
         subtitle: ids.length > 1 ? `Belegpositionen inkl. ${ids.length - 1} Unterkonto/-konten · Saldo ${eur(creditNature(acc) ? -(rolled.get(acc.id) || 0) : (rolled.get(acc.id) || 0))}` : `Belegpositionen · Saldo ${eur(creditNature(acc) ? -(rolled.get(acc.id) || 0) : (rolled.get(acc.id) || 0))}`,
-        accountIds: ids, accounts: window.FinReport.accountMap(accounts), creditNature: creditNature(acc)
+        accountIds: ids, accounts: window.FinReport.accountMap(accounts), creditNature: creditNature(acc),
+        onSelectDoc: (docId) => openDocumentInJournal(docId)
       }).catch(e => toast('Drilldown fehlgeschlagen: ' + (e.message || e)));
     };
   });
