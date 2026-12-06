@@ -320,6 +320,7 @@ export class LedgerService {
       );
       if (origErr) throw origErr;
       if (origDoc.status === 'reversed') {
+        diag.add(`reclassifyOrSplitDocument(${origDocId}): Ursprungsbeleg war bereits reversed`);
         throw new Error('Beleg wurde bereits storniert oder umgebucht. Bitte Ansicht aktualisieren.');
       }
 
@@ -330,6 +331,7 @@ export class LedgerService {
       );
       if (revErr) {
         if (/bereits storniert|already reversed/i.test(revErr.message || '')) {
+          diag.add(`reclassifyOrSplitDocument(${origDocId}): fin_reverse_document meldete bereits storniert`);
           throw new Error('Beleg wurde bereits storniert oder umgebucht. Bitte Ansicht aktualisieren.');
         }
         throw revErr;

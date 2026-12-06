@@ -4325,10 +4325,12 @@ export class JournalController {
   }
 
   async saveModalSplits(goNext = false) {
+    if (this._savingModal) return;
     const saveBtn = document.getElementById('btn-save-splits');
     const nextBtn = document.getElementById('btn-save-splits-next');
     const triggerBtn = goNext ? nextBtn : saveBtn;
     if (!triggerBtn || triggerBtn.disabled || !this.activeDoc) return;
+    this._savingModal = true;
     if (saveBtn) saveBtn.disabled = true;
     if (nextBtn) nextBtn.disabled = true;
     try {
@@ -4443,6 +4445,8 @@ export class JournalController {
       }
       this.onNotify('Buchen fehlgeschlagen: ' + (e.message || e));
       this.recalcSplitBalance();
+    } finally {
+      this._savingModal = false;
     }
   }
 }
