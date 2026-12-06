@@ -1,13 +1,13 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
-import { LedgerService, diag } from './ledger.js?v=84';
-import { BankImporter, BANK_PROFILES } from './importer.js?v=84';
-import { JournalController } from './journalView.js?v=84';
-import { DashboardController } from './dashboard.js?v=84';
-import { CostObjectController } from './costObjects.js?v=84';
-import { AssetsController } from './assetsView.js?v=84';
-import { CarbonController } from './carbonView.js?v=84';
-import { showDrilldown } from './drilldown.js?v=84';
-import { AI_DEFAULTS, getAiConfig, setAiConfig, clearAiConfig } from './aiSuggest.js?v=84';
+import { LedgerService, diag } from './ledger.js?v=85';
+import { BankImporter, BANK_PROFILES } from './importer.js?v=85';
+import { JournalController } from './journalView.js?v=85';
+import { DashboardController } from './dashboard.js?v=85';
+import { CostObjectController } from './costObjects.js?v=85';
+import { AssetsController } from './assetsView.js?v=85';
+import { CarbonController } from './carbonView.js?v=85';
+import { showDrilldown } from './drilldown.js?v=85';
+import { AI_DEFAULTS, getAiConfig, setAiConfig, clearAiConfig } from './aiSuggest.js?v=85';
 
 const SUPABASE_URL = 'https://odaxtofsxgzptrmwmpge.supabase.co';           // gleiches Projekt wie Fuel & Flow
 const SUPABASE_ANON_KEY = 'sb_publishable_g6QltrJ_o277vLibdAx8AQ_XY74jXcq'; // publishable Key, Schutz liegt in RLS
@@ -379,26 +379,28 @@ async function loadImportCoverage() {
 }
 
 function renderImportCoverage(box, cov, payAccounts) {
-  const validAccIds = new Set(payAccounts.map(a => String(a.id)));
+  const isCashOnly = a => (/bargeld|wallet|kasse/i.test(String(a.name || '')) || /^12\d{2}$/.test(String(a.id))) && !(cov.accountTotals[String(a.id)] > 0);
+  const importAccounts = payAccounts.filter(a => !isCashOnly(a));
+  const validAccIds = new Set(importAccounts.map(a => String(a.id)));
   if (coverageAccountFilter !== 'all' && !validAccIds.has(coverageAccountFilter)) {
     coverageAccountFilter = 'all';
   }
 
-  const accNameById = new Map(payAccounts.map(a => [String(a.id), a.name]));
-  const importedAccounts = payAccounts.filter(a => (cov.accountTotals[String(a.id)] || 0) > 0);
-  const unimportedAccounts = payAccounts.filter(a => (cov.accountTotals[String(a.id)] || 0) === 0);
+  const accNameById = new Map(importAccounts.map(a => [String(a.id), a.name]));
+  const importedAccounts = importAccounts.filter(a => (cov.accountTotals[String(a.id)] || 0) > 0);
+  const unimportedAccounts = importAccounts.filter(a => (cov.accountTotals[String(a.id)] || 0) === 0);
   const now = new Date();
   const curYear = String(now.getFullYear());
   const curMonth = now.getMonth() + 1;
   const curYm = `${curYear}-${String(curMonth).padStart(2, '0')}`;
   const MONTHS_SHORT = ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
 
-  const filterPills = payAccounts.length > 1 ? `
+  const filterPills = importAccounts.length > 1 ? `
     <div class="flex flex-wrap gap-1.5">
       <button type="button" data-cov-acc="all" class="px-2.5 py-1 rounded-lg text-xs border transition ${coverageAccountFilter === 'all' ? 'bg-emerald-600 border-emerald-500 text-white font-medium' : 'bg-zinc-950 border-zinc-800 text-zinc-300 hover:bg-zinc-800'}">
         Alle Konten <span class="opacity-75">(${cov.totalDocs.toLocaleString('de-DE')})</span>
       </button>
-      ${payAccounts.map(a => {
+      ${importAccounts.map(a => {
         const cnt = cov.accountTotals[String(a.id)] || 0;
         const on = coverageAccountFilter === String(a.id);
         return `<button type="button" data-cov-acc="${esc(a.id)}" class="px-2.5 py-1 rounded-lg text-xs border transition ${on ? 'bg-emerald-600 border-emerald-500 text-white font-medium' : 'bg-zinc-950 border-zinc-800 text-zinc-300 hover:bg-zinc-800'}">
