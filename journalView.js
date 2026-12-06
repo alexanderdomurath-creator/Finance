@@ -63,6 +63,8 @@ export class JournalController {
     this.ppPending = null;          // PayPal-/Amazon-Zahlung (code, date), deren Vorschlag gerade im Split-Editor offen ist
     this.historyIndex = null;       // Zwischenspeicher für Historien-Vorschläge (FinSuggest)
     this.selectedDocIds = new Set();
+    this.lastSelectedDocId = null;
+    this._lastShiftClick = false;
     this._bulkReversing = false;
     this._bulkAssigning = false;
     this.bulkAccountId = '';
@@ -1148,13 +1150,42 @@ export class JournalController {
         if (doc && doc.status !== 'reversed') this.openModal(doc);
       });
     });
+    this.container?.querySelectorAll('.doc-select-wrap').forEach(wrap => {
+      wrap.addEventListener('mousedown', (e) => {
+        this._lastShiftClick = !!e.shiftKey;
+      });
+    });
     this.container?.querySelectorAll('.doc-select').forEach(cb => {
       cb.addEventListener('change', () => {
+        const isShift = this._lastShiftClick;
+        this._lastShiftClick = false;
         const id = String(cb.dataset.docId || '');
         if (!id) return;
-        if (cb.checked) this.selectedDocIds.add(id);
-        else this.selectedDocIds.delete(id);
-        cb.closest('.doc-row')?.classList.toggle('bg-zinc-800/60', cb.checked);
+        const checked = cb.checked;
+        const checkboxes = [...(this.container?.querySelectorAll('.doc-select:not(:disabled)') || [])];
+        const anchorIdx = isShift && this.lastSelectedDocId
+          ? checkboxes.findIndex(el => String(el.dataset.docId || '') === this.lastSelectedDocId)
+          : -1;
+        const currentIdx = checkboxes.indexOf(cb);
+
+        if (isShift && anchorIdx >= 0 && currentIdx >= 0) {
+          const [from, to] = anchorIdx <= currentIdx ? [anchorIdx, currentIdx] : [currentIdx, anchorIdx];
+          for (let i = from; i <= to; i++) {
+            const itemCb = checkboxes[i];
+            const itemId = String(itemCb.dataset.docId || '');
+            if (!itemId) continue;
+            itemCb.checked = checked;
+            if (checked) this.selectedDocIds.add(itemId);
+            else this.selectedDocIds.delete(itemId);
+            itemCb.closest('.doc-row')?.classList.toggle('bg-zinc-800/60', checked);
+          }
+          window.getSelection()?.removeAllRanges();
+        } else {
+          if (checked) this.selectedDocIds.add(id);
+          else this.selectedDocIds.delete(id);
+          cb.closest('.doc-row')?.classList.toggle('bg-zinc-800/60', checked);
+          this.lastSelectedDocId = id;
+        }
         this.updateSelectionUi();
       });
     });
@@ -1229,6 +1260,7 @@ export class JournalController {
     bar.querySelector('#btn-bulk-clear')?.addEventListener('click', () => {
       if (this._bulkReversing || this._bulkAssigning) return;
       this.selectedDocIds.clear();
+      this.lastSelectedDocId = null;
       this.bulkAccountId = '';
       this.bulkCoId = '';
       this.container?.querySelectorAll('.doc-select').forEach(cb => {
@@ -1308,6 +1340,7 @@ export class JournalController {
 
     if (!selectedDocs.length) {
       this.selectedDocIds.clear();
+      this.lastSelectedDocId = null;
       this.updateSelectionUi();
       return;
     }
@@ -1419,6 +1452,7 @@ export class JournalController {
 
     if (!selectedDocs.length) {
       this.selectedDocIds.clear();
+      this.lastSelectedDocId = null;
       this.updateSelectionUi();
       return;
     }
@@ -1472,6 +1506,7 @@ export class JournalController {
       });
 
       this.selectedDocIds.clear();
+      this.lastSelectedDocId = null;
       this.bulkCoId = '';
       this.setJournalProgress(95, 'Belege werden aktualisiert…');
       await this.refresh();
@@ -1492,6 +1527,7 @@ export class JournalController {
     });
     if (!ids.length) {
       this.selectedDocIds.clear();
+      this.lastSelectedDocId = null;
       this.updateSelectionUi();
       return;
     }
@@ -1851,6 +1887,7 @@ export class JournalController {
     this.bindRowClicks();
     this.container.querySelector('#select-all-docs')?.addEventListener('change', (e) => {
       if (this._bulkReversing) return;
+      this.lastSelectedDocId = null;
       const checked = e.target.checked;
       for (const doc of this.documents) {
         if (doc.status === 'reversed') continue;
@@ -3548,7 +3585,7 @@ export class JournalController {
 
     return `
       <div data-doc-id="${esc(doc.id)}" class="doc-row py-2.5 sm:py-3 px-2 flex items-start sm:items-center gap-2.5 sm:gap-4 hover:bg-zinc-800/40 rounded-lg cursor-pointer transition ${isReversed ? 'opacity-50' : ''} ${isSelected ? 'bg-zinc-800/60' : ''}">
-        <label class="doc-select-wrap flex items-center shrink-0 pt-0.5 sm:pt-0 ${isReversed ? 'cursor-not-allowed' : 'cursor-pointer'}" title="${isReversed ? 'Bereits storniert' : 'Beleg auswählen'}">
+        <label class="doc-select-wrap select-none flex items-center shrink-0 pt-0.5 sm:pt-0 ${isReversed ? 'cursor-not-allowed' : 'cursor-pointer'}" title="${isReversed ? 'Bereits storniert' : 'Beleg auswählen (Shift+Klick für Bereich)'}">
           <input type="checkbox" data-doc-id="${esc(doc.id)}" ${isReversed ? 'disabled' : ''} ${isSelected ? 'checked' : ''} class="doc-select rounded border-zinc-600 bg-zinc-950 text-emerald-500 focus:ring-0 ${isReversed ? 'opacity-30 cursor-not-allowed' : 'cursor-pointer'}">
         </label>
 
