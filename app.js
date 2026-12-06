@@ -1,6 +1,6 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
 import { LedgerService, diag } from './ledger.js?v=20261206-126';
-import { BankImporter, BANK_PROFILES } from './importer.js?v=20261206-126';
+import { BankImporter, BANK_PROFILES } from './importer.js?v=20261206-128';
 import { JournalController } from './journalView.js?v=20261206-127';
 import { DashboardController } from './dashboard.js?v=20261206-127';
 import { CostObjectController } from './costObjects.js?v=20261206-126';
@@ -872,7 +872,7 @@ async function handlePreviewFile(file) {
     const missingProfileAcc = prev.profile?.accountId && ![...$('imp-acc').options].some(o => o.value === prev.profile.accountId);
 
     const bankAccountId = $('imp-acc').value || prev.profile.accountId;
-    pendingImport = { file, profileKey: prev.profileKey, bankAccountId, preview: prev };
+    pendingImport = { file, profileKey: prev.profileKey, bankAccountId, preview: prev, dedupeDone: false };
 
     const accObj = accounts.find(a => a.id === bankAccountId);
     const accLabel = accObj ? `${accObj.id} – ${accObj.name}` : bankAccountId;
@@ -943,11 +943,15 @@ async function handlePreviewFile(file) {
 
         <!-- Aktionsleiste -->
         <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
-          <div class="text-xs text-zinc-400">
-            Zielkonto: <b id="imp-target-label" class="text-zinc-200">${esc(accLabel)}</b> · Profil: <b class="text-zinc-200">${esc(prev.profile.label || prev.profileKey)}</b>
+          <div class="flex flex-wrap items-center gap-3 text-xs text-zinc-400">
+            <span>Zielkonto: <b id="imp-target-label" class="text-zinc-200">${esc(accLabel)}</b> · Profil: <b class="text-zinc-200">${esc(prev.profile.label || prev.profileKey)}</b></span>
+            <label class="flex items-center gap-1.5 text-zinc-400" title="Ältere Umsätze vor diesem Datum beim Import überspringen">
+              <span>Ab Datum</span>
+              <input type="date" id="imp-min-date" class="${INPUT} py-1 px-2 text-xs text-zinc-200">
+            </label>
           </div>
-          <button id="imp-go" class="${BTN} px-4 py-2.5 flex items-center gap-2" ${prev.rows.length ? '' : 'disabled'}>
-            <span>Jetzt ${prev.rows.length} Umsätze verbuchen</span>
+          <button id="imp-go" class="${BTN} px-4 py-2.5 flex items-center gap-2" disabled>
+            <span>${prev.rows.length ? 'Prüfe Dubletten…' : 'Keine Umsätze'}</span>
           </button>
         </div>
       </div>`;
@@ -961,22 +965,61 @@ async function handlePreviewFile(file) {
 }
 
 let dedupePreviewToken = 0;
+function updateImportGoButton(rows, checking = false) {
+  const btn = $('imp-go');
+  if (!btn) return;
+  if (!rows?.length) {
+    btn.disabled = true;
+    btn.innerHTML = '<span>Keine Umsätze</span>';
+    return;
+  }
+  if (checking) {
+    btn.disabled = true;
+    btn.innerHTML = '<span>Prüfe Dubletten…</span>';
+    return;
+  }
+  const minDate = $('imp-min-date')?.value || '';
+  const activeCount = minDate
+    ? rows.filter(r => !r.postingDate || r.postingDate >= minDate).length
+    : rows.length;
+  btn.disabled = activeCount === 0;
+  btn.innerHTML = `<span>Jetzt ${activeCount} Umsätze verbuchen</span>`;
+}
+
 async function refreshPreviewDuplicates(rows, bankAccountId) {
   const box = $('imp-dedupe-box');
   if (!box || !rows?.length) return;
+  if (pendingImport) pendingImport.dedupeDone = false;
+  updateImportGoButton(rows, true);
+  const minDateEl = $('imp-min-date');
+  if (minDateEl && !minDateEl.dataset.bound) {
+    minDateEl.dataset.bound = '1';
+    minDateEl.onchange = () => {
+      if (pendingImport?.preview?.rows) updateImportGoButton(pendingImport.preview.rows, false);
+    };
+  }
   const token = ++dedupePreviewToken;
   box.innerHTML = `<div class="rounded-lg border border-zinc-800 bg-zinc-950/60 px-3 py-2 text-xs text-zinc-400 flex items-center gap-2"><span class="inline-block w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span> Prüfe auf bereits gebuchte Dubletten…</div>`;
   try {
     const res = await importer.checkPreviewDuplicates(rows, bankAccountId);
     if (token !== dedupePreviewToken) return;
+    if (res.error) {
+      if (pendingImport) pendingImport.dedupeDone = false;
+      box.innerHTML = `<div class="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">⚠ Dubletten-Vorabprüfung fehlgeschlagen (${esc(res.error)}) – beim Verbuchen wird erneut geprüft.</div>`;
+      updateImportGoButton(rows, false);
+      return;
+    }
+    if (pendingImport) pendingImport.dedupeDone = true;
     const pot = res.potentialDuplicates || [];
     const exact = res.exactHashCount || 0;
     if (!pot.length && !exact) {
       box.innerHTML = `<div class="rounded-lg border border-emerald-500/20 bg-emerald-500/5 px-3 py-2 text-xs text-emerald-300">✓ Keine Dubletten zu bestehenden Buchungen gefunden.</div>`;
+      updateImportGoButton(rows, false);
       return;
     }
     if (!pot.length) {
       box.innerHTML = `<div class="rounded-lg border border-zinc-800 bg-zinc-950/60 px-3 py-2 text-xs text-zinc-400">↺ <b>${exact}</b> bereits exakt gebuchte(r) Umsatz/Umsätze (Hash) werden automatisch übersprungen.</div>`;
+      updateImportGoButton(rows, false);
       return;
     }
     box.innerHTML = `
@@ -1006,9 +1049,12 @@ async function refreshPreviewDuplicates(rows, bankAccountId) {
           }).join('')}
         </div>
       </div>`;
+    updateImportGoButton(rows, false);
   } catch (e) {
     if (token !== dedupePreviewToken) return;
-    box.innerHTML = '';
+    if (pendingImport) pendingImport.dedupeDone = false;
+    box.innerHTML = `<div class="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">⚠ Dubletten-Vorabprüfung fehlgeschlagen (${esc(e?.message || e)}) – beim Verbuchen wird erneut geprüft.</div>`;
+    updateImportGoButton(rows, false);
   }
 }
 
@@ -1035,6 +1081,12 @@ async function runImport() {
   const skipIndices = new Set(
     [...document.querySelectorAll('#imp-dedupe-box .imp-dup-skip:checked')].map(el => Number(el.dataset.idx))
   );
+  const minDate = $('imp-min-date')?.value || '';
+  if (minDate) {
+    p.preview.rows.forEach((r, idx) => {
+      if (r.postingDate && r.postingDate < minDate) skipIndices.add(idx);
+    });
+  }
   const total = p.preview.rows.length;
   const startedAt = performance.now();
   const recentItems = [];
@@ -1207,6 +1259,7 @@ async function runImport() {
       bankAccountId: targetAcc,
       previewData: p.preview,
       skipIndices,
+      previewDedupeDone: Boolean(p.dedupeDone),
       signal: abortCtrl.signal,
       onProgress: (ev) => {
         if ((ev.phase === 'dedupe' || ev.phase === 'ember' || ev.phase === 'retry') && ev.message && $('prog-current')) {

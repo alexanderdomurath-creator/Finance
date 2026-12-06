@@ -184,7 +184,7 @@ export class BankImporter {
    * Hauptfunktion: CSV einlesen, vorhandene Hashes & Händler vorab abgleichen,
    * gegen 1900-Bons prüfen und parallelisiert mit Timeout-Schutz buchen.
    */
-  async importCsvFile(file, profileKey, { bankAccountId, previewData, signal, onProgress, skipIndices } = {}) {
+  async importCsvFile(file, profileKey, { bankAccountId, previewData, signal, onProgress, skipIndices, previewDedupeDone = false } = {}) {
     const skipSet = skipIndices instanceof Set ? skipIndices : new Set(Array.isArray(skipIndices) ? skipIndices : []);
     const emit = (payload) => { if (onProgress) onProgress(payload); };
     const notifyRetry = (attempt, err) => emit({
@@ -225,6 +225,16 @@ export class BankImporter {
     // 2. Bereits gebuchte Hashes im Datumsbereich in einem Rutsch laden (überspringt bereits gebuchte Zeilen sofort!)
     emit({ phase: 'dedupe', message: 'Prüfe bereits gebuchte Umsätze im Hauptbuch…', done: 0, total: stats.total, stats: { ...stats } });
     const existingHashes = await this.fetchExistingHashes(prepared, notifyRetry);
+
+    // 2b. Inhaltliche Dublettenprüfung (Fallback, falls Vorschau-Check noch nicht abgeschlossen war)
+    if (!previewDedupeDone) {
+      const remaining = prepared.filter(p => !existingHashes.has(p.rawHash) && !skipSet.has(p.idx));
+      if (remaining.length && window.FinParse?.findImportDuplicates) {
+        emit({ phase: 'dedupe', message: 'Prüfe inhaltliche Dubletten im Hauptbuch…', done: 0, total: stats.total, stats: { ...stats } });
+        const pot = await this.findContentDuplicates(remaining, targetBankAccountId, notifyRetry);
+        for (const m of pot) skipSet.add(m.idx);
+      }
+    }
 
     // 3. Offene Ember-Kassenbons (1900) & Händler-Stammdaten vorladen
     emit({ phase: 'ember', message: 'Lade offene Kassenbons (1900) & Händlerregeln…', done: 0, total: stats.total, stats: { ...stats } });
@@ -403,66 +413,74 @@ export class BankImporter {
   }
 
   /**
-   * Prüft Vorschau-Zeilen vorab auf exakte Hash-Duplikate sowie potenzielle Dubletten
-   * (gleiches Zahlungskonto, Betrag ±0,01 €, Datum ±2 Tage).
+   * Lädt aktive Belege im Datumsbereich (±2 Tage) und ermittelt inhaltliche Dubletten.
    */
-  async checkPreviewDuplicates(rows, targetBankAccountId) {
-    if (!rows?.length) return { exactHashCount: 0, potentialDuplicates: [] };
-    const prepared = await this.prepareRows(rows, targetBankAccountId);
-    const existingHashes = await this.fetchExistingHashes(prepared);
-    const exactHashCount = prepared.filter(p => existingHashes.has(p.rawHash)).length;
-    const remaining = prepared.filter(p => !existingHashes.has(p.rawHash));
-    if (!remaining.length || !window.FinParse?.findImportDuplicates) {
-      return { exactHashCount, potentialDuplicates: [] };
-    }
-
+  async findContentDuplicates(remaining, targetBankAccountId, onRetry = null) {
+    if (!remaining?.length || !window.FinParse?.findImportDuplicates) return [];
     const dates = remaining.map(p => p.tx.postingDate).filter(Boolean).sort();
     const minDate = window.FinParse.shiftDate(dates[0], -2);
     const maxDate = window.FinParse.shiftDate(dates.at(-1), 2);
     const existingDocs = [];
 
-    try {
-      for (let from = 0; ; from += 1000) {
-        const { data, error } = await callWithRetry(
-          () => this.sb
-            .from('fin_documents')
-            .select('id, posting_date, status, fin_merchants(name), fin_document_items(account_id, amount, description)')
-            .neq('status', 'reversed')
-            .gte('posting_date', minDate)
-            .lte('posting_date', maxDate)
-            .range(from, from + 999),
-          { timeoutMs: 10000, retries: 1, label: 'Dubletten-Vorabprüfung' }
-        );
-        if (error) throw error;
-        for (const doc of data || []) {
-          const bankItem = (doc.fin_document_items || []).find(i => String(i.account_id) === String(targetBankAccountId));
-          if (!bankItem) continue;
-          const itemDescs = (doc.fin_document_items || [])
-            .map(i => i.description)
-            .filter(desc => desc && desc !== 'Split-Buchung Bankseite');
-          existingDocs.push({
-            id: doc.id,
-            posting_date: doc.posting_date,
-            status: doc.status,
-            account_id: String(bankItem.account_id),
-            amount: Number(bankItem.amount),
-            counterparty: doc.fin_merchants?.name || '',
-            description: [...new Set(itemDescs)].join(' ')
-          });
-        }
-        if (!data || data.length < 1000) break;
+    for (let from = 0; ; from += 1000) {
+      const { data, error } = await callWithRetry(
+        () => this.sb
+          .from('fin_documents')
+          .select('id, posting_date, status, fin_merchants(name), fin_document_items(account_id, amount, description)')
+          .neq('status', 'reversed')
+          .gte('posting_date', minDate)
+          .lte('posting_date', maxDate)
+          .range(from, from + 999),
+        { timeoutMs: 12000, retries: 1, label: 'Dubletten-Vorabprüfung', onRetry }
+      );
+      if (error) throw error;
+      for (const doc of data || []) {
+        const bankItem = (doc.fin_document_items || []).find(i => String(i.account_id) === String(targetBankAccountId));
+        if (!bankItem) continue;
+        const itemDescs = (doc.fin_document_items || [])
+          .map(i => i.description)
+          .filter(desc => desc && desc !== 'Split-Buchung Bankseite');
+        existingDocs.push({
+          id: doc.id,
+          posting_date: doc.posting_date,
+          status: doc.status,
+          account_id: String(bankItem.account_id),
+          amount: Number(bankItem.amount),
+          counterparty: doc.fin_merchants?.name || '',
+          description: [...new Set(itemDescs)].join(' ')
+        });
       }
-    } catch (e) {
-      console.warn('Inhaltliche Dubletten-Vorabprüfung übersprungen:', e.message || e);
-      return { exactHashCount, potentialDuplicates: [] };
+      if (!data || data.length < 1000) break;
     }
 
-    const potentialDuplicates = window.FinParse.findImportDuplicates(remaining, existingDocs, {
+    return window.FinParse.findImportDuplicates(remaining, existingDocs, {
       bankAccountId: targetBankAccountId,
       maxDays: 2,
       amountTol: 0.01
     });
-    return { exactHashCount, potentialDuplicates };
+  }
+
+  /**
+   * Prüft Vorschau-Zeilen vorab auf exakte Hash-Duplikate sowie potenzielle Dubletten
+   * (gleiches Zahlungskonto, Betrag ±0,01 €, Datum ±2 Tage).
+   */
+  async checkPreviewDuplicates(rows, targetBankAccountId) {
+    if (!rows?.length) return { exactHashCount: 0, potentialDuplicates: [], error: null };
+    const prepared = await this.prepareRows(rows, targetBankAccountId);
+    const existingHashes = await this.fetchExistingHashes(prepared);
+    const exactHashCount = prepared.filter(p => existingHashes.has(p.rawHash)).length;
+    const remaining = prepared.filter(p => !existingHashes.has(p.rawHash));
+    if (!remaining.length || !window.FinParse?.findImportDuplicates) {
+      return { exactHashCount, potentialDuplicates: [], error: null };
+    }
+
+    try {
+      const potentialDuplicates = await this.findContentDuplicates(remaining, targetBankAccountId);
+      return { exactHashCount, potentialDuplicates, error: null };
+    } catch (e) {
+      console.warn('Inhaltliche Dubletten-Vorabprüfung fehlgeschlagen:', e.message || e);
+      return { exactHashCount, potentialDuplicates: [], error: e.message || String(e) };
+    }
   }
 
   /**
