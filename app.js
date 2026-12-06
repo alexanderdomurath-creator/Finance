@@ -1,13 +1,14 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
-import { LedgerService, diag } from './ledger.js?v=20261206-111';
-import { BankImporter, BANK_PROFILES } from './importer.js?v=20261206-111';
-import { JournalController } from './journalView.js?v=20261206-111';
-import { DashboardController } from './dashboard.js?v=20261206-111';
-import { CostObjectController } from './costObjects.js?v=20261206-111';
-import { AssetsController } from './assetsView.js?v=20261206-111';
-import { CarbonController } from './carbonView.js?v=20261206-111';
-import { showDrilldown } from './drilldown.js?v=20261206-111';
-import { AI_DEFAULTS, getAiConfig, setAiConfig, clearAiConfig } from './aiSuggest.js?v=20261206-111';
+import { LedgerService, diag } from './ledger.js?v=20261206-112';
+import { BankImporter, BANK_PROFILES } from './importer.js?v=20261206-112';
+import { JournalController } from './journalView.js?v=20261206-112';
+import { DashboardController } from './dashboard.js?v=20261206-112';
+import { CostObjectController } from './costObjects.js?v=20261206-112';
+import { AssetsController } from './assetsView.js?v=20261206-112';
+import { CarbonController } from './carbonView.js?v=20261206-112';
+import { showDrilldown } from './drilldown.js?v=20261206-112';
+import { AI_DEFAULTS, getAiConfig, setAiConfig, clearAiConfig } from './aiSuggest.js?v=20261206-112';
+import { ChatController } from './chatView.js?v=20261206-112';
 
 const APP_VERSION = 'v20261206-97';
 
@@ -60,6 +61,7 @@ const dashboard = new DashboardController(sb, toast, (tab, filter) => {
   currentTab = tab;
   render();
 });
+const chat = new ChatController(sb, toast, () => accounts);
 
 let accounts = [];
 let currentTab = ['dash', 'import', 'tx', 'depot', 'assets', 'co', 'co2', 'accounts'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'dash';
@@ -114,6 +116,7 @@ async function showSession(session) {
   $('header-menu-auth')?.classList.toggle('hidden', !session);
   if ($('header-menu-email')) $('header-menu-email').textContent = session ? session.user.email : '';
   closeHeaderMenu();
+  chat.setVisible(!!session);
   if (session) {
     $('btn-logout').onclick = () => {
       closeHeaderMenu();
@@ -1581,6 +1584,38 @@ async function renderAccounts() {
     $('ai-clear').onclick = () => {
       clearAiConfig();
       toast('KI-Key aus diesem Browser entfernt');
+      renderAccounts();
+    };
+  }
+
+  const syncKey = window.FinTimeline?.getTimelineSyncKey() || '';
+  root.insertAdjacentHTML('beforeend', `
+    <div class="mt-4 bg-zinc-900 border border-zinc-800 rounded-xl p-4 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 class="text-sm font-medium text-white">Timeline-Sync (Ember / Stash-Chat)</h3>
+          <p class="text-xs text-zinc-400">Verbindet den Stash-Chat mit <code class="text-zinc-300">public.timeline_visits</code> über deinen <code class="text-zinc-300">sync_key</code> (nur lokal gespeichert).</p>
+        </div>
+        <span class="text-xs ${syncKey ? 'text-emerald-400' : 'text-zinc-500'}">${syncKey ? 'Aktiv' : 'Nicht konfiguriert'}</span>
+      </div>
+      <div class="flex flex-wrap gap-2 text-xs">
+        <input id="acc-sync-key" type="text" value="${esc(syncKey)}" placeholder="sync_key aus Ember einfügen…" autocomplete="off" class="flex-1 min-w-[14rem] bg-zinc-950 border border-zinc-800 rounded px-2.5 py-2 text-zinc-200 font-mono">
+        ${syncKey ? '<button id="acc-sync-clear" type="button" class="px-3 py-1.5 rounded border border-zinc-700 hover:bg-zinc-800 text-zinc-300">Entfernen</button>' : ''}
+        <button id="acc-sync-save" type="button" class="px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium">Lokal speichern</button>
+      </div>
+    </div>`);
+
+  $('acc-sync-save').onclick = () => {
+    const saved = window.FinTimeline?.setTimelineSyncKey($('acc-sync-key').value) || '';
+    chat.renderSettings();
+    toast(saved ? 'Timeline sync_key lokal gespeichert' : 'Timeline sync_key entfernt');
+    renderAccounts();
+  };
+  if ($('acc-sync-clear')) {
+    $('acc-sync-clear').onclick = () => {
+      window.FinTimeline?.setTimelineSyncKey('');
+      chat.renderSettings();
+      toast('Timeline sync_key aus diesem Browser entfernt');
       renderAccounts();
     };
   }
