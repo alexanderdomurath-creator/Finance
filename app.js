@@ -1,18 +1,18 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
-import { LedgerService, diag } from './ledger.js?v=20261206-173';
-import { BankImporter, BANK_PROFILES } from './importer.js?v=20261206-173';
-import { JournalController } from './journalView.js?v=20261206-173';
-import { DashboardController } from './dashboard.js?v=20261206-173';
-import { StatementsController } from './statements.js?v=20261206-173';
-import { CostObjectController } from './costObjects.js?v=20261206-173';
-import { AssetsController } from './assetsView.js?v=20261206-173';
-import { CarbonController } from './carbonView.js?v=20261206-173';
-import { showDrilldown } from './drilldown.js?v=20261206-173';
-import { AI_DEFAULTS, getAiConfig } from './aiSuggest.js?v=20261206-173';
-import { ChatController } from './chatView.js?v=20261206-173';
-import { loadUserProfile, saveTimelineSyncKeyToProfile, saveAiConfigToProfile, clearProfileLocalCache, isProfileSyncAvailable } from './profile.js?v=20261206-173';
-import { createImportView } from './importView.js?v=20261206-173';
-import { createAccountsView } from './accountsView.js?v=20261206-173';
+import { LedgerService, diag } from './ledger.js?v=20261206-174';
+import { BankImporter, BANK_PROFILES } from './importer.js?v=20261206-174';
+import { JournalController } from './journalView.js?v=20261206-174';
+import { DashboardController } from './dashboard.js?v=20261206-174';
+import { StatementsController } from './statements.js?v=20261206-174';
+import { CostObjectController } from './costObjects.js?v=20261206-174';
+import { AssetsController } from './assetsView.js?v=20261206-174';
+import { CarbonController } from './carbonView.js?v=20261206-174';
+import { showDrilldown } from './drilldown.js?v=20261206-174';
+import { AI_DEFAULTS, getAiConfig } from './aiSuggest.js?v=20261206-174';
+import { ChatController } from './chatView.js?v=20261206-174';
+import { loadUserProfile, saveTimelineSyncKeyToProfile, saveAiConfigToProfile, clearProfileLocalCache, isProfileSyncAvailable } from './profile.js?v=20261206-174';
+import { createImportView } from './importView.js?v=20261206-174';
+import { createAccountsView } from './accountsView.js?v=20261206-174';
 
 const APP_VERSION = 'v20261206-156';
 

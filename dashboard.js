@@ -263,6 +263,14 @@ export class DashboardController {
       this.drillAcc(accId, coId);
     });
     this.el.querySelector('#dash-clearing')?.addEventListener('click', () => this.onNavigate('tx', 'unassigned'));
+    this.el.querySelector('#dash-uncoded')?.addEventListener('click', () => {
+      const f = { accountClass: ['expense'], costCenter: ['none'] };
+      if (range.kind !== 'all') {
+        f.dateFrom = range.from;
+        f.dateTo = range.to;
+      }
+      this.openJournalWithFilters(f);
+    });
     this.el.querySelector('#dash-reload').onclick = () => this.reload().catch(e => this.toast('Laden fehlgeschlagen: ' + (e.message || e)));
     this.el.querySelector('#dash-csv-matrix').onclick = () => {
       const mx = R.monthMatrix(docs, map, range);
@@ -553,7 +561,16 @@ export class DashboardController {
       `<div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5 mb-4">
         ${this.tile('Kontiert (Zeitraum)', eur(codedPeriod), 'text-zinc-100', codedShare != null ? `${pct(codedShare)} der Ausgaben` : 'keine Ausgaben')}
         ${this.tile('Budget-Auslastung', budgetedCC.length ? `${pct(ccBudSum ? ccIstSum / ccBudSum : 0)}` : '–', budgetedCC.length && ccIstSum > ccBudSum ? 'text-red-400' : 'text-emerald-400', budgetedCC.length ? `${eur0(ccIstSum)} / ${eur0(ccBudSum)}` : 'kein Kostenstellen-Budget')}
-        ${this.tile('Ohne Kontierung', eur(rep.uncoded), rep.uncoded > 0 ? 'text-amber-400' : 'text-emerald-400', rep.uncoded > 0 ? 'im Zeitraum offen' : 'alles kontiert')}
+        ${rep.uncoded > 0
+          ? `<button type="button" id="dash-uncoded" title="Unkontierte Aufwandsbelege im Zeitraum anzeigen" class="${TILE} text-left w-full hover:border-amber-500/50 hover:bg-zinc-900/70 transition cursor-pointer group">
+              <div class="flex items-center justify-between gap-2 text-[11px] uppercase tracking-wider text-zinc-500">
+                <span>Ohne Kontierung</span>
+                <span class="text-amber-400/80 group-hover:text-amber-300 normal-case tracking-normal">Belege ›</span>
+              </div>
+              <div class="text-lg font-mono font-semibold text-amber-400 mt-0.5 truncate">${eur(rep.uncoded)}</div>
+              <div class="text-[11px] text-zinc-500 truncate">im Zeitraum offen</div>
+            </button>`
+          : this.tile('Ohne Kontierung', eur(rep.uncoded), 'text-emerald-400', 'alles kontiert')}
       </div>
       <div class="flex flex-wrap items-center gap-2 mb-4 p-2.5 rounded-xl bg-zinc-950/60 border border-zinc-800/80">
         <input id="co-filter-q" type="search" value="${esc(f.q)}" placeholder="Suchen (Code, Name)…" class="flex-1 min-w-[10rem] bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-200 placeholder-zinc-500">
