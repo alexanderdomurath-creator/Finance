@@ -274,4 +274,26 @@ assert.strictEqual(bulkSugs.find(s => s.id === 'cur_month').count, 1);
 assert.strictEqual(bulkSugs.find(s => s.id === 'prev_year').count, 1);
 assert.strictEqual(bulkSugs.find(s => s.id === 'expired').count, 1);
 
+// Gesamtreport nach Kostenarten inkl. Drilldown auf Kostenstellen & Innenaufträge
+const ceDocs = [
+  { id: 'ce1', posting_date: '2026-05-10', status: 'cleared', fin_document_items: [
+    { account_id: '4510', amount: 120, cost_object_id: 'cc1', accrual_months: 1 },
+    { account_id: '4510', amount: 80, cost_object_id: 'io1', accrual_months: 1 },
+    { account_id: '4510', amount: 50, accrual_months: 1 }
+  ] },
+  { id: 'ce2', posting_date: '2026-05-15', status: 'reversed', fin_document_items: [
+    { account_id: '4510', amount: 999, cost_object_id: 'cc1' }
+  ] }
+];
+const ceCos = [
+  { id: 'cc1', code: 'MOBIL', name: 'Mobilität', type: 'COST_CENTER' },
+  { id: 'io1', code: '10001', name: 'Urlaub', type: 'INTERNAL_ORDER', parent_cost_object_id: 'cc1' }
+];
+const ceRep = R.costElementReport(ceDocs, [{ id: '4510', name: 'Reisekosten', account_class: 'expense' }], ceCos, { fromMonth: '2026-05', toMonth: '2026-05' });
+assert.strictEqual(ceRep.total, 250);
+assert.strictEqual(ceRep.rows.length, 1);
+assert.strictEqual(ceRep.rows[0].coded, 200);
+assert.strictEqual(ceRep.rows[0].uncoded, 50);
+assert.deepStrictEqual(ceRep.rows[0].objects.map(o => [o.code, o.ist]), [['MOBIL', 120], ['10001', 80]]);
+
 console.log('report: alle Tests ok');

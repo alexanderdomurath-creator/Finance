@@ -617,8 +617,61 @@
     }).filter(s => s.count > 0);
   }
 
+  /**
+   * Gesamtreport nach Kostenarten für einen Zeitraum (inkl. Drilldown auf Kostenstellen & Innenaufträge).
+   * Verwendet periodengerechte Verteilung (`spreadAmount`) wie `costObjectReport`.
+   */
+  function costElementReport(docs, accounts, objects, range) {
+    const map = accounts instanceof Map ? accounts : accountMap(accounts);
+    const objMap = new Map((objects || []).map(o => [o.id, o]));
+    const inPeriod = new Set(monthRange(range.fromMonth, range.toMonth));
+    const byAcc = new Map();
+    for (const d of live(docs)) {
+      const start = monthKey(d.posting_date);
+      for (const it of d.fin_document_items || []) {
+        const info = accInfo(map, it.account_id);
+        if (info.cls !== 'expense') continue;
+        const parts = spreadAmount(it.amount, it.accrual_months);
+        let share = 0;
+        for (let i = 0; i < parts.length; i++) {
+          if (inPeriod.has(addMonths(start, i))) share += parts[i];
+        }
+        share = r2(share);
+        if (Math.abs(share) < 0.005) continue;
+        let entry = byAcc.get(info.id);
+        if (!entry) {
+          const lvl = info.id === CLEARING_ACCOUNT ? 0 : dbLevel(map, info.id);
+          entry = { id: info.id, name: info.name, db: lvl, total: 0, coded: 0, uncoded: 0, byObj: new Map() };
+          byAcc.set(info.id, entry);
+        }
+        entry.total = r2(entry.total + share);
+        const obj = it.cost_object_id ? objMap.get(it.cost_object_id) : null;
+        if (obj) {
+          entry.coded = r2(entry.coded + share);
+          entry.byObj.set(obj.id, r2((entry.byObj.get(obj.id) || 0) + share));
+        } else {
+          entry.uncoded = r2(entry.uncoded + share);
+        }
+      }
+    }
+    const rows = [...byAcc.values()]
+      .filter(e => Math.abs(e.total) >= 0.005)
+      .map(e => {
+        const objs = [...e.byObj.entries()]
+          .map(([id, ist]) => {
+            const o = objMap.get(id);
+            return { id, code: o.code, name: o.name, type: o.type, parentId: o.parent_cost_object_id || null, ist: r2(ist) };
+          })
+          .filter(x => Math.abs(x.ist) >= 0.005)
+          .sort((a, b) => b.ist - a.ist);
+        return { id: e.id, name: e.name, db: e.db, total: e.total, coded: e.coded, uncoded: e.uncoded, objects: objs };
+      })
+      .sort((a, b) => b.total - a.total);
+    return { rows, total: r2(rows.reduce((s, r) => s + r.total, 0)) };
+  }
+
   const api = {
-    spreadAmount, costObjectReport, importCoverage,
+    spreadAmount, costObjectReport, costElementReport, importCoverage,
     formatOrderPeriod, orderDateDistance, sortInternalOrdersByProximity, buildInternalOrderOptions, suggestNearbyInternalOrders,
     orderPeriodYM, filterOrdersForBulkClose, buildBulkCloseSuggestions,
     CLEARING_ACCOUNT, EMBER_ACCOUNT, DB_NAMES, dbLevel, classify, accountMap, summaryAccountIds, periodRange, previousRange, shiftAnchor, addMonths, monthRange, monthLabel, monthShort,

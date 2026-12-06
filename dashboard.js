@@ -1,5 +1,5 @@
 // dashboard.js – Dashboard & Reporting für Stash (liest nur, bucht nichts). Rechenlogik: report.js (window.FinReport).
-import { showDrilldown } from './drilldown.js?v=20261206-127';
+import { showDrilldown } from './drilldown.js?v=20261206-133';
 const R = window.FinReport;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
@@ -14,6 +14,11 @@ const KINDS = [['month', 'Monat'], ['quarter', 'Quartal'], ['year', 'Jahr'], ['l
 const PAYMENT_ID = /^(10|11|12|21)\d{2}$/;
 
 const nowMonth = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
+const monthBounds = ym => {
+  const [y, m] = ym.split('-').map(Number);
+  return { dateFrom: `${ym}-01`, dateTo: `${ym}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}` };
+};
+const tipJournalAttr = spec => `data-tip-journal="${esc(JSON.stringify(spec))}"`;
 
 export class DashboardController {
   /** onNavigate(tab, filterMode) springt z. B. ins Journal mit Filter „Klärung 4990“. */
@@ -133,6 +138,8 @@ export class DashboardController {
     const canNav = ['month', 'quarter', 'year'].includes(this.kind);
     const atEnd = canNav && R.periodRange(this.kind, R.shiftAnchor(this.kind, this.anchor, 1)).fromMonth > nowMonth();
     const coCardHtml = this.costObjectCard(docs, map, range);
+    this._curRange = range;
+    const costElements = this.hasCo && this.costObjects.length ? R.costElementReport(docs, map, this.costObjects, range) : null;
     const anchors = [
       ['sec:db', 'Deckungsbeitrag'],
       ['sec:chart', 'Monatschart'],
@@ -207,7 +214,7 @@ export class DashboardController {
         ${coCardHtml}
 
         <div class="grid lg:grid-cols-2 gap-4 items-start">
-          ${this.collapsibleCard('sec:cat', '<h3 class="font-medium text-zinc-100">Ausgaben nach Kostenart</h3>', this.categoryList(cur, old))}
+          ${this.collapsibleCard('sec:cat', '<h3 class="font-medium text-zinc-100">Gesamtreport nach Kostenarten</h3>', this.categoryList(cur, old, costElements))}
           <div class="space-y-4">
             ${this.collapsibleCard('sec:merchants', '<h3 class="font-medium text-zinc-100">Top-Händler</h3>', this.merchantList(cur))}
             ${this.collapsibleCard('sec:income', '<h3 class="font-medium text-zinc-100">Einnahmequellen</h3>', this.simpleList(cur.incomeByCategory, 'Keine Einnahmen im Zeitraum.'))}
@@ -229,7 +236,7 @@ export class DashboardController {
           <p class="text-xs text-zinc-500 mt-3">${docs.length} aktive Belege geladen${this.loadedAt ? ` · Stand ${this.loadedAt.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} Uhr` : ''} · <button id="dash-reload" class="underline hover:text-zinc-300">Neu laden</button></p>`
         )}
       </div>
-      <div id="dash-chart-tip" class="pointer-events-none fixed z-50 hidden px-2.5 py-1.5 rounded-lg bg-zinc-950/95 border border-zinc-700 shadow-xl text-xs text-zinc-100 whitespace-nowrap"></div>`;
+      <div id="dash-chart-tip" class="fixed z-50 hidden px-2.5 py-1.5 rounded-lg bg-zinc-950/95 border border-zinc-700 shadow-xl text-xs text-zinc-100 whitespace-nowrap"></div>`;
 
     this.el.querySelectorAll('[data-kind]').forEach(b => b.onclick = () => this.setPeriod(b.dataset.kind));
     this.el.querySelectorAll('[data-nw-mode]').forEach(b => b.onclick = () => {
@@ -240,6 +247,12 @@ export class DashboardController {
     this.el.querySelector('#dash-add-asset')?.addEventListener('click', () => this.onNavigate('assets'));
     this.el.querySelectorAll('[data-nav]').forEach(b => b.onclick = () => { this.anchor = R.shiftAnchor(this.kind, this.anchor, Number(b.dataset.nav)); this.render(); });
     this.el.querySelectorAll('[data-drill-co]').forEach(b => b.onclick = e => { e.preventDefault(); e.stopPropagation(); this.drillCo(b.dataset.drillCo, b.dataset.drillMode); });
+    this.el.querySelectorAll('[data-drill-acc]').forEach(b => b.onclick = e => { e.preventDefault(); e.stopPropagation(); this.drillAcc(b.dataset.drillAcc); });
+    this.el.querySelectorAll('[data-drill-acc-co]').forEach(b => b.onclick = e => {
+      e.preventDefault(); e.stopPropagation();
+      const [accId, coId] = b.dataset.drillAccCo.split('|');
+      this.drillAcc(accId, coId);
+    });
     this.el.querySelector('#dash-clearing')?.addEventListener('click', () => this.onNavigate('tx', 'unassigned'));
     this.el.querySelector('#dash-reload').onclick = () => this.reload().catch(e => this.toast('Laden fehlgeschlagen: ' + (e.message || e)));
     this.el.querySelector('#dash-csv-matrix').onclick = () => {
@@ -268,28 +281,94 @@ export class DashboardController {
     this.el.querySelector('#dash-csv-docs').onclick = () => this.download(`stash-belege-${range.from}_${range.to}.csv`, R.documentsCsv(docs, map, range));
   }
 
+  openJournalWithFilters(journalFilters) {
+    if (!journalFilters) return;
+    this.onNavigate('tx', { filter: 'active', journalFilters });
+  }
+
   bindChartTooltips() {
     const tip = this.el.querySelector('#dash-chart-tip');
     if (!tip) return;
+    let hideTimer = null;
+    const cancelHide = () => { if (hideTimer) { clearTimeout(hideTimer); hideTimer = null; } };
+    const scheduleHide = () => {
+      cancelHide();
+      hideTimer = setTimeout(() => tip.classList.add('hidden'), 200);
+    };
     const place = (clientX, clientY) => {
-      const pad = 12, rect = tip.getBoundingClientRect();
+      const pad = 8, rect = tip.getBoundingClientRect();
       const left = Math.min(window.innerWidth - rect.width - pad, Math.max(pad, clientX + pad));
       const top = clientY - rect.height - pad >= pad ? clientY - rect.height - pad : Math.min(window.innerHeight - rect.height - pad, clientY + pad);
       tip.style.left = `${left}px`;
       tip.style.top = `${top}px`;
     };
     const show = (g, clientX, clientY) => {
+      cancelHide();
       const title = g.dataset.tipTitle || '';
       const lines = (g.dataset.tipLines || '').split('||').filter(Boolean);
+      let jSpec = null;
+      if (g.dataset.tipJournal) {
+        try { jSpec = JSON.parse(g.dataset.tipJournal); } catch {}
+      }
       tip.innerHTML = `<div class="font-medium text-zinc-200 mb-0.5">${esc(title)}</div>` +
-        lines.map(l => `<div class="font-mono text-[11px] text-zinc-300">${esc(l)}</div>`).join('');
+        lines.map(l => `<div class="font-mono text-[11px] text-zinc-300">${esc(l)}</div>`).join('') +
+        (jSpec ? `<button type="button" data-tip-go class="mt-1.5 pt-1 border-t border-zinc-800 w-full text-left text-[11px] text-emerald-400 hover:text-emerald-300 underline font-medium cursor-pointer">Belege im Belegjournal →</button>` : '');
+      if (jSpec) {
+        tip.querySelector('[data-tip-go]')?.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          tip.classList.add('hidden');
+          this.openJournalWithFilters(jSpec);
+        });
+      }
       tip.classList.remove('hidden');
       place(clientX, clientY);
     };
+    tip.addEventListener('mouseenter', cancelHide);
+    tip.addEventListener('mouseleave', scheduleHide);
     this.el.querySelectorAll('[data-tip-title]').forEach(g => {
       g.addEventListener('mouseenter', e => show(g, e.clientX, e.clientY));
-      g.addEventListener('mousemove', e => place(e.clientX, e.clientY));
-      g.addEventListener('mouseleave', () => tip.classList.add('hidden'));
+      g.addEventListener('mousemove', e => { if (!g.dataset.tipJournal) place(e.clientX, e.clientY); });
+      g.addEventListener('mouseleave', scheduleHide);
+      if (g.dataset.tipJournal) {
+        g.addEventListener('click', e => {
+          if (e.target.closest('button, a, summary')) return;
+          try {
+            const jSpec = JSON.parse(g.dataset.tipJournal);
+            tip.classList.add('hidden');
+            this.openJournalWithFilters(jSpec);
+          } catch {}
+        });
+      }
+    });
+  }
+
+  /** Belege hinter einer Kostenart (optional gefiltert auf eine Kostenstelle oder einen Innenauftrag). */
+  drillAcc(accountId, costObjectId = null) {
+    const map = R.accountMap(this.accounts);
+    const acc = map.get(String(accountId));
+    const accTitle = acc ? `${acc.id} · ${acc.name}` : String(accountId);
+    if (costObjectId) {
+      const co = this.costObjects.find(c => c.id === costObjectId);
+      const range = this._curRange;
+      const sub = range ? `${R.monthLabel(range.fromMonth)}${range.fromMonth === range.toMonth ? '' : ' – ' + R.monthLabel(range.toMonth)}` : 'Gesamt';
+      showDrilldown(this.sb, {
+        title: `${accTitle}`,
+        subtitle: `${co ? `${co.code} · ${co.name} · ` : ''}${sub}`,
+        costObjectIds: [costObjectId],
+        accountIds: [String(accountId)],
+        accounts: map,
+        range,
+        onSelectDoc: (docId) => this.onNavigate('tx', { docId })
+      });
+      return;
+    }
+    showDrilldown(this.sb, {
+      title: accTitle,
+      subtitle: 'Alle gebuchten Belegpositionen dieser Kostenart',
+      accountIds: [String(accountId)],
+      accounts: map,
+      onSelectDoc: (docId) => this.onNavigate('tx', { docId })
     });
   }
 
@@ -336,7 +415,7 @@ export class DashboardController {
     const bars = series.map((s, i) => {
       const x = pl + i * bw, w = Math.max(2, bw * 0.34), o = inRange(s.month) ? 1 : 0.35;
       const tipLines = `Einnahmen: ${eur(s.income)}||Ausgaben: ${eur(s.expense)}||Saldo: ${(s.net > 0 ? '+' : '') + eur(s.net)}`;
-      return `<g opacity="${o}" class="group/bar cursor-default" data-tip-title="${esc(R.monthLabel(s.month))}" data-tip-lines="${esc(tipLines)}">
+      return `<g opacity="${o}" class="group/bar cursor-pointer" data-tip-title="${esc(R.monthLabel(s.month))}" data-tip-lines="${esc(tipLines)}" ${tipJournalAttr(monthBounds(s.month))}>
         <rect x="${x.toFixed(1)}" y="${pt}" width="${bw.toFixed(1)}" height="${H - pt - pb}" rx="3" fill="#27272a" class="opacity-0 group-hover/bar:opacity-40 transition-opacity"/>
         <rect x="${(x + bw / 2 - w - 1).toFixed(1)}" y="${y(s.income).toFixed(1)}" width="${w.toFixed(1)}" height="${(H - pb - y(s.income)).toFixed(1)}" rx="2" fill="#10b981"/>
         <rect x="${(x + bw / 2 + 1).toFixed(1)}" y="${y(s.expense).toFixed(1)}" width="${w.toFixed(1)}" height="${(H - pb - y(s.expense)).toFixed(1)}" rx="2" fill="#a1a1aa"/>
@@ -514,21 +593,24 @@ export class DashboardController {
         ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-red-950/50 text-red-300 border border-red-900/50 shrink-0">Abgeschlossen</span>'
         : '';
 
-    const accountTip = (a, ref, budget = null) => {
+    const accountTip = (a, ref, budget = null, co = null) => {
       const share = ref ? a.ist / ref : 0;
       const lines = [`Betrag: ${eur(a.ist)}`, `Anteil: ${pct1(share)}`];
       if (budget != null && budget > 0) lines.push(`Budget-Anteil: ${pct1(a.ist / budget)}`);
-      return `data-tip-title="${esc(`${a.id} · ${a.name}`)}" data-tip-lines="${esc(lines.join('||'))}"`;
+      const jSpec = co
+        ? { category: [String(a.id)], ...(co.type === 'INTERNAL_ORDER' ? { internalOrder: co.id } : { costCenter: co.id }) }
+        : { category: [String(a.id)] };
+      return `data-tip-title="${esc(`${a.id} · ${a.name}`)}" data-tip-lines="${esc(lines.join('||'))}" ${tipJournalAttr(jSpec)}`;
     };
 
-    const accountBars = (accounts, totalRef, budget = null) => {
+    const accountBars = (accounts, totalRef, budget = null, co = null) => {
       if (!accounts?.length) return '';
       const maxAcc = Math.max(1, ...accounts.map(a => Math.abs(a.ist)));
       const ref = Math.max(1, totalRef || maxAcc);
       return accounts.map((a, idx) => {
         const w = Math.min(100, Math.max(2, (Math.abs(a.ist) / maxAcc) * 100));
         const col = a.ist < 0 ? '#10b981' : ACC_COLORS[idx % ACC_COLORS.length];
-        return `<div class="space-y-0.5 cursor-default rounded px-1 -mx-1 py-0.5 hover:bg-zinc-900/60 transition-colors" ${accountTip(a, ref, budget)}>
+        return `<div class="space-y-0.5 cursor-pointer rounded px-1 -mx-1 py-0.5 hover:bg-zinc-900/60 transition-colors" ${accountTip(a, ref, budget, co)}>
           <div class="flex justify-between gap-2 text-xs">
             <span class="truncate text-zinc-300 flex items-center gap-1.5"><span class="w-2 h-2 rounded-full shrink-0" style="background-color:${col}"></span><span class="font-mono text-zinc-500">${esc(a.id)}</span> <span class="truncate">${esc(a.name)}</span></span>
             <span class="font-mono shrink-0 text-zinc-200">${eur(a.ist)} <span class="text-[10px] text-zinc-500">${pct(a.ist / ref)}</span></span>
@@ -548,14 +630,14 @@ export class DashboardController {
         ? `<div class="h-2.5 bg-zinc-900 rounded-full overflow-hidden flex gap-px" role="img" aria-label="Kostenarten ${esc(r.code)}">${pos.map((a, idx) => {
           const w = (a.ist / posSum) * 100;
           const col = ACC_COLORS[idx % ACC_COLORS.length];
-          return `<div class="h-full transition-opacity hover:opacity-80 cursor-default" style="width:${w.toFixed(2)}%;min-width:4px;background-color:${col}" ${accountTip(a, ref, r.budget)}></div>`;
+          return `<div class="h-full transition-opacity hover:opacity-80 cursor-pointer" style="width:${w.toFixed(2)}%;min-width:4px;background-color:${col}" ${accountTip(a, ref, r.budget, r)}></div>`;
         }).join('')}</div>`
         : '';
       let posIdx = 0;
       const renderRow = a => {
         const isCredit = a.ist < 0;
         const col = isCredit ? '#10b981' : ACC_COLORS[(posIdx++) % ACC_COLORS.length];
-        return `<div class="flex items-center justify-between gap-2 text-xs cursor-default rounded px-1 -mx-1 py-0.5 hover:bg-zinc-900/60 transition-colors" ${accountTip(a, ref, r.budget)}>
+        return `<div class="flex items-center justify-between gap-2 text-xs cursor-pointer rounded px-1 -mx-1 py-0.5 hover:bg-zinc-900/60 transition-colors" ${accountTip(a, ref, r.budget, r)}>
           <span class="truncate text-zinc-300 flex items-center gap-1.5 min-w-0">
             <span class="w-2 h-2 rounded-full shrink-0" style="background-color:${col}"></span>
             <span class="truncate">${esc(a.name)}</span>
@@ -610,13 +692,13 @@ export class DashboardController {
             <div class="h-1 bg-zinc-900 rounded-full overflow-hidden mt-0.5 mb-1"><div class="h-full bg-emerald-500/70 rounded-full" style="width:${shareW.toFixed(1)}%"></div></div>
             <div class="pl-3 border-l border-zinc-800 space-y-1 my-1.5">
               <div class="flex justify-between gap-2 text-[11px] text-zinc-400"><span>Gesamt (alle Zeiten)</span><span class="font-mono text-zinc-200">${eur(k.ist)}</span></div>
-              ${accountBars(k.accounts, k.ist)}
+              ${accountBars(k.accounts, k.ist, null, { id: k.id, type: 'INTERNAL_ORDER' })}
             </div>
           </details>`;
         }).join('')}` : '';
       const accHtml = hasAcc ? `
         ${hasKids ? '<div class="text-[11px] uppercase tracking-wider text-zinc-500 pt-1">Direkte Kostenarten</div>' : ''}
-        ${accountBars(r.accounts, r.ownPeriod || r.ist)}` : '';
+        ${accountBars(r.accounts, r.ownPeriod || r.ist, null, r)}` : '';
       return `<details class="group/det">
         <summary class="list-none [&::-webkit-details-marker]:hidden text-[11px] text-zinc-400 cursor-pointer hover:text-zinc-200 flex items-center gap-1.5 select-none">
           <span class="text-zinc-500 group-open/det:rotate-90 transition-transform inline-block">›</span>
@@ -638,7 +720,7 @@ export class DashboardController {
       const bars = vals.map((x, i) => {
         const xCol = pl + i * bw, w = Math.max(3, bw * 0.55), cx = xCol + bw / 2, over = x.b != null && x.v > x.b;
         const tipLines = `Ist: ${eur(x.v)}${x.b != null ? `||Budget: ${eur(x.b)}${over ? ` (+${eur(x.v - x.b)})` : ''}` : ''}`;
-        return `<g class="group/bar cursor-default" data-tip-title="${esc(R.monthLabel(x.m))}" data-tip-lines="${esc(tipLines)}">
+        return `<g class="group/bar cursor-pointer" data-tip-title="${esc(R.monthLabel(x.m))}" data-tip-lines="${esc(tipLines)}" ${tipJournalAttr({ ...monthBounds(x.m), costCenter: r.id })}>
           <rect x="${xCol.toFixed(1)}" y="${pt}" width="${bw.toFixed(1)}" height="${H - pt - pb}" rx="3" fill="#27272a" class="opacity-0 group-hover/bar:opacity-50 transition-opacity"/>
           <rect x="${(cx - w / 2).toFixed(1)}" y="${y(x.v).toFixed(1)}" width="${w.toFixed(1)}" height="${Math.max(0, H - pb - y(x.v)).toFixed(1)}" rx="2" fill="${over ? '#f59e0b' : '#10b981'}" class="group-hover/bar:brightness-110 transition-[filter]"/>
           <text x="${cx.toFixed(1)}" y="${H - 5}" text-anchor="middle" font-size="9" fill="#71717a">${R.monthShort(x.m)}</text></g>`;
@@ -800,21 +882,60 @@ export class DashboardController {
     this.el.querySelectorAll('[data-co-reset]').forEach(b => b.onclick = reset);
   }
 
-  categoryList(cur, old) {
+  categoryList(cur, old, costElements = null) {
     const rows = cur.byCategory.filter(c => c.amount > 0);
     if (!rows.length) return '<p class="text-sm text-zinc-500">Keine Ausgaben im Zeitraum.</p>';
     const oldMap = new Map((old?.byCategory || []).map(c => [c.id, c.amount]));
+    const ceMap = new Map((costElements?.rows || []).map(r => [r.id, r]));
     const total = rows.reduce((s, c) => s + c.amount, 0), max = rows[0].amount;
     const item = c => {
       const unclear = c.id === R.CLEARING_ACCOUNT, before = oldMap.get(c.id);
       const d = old && before != null && before > 0 ? (c.amount - before) / before : null;
+      const ce = ceMap.get(c.id);
+      const hasBreakdown = ce && (ce.objects.length > 0 || (ce.uncoded > 0 && ce.coded > 0));
+      const ceRef = Math.max(1, ce?.total || c.amount);
+      const ceHtml = hasBreakdown ? `<details class="mt-1.5 group/ce">
+        <summary class="list-none [&::-webkit-details-marker]:hidden text-[11px] text-zinc-400 cursor-pointer hover:text-zinc-200 flex items-center gap-1.5 select-none">
+          <span class="text-zinc-500 group-open/ce:rotate-90 transition-transform inline-block">›</span>
+          <span>Drilldown · ${ce.objects.length} ${ce.objects.length === 1 ? 'Kontierungsobjekt' : 'Kontierungsobjekte'}${ce.uncoded >= 0.005 ? ` + ohne Kontierung` : ''}</span>
+        </summary>
+        <div class="mt-1.5 pl-3 border-l border-zinc-800 space-y-1.5">
+          ${ce.objects.map(o => {
+            const w = Math.min(100, Math.max(2, (Math.abs(o.ist) / ceRef) * 100));
+            const tag = o.type === 'INTERNAL_ORDER' ? 'IA' : 'KSt';
+            const tagCls = o.type === 'INTERNAL_ORDER' ? 'bg-sky-500/15 text-sky-300 border-sky-500/30' : 'bg-zinc-800 text-zinc-300 border-zinc-700';
+            return `<div class="space-y-0.5">
+              <div class="flex items-center justify-between gap-2 text-xs">
+                <span class="truncate text-zinc-300 flex items-center gap-1.5 min-w-0">
+                  <span class="text-[10px] px-1 py-0 rounded border ${tagCls} shrink-0">${tag}</span>
+                  <span class="font-mono text-zinc-500 shrink-0">${esc(o.code)}</span>
+                  <span class="truncate">${esc(o.name)}</span>
+                </span>
+                <span class="flex items-center gap-1.5 shrink-0">
+                  <span class="font-mono text-zinc-200">${eur(o.ist)} <span class="text-[10px] text-zinc-500">${pct(o.ist / ceRef)}</span></span>
+                  <button type="button" data-drill-acc-co="${esc(c.id)}|${esc(o.id)}" class="px-1.5 py-0.2 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[10px] text-zinc-400 hover:text-zinc-100">Belege</button>
+                </span>
+              </div>
+              <div class="h-1 bg-zinc-950 rounded-full overflow-hidden"><div class="h-full bg-sky-500/75 rounded-full" style="width:${w.toFixed(1)}%"></div></div>
+            </div>`;
+          }).join('')}
+          ${ce.uncoded >= 0.005 ? `<div class="flex items-center justify-between gap-2 text-[11px] text-zinc-500 pt-0.5">
+            <span>Ohne Kontierung</span>
+            <span class="font-mono">${eur(ce.uncoded)} (${pct(ce.uncoded / ceRef)})</span>
+          </div>` : ''}
+        </div>
+      </details>` : '';
       return `<div>
-        <div class="flex justify-between gap-2 text-sm">
+        <div class="flex justify-between gap-2 text-sm items-center">
           <span class="truncate ${unclear ? 'text-amber-300' : 'text-zinc-200'}">${unclear ? 'Ungeklärt (4990)' : esc(c.name)}</span>
-          <span class="font-mono shrink-0">${eur(c.amount)} <span class="text-xs text-zinc-500">${pct(c.amount / total)}</span></span>
+          <span class="flex items-center gap-1.5 shrink-0">
+            <span class="font-mono">${eur(c.amount)} <span class="text-xs text-zinc-500">${pct(c.amount / total)}</span></span>
+            <button type="button" data-drill-acc="${esc(c.id)}" class="px-1.5 py-0.5 rounded bg-zinc-950 hover:bg-zinc-800 border border-zinc-800 text-[10px] text-zinc-400 hover:text-zinc-100">Belege</button>
+          </span>
         </div>
         <div class="h-1.5 mt-1 bg-zinc-950 rounded-full overflow-hidden"><div class="h-full ${unclear ? 'bg-amber-500' : 'bg-emerald-500'}" style="width:${Math.max(2, (c.amount / max) * 100).toFixed(1)}%"></div></div>
         ${d != null && Math.abs(d) >= 0.1 ? `<div class="text-[11px] mt-0.5 ${d > 0 ? 'text-amber-400' : 'text-emerald-400'}">${d > 0 ? '▲' : '▼'} ${pct(Math.abs(d))} zur Vorperiode</div>` : ''}
+        ${ceHtml}
       </div>`;
     };
     return [1, 2, 3, 0].map(l => {

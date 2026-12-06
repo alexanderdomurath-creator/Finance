@@ -63,6 +63,7 @@ export class JournalController {
     this.undoStack = [];
     this._undoing = false;
     this.pendingDocId = null;
+    this.pendingFilters = null;
     this.returnTo = null;
     this.bindModalEvents();
     if (typeof document !== 'undefined') {
@@ -186,11 +187,29 @@ export class JournalController {
     return items.find(i => this.isPaymentAccount(i.account_id)) || items[0] || { id: '', account_id: '', amount: 0, description: '' };
   }
 
+  applyExternalFilters(f = {}) {
+    this.filters = {
+      creditor: '', purpose: '', amount: '', year: '', dateFrom: '', dateTo: '',
+      account: [], accountExclude: false, category: [], categoryExclude: false,
+      accountClass: '', costCenter: '', internalOrder: '', profitCenter: ''
+    };
+    if (f.dateFrom) { this.filters.dateFrom = f.dateFrom; this.visibleFilters.add('dateFrom'); }
+    if (f.dateTo) { this.filters.dateTo = f.dateTo; this.visibleFilters.add('dateTo'); }
+    if (f.category?.length) { this.filters.category = f.category.map(String); this.visibleFilters.add('category'); }
+    if (f.costCenter) { this.filters.costCenter = f.costCenter; this.visibleFilters.add('costCenter'); }
+    if (f.internalOrder) { this.filters.internalOrder = f.internalOrder; this.visibleFilters.add('internalOrder'); }
+    this.filterMode = 'active';
+  }
+
   async init(containerEl) {
     this.container = containerEl;
     await this.loadAccounts();
     await this.loadCostObjects();
     await this.loadRules();
+    if (this.pendingFilters) {
+      this.applyExternalFilters(this.pendingFilters);
+      this.pendingFilters = null;
+    }
     await this.refresh();
     if (this.pendingDocId) {
       const targetId = this.pendingDocId;

@@ -69,6 +69,7 @@ export async function showDrilldown(sb, opts) {
       ? await fetchDocs(sb, 'id, line_no, account_id, amount, description, cost_object_id, accrual_months', 'cost_object_id', opts.costObjectIds)
       : await fetchDocs(sb, 'id, line_no, account_id, amount, description', 'account_id', opts.accountIds);
     const idSet = new Set(isCo ? opts.costObjectIds : opts.accountIds);
+    const accFilterSet = isCo && opts.accountIds?.length ? new Set(opts.accountIds.map(String)) : null;
     const map = opts.accounts;
     const accName = id => map?.get(id)?.name || id;
     const range = opts.range || null;
@@ -80,6 +81,7 @@ export async function showDrilldown(sb, opts) {
         const amt = Number(it.amount) || 0;
         if (isCo) {
           if (!idSet.has(it.cost_object_id) || R.classify(map?.get(it.account_id) || { id: it.account_id }) !== 'expense') continue;
+          if (accFilterSet && !accFilterSet.has(String(it.account_id))) continue;
           const n = Number(it.accrual_months) || 1;
           let share = amt;
           if (inRange) {
