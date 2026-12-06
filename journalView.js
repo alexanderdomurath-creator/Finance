@@ -8,6 +8,8 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v2';
 const LOAD_LIMIT_STORAGE_KEY = 'stash_journal_load_limit_v1';
 const GROUP_STORAGE_KEY = 'stash_journal_group_by_v1';
+const RECENT_IO_STORAGE_KEY = 'stash_recent_internal_orders_v1';
+const RECENT_IO_LIMIT = 15;
 const VALID_LOAD_LIMITS = new Set(['300', '1000', '3000', 'all']);
 const DEFAULT_VISIBLE_FILTERS = ['creditor', 'purpose', 'amount', 'category', 'accountClass', 'costCenter', 'internalOrder', 'profitCenter', 'year', 'dateFrom', 'dateTo'];
 const FILTER_DEFS = [
@@ -42,6 +44,7 @@ export class JournalController {
     this.mobileFiltersOpen = false;
     this.actionsMenuOpen = false;
     this.groupBy = this.loadGroupBy();
+    this.recentIoIds = this.loadRecentIoIds();
     this.collapsedGroups = new Set();
     this.hasMoreDocs = false;
     this.loadingAll = false;
@@ -166,6 +169,40 @@ export class JournalController {
     try {
       if (typeof localStorage !== 'undefined') {
         localStorage.setItem(GROUP_STORAGE_KEY, JSON.stringify(this.groupBy));
+      }
+    } catch (_) {}
+  }
+
+  loadRecentIoIds() {
+    try {
+      const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(RECENT_IO_STORAGE_KEY) : null;
+      if (raw) {
+        const arr = JSON.parse(raw);
+        if (Array.isArray(arr)) {
+          const seen = new Set();
+          return arr.filter(id => typeof id === 'string' && id && !seen.has(id) && seen.add(id)).slice(0, RECENT_IO_LIMIT);
+        }
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  recordRecentInternalOrders(ids) {
+    const ioSet = new Set(this.costObjects.filter(c => c.type === 'INTERNAL_ORDER').map(c => c.id));
+    const fresh = (ids || []).filter(id => id && ioSet.has(id));
+    if (!fresh.length) return;
+    const seen = new Set();
+    const merged = [];
+    for (const id of [...fresh, ...this.recentIoIds]) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      merged.push(id);
+      if (merged.length >= RECENT_IO_LIMIT) break;
+    }
+    this.recentIoIds = merged;
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(RECENT_IO_STORAGE_KEY, JSON.stringify(this.recentIoIds));
       }
     } catch (_) {}
   }
@@ -1289,6 +1326,7 @@ export class JournalController {
       }
 
       const label = this.costObjectLabel(coId) || co.code;
+      this.recordRecentInternalOrders([coId]);
       this.pushUndo({
         label: `${total} Position${total === 1 ? '' : 'en'} → ${label}`,
         restoreCoItems: coRestores
@@ -2717,6 +2755,7 @@ export class JournalController {
         const newDocId = await this.ledger.reclassifyOrSplitDocument(freshDoc.id, bankItem.account_id, bankAmt, splits, { notes: freshDoc.notes });
         if (newDocId) batchNewDocIds.push(newDocId);
         if (snap) batchRevertedSnaps.push(snap);
+        this.recordRecentInternalOrders(splits.map(sp => sp.cost_object_id));
         booked++;
         this.ppResult.matches = this.ppResult.matches.filter(x => x.doc.id !== freshDoc.id);
         this.ppBatch.selected.delete(String(freshDoc.id));
@@ -3150,6 +3189,7 @@ export class JournalController {
           setProgress('Kontierung aktualisiert');
         }
         appliedCoCount += remainingCoIds.length;
+        this.recordRecentInternalOrders([m.coId]);
 
         let ruleSavedNote = '';
         if (m.setDefault) {
@@ -3850,13 +3890,27 @@ export class JournalController {
           const nearby = !state.io && refDate && window.FinReport?.suggestNearbyInternalOrders
             ? window.FinReport.suggestNearbyInternalOrders(this.costObjects, { refDate, parentCcId: state.cc, limit: 3 })
             : [];
-          if (nearby.length) {
+          const recent = !state.io && window.FinReport?.suggestRecentInternalOrders
+            ? window.FinReport.suggestRecentInternalOrders(this.costObjects, this.recentIoIds, {
+                parentCcId: state.cc,
+                excludeIds: nearby.map(c => c.id),
+                limit: 3
+              })
+            : [];
+          if (nearby.length || recent.length) {
             sugEl.classList.remove('hidden');
-            sugEl.innerHTML = `<span class="text-zinc-500">Nahe ${esc(refYm ? `${refYm[2]}/${refYm[1]}` : refDate)}:</span>` +
-              nearby.map(c => {
-                const p = this.orderPeriodText(c);
-                return `<button type="button" data-io-pick="${esc(c.id)}" class="px-2 py-0.5 rounded-full border border-sky-500/30 bg-sky-500/10 hover:bg-sky-500/20 text-sky-200 transition">${esc(c.code)} · ${esc(c.name)}${p ? ` (${esc(p)})` : ''}</button>`;
-              }).join('');
+            const renderBtn = c => {
+              const p = this.orderPeriodText(c);
+              return `<button type="button" data-io-pick="${esc(c.id)}" class="px-2 py-0.5 rounded-full border border-sky-500/30 bg-sky-500/10 hover:bg-sky-500/20 text-sky-200 transition">${esc(c.code)} · ${esc(c.name)}${p ? ` (${esc(p)})` : ''}</button>`;
+            };
+            const parts = [];
+            if (nearby.length) {
+              parts.push(`<span class="text-zinc-500">Nahe ${esc(refYm ? `${refYm[2]}/${refYm[1]}` : refDate)}:</span>` + nearby.map(renderBtn).join(''));
+            }
+            if (recent.length) {
+              parts.push(`<span class="text-zinc-500">Zuletzt genutzt:</span>` + recent.map(renderBtn).join(''));
+            }
+            sugEl.innerHTML = parts.join('');
             sugEl.querySelectorAll('[data-io-pick]').forEach(btn => btn.addEventListener('click', () => {
               state.io = btn.dataset.ioPick;
               state.cc = byId(state.io)?.parent_cost_object_id || '';
@@ -4140,6 +4194,7 @@ export class JournalController {
         splits,
         { notes: docNotes }
       );
+      this.recordRecentInternalOrders(splits.map(sp => sp.cost_object_id));
       if (snap) {
         this.pushUndo({
           label: 'Beleg umgebucht',

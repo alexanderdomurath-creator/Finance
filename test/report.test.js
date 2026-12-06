@@ -246,6 +246,13 @@ assert.ok(!opts.some(o => o.value === 'io_closed')); // abgeschlossener Auftrag 
 const nearby = R.suggestNearbyInternalOrders(periodCos, { refDate: '2026-12-06', parentCcId: 'cc1', limit: 3 });
 assert.deepStrictEqual(nearby.map(o => o.id), ['io_exact', 'io_prev']);
 
+const recent = R.suggestRecentInternalOrders(
+  periodCos,
+  ['io_closed', 'io_exact', 'io_far', 'io_none', 'cc1', 'missing'],
+  { parentCcId: 'cc1', excludeIds: ['io_exact'], limit: 3 }
+);
+assert.deepStrictEqual(recent.map(o => o.id), ['io_far', 'io_none']);
+
 // Massenabschluss: Monats-/Jahresselektion & Vorschläge
 const bulkCos = [
   ...periodCos,

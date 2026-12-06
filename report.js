@@ -558,6 +558,26 @@
     return sortInternalOrdersByProximity(open, refDate).slice(0, limit);
   }
 
+  /**
+   * Liefert zuletzt genutzte offene Innenaufträge in MRU-Reihenfolge, ohne bereits anderweitig vorgeschlagene IDs.
+   */
+  function suggestRecentInternalOrders(costObjects, recentIds, { parentCcId = '', excludeIds = [], limit = 3 } = {}) {
+    if (!Array.isArray(recentIds) || !recentIds.length) return [];
+    const excluded = new Set(excludeIds || []);
+    const byId = new Map((costObjects || []).map(c => [c.id, c]));
+    const out = [];
+    for (const id of recentIds) {
+      if (excluded.has(id)) continue;
+      const c = byId.get(id);
+      if (!c || c.type !== 'INTERNAL_ORDER' || c.status === 'CLOSED') continue;
+      if (parentCcId && c.parent_cost_object_id !== parentCcId) continue;
+      out.push(c);
+      excluded.add(id);
+      if (out.length >= limit) break;
+    }
+    return out;
+  }
+
   function orderPeriodYM(co) {
     const py = Number(co?.period_year) || 0;
     const pm = Number(co?.period_month) || 0;
@@ -672,7 +692,7 @@
 
   const api = {
     spreadAmount, costObjectReport, costElementReport, importCoverage,
-    formatOrderPeriod, orderDateDistance, sortInternalOrdersByProximity, buildInternalOrderOptions, suggestNearbyInternalOrders,
+    formatOrderPeriod, orderDateDistance, sortInternalOrdersByProximity, buildInternalOrderOptions, suggestNearbyInternalOrders, suggestRecentInternalOrders,
     orderPeriodYM, filterOrdersForBulkClose, buildBulkCloseSuggestions,
     CLEARING_ACCOUNT, EMBER_ACCOUNT, DB_NAMES, dbLevel, classify, accountMap, summaryAccountIds, periodRange, previousRange, shiftAnchor, addMonths, monthRange, monthLabel, monthShort,
     summarize, monthlySeries, balances, netWorth, openClearing, monthMatrix, toCsv, monthMatrixCsv, documentsCsv
