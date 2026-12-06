@@ -2059,7 +2059,7 @@ export class JournalController {
     this.onNotify(`Auftragsnummer ${orderNo} kopiert – DB Auftragssuche geöffnet.`);
   }
 
-  // --- PayPal-/Amazon-/DB-Details: Export (CSV/JSON) einlesen, offenen 4990-Umsätzen zuordnen, Split-Editor vorbefüllen ---
+  // --- PayPal-/Amazon-/DB-/Booking.com-Details: Export (CSV/JSON) einlesen, offenen 4990-Umsätzen zuordnen, Split-Editor vorbefüllen ---
 
   async loadPaypalFile(file) {
     if (!window.FinPayPal || !window.FinAmazon || !window.FinBahn || !window.Papa) throw new Error('Detail-Abgleichsmodul nicht geladen.');
@@ -2068,18 +2068,28 @@ export class JournalController {
     const isJson = file.name.toLowerCase().endsWith('.json') || trimmed.startsWith('{') || trimmed.startsWith('[');
     let mod, label, parsed;
     if (isJson) {
-      mod = window.FinBahn;
-      label = 'Deutsche Bahn';
-      parsed = window.FinBahn.parseJson(trimmed);
+      if (window.FinBooking && window.FinBooking.isBookingJson(trimmed)) {
+        mod = window.FinBooking;
+        label = 'Booking.com';
+        parsed = window.FinBooking.parseJson(trimmed);
+      } else {
+        mod = window.FinBahn;
+        label = 'Deutsche Bahn';
+        parsed = window.FinBahn.parseJson(trimmed);
+      }
     } else {
       const rows = window.Papa.parse(text, { skipEmptyLines: true }).data;
       // Quelle an der Kopfzeile erkennen
       mod = window.FinPayPal.findHeader(rows) >= 0 ? window.FinPayPal
         : window.FinMyprotein && window.FinMyprotein.findHeader(rows) >= 0 ? window.FinMyprotein
+        : window.FinBooking && window.FinBooking.findHeader(rows) >= 0 ? window.FinBooking
         : window.FinAmazon.findHeader(rows) >= 0 ? window.FinAmazon
         : window.FinBahn.findHeader(rows) >= 0 ? window.FinBahn : null;
-      if (!mod) throw new Error('Weder PayPal-, Amazon-, Myprotein- noch DB-Export erkannt.');
-      label = mod === window.FinMyprotein ? 'Myprotein' : mod === window.FinAmazon ? 'Amazon' : mod === window.FinBahn ? 'Deutsche Bahn' : 'PayPal';
+      if (!mod) throw new Error('Weder PayPal-, Amazon-, Myprotein-, DB- noch Booking.com-Export erkannt.');
+      label = mod === window.FinMyprotein ? 'Myprotein'
+        : mod === window.FinBooking ? 'Booking.com'
+        : mod === window.FinAmazon ? 'Amazon'
+        : mod === window.FinBahn ? 'Deutsche Bahn' : 'PayPal';
       parsed = mod.parseRows(rows);
     }
 
