@@ -46,6 +46,7 @@ export class JournalController {
     this.coAvailable = false;       // true, sobald fin_cost_objects lesbar ist (auch ohne Einträge)
     this.hasCoColumn = true;        // false, falls fin_document_items.cost_object_id noch nicht existiert
     this.ppResult = null;           // PayPal-/Amazon-Abgleich: { label, matches: [{ payment, doc, ambiguous }], unmatched, skipped, foreignCurrency }
+    this.ppBatch = { selected: new Set(), accountId: '', coId: '', accrual: 1, busy: false };
     this.dedupe = null;             // Dublettenprüfung: { groups, keepByGroup, reversing } | null
     this.rules = [];                // fin_category_rules (leer, solange die Tabelle fehlt)
     this.hasRules = false;
@@ -746,7 +747,8 @@ export class JournalController {
     });
     this.bindRulesPanel();
     this.bindDedupePanel();
-    this.container.querySelector('#pp-close')?.addEventListener('click', () => { this.ppResult = null; this.renderList(); });
+    this.container.querySelector('#pp-close')?.addEventListener('click', () => { this.ppResult = null; this.ppBatch.selected.clear(); this.renderList(); });
+    this.mountPaypalBatchBar();
     this.container.querySelectorAll('.pp-split').forEach(btn => btn.addEventListener('click', () => {
       const m = this.ppResult?.matches.find(x => x.payment.code === btn.dataset.code && x.payment.date === btn.dataset.date);
       if (!m) return;
@@ -924,6 +926,7 @@ export class JournalController {
       return { id: d.id, posting_date: d.posting_date, amount: Number(bank.amount) || 0,
         text: `${d.fin_merchants?.name || ''} ${bank.description || ''}` };
     }));
+    this.ppBatch = { selected: new Set(), accountId: '', coId: '', accrual: 1, busy: false };
     this.ppResult = {
       matches: res.matches.map(m => ({ payment: m.payment, doc: byId.get(m.docId), ambiguous: m.ambiguous })),
       unmatched: res.unmatched, skipped: parsed.skipped, foreignCurrency: parsed.foreignCurrency, label
@@ -1211,6 +1214,7 @@ export class JournalController {
     const r = this.ppResult;
     if (!r) return '';
     const eur = n => `${n >= 0 ? '+' : ''}${n.toFixed(2).replace('.', ',')} €`;
+    const withCo = this.coAvailable && this.hasCoColumn;
     const rows = r.matches.map(m => {
       const p = m.payment, many = p.positions.length > 1;
       const ship = p.shipments > 1 ? ` · ${p.shipments} Lieferungen` : '';
@@ -1218,11 +1222,16 @@ export class JournalController {
       const bankAmt = Number(bankItem?.amount) || 0;
       const displayAmt = p.noAmount && bankAmt ? bankAmt : p.amount;
       const titleHead = [p.date || m.doc.posting_date, p.name || p.type, p.orderId].filter(Boolean).join(' · ');
-      return `<div class="flex items-center justify-between gap-3 py-2 px-2">
-        <div class="min-w-0">
-          <div class="text-sm text-zinc-100 truncate">${esc(titleHead)}${esc(ship)}${many ? ` <span class="text-xs text-zinc-400">(${p.positions.length} Positionen)</span>` : ''}${m.ambiguous ? ' <span class="text-[10px] uppercase bg-amber-500/15 text-amber-300 px-1.5 py-0.5 rounded">mehrdeutig – bitte prüfen</span>' : ''}</div>
-          <div class="text-xs text-zinc-400 truncate">${esc(p.positions.map(x => x.description).join(' · '))}</div>
-          <div class="text-[11px] text-zinc-500 truncate">Bankumsatz ${esc(m.doc.posting_date)} · ${esc(m.doc.fin_merchants?.name || bankItem.description || '')}</div>
+      const docId = String(m.doc.id);
+      const checked = this.ppBatch.selected.has(docId);
+      return `<div class="pp-row flex items-center justify-between gap-3 py-2 px-2 ${checked ? 'bg-sky-500/10 rounded' : ''}">
+        <div class="flex items-start gap-2.5 min-w-0">
+          <input type="checkbox" data-doc-id="${esc(docId)}" class="pp-select mt-1 rounded bg-zinc-800 border-zinc-700 text-emerald-500 shrink-0 cursor-pointer" ${checked ? 'checked' : ''} aria-label="Treffer auswählen">
+          <div class="min-w-0">
+            <div class="text-sm text-zinc-100 truncate">${esc(titleHead)}${esc(ship)}${many ? ` <span class="text-xs text-zinc-400">(${p.positions.length} Positionen)</span>` : ''}${m.ambiguous ? ' <span class="text-[10px] uppercase bg-amber-500/15 text-amber-300 px-1.5 py-0.5 rounded">mehrdeutig – bitte prüfen</span>' : ''}</div>
+            <div class="text-xs text-zinc-400 truncate">${esc(p.positions.map(x => x.description).join(' · '))}</div>
+            <div class="text-[11px] text-zinc-500 truncate">Bankumsatz ${esc(m.doc.posting_date)} · ${esc(m.doc.fin_merchants?.name || bankItem.description || '')}</div>
+          </div>
         </div>
         <div class="flex items-center gap-3 shrink-0">
           <span class="font-mono text-sm ${displayAmt >= 0 ? 'text-emerald-400' : 'text-zinc-100'}">${eur(displayAmt)}</span>
@@ -1230,16 +1239,250 @@ export class JournalController {
         </div>
       </div>`;
     }).join('');
+    const batchBar = r.matches.length ? `<div id="pp-batch-bar" class="mb-2 p-2.5 rounded-lg border border-sky-500/25 bg-zinc-950/60 space-y-2">
+      <div class="grid grid-cols-12 gap-2 items-center">
+        <label class="col-span-12 sm:col-span-3 flex items-center gap-2 text-xs text-zinc-200 cursor-pointer select-none">
+          <input type="checkbox" id="pp-select-all" class="rounded bg-zinc-800 border-zinc-700 text-emerald-500">
+          <span id="pp-select-label">Alle wählen</span>
+        </label>
+        <div id="pp-batch-acc" class="col-span-12 ${withCo ? 'sm:col-span-4' : 'sm:col-span-6'} min-w-0"></div>
+        ${withCo ? `<div id="pp-batch-co" class="col-span-9 sm:col-span-3 min-w-0"></div>
+        <label class="col-span-3 sm:col-span-2 flex items-center justify-end gap-1 text-xs text-zinc-400">auf
+          <input id="pp-batch-accrual" type="number" min="1" step="1" value="${Number(this.ppBatch.accrual) || 1}" class="w-12 bg-zinc-900 border border-zinc-700 rounded px-1.5 py-1.5 text-xs font-mono text-right text-white">Mon.
+        </label>` : ''}
+      </div>
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <span id="pp-batch-hint" class="text-[11px] text-zinc-400"></span>
+        <button type="button" id="pp-batch-apply" class="text-xs bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-medium px-3 py-1.5 rounded-lg" disabled>Ausgewählte buchen (0)</button>
+      </div>
+    </div>` : '';
     return `<div class="mb-4 border border-sky-500/30 bg-sky-500/5 rounded-xl p-3">
-      <div class="flex justify-between items-center mb-1">
+      <div class="flex justify-between items-center mb-2">
         <span class="text-sm font-medium text-sky-300">${esc(r.label)}-Details: ${r.matches.length} Treffer · ${r.unmatched.length} ohne offenen Bankumsatz</span>
         <button type="button" id="pp-close" class="text-xs text-zinc-400 hover:text-white px-2 py-1">Schließen</button>
       </div>
+      ${batchBar}
       <div class="divide-y divide-zinc-800/80">${rows || '<p class="text-sm text-zinc-400 py-2">Keine Zahlung konnte einem offenen Klärungsumsatz (4990) zugeordnet werden.</p>'}</div>
       ${r.unmatched.length ? `<details class="mt-2 text-xs text-zinc-400"><summary class="cursor-pointer">Ohne Treffer (${r.unmatched.length})</summary>
         <ul class="mt-1 space-y-0.5">${r.unmatched.map(p => `<li>${esc(p.date)} · ${esc(p.description || p.name)} · ${eur(p.amount)}</li>`).join('')}</ul></details>` : ''}
       <p class="mt-2 text-[11px] text-zinc-500">Nicht berücksichtigt: ${r.skipped} Zeilen (Umrechnung, Ausstehendes, Storniertes, Einbehalte …)${r.foreignCurrency ? `, ${r.foreignCurrency} Zahlung(en) in Fremdwährung` : ''}.</p>
     </div>`;
+  }
+
+  mountPaypalBatchBar() {
+    const bar = this.container?.querySelector('#pp-batch-bar');
+    if (!bar || !this.ppResult?.matches.length) return;
+    const matches = this.ppResult.matches;
+    const validIds = new Set(matches.map(m => String(m.doc.id)));
+    for (const id of [...this.ppBatch.selected]) {
+      if (!validIds.has(id)) this.ppBatch.selected.delete(id);
+    }
+
+    const summaryIds = this.getSummaryIds();
+    const pickValidAcc = sg => (sg && this.accounts.some(a => a.id === sg.account_id) && !summaryIds.has(sg.account_id) && sg.account_id !== '4990' ? sg.account_id : '');
+    const suggestFor = (m, desc) => (window.FinRules && this.hasRules
+      ? pickValidAcc(window.FinRules.suggest(`${m.doc.fin_merchants?.name || ''} ${desc || ''}`, this.rules))
+      : '');
+
+    const withCo = this.coAvailable && this.hasCoColumn;
+    const accOpts = [{ value: '', label: this.hasRules ? 'Konto (oder per Regel)…' : 'Konto wählen…' }]
+      .concat(this.accounts.filter(a => !summaryIds.has(a.id) && a.id !== '4990').map(a => ({ value: a.id, label: `${a.id} – ${a.name}` })));
+    const aPicker = makePicker({ cls: 'pp-batch-account', options: accOpts, value: this.ppBatch.accountId, wrapCls: `col-span-12 ${withCo ? 'sm:col-span-4' : 'sm:col-span-6'} min-w-0`, btnCls: 'text-xs text-white' });
+    bar.querySelector('#pp-batch-acc')?.replaceWith(aPicker);
+    aPicker.addEventListener('change', e => { this.ppBatch.accountId = e.target.value; updateUi(); });
+
+    if (withCo) {
+      const openCo = this.costObjects.filter(c => c.status !== 'CLOSED');
+      const coOpts = [{ value: '', label: 'Kontierungsobjekt (optional)…' }]
+        .concat(openCo.filter(c => c.type === 'COST_CENTER').map(c => ({ value: c.id, label: `${c.code} – ${c.name}`, group: 'Kostenstellen' })))
+        .concat(openCo.filter(c => c.type === 'INTERNAL_ORDER').map(c => ({ value: c.id, label: `${c.code} · ${c.name}`, group: 'Innenaufträge' })))
+        .concat(openCo.filter(c => c.type === 'PROFIT_CENTER').map(c => ({ value: c.id, label: `${c.code} – ${c.name}`, group: 'Profit Center' })))
+        .concat(openCo.filter(c => c.type !== 'COST_CENTER' && c.type !== 'INTERNAL_ORDER' && c.type !== 'PROFIT_CENTER').map(c => ({ value: c.id, label: `${c.code} – ${c.name}`, group: 'Sonstige' })));
+      const cPicker = makePicker({ cls: 'pp-batch-co', options: coOpts, value: this.ppBatch.coId, wrapCls: 'col-span-9 sm:col-span-3 min-w-0', btnCls: 'text-xs text-sky-200' });
+      bar.querySelector('#pp-batch-co')?.replaceWith(cPicker);
+      cPicker.addEventListener('change', e => { this.ppBatch.coId = e.target.value; updateUi(); });
+      bar.querySelector('#pp-batch-accrual')?.addEventListener('input', e => {
+        this.ppBatch.accrual = Math.max(1, parseInt(e.target.value, 10) || 1);
+      });
+    }
+
+    const selectAllEl = bar.querySelector('#pp-select-all');
+    const selectLbl = bar.querySelector('#pp-select-label');
+    const hintEl = bar.querySelector('#pp-batch-hint');
+    const applyBtn = bar.querySelector('#pp-batch-apply');
+    const eur = n => `${n >= 0 ? '+' : ''}${n.toFixed(2).replace('.', ',')} €`;
+
+    const updateUi = () => {
+      const selMatches = matches.filter(m => this.ppBatch.selected.has(String(m.doc.id)));
+      const n = selMatches.length;
+      if (selectAllEl) {
+        selectAllEl.checked = n > 0 && n === matches.length;
+        selectAllEl.indeterminate = n > 0 && n < matches.length;
+      }
+      if (selectLbl) selectLbl.textContent = n ? `${n} von ${matches.length} gewählt` : 'Alle wählen';
+
+      let missingRule = 0;
+      let sum = 0;
+      for (const m of selMatches) {
+        const bankAmt = Number(this.findBankItem(m.doc)?.amount) || 0;
+        sum += bankAmt;
+        if (!this.ppBatch.accountId) {
+          const p = m.payment;
+          if (p.positions.length > 1 && !p.unsplit) {
+            if (p.positions.some(pos => !suggestFor(m, pos.description))) missingRule++;
+          } else {
+            const desc = p.positions.map(x => x.description).filter(Boolean).join(' · ') || p.name || '';
+            if (!suggestFor(m, desc)) missingRule++;
+          }
+        }
+      }
+
+      if (hintEl) {
+        if (!n) {
+          hintEl.textContent = 'Treffer anhaken, um mehrere Positionen gemeinsam einem Konto / Auftrag zuzuordnen.';
+          hintEl.className = 'text-[11px] text-zinc-400';
+        } else if (!this.ppBatch.accountId && missingRule > 0) {
+          hintEl.textContent = `${n} gewählt (${eur(sum)}) · Für ${missingRule} Position(en) greift keine Regel – bitte Konto wählen.`;
+          hintEl.className = 'text-[11px] text-amber-300';
+        } else {
+          hintEl.textContent = `${n} gewählt · Summe ${eur(sum)}${!this.ppBatch.accountId ? ' · Konto per Regel' : ''}`;
+          hintEl.className = 'text-[11px] text-zinc-300';
+        }
+      }
+
+      if (applyBtn) {
+        applyBtn.textContent = this.ppBatch.busy ? 'Buche…' : `Ausgewählte buchen (${n})`;
+        applyBtn.disabled = this.ppBatch.busy || n === 0 || (!this.ppBatch.accountId && missingRule > 0);
+      }
+    };
+
+    selectAllEl?.addEventListener('change', e => {
+      if (this.ppBatch.busy) return;
+      const checked = e.target.checked;
+      for (const m of matches) {
+        const id = String(m.doc.id);
+        if (checked) this.ppBatch.selected.add(id);
+        else this.ppBatch.selected.delete(id);
+      }
+      this.container.querySelectorAll('.pp-select').forEach(cb => {
+        cb.checked = checked;
+        cb.closest('.pp-row')?.classList.toggle('bg-sky-500/10', checked);
+        cb.closest('.pp-row')?.classList.toggle('rounded', checked);
+      });
+      updateUi();
+    });
+
+    this.container.querySelectorAll('.pp-select').forEach(cb => cb.addEventListener('change', e => {
+      if (this.ppBatch.busy) { e.target.checked = !e.target.checked; return; }
+      const id = String(e.target.dataset.docId || '');
+      if (e.target.checked) this.ppBatch.selected.add(id);
+      else this.ppBatch.selected.delete(id);
+      e.target.closest('.pp-row')?.classList.toggle('bg-sky-500/10', e.target.checked);
+      e.target.closest('.pp-row')?.classList.toggle('rounded', e.target.checked);
+      updateUi();
+    }));
+
+    applyBtn?.addEventListener('click', () => {
+      this.applyPaypalBatch(suggestFor).catch(e => {
+        this.ppBatch.busy = false;
+        this.onNotify('Sammelbuchung fehlgeschlagen: ' + (e.message || e));
+        this.renderList();
+      });
+    });
+
+    updateUi();
+  }
+
+  async applyPaypalBatch(suggestFor) {
+    if (this.ppBatch.busy || !this.ppResult?.matches.length) return;
+    const selMatches = this.ppResult.matches.filter(m => this.ppBatch.selected.has(String(m.doc.id)));
+    if (!selMatches.length) return;
+
+    this.ppBatch.busy = true;
+    const applyBtn = this.container?.querySelector('#pp-batch-apply');
+    if (applyBtn) { applyBtn.disabled = true; applyBtn.textContent = 'Buche…'; }
+
+    const coId = (this.coAvailable && this.hasCoColumn && this.ppBatch.coId) ? this.ppBatch.coId : null;
+    const accrual = (this.coAvailable && this.hasCoColumn) ? (Math.max(1, parseInt(this.ppBatch.accrual, 10) || 1)) : 1;
+    let booked = 0, skipped = 0;
+    const learnRows = new Map();
+
+    for (const m of selMatches) {
+      const freshDoc = this.rawDocuments.find(d => d.id === m.doc.id) || m.doc;
+      if (freshDoc.status === 'reversed') {
+        this.ppResult.matches = this.ppResult.matches.filter(x => x.doc.id !== m.doc.id);
+        this.ppBatch.selected.delete(String(m.doc.id));
+        skipped++;
+        continue;
+      }
+      const bankItem = this.findBankItem(freshDoc);
+      const bankAmt = Number(bankItem?.amount) || 0;
+      const sign = bankAmt < 0 ? 1 : -1;
+      const p = m.payment;
+      let splits = [];
+
+      if (p.positions.length > 1 && !p.unsplit) {
+        splits = p.positions.map(pos => {
+          const desc = pos.description || '';
+          const acc = this.ppBatch.accountId || suggestFor(m, desc);
+          return {
+            account_id: acc,
+            amount: sign * Math.abs(Number(pos.amount) || 0),
+            description: desc,
+            cost_object_id: coId,
+            accrual_months: accrual
+          };
+        });
+        const sum = splits.reduce((s, x) => s + x.amount, 0);
+        if (splits.some(s => !s.account_id) || Math.abs(sum + bankAmt) > 0.01) {
+          skipped++;
+          continue;
+        }
+      } else {
+        const desc = p.positions.map(x => x.description).filter(Boolean).join(' · ') || p.name || '';
+        const acc = this.ppBatch.accountId || suggestFor(m, desc);
+        if (!acc) { skipped++; continue; }
+        splits = [{
+          account_id: acc,
+          amount: sign * Math.abs(bankAmt),
+          description: desc,
+          cost_object_id: coId,
+          accrual_months: accrual
+        }];
+      }
+
+      try {
+        await this.ledger.reclassifyOrSplitDocument(freshDoc.id, bankItem.account_id, bankAmt, splits);
+        booked++;
+        this.ppResult.matches = this.ppResult.matches.filter(x => x.doc.id !== freshDoc.id);
+        this.ppBatch.selected.delete(String(freshDoc.id));
+        if (this.hasRules && window.FinRules) {
+          for (const sp of splits) {
+            if (!sp.account_id || sp.account_id === '4990') continue;
+            for (const r of window.FinRules.learn(sp.description, sp.account_id, this.rules)) {
+              learnRows.set(r.keyword + '|' + r.account_id, r);
+            }
+          }
+        }
+      } catch (e) {
+        if (/^Beleg gebucht|^Beleg wurde bereits storniert|^Beleg wird bereits umgebucht/i.test(e.message || '')) {
+          this.ppResult.matches = this.ppResult.matches.filter(x => x.doc.id !== freshDoc.id);
+          this.ppBatch.selected.delete(String(freshDoc.id));
+          skipped++;
+        } else {
+          throw e;
+        }
+      }
+    }
+
+    if (learnRows.size) {
+      try { await this.saveRuleRows([...learnRows.values()]); }
+      catch (e) { console.warn('Regeln lernen fehlgeschlagen:', e); }
+    }
+
+    this.ppBatch.busy = false;
+    this.onNotify(`${booked} Beleg(e) gebucht${skipped ? `, ${skipped} übersprungen (bitte einzeln prüfen)` : ''}.`);
+    await this.refresh();
   }
 
   // ---------- Massenzuordnung: Positionen eines Händlers einem Konto und/oder Kontierungsobjekt zuordnen ----------
