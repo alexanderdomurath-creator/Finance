@@ -466,6 +466,12 @@ export class JournalController {
     this.container?.querySelectorAll('.doc-row').forEach(row => {
       row.addEventListener('click', (e) => {
         if (e.target.closest('.doc-select-wrap')) return;
+        const dbBtn = e.target.closest('.db-lookup-btn');
+        if (dbBtn) {
+          e.stopPropagation();
+          this.openDbLookup(dbBtn.dataset.order);
+          return;
+        }
         const doc = this.documents.find(d => String(d.id) === row.dataset.docId);
         if (doc && doc.status !== 'reversed') this.openModal(doc);
       });
@@ -638,7 +644,7 @@ export class JournalController {
                 <button id="btn-actions-menu" type="button" aria-label="Weitere Aktionen" class="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border ${this.actionsMenuOpen || this.mass.open || this.showRules ? 'border-emerald-500 text-emerald-300' : 'border-zinc-700 text-zinc-200'} text-xs font-bold leading-none transition">⋯</button>
                 <div id="actions-menu-popover" class="${this.actionsMenuOpen ? '' : 'hidden '}absolute right-0 top-full mt-1.5 w-56 z-40 bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl p-1 space-y-0.5">
                   ${this.hasRules ? `<button type="button" data-action="rules" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs ${this.showRules ? 'bg-zinc-800 text-white' : 'text-zinc-200 hover:bg-zinc-800'} flex items-center justify-between"><span>Regeln</span><span class="text-zinc-400">${this.rules.length}</span></button>` : ''}
-                  <button type="button" data-action="paypal" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs text-sky-300 hover:bg-zinc-800">PayPal-/Amazon-Details</button>
+                  <button type="button" data-action="paypal" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs text-sky-300 hover:bg-zinc-800">PayPal / Amazon / DB</button>
                   <button type="button" data-action="mass" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs ${this.mass.open ? 'bg-zinc-800 text-white' : 'text-sky-300 hover:bg-zinc-800'}">Massenzuordnung</button>
                   <button type="button" data-action="reconcile" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs text-emerald-400 hover:bg-zinc-800 font-medium">Umbuchungen abgleichen</button>
                 </div>
@@ -663,14 +669,14 @@ export class JournalController {
           <div class="hidden sm:flex flex-wrap gap-2 w-auto">
             ${this.hasRules ? `<button data-action="rules" id="btn-rules" class="journal-action-btn bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700 text-sm font-medium px-3 py-2 rounded-lg transition">Regeln (${this.rules.length})</button>` : ''}
             <button data-action="paypal" id="btn-paypal" class="journal-action-btn bg-zinc-800 hover:bg-zinc-700 text-sky-300 border border-zinc-700 text-sm font-medium px-4 py-2 rounded-lg transition">
-              PayPal-/Amazon-Details
+              PayPal / Amazon / DB
             </button>
             <button data-action="mass" id="btn-mass" class="journal-action-btn bg-zinc-800 hover:bg-zinc-700 ${this.mass.open ? 'text-white border-sky-600' : 'text-sky-300 border-zinc-700'} border text-sm font-medium px-3 py-2 rounded-lg transition">Massenzuordnung</button>
             <button data-action="reconcile" id="btn-reconcile-transfers" class="journal-action-btn bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium px-4 py-2 rounded-lg transition">
               Umbuchungen abgleichen
             </button>
           </div>
-          <input id="pp-file" type="file" accept=".csv,text/csv" class="hidden">
+          <input id="pp-file" type="file" accept=".csv,.json,text/csv,application/json" class="hidden">
         </div>
         <div id="journal-filter-bar">${this.renderFilterBar()}</div>
         ${this.renderRulesPanel()}
@@ -714,7 +720,7 @@ export class JournalController {
     const ppFile = this.container.querySelector('#pp-file');
     ppFile?.addEventListener('change', () => {
       const f = ppFile.files[0];
-      if (f) this.loadPaypalFile(f).catch(e => this.onNotify('PayPal-Abgleich fehlgeschlagen: ' + (e.message || e)));
+      if (f) this.loadPaypalFile(f).catch(e => this.onNotify('Detail-Abgleich fehlgeschlagen: ' + (e.message || e)));
     });
     this.container.querySelector('#btn-actions-menu')?.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -859,18 +865,37 @@ export class JournalController {
     });
   }
 
-  // --- PayPal-/Amazon-Details: Aktivitätsbericht bzw. Bestellverlauf (CSV) einlesen, offenen 4990-Umsätzen zuordnen, Split-Editor vorbefüllen ---
+  // --- DB-Auftragssuche: Auftragsnummer kopieren & bahn.de Auftragssuche öffnen ---
+
+  openDbLookup(orderNo) {
+    if (!orderNo) return;
+    navigator.clipboard?.writeText(orderNo).catch(() => {});
+    window.open('https://www.bahn.de/buchung/reiseuebersicht/', '_blank', 'noopener');
+    this.onNotify(`Auftragsnummer ${orderNo} kopiert – DB Auftragssuche geöffnet.`);
+  }
+
+  // --- PayPal-/Amazon-/DB-Details: Export (CSV/JSON) einlesen, offenen 4990-Umsätzen zuordnen, Split-Editor vorbefüllen ---
 
   async loadPaypalFile(file) {
-    if (!window.FinPayPal || !window.FinAmazon || !window.Papa) throw new Error('PayPal-/Amazon-Modul nicht geladen.');
+    if (!window.FinPayPal || !window.FinAmazon || !window.FinBahn || !window.Papa) throw new Error('Detail-Abgleichsmodul nicht geladen.');
     const text = (await decodeFileSmart(file)).replace(/^\uFEFF/, '');
-    const rows = window.Papa.parse(text, { skipEmptyLines: true }).data;
-    // Quelle an der Kopfzeile erkennen
-    const mod = window.FinPayPal.findHeader(rows) >= 0 ? window.FinPayPal
-      : window.FinAmazon.findHeader(rows) >= 0 ? window.FinAmazon : null;
-    if (!mod) throw new Error('Weder PayPal-Aktivitätsbericht noch Amazon-Bestellverlauf erkannt.');
-    const label = mod === window.FinAmazon ? 'Amazon' : 'PayPal';
-    const parsed = mod.parseRows(rows);
+    const trimmed = text.trim();
+    const isJson = file.name.toLowerCase().endsWith('.json') || trimmed.startsWith('{') || trimmed.startsWith('[');
+    let mod, label, parsed;
+    if (isJson) {
+      mod = window.FinBahn;
+      label = 'Deutsche Bahn';
+      parsed = window.FinBahn.parseJson(trimmed);
+    } else {
+      const rows = window.Papa.parse(text, { skipEmptyLines: true }).data;
+      // Quelle an der Kopfzeile erkennen
+      mod = window.FinPayPal.findHeader(rows) >= 0 ? window.FinPayPal
+        : window.FinAmazon.findHeader(rows) >= 0 ? window.FinAmazon
+        : window.FinBahn.findHeader(rows) >= 0 ? window.FinBahn : null;
+      if (!mod) throw new Error('Weder PayPal-, Amazon- noch DB-Export erkannt.');
+      label = mod === window.FinAmazon ? 'Amazon' : mod === window.FinBahn ? 'Deutsche Bahn' : 'PayPal';
+      parsed = mod.parseRows(rows);
+    }
 
     const { data, error } = await this.sb
       .from('fin_documents')
@@ -1450,6 +1475,13 @@ export class JournalController {
       : '<span class="block text-sm font-semibold text-amber-300 truncate">Geschäftspartner unbekannt</span>';
 
     const bankShort = this.getAccountName(bankItem.account_id).replace(/^\d+\s/, '');
+    const dbOrder = window.FinBahn ? window.FinBahn.extractOrderNumber(`${creditor} ${desc}`) : null;
+    const dbBtnMobile = dbOrder
+      ? `<button type="button" data-order="${esc(dbOrder)}" class="db-lookup-btn inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] leading-tight border bg-rose-500/10 text-rose-300 border-rose-500/30 hover:bg-rose-500/20 transition" title="Auftragsnummer ${esc(dbOrder)} kopieren &amp; auf bahn.de prüfen">DB ${esc(dbOrder)} ↗</button>`
+      : '';
+    const dbBtnDesktop = dbOrder
+      ? `<button type="button" data-order="${esc(dbOrder)}" class="db-lookup-btn inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs border bg-rose-500/10 text-rose-300 border-rose-500/30 hover:bg-rose-500/20 transition" title="Auftragsnummer ${esc(dbOrder)} kopieren &amp; auf bahn.de prüfen">DB ${esc(dbOrder)} ↗</button>`
+      : '';
     const amountText = `${displayAmount >= 0 ? '+' : ''}${displayAmount.toFixed(2).replace('.', ',')} €`;
     const mobileBadges = counterItems.map(ci => {
       const badgeStyle = ci.account_id === '4990'
@@ -1477,6 +1509,7 @@ export class JournalController {
             <span class="text-[11px] font-mono text-zinc-500">${esc(doc.posting_date)}</span>
             ${bankShort ? `<span class="text-[11px] text-zinc-500">· ${esc(bankShort)}</span>` : ''}
             ${isReversed ? '<span class="text-[10px] uppercase bg-red-950 text-red-400 px-1.5 py-0.5 rounded">Storniert</span>' : ''}
+            ${dbBtnMobile}
             ${mobileBadges}
           </div>
         </div>
@@ -1492,6 +1525,7 @@ export class JournalController {
             </div>
           </div>
           <div class="flex items-center gap-3 shrink-0">
+            ${dbBtnDesktop}
             <div class="flex flex-wrap gap-1 justify-end">${categoryBadges}</div>
             <span class="font-mono text-sm font-semibold w-24 text-right tabular-nums ${amountColor}">${amountText}</span>
           </div>
@@ -1514,6 +1548,18 @@ export class JournalController {
     document.getElementById('modal-merchant').textContent = doc.fin_merchants?.name || 'Beleg aufteilen / kategorisieren';
     document.getElementById('modal-meta').textContent = `${doc.posting_date} · ${this.getAccountName(bankItem.account_id)} · Quelle: ${doc.source}`;
     document.getElementById('modal-total').textContent = `${bankAmt >= 0 ? '+' : ''}${bankAmt.toFixed(2).replace('.', ',')} €`;
+    const dbLookupEl = document.getElementById('modal-db-lookup');
+    if (dbLookupEl) {
+      const dbOrder = window.FinBahn ? window.FinBahn.extractOrderNumber(`${doc.fin_merchants?.name || ''} ${bankItem.description || ''}`) : null;
+      if (dbOrder) {
+        dbLookupEl.innerHTML = `<button type="button" data-order="${esc(dbOrder)}" class="inline-flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-lg border bg-rose-500/10 text-rose-300 border-rose-500/30 hover:bg-rose-500/20 transition">Auftragsnummer <span class="font-mono font-semibold">${esc(dbOrder)}</span> kopieren &amp; auf bahn.de prüfen ↗</button>`;
+        dbLookupEl.querySelector('button').addEventListener('click', () => this.openDbLookup(dbOrder));
+        dbLookupEl.classList.remove('hidden');
+      } else {
+        dbLookupEl.classList.add('hidden');
+        dbLookupEl.innerHTML = '';
+      }
+    }
     document.getElementById('chk-save-merchant-rule').checked = false;
     const ruleLbl = document.querySelector('#chk-save-merchant-rule + span');
     if (ruleLbl) ruleLbl.textContent = this.coAvailable && this.hasCoColumn ? 'Konto und Kontierung als Standard für diesen Händler merken' : 'Konto als Standard für diesen Händler merken';
@@ -1535,7 +1581,8 @@ export class JournalController {
           : null;
         const acc = pickValidAcc(sg);
         if (acc) hits++;
-        this.appendSplitRow(acc, Math.abs(p.amount), p.description || '');
+        const rowAmt = p.amount ? Math.abs(p.amount) : (paypalPayment.positions.length === 1 ? Math.abs(bankAmt) : 0);
+        this.appendSplitRow(acc, rowAmt, p.description || '');
       });
       document.getElementById('modal-meta').textContent += ` · ${this.ppResult?.label || 'Händler'}-Vorschlag` +
         (this.hasRules ? ` · Konto per Regel: ${hits}/${paypalPayment.positions.length}` : '') +
