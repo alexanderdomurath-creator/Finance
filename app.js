@@ -1,13 +1,13 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
-import { LedgerService, diag } from './ledger.js?v=73';
-import { BankImporter, BANK_PROFILES } from './importer.js?v=73';
-import { JournalController } from './journalView.js?v=73';
-import { DashboardController } from './dashboard.js?v=73';
-import { CostObjectController } from './costObjects.js?v=73';
-import { AssetsController } from './assetsView.js?v=73';
-import { CarbonController } from './carbonView.js?v=73';
-import { showDrilldown } from './drilldown.js?v=73';
-import { AI_DEFAULTS, getAiConfig, setAiConfig, clearAiConfig } from './aiSuggest.js?v=73';
+import { LedgerService, diag } from './ledger.js?v=74';
+import { BankImporter, BANK_PROFILES } from './importer.js?v=74';
+import { JournalController } from './journalView.js?v=74';
+import { DashboardController } from './dashboard.js?v=74';
+import { CostObjectController } from './costObjects.js?v=74';
+import { AssetsController } from './assetsView.js?v=74';
+import { CarbonController } from './carbonView.js?v=74';
+import { showDrilldown } from './drilldown.js?v=74';
+import { AI_DEFAULTS, getAiConfig, setAiConfig, clearAiConfig } from './aiSuggest.js?v=74';
 
 const SUPABASE_URL = 'https://odaxtofsxgzptrmwmpge.supabase.co';           // gleiches Projekt wie Fuel & Flow
 const SUPABASE_ANON_KEY = 'sb_publishable_g6QltrJ_o277vLibdAx8AQ_XY74jXcq'; // publishable Key, Schutz liegt in RLS
@@ -964,7 +964,7 @@ async function renderAccounts() {
             <th class="pb-2 pr-3 text-right">Soll</th>
             <th class="pb-2 pr-3 text-right">Haben</th>
             <th class="pb-2 pr-3 text-right">Saldo</th>
-            <th class="pb-2 text-right">Status</th>
+            <th class="pb-2 text-right">Aktion</th>
           </tr>
           ${accounts.map(a => {
             const net = rolled.get(a.id) || 0;
@@ -978,7 +978,8 @@ async function renderAccounts() {
               <td class="py-2 pr-3 text-xs text-zinc-400">${esc(CLS_LABEL[window.FinReport.classify(a)] || a.account_class || '')}</td>
               ${amtCell(dr)}${amtCell(cr)}
               <td class="py-2 pr-3 text-right font-mono ${Math.abs(bal) < 0.005 ? 'text-zinc-500' : bal > 0 ? 'text-emerald-400' : 'text-red-400'}">${eur(bal)}</td>
-              <td class="py-2 text-right">
+              <td class="py-2 text-right whitespace-nowrap space-x-2">
+                <button data-edit-acc="${esc(a.id)}" class="text-xs underline text-zinc-400 hover:text-emerald-400">bearbeiten</button>
                 <button data-toggle-acc="${esc(a.id)}" class="text-xs underline text-zinc-400 hover:text-zinc-200">
                   ${active ? 'aktiv' : 'inaktiv'}
                 </button>
@@ -1075,6 +1076,73 @@ async function renderAccounts() {
         subtitle: ids.length > 1 ? `Belegpositionen inkl. ${ids.length - 1} Unterkonto/-konten · Saldo ${eur(creditNature(acc) ? -(rolled.get(acc.id) || 0) : (rolled.get(acc.id) || 0))}` : `Belegpositionen · Saldo ${eur(creditNature(acc) ? -(rolled.get(acc.id) || 0) : (rolled.get(acc.id) || 0))}`,
         accountIds: ids, accounts: window.FinReport.accountMap(accounts), creditNature: creditNature(acc)
       }).catch(e => toast('Drilldown fehlgeschlagen: ' + (e.message || e)));
+    };
+  });
+
+  document.querySelectorAll('[data-edit-acc]').forEach(btn => {
+    btn.onclick = () => {
+      const acc = accounts.find(x => String(x.id) === btn.dataset.editAcc);
+      if (!acc) return;
+      const existing = root.querySelector('[data-edit-row]');
+      const wasSame = existing && existing.dataset.editRow === String(acc.id);
+      if (existing) existing.remove();
+      if (wasSame) return;
+
+      const editClassOpts = classList.map(c =>
+        `<option value="${esc(c)}" ${c === acc.account_class ? 'selected' : ''}>${esc(c)}</option>`
+      ).join('');
+      const editParentOpts = '<option value="">(kein Oberkonto)</option>' +
+        accounts.filter(x => x.id !== acc.id).map(x =>
+          `<option value="${esc(x.id)}" ${x.id === acc.parent_id ? 'selected' : ''}>${esc(x.id)} – ${esc(x.name)}</option>`
+        ).join('');
+
+      const tr = btn.closest('tr');
+      tr.insertAdjacentHTML('afterend', `
+        <tr data-edit-row="${esc(acc.id)}" class="border-t border-zinc-800 bg-zinc-950/70">
+          <td colspan="7" class="py-2.5 px-2">
+            <div class="grid sm:grid-cols-12 gap-2 items-center">
+              <input data-edit-name type="text" value="${esc(acc.name)}" placeholder="Bezeichnung" class="${INPUT} text-sm sm:col-span-5">
+              <select data-edit-class class="${INPUT} text-sm sm:col-span-2">${editClassOpts}</select>
+              <select data-edit-parent class="${INPUT} text-sm sm:col-span-3">${editParentOpts}</select>
+              <div class="sm:col-span-2 flex justify-end gap-1.5">
+                <button data-save-acc type="button" class="${BTN} text-xs px-2.5 py-1.5">Speichern</button>
+                <button data-cancel-acc type="button" class="px-2.5 py-1.5 text-xs rounded border border-zinc-700 hover:bg-zinc-800 text-zinc-300">Abbrechen</button>
+              </div>
+            </div>
+          </td>
+        </tr>`);
+
+      const editRow = tr.nextElementSibling;
+      const nameInput = editRow.querySelector('[data-edit-name]');
+      const saveBtn = editRow.querySelector('[data-save-acc]');
+      const save = async () => {
+        const name = nameInput.value.trim();
+        if (!name) return toast('Bitte Bezeichnung eingeben.');
+        saveBtn.disabled = true;
+        try {
+          const { error } = await sb.from('fin_accounts').update({
+            name,
+            account_class: editRow.querySelector('[data-edit-class]').value,
+            parent_id: editRow.querySelector('[data-edit-parent]').value || null
+          }).eq('id', acc.id);
+          if (error) throw error;
+          await loadAccounts();
+          renderAccounts();
+          toast(`Konto ${acc.id} aktualisiert`);
+        } catch (e) {
+          toast('Konto speichern fehlgeschlagen: ' + (e.message || e));
+          saveBtn.disabled = false;
+        }
+      };
+
+      saveBtn.onclick = save;
+      editRow.querySelector('[data-cancel-acc]').onclick = () => editRow.remove();
+      nameInput.onkeydown = (ev) => {
+        if (ev.key === 'Enter') { ev.preventDefault(); save(); }
+        if (ev.key === 'Escape') editRow.remove();
+      };
+      nameInput.focus();
+      nameInput.select();
     };
   });
 
