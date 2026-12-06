@@ -1,13 +1,15 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
-import { LedgerService, diag } from './ledger.js?v=96';
-import { BankImporter, BANK_PROFILES } from './importer.js?v=96';
-import { JournalController } from './journalView.js?v=96';
-import { DashboardController } from './dashboard.js?v=96';
-import { CostObjectController } from './costObjects.js?v=96';
-import { AssetsController } from './assetsView.js?v=96';
-import { CarbonController } from './carbonView.js?v=96';
-import { showDrilldown } from './drilldown.js?v=96';
-import { AI_DEFAULTS, getAiConfig, setAiConfig, clearAiConfig } from './aiSuggest.js?v=96';
+import { LedgerService, diag } from './ledger.js?v=20261206-97';
+import { BankImporter, BANK_PROFILES } from './importer.js?v=20261206-97';
+import { JournalController } from './journalView.js?v=20261206-97';
+import { DashboardController } from './dashboard.js?v=20261206-97';
+import { CostObjectController } from './costObjects.js?v=20261206-97';
+import { AssetsController } from './assetsView.js?v=20261206-97';
+import { CarbonController } from './carbonView.js?v=20261206-97';
+import { showDrilldown } from './drilldown.js?v=20261206-97';
+import { AI_DEFAULTS, getAiConfig, setAiConfig, clearAiConfig } from './aiSuggest.js?v=20261206-97';
+
+const APP_VERSION = 'v20261206-97';
 
 const SUPABASE_URL = 'https://odaxtofsxgzptrmwmpge.supabase.co';           // gleiches Projekt wie Fuel & Flow
 const SUPABASE_ANON_KEY = 'sb_publishable_g6QltrJ_o277vLibdAx8AQ_XY74jXcq'; // publishable Key, Schutz liegt in RLS
@@ -56,7 +58,25 @@ let pendingImport = null; // { file, profileKey, bankAccountId, rows }
 let coverageAccountFilter = 'all';
 
 // ---------- Auth ----------
+function closeHeaderMenu() {
+  const menu = $('headerMenu');
+  const btn = $('btn-header-menu');
+  if (menu) menu.classList.add('hidden');
+  if (btn) btn.setAttribute('aria-expanded', 'false');
+}
+
+$('btn-header-menu')?.addEventListener('click', () => {
+  const menu = $('headerMenu');
+  const btn = $('btn-header-menu');
+  if (!menu || !btn) return;
+  const opening = menu.classList.contains('hidden');
+  menu.classList.toggle('hidden', !opening);
+  btn.setAttribute('aria-expanded', String(opening));
+});
+
 async function boot() {
+  const versionBadge = $('appVersionBadge');
+  if (versionBadge) versionBadge.textContent = APP_VERSION;
   let session = null;
   try {
     session = await Promise.race([
@@ -81,9 +101,15 @@ async function boot() {
 async function showSession(session) {
   $('view-login').classList.toggle('hidden', !!session);
   $('view-main').classList.toggle('hidden', !session);
-  $('userbox').innerHTML = session ? `${esc(session.user.email)} · <button id="btn-logout" class="underline">Abmelden</button>` : '';
+  $('userbox').textContent = session ? session.user.email : 'Menü';
+  $('header-menu-auth')?.classList.toggle('hidden', !session);
+  if ($('header-menu-email')) $('header-menu-email').textContent = session ? session.user.email : '';
+  closeHeaderMenu();
   if (session) {
-    $('btn-logout').onclick = () => sb.auth.signOut();
+    $('btn-logout').onclick = () => {
+      closeHeaderMenu();
+      sb.auth.signOut();
+    };
     await loadAccounts();
     render();
   }
@@ -315,9 +341,10 @@ $('nav-config-reset')?.addEventListener('click', () => {
 
 document.addEventListener('click', (e) => {
   if (!e.target.closest('#tabs-more-wrap')) closeMoreMenu();
+  if (!e.target.closest('#header-menu-wrap')) closeHeaderMenu();
 });
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') { closeMoreMenu(); closeNavConfigModal(); }
+  if (e.key === 'Escape') { closeMoreMenu(); closeHeaderMenu(); closeNavConfigModal(); }
 });
 
 renderNav();
