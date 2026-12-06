@@ -208,4 +208,42 @@ assert.strictEqual(cov.months['2026-01'], undefined);
 assert.deepStrictEqual(cov.months['2024-12'], { total: 1, byAccount: { '1010': 1 } });
 assert.deepStrictEqual(cov.accountTotals, { '1010': 2, '2110': 1 });
 
+// Innenaufträge: Monats-/Jahresbezug & Nähe zum Buchungsdatum
+assert.strictEqual(R.formatOrderPeriod({ period_year: 2026, period_month: 12 }), 'Dez 2026');
+assert.strictEqual(R.formatOrderPeriod({ period_year: 2026, period_month: 12 }, { numeric: true }), '12/2026');
+assert.strictEqual(R.formatOrderPeriod({ period_year: 2027, period_month: null }), '2027');
+assert.strictEqual(R.formatOrderPeriod({}), '');
+
+const periodCos = [
+  { id: 'cc1', code: '5000-REISEN', name: 'Reisen', type: 'COST_CENTER', status: 'ACTIVE' },
+  { id: 'cc2', code: '4000-HOBBYS', name: 'Hobbys', type: 'COST_CENTER', status: 'ACTIVE' },
+  { id: 'io_far', code: '10001', name: 'Sommerurlaub', type: 'INTERNAL_ORDER', status: 'ACTIVE', parent_cost_object_id: 'cc1', period_year: 2026, period_month: 7 },
+  { id: 'io_prev', code: '10002', name: 'November-Trip', type: 'INTERNAL_ORDER', status: 'ACTIVE', parent_cost_object_id: 'cc1', period_year: 2026, period_month: 11 },
+  { id: 'io_exact', code: '10003', name: 'Weihnachtsreise', type: 'INTERNAL_ORDER', status: 'ACTIVE', parent_cost_object_id: 'cc1', period_year: 2026, period_month: 12 },
+  { id: 'io_next', code: '10004', name: 'Neujahr', type: 'INTERNAL_ORDER', status: 'PLANNED', parent_cost_object_id: 'cc2', period_year: 2027, period_month: 1 },
+  { id: 'io_closed', code: '10005', name: 'Alt', type: 'INTERNAL_ORDER', status: 'CLOSED', parent_cost_object_id: 'cc1', period_year: 2026, period_month: 12 },
+  { id: 'io_none', code: '10006', name: 'Ohne Monat', type: 'INTERNAL_ORDER', status: 'ACTIVE', parent_cost_object_id: 'cc1' },
+];
+
+assert.strictEqual(R.orderDateDistance(periodCos[4], '2026-12-06').exact, true);
+assert.strictEqual(R.orderDateDistance(periodCos[3], '2026-12-06').absMonths, 1);
+assert.strictEqual(R.orderDateDistance(periodCos[5], '2026-12-06').near, true);
+assert.strictEqual(R.orderDateDistance(periodCos[2], '2026-12-06').near, false);
+assert.strictEqual(R.orderDateDistance(periodCos[7], '2026-12-06').hasDate, false);
+
+const opts = R.buildInternalOrderOptions(periodCos, { refDate: '2026-12-06' });
+assert.strictEqual(opts[0].value, '');
+assert.strictEqual(opts[1].value, 'io_exact'); // exakter Monat zuerst
+assert.strictEqual(opts[1].group, 'In der Nähe (12/2026)');
+assert.ok(opts[1].sub.includes('Passender Monat'));
+assert.ok(opts.slice(1, 4).every(o => o.group === 'In der Nähe (12/2026)'));
+assert.strictEqual(opts[4].value, 'io_far');
+assert.strictEqual(opts[4].group, 'Weitere Aufträge');
+assert.strictEqual(opts[5].value, 'io_none');
+assert.strictEqual(opts[5].group, 'Ohne Monatsbezug');
+assert.ok(!opts.some(o => o.value === 'io_closed')); // abgeschlossener Auftrag ausgeblendet
+
+const nearby = R.suggestNearbyInternalOrders(periodCos, { refDate: '2026-12-06', parentCcId: 'cc1', limit: 3 });
+assert.deepStrictEqual(nearby.map(o => o.id), ['io_exact', 'io_prev']);
+
 console.log('report: alle Tests ok');

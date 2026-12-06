@@ -14,6 +14,10 @@ const STATUS = {
   CLOSED: { label: 'Abgeschlossen', cls: 'bg-red-950/40 text-red-300 border-red-900/50' }
 };
 const CODE_RE = /^[A-Z0-9][A-Z0-9_-]{1,39}$/;
+const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
+const formatPeriod = o => window.FinReport?.formatOrderPeriod
+  ? window.FinReport.formatOrderPeriod(o)
+  : (o?.period_year ? (o.period_month ? `${MONTHS[o.period_month - 1].slice(0, 3)} ${o.period_year}` : String(o.period_year)) : '');
 
 const numOrNull = v => { const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) ? n : null; };
 
@@ -70,11 +74,14 @@ export class CostObjectController {
     const typeOpts = Object.entries(TYPES).map(([k, v]) => `<option value="${k}" ${e?.type === k ? 'selected' : ''}>${v}</option>`).join('');
     this.hasAnnual = this.objects.some(o => 'annual_budget' in o);
     this.hasParent = this.objects.some(o => 'parent_cost_object_id' in o);
+    this.hasPeriod = this.objects.length === 0 || this.objects.some(o => 'period_year' in o);
     const curType = e?.type || 'COST_CENTER';
     const hasKids = e ? this.objects.some(o => o.parent_cost_object_id === e.id) : false;
     const parentOpts = '<option value="">Kostenstelle wählen (Pflicht)</option>' + this.objects
       .filter(o => o.type === 'COST_CENTER' && (o.status !== 'CLOSED' || o.id === e?.parent_cost_object_id))
       .map(o => `<option value="${esc(o.id)}" ${e?.parent_cost_object_id === o.id ? 'selected' : ''}>${esc(o.code)} – ${esc(o.name)}</option>`).join('');
+    const monthOpts = '<option value="">Monat (optional)</option>' + MONTHS
+      .map((m, i) => `<option value="${i + 1}" ${Number(e?.period_month) === i + 1 ? 'selected' : ''}>${String(i + 1).padStart(2, '0')} – ${m}</option>`).join('');
     const statusOpts = Object.entries(STATUS).map(([k, v]) => `<option value="${k}" ${(e?.status || 'ACTIVE') === k ? 'selected' : ''}>${v.label}</option>`).join('');
 
     const anchorBar = `
@@ -96,6 +103,10 @@ export class CostObjectController {
           <select id="co-status" class="${INPUT} sm:col-span-2">${statusOpts}</select>
           <input id="co-name" class="${INPUT} col-span-2 sm:col-span-6" placeholder="Bezeichnung" value="${esc(e?.name || '')}">
           ${this.hasParent ? `<label id="co-parent-wrap" class="text-xs text-zinc-400 col-span-2 sm:col-span-6 ${curType === 'INTERNAL_ORDER' ? '' : 'hidden'}">Kostenstelle (Pflicht; der Innenauftrag ist statistischer Drilldown dieser Kostenstelle)<select id="co-parent" class="${INPUT} mt-1">${parentOpts}</select></label>` : ''}
+          ${this.hasPeriod ? `<div id="co-period-wrap" class="col-span-2 sm:col-span-6 grid grid-cols-2 gap-2 ${curType === 'INTERNAL_ORDER' ? '' : 'hidden'}">
+            <label class="text-xs text-zinc-400">Monat (Innenauftrag)<select id="co-month" class="${INPUT} mt-1">${monthOpts}</select></label>
+            <label class="text-xs text-zinc-400">Jahr (Innenauftrag)<input id="co-year" type="number" min="2000" max="2100" class="${INPUT} mt-1 font-mono" placeholder="z. B. ${new Date().getFullYear()}" value="${e?.period_year ?? ''}"></label>
+          </div>` : ''}
           <input id="co-monthly" inputmode="decimal" class="${INPUT} sm:col-span-3" placeholder="Monatsbudget € (Kostenstelle)" value="${e?.monthly_budget ?? ''}">
           ${this.hasAnnual ? `<input id="co-annual" inputmode="decimal" class="${INPUT} col-span-2 sm:col-span-6 ${curType === 'COST_CENTER' ? '' : 'hidden'}" title="Ersetzt in der Auswertung das Monatsbudget: Ist im Kalenderjahr vs. Jahresbudget" placeholder="Jahresbudget € (Kostenstelle, optional – ersetzt das Monatsbudget, z. B. für Reisen)" value="${e?.annual_budget ?? ''}">` : ''}
           <input id="co-total" inputmode="decimal" class="${INPUT} sm:col-span-3" placeholder="Gesamtbudget € (Innenauftrag)" value="${e?.total_budget ?? ''}">
@@ -113,7 +124,10 @@ export class CostObjectController {
   }
 
   renderGroup(type, label) {
-    const rows = this.objects.filter(o => o.type === type);
+    let rows = this.objects.filter(o => o.type === type);
+    if (type === 'INTERNAL_ORDER' && window.FinReport?.sortInternalOrdersByProximity) {
+      rows = window.FinReport.sortInternalOrdersByProximity(rows, '');
+    }
     return `
       <div id="co-group-${type}" class="${CARD} mb-4 scroll-mt-16">
         <h2 class="font-medium mb-2">${groupTitle(type, label)} (${rows.length})</h2>
@@ -134,6 +148,7 @@ export class CostObjectController {
     const parent = o.parent_cost_object_id ? this.objects.find(x => x.id === o.parent_cost_object_id) : null;
     const kids = this.objects.filter(x => x.parent_cost_object_id === o.id).length;
     const period = (o.valid_from || o.valid_to) ? `${esc(o.valid_from || '…')} – ${esc(o.valid_to || '…')}` : '';
+    const orderPeriod = o.type === 'INTERNAL_ORDER' ? formatPeriod(o) : '';
     const btn = 'text-xs px-2 py-1 rounded border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-zinc-200';
     const transitions = {
       PLANNED: [['ACTIVE', 'Aktivieren']],
@@ -143,8 +158,9 @@ export class CostObjectController {
     return `
       <div class="py-2.5 flex flex-wrap items-center justify-between gap-2 ${o.status === 'CLOSED' ? 'opacity-60' : ''}">
         <div class="min-w-0">
-          <div class="flex items-center gap-2">
+          <div class="flex items-center gap-2 flex-wrap">
             <span class="font-mono text-sm text-white">${esc(o.code)}</span>
+            ${orderPeriod ? `<span class="inline-flex px-2 py-0.5 rounded text-[10px] font-mono border border-sky-500/30 bg-sky-500/10 text-sky-300">${esc(orderPeriod)}</span>` : ''}
             <span class="inline-flex px-2 py-0.5 rounded text-[10px] uppercase border ${st.cls}">${st.label}</span>
           </div>
           <div class="text-xs text-zinc-400 truncate">${esc(o.name)}${budget ? ' · ' + esc(budget) : ''}${period ? ' · ' + period : ''}${parent ? ` · → ${esc(parent.code)}` : ''}${kids ? ` · ${kids} Innenauftrag${kids === 1 ? '' : 'äge'}` : ''}${used ? ` · ${used} Position${used === 1 ? '' : 'en'}` : ''}</div>
@@ -161,11 +177,15 @@ export class CostObjectController {
     const $ = id => this.container.querySelector('#' + id);
     $('co-type').addEventListener('change', () => {
       $('co-parent-wrap')?.classList.toggle('hidden', $('co-type').value !== 'INTERNAL_ORDER');
+      $('co-period-wrap')?.classList.toggle('hidden', $('co-type').value !== 'INTERNAL_ORDER');
       $('co-annual')?.classList.toggle('hidden', $('co-type').value !== 'COST_CENTER');
       // Innenaufträge: Nummer vergibt die Datenbank, das Codefeld ist dann gesperrt
       const io = $('co-type').value === 'INTERNAL_ORDER', code = $('co-code');
       if (!this.objects.some(o => o.id === this.editId)) { code.disabled = io; if (io) code.value = ''; }
       code.placeholder = io ? 'Nummer wird automatisch vergeben' : 'Code (z. B. 1000-WOHNEN)';
+    });
+    $('co-month')?.addEventListener('change', () => {
+      if ($('co-month').value && $('co-year') && !$('co-year').value) $('co-year').value = String(new Date().getFullYear());
     });
     $('co-save').onclick = () => this.save().catch(e => this.onNotify('Speichern fehlgeschlagen: ' + (e.message || e)));
     $('co-cancel')?.addEventListener('click', () => { this.editId = null; this.render(); });
@@ -195,6 +215,19 @@ export class CostObjectController {
     const from = v('co-from') || null, to = v('co-to') || null;
     if (from && to && to < from) return this.onNotify('„Gültig bis“ liegt vor „Gültig ab“.');
     if (type === 'INTERNAL_ORDER' && this.hasParent && !v('co-parent')) return this.onNotify('Bitte eine Kostenstelle für den Innenauftrag wählen.');
+    let periodYear = null, periodMonth = null;
+    if (type === 'INTERNAL_ORDER' && this.hasPeriod) {
+      const yrRaw = this.container.querySelector('#co-year')?.value.trim() || '';
+      const moRaw = this.container.querySelector('#co-month')?.value.trim() || '';
+      if (yrRaw) {
+        periodYear = Number(yrRaw);
+        if (!Number.isInteger(periodYear) || periodYear < 2000 || periodYear > 2100) return this.onNotify('Jahr bitte zwischen 2000 und 2100 angeben.');
+      }
+      if (moRaw) {
+        periodMonth = Number(moRaw);
+        if (!periodYear) return this.onNotify('Bitte auch ein Jahr zum Monat angeben.');
+      }
+    }
     const payload = {
       ...(autoNumber ? {} : { code }), name, type, status: v('co-status'),
       monthly_budget: type === 'COST_CENTER' ? numOrNull(v('co-monthly')) : null,
@@ -203,12 +236,14 @@ export class CostObjectController {
     };
     if (this.hasAnnual) payload.annual_budget = type === 'COST_CENTER' ? numOrNull(v('co-annual')) : null;
     if (this.hasParent) payload.parent_cost_object_id = type === 'INTERNAL_ORDER' ? (v('co-parent') || null) : null;
+    if (this.hasPeriod) { payload.period_year = periodYear; payload.period_month = periodMonth; }
     const q = e ? this.sb.from('fin_cost_objects').update(payload).eq('id', e.id).select().single()
                 : this.sb.from('fin_cost_objects').insert(payload).select().single();
     const { data: saved, error } = await q;
     if (error) {
       if (error.code === '23505') return this.onNotify(`Code ${code} existiert bereits.`);
       if (autoNumber && error.code === '23502') return this.onNotify('Auftragsnummer fehlt: bitte supabase/co-internal-order-numbers.sql im Supabase SQL-Editor ausführen.');
+      if (/period_year|period_month/i.test(error.message || '')) return this.onNotify('Monat/Jahr fehlt in der DB: bitte supabase/co-internal-order-months.sql im Supabase SQL-Editor ausführen.');
       throw error;
     }
     this.editId = null;

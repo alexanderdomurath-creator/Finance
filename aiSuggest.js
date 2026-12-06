@@ -63,6 +63,7 @@ export async function suggestWithAi({
   merchantName = '',
   purpose = '',
   amount = 0,
+  postingDate = '',
   accounts = [],
   costObjects = [],
   validAccountIds = new Set(),
@@ -79,7 +80,10 @@ export async function suggestWithAi({
 
   const openCos = costObjects.filter(c => c.status !== 'CLOSED' && !closedCoIds.has(c.id));
   const coLines = openCos
-    .map(c => `${c.id} | ${c.code} – ${c.name} (${c.type === 'COST_CENTER' ? 'Kostenstelle' : 'Innenauftrag'})`)
+    .map(c => {
+      const period = c.period_year ? (c.period_month ? `, ${String(c.period_month).padStart(2, '0')}/${c.period_year}` : `, ${c.period_year}`) : '';
+      return `${c.id} | ${c.code} – ${c.name} (${c.type === 'COST_CENTER' ? 'Kostenstelle' : 'Innenauftrag'}${period})`;
+    })
     .join('\n');
 
   const prompt = [
@@ -89,14 +93,15 @@ export async function suggestWithAi({
     '{"account_id": "<Konto-ID oder leer>", "cost_object_id": "<UUID aus Kontierungsobjekten oder leer>", "accrual_months": 1, "reason": "<kurze deutsche Begründung max. 60 Zeichen>"}',
     '',
     `Umsatzart: ${isOutflow ? 'Ausgabe (Aufwand/Vermögen)' : 'Einnahme (Ertrag/Erstattung)'}`,
+    postingDate ? `Buchungsdatum: ${postingDate}` : '',
     `Betrag: ${Math.abs(Number(amount) || 0).toFixed(2)} EUR`,
     `Empfänger/Händler: ${maskIbans(merchantName) || '(unbekannt)'}`,
     `Verwendungszweck: ${maskIbans(purpose) || '(leer)'}`,
     '',
     'Kontenrahmen:',
     accLines,
-    coLines ? `\nKontierungsobjekte (nur verwenden, wenn es eindeutig passt, sonst ""):\n${coLines}` : ''
-  ].join('\n');
+    coLines ? `\nKontierungsobjekte (nur verwenden, wenn es eindeutig passt, sonst ""; bei Innenaufträgen auf Monats-/Jahresbezug passend zum Buchungsdatum achten):\n${coLines}` : ''
+  ].filter(Boolean).join('\n');
 
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 15000);

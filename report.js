@@ -443,8 +443,124 @@
     return { years, months, accountTotals, totalDocs };
   }
 
+  // ---------- CO: Innenaufträge nach Monat/Jahr & Nähe zum Buchungsdatum ----------
+  function parseYearMonth(dateStr) {
+    const m = /^(\d{4})-(\d{2})/.exec(String(dateStr || '').trim());
+    if (!m) return null;
+    const year = Number(m[1]), month = Number(m[2]);
+    if (month < 1 || month > 12) return null;
+    return { year, month, ym: year * 12 + (month - 1), label: `${pad(month)}/${year}` };
+  }
+
+  function formatOrderPeriod(co, { numeric = false } = {}) {
+    const y = Number(co?.period_year) || 0;
+    const m = Number(co?.period_month) || 0;
+    if (!y) return '';
+    if (m >= 1 && m <= 12) {
+      return numeric ? `${pad(m)}/${y}` : `${MONTH_NAMES[m - 1].slice(0, 3)} ${y}`;
+    }
+    return String(y);
+  }
+
+  function orderDateDistance(co, refDate) {
+    const ref = parseYearMonth(refDate);
+    const hasExplicit = Boolean(co?.period_year);
+    const hasValid = Boolean(co?.valid_from || co?.valid_to);
+    if (!ref) {
+      return { absMonths: Infinity, diffMonths: Infinity, exact: false, near: false, sameYear: false, hasDate: hasExplicit || hasValid };
+    }
+    if (co?.period_year && co?.period_month) {
+      const y = Number(co.period_year), m = Number(co.period_month);
+      const coYm = y * 12 + (m - 1);
+      const diffMonths = coYm - ref.ym;
+      const absMonths = Math.abs(diffMonths);
+      return { absMonths, diffMonths, exact: absMonths === 0, near: absMonths <= 2, sameYear: y === ref.year, hasDate: true };
+    }
+    if (co?.period_year) {
+      const y = Number(co.period_year);
+      const sameYear = y === ref.year;
+      return { absMonths: sameYear ? 6 : Math.abs(y - ref.year) * 12, diffMonths: (y - ref.year) * 12, exact: false, near: false, sameYear, hasDate: true };
+    }
+    if (hasValid) {
+      const from = parseYearMonth(co.valid_from), to = parseYearMonth(co.valid_to);
+      if (from && to && ref.ym >= from.ym && ref.ym <= to.ym) {
+        return { absMonths: 0, diffMonths: 0, exact: true, near: true, sameYear: true, hasDate: true };
+      }
+      const distFrom = from ? from.ym - ref.ym : Infinity;
+      const distTo = to ? to.ym - ref.ym : Infinity;
+      const diffMonths = Math.abs(distFrom) <= Math.abs(distTo) ? distFrom : distTo;
+      const absMonths = Math.abs(diffMonths);
+      return { absMonths, diffMonths, exact: absMonths === 0, near: absMonths <= 2, sameYear: (from?.year === ref.year || to?.year === ref.year), hasDate: true };
+    }
+    return { absMonths: Infinity, diffMonths: Infinity, exact: false, near: false, sameYear: false, hasDate: false };
+  }
+
+  function sortInternalOrdersByProximity(orders, refDate) {
+    const ref = parseYearMonth(refDate);
+    return [...(orders || [])].sort((a, b) => {
+      if (ref) {
+        const da = orderDateDistance(a, refDate);
+        const db = orderDateDistance(b, refDate);
+        if (da.absMonths !== db.absMonths) return da.absMonths - db.absMonths;
+        if (da.hasDate !== db.hasDate) return da.hasDate ? -1 : 1;
+      }
+      const ya = Number(a.period_year) || 0, yb = Number(b.period_year) || 0;
+      if (ya !== yb) return yb - ya;
+      const ma = Number(a.period_month) || 0, mb = Number(b.period_month) || 0;
+      if (ma !== mb) return mb - ma;
+      return String(a.code || '').localeCompare(String(b.code || ''));
+    });
+  }
+
+  function buildInternalOrderOptions(costObjects, { selectedId = '', parentCcId = '', refDate = '', emptyLabel = 'Kein Innenauftrag' } = {}) {
+    const list = costObjects || [];
+    const ccById = new Map(list.filter(c => c.type === 'COST_CENTER').map(c => [c.id, c]));
+    const ref = parseYearMonth(refDate);
+    const filtered = list.filter(c =>
+      c.type === 'INTERNAL_ORDER' &&
+      (c.status !== 'CLOSED' || c.id === selectedId) &&
+      (!parentCcId || c.parent_cost_object_id === parentCcId || c.id === selectedId)
+    );
+    const sorted = sortInternalOrdersByProximity(filtered, refDate);
+    const opts = sorted.map(c => {
+      const periodShort = formatOrderPeriod(c);
+      const periodNum = formatOrderPeriod(c, { numeric: true });
+      const d = orderDateDistance(c, refDate);
+      const parent = c.parent_cost_object_id ? ccById.get(c.parent_cost_object_id) : null;
+      const subParts = [];
+      if (periodShort) subParts.push(periodShort);
+      if (ref && d.exact && c.period_month) subParts.push('Passender Monat');
+      else if (ref && d.near && c.period_month) subParts.push(d.diffMonths < 0 ? `${Math.abs(d.diffMonths)} Mon. vorher` : `${d.diffMonths} Mon. danach`);
+      if (!parentCcId && parent) subParts.push(parent.code);
+      const group = ref
+        ? (d.near ? `In der Nähe (${ref.label})` : d.hasDate ? 'Weitere Aufträge' : 'Ohne Monatsbezug')
+        : (c.period_year ? `Jahr ${c.period_year}` : 'Ohne Monatsbezug');
+      return {
+        value: c.id,
+        label: `${c.code} · ${c.name}${c.status === 'CLOSED' ? ' (abgeschlossen)' : ''}`,
+        sub: subParts.join(' · '),
+        search: [periodNum, c.period_year ? `${c.period_year}${c.period_month ? `-${pad(c.period_month)}` : ''}` : '', parent?.name || ''].filter(Boolean).join(' '),
+        group
+      };
+    });
+    return [{ value: '', label: emptyLabel }, ...opts];
+  }
+
+  function suggestNearbyInternalOrders(costObjects, { refDate = '', parentCcId = '', limit = 3 } = {}) {
+    const ref = parseYearMonth(refDate);
+    if (!ref) return [];
+    const open = (costObjects || []).filter(c =>
+      c.type === 'INTERNAL_ORDER' &&
+      c.status !== 'CLOSED' &&
+      (!parentCcId || c.parent_cost_object_id === parentCcId) &&
+      orderDateDistance(c, refDate).near
+    );
+    return sortInternalOrdersByProximity(open, refDate).slice(0, limit);
+  }
+
   const api = {
     spreadAmount, costObjectReport, importCoverage,
+    formatOrderPeriod, orderDateDistance, sortInternalOrdersByProximity, buildInternalOrderOptions, suggestNearbyInternalOrders,
     CLEARING_ACCOUNT, EMBER_ACCOUNT, DB_NAMES, dbLevel, classify, accountMap, summaryAccountIds, periodRange, previousRange, shiftAnchor, addMonths, monthRange, monthLabel, monthShort,
     summarize, monthlySeries, balances, netWorth, openClearing, monthMatrix, toCsv, monthMatrixCsv, documentsCsv
   };

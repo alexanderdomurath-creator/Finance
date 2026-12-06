@@ -1,8 +1,8 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
 import { decodeFileSmart } from './importer.js?v=93';
 import { confirmDialog } from './confirmDialog.js?v=93';
-import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261206-118';
-import { makePicker, closePicker } from './picker.js?v=93';
+import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261206-121';
+import { makePicker, closePicker } from './picker.js?v=20261206-121';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v1';
@@ -137,10 +137,19 @@ export class JournalController {
     if (error) { console.warn('Kontierungsobjekte nicht verfügbar:', error.message); this.costObjects = []; this.coAvailable = false; return; }
     this.costObjects = data || [];
     this.coAvailable = true;
+    this.hasCoPeriod = this.costObjects.length === 0 || this.costObjects.some(c => 'period_year' in c);
+  }
+
+  orderPeriodText(co, numeric = false) {
+    if (!co) return '';
+    if (window.FinReport?.formatOrderPeriod) return window.FinReport.formatOrderPeriod(co, { numeric });
+    const y = Number(co.period_year) || 0, m = Number(co.period_month) || 0;
+    if (!y) return '';
+    return m ? `${String(m).padStart(2, '0')}/${y}` : String(y);
   }
 
   /** Legt direkt aus dem Split-Editor ein Kontierungsobjekt an (Status ACTIVE, sofort bebuchbar). */
-  async createCostObject({ type, code, name, budget, parentId }) {
+  async createCostObject({ type, code, name, budget, parentId, periodYear = null, periodMonth = null }) {
     const isCC = type === 'COST_CENTER';
     const isIO = type === 'INTERNAL_ORDER';
     code = String(code || '').trim().toUpperCase();
@@ -149,15 +158,25 @@ export class JournalController {
     if (isIO && !parentId) throw new Error('Bitte eine Kostenstelle für den Innenauftrag wählen.');
     if (!isIO && !/^[A-Z0-9][A-Z0-9_-]{1,39}$/.test(code)) throw new Error('Code: 2–40 Zeichen, nur A–Z, 0–9, „-“ und „_“.');
     if (!name) throw new Error('Bitte eine Bezeichnung eingeben.');
+    const yNum = periodYear != null && String(periodYear).trim() !== '' ? Number(periodYear) : null;
+    const mNum = periodMonth != null && String(periodMonth).trim() !== '' ? Number(periodMonth) : null;
+    if (isIO && yNum !== null && (!Number.isInteger(yNum) || yNum < 2000 || yNum > 2100)) {
+      throw new Error('Jahr bitte zwischen 2000 und 2100 angeben.');
+    }
+    if (isIO && mNum !== null && !yNum) {
+      throw new Error('Bitte auch ein Jahr zum Monat angeben.');
+    }
     const b = parseFloat(String(budget ?? '').replace(',', '.'));
     const { data, error } = await this.sb.from('fin_cost_objects').insert({
       ...(!isIO ? { code } : {}), name, type, status: 'ACTIVE',
       monthly_budget: isCC && Number.isFinite(b) ? b : null,
       total_budget: isIO && Number.isFinite(b) ? b : null,
-      ...(isIO && parentId ? { parent_cost_object_id: parentId } : {})
+      ...(isIO && parentId ? { parent_cost_object_id: parentId } : {}),
+      ...(isIO && this.hasCoPeriod && yNum !== null ? { period_year: yNum, period_month: mNum } : {})
     }).select().single();
     if (error) throw new Error(error.code === '23505' ? `Code ${code} existiert bereits.`
       : error.code === '23502' ? 'Auftragsnummer fehlt: bitte supabase/co-internal-order-numbers.sql im Supabase SQL-Editor ausführen.'
+      : /period_year|period_month/i.test(error.message || '') ? 'Monat/Jahr fehlt in der DB: bitte supabase/co-internal-order-months.sql im Supabase SQL-Editor ausführen.'
       : (error.message || error));
     this.costObjects = [...this.costObjects, data].sort((a, b2) => a.code.localeCompare(b2.code));
     return data;
@@ -194,13 +213,36 @@ export class JournalController {
     return items.sort((a, b) => (order[a.group] ?? 9) - (order[b.group] ?? 9));
   }
 
-  groupedCoOptions(emptyLabel = 'Kontierungsobjekt (optional)…') {
+  groupedCoOptions(emptyLabel = 'Kontierungsobjekt (optional)…', refDate = '') {
     const openCo = this.costObjects.filter(c => c.status !== 'CLOSED');
+    const ios = window.FinReport?.sortInternalOrdersByProximity
+      ? window.FinReport.sortInternalOrdersByProximity(openCo.filter(c => c.type === 'INTERNAL_ORDER'), refDate)
+      : openCo.filter(c => c.type === 'INTERNAL_ORDER');
+    const ccById = new Map(openCo.filter(c => c.type === 'COST_CENTER').map(c => [c.id, c]));
     return [{ value: '', label: emptyLabel }]
       .concat(openCo.filter(c => c.type === 'COST_CENTER').map(c => ({ value: c.id, label: `${c.code} – ${c.name}`, group: 'Kostenstellen' })))
-      .concat(openCo.filter(c => c.type === 'INTERNAL_ORDER').map(c => ({ value: c.id, label: `${c.code} · ${c.name}`, group: 'Innenaufträge' })))
+      .concat(ios.map(c => {
+        const p = this.orderPeriodText(c);
+        const pNum = this.orderPeriodText(c, true);
+        const parent = c.parent_cost_object_id ? ccById.get(c.parent_cost_object_id) : null;
+        return {
+          value: c.id,
+          label: `${c.code} · ${c.name}`,
+          sub: [p, parent?.code].filter(Boolean).join(' · '),
+          search: pNum,
+          group: 'Innenaufträge'
+        };
+      }))
       .concat(openCo.filter(c => c.type === 'PROFIT_CENTER').map(c => ({ value: c.id, label: `${c.code} – ${c.name}`, group: 'Profit Center' })))
       .concat(openCo.filter(c => c.type !== 'COST_CENTER' && c.type !== 'INTERNAL_ORDER' && c.type !== 'PROFIT_CENTER').map(c => ({ value: c.id, label: `${c.code} – ${c.name}`, group: 'Sonstige' })));
+  }
+
+  orderMonthSelectHtml(cls, selectedMonth = '') {
+    const months = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
+    return `<select class="${cls}">` +
+      '<option value="">Monat (opt.)</option>' +
+      months.map((m, i) => `<option value="${i + 1}" ${Number(selectedMonth) === i + 1 ? 'selected' : ''}>${String(i + 1).padStart(2, '0')} – ${m.slice(0, 3)}</option>`).join('') +
+      '</select>';
   }
 
   newCoFormHtml(extraCls = '') {
@@ -210,7 +252,9 @@ export class JournalController {
       <input class="nc-code ${cls} col-span-3 sm:col-span-2 font-mono uppercase" placeholder="Nummer wird automatisch vergeben" disabled>
       <input class="nc-budget ${cls} col-span-6 sm:col-span-2" inputmode="decimal" placeholder="Budget € (optional)">
       <input class="nc-name ${cls} col-span-6" placeholder="Bezeichnung">
-      <select class="nc-parent ${cls} col-span-6"><option value="">Kostenstelle wählen (Pflicht)</option>${this.costObjects.filter(c => c.type === 'COST_CENTER' && c.status !== 'CLOSED').map(c => `<option value="${esc(c.id)}">${esc(c.code)} – ${esc(c.name)}</option>`).join('')}</select>
+      <select class="nc-parent ${cls} col-span-6 sm:col-span-3"><option value="">Kostenstelle wählen (Pflicht)</option>${this.costObjects.filter(c => c.type === 'COST_CENTER' && c.status !== 'CLOSED').map(c => `<option value="${esc(c.id)}">${esc(c.code)} – ${esc(c.name)}</option>`).join('')}</select>
+      ${this.orderMonthSelectHtml(`nc-month ${cls} col-span-3 sm:col-span-2`)}
+      <input type="number" min="2000" max="2100" class="nc-year ${cls} col-span-3 sm:col-span-1 font-mono" placeholder="Jahr">
       <div class="col-span-6 flex justify-end gap-1.5">
         <button type="button" class="nc-cancel px-2.5 py-1.5 text-xs rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300">Abbrechen</button>
         <button type="button" class="nc-save px-2.5 py-1.5 text-xs rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium">Anlegen &amp; wählen</button>
@@ -240,11 +284,16 @@ export class JournalController {
       const io = t === 'INTERNAL_ORDER';
       const pc = t === 'PROFIT_CENTER';
       q('.nc-parent').classList.toggle('hidden', !io);
+      q('.nc-month')?.classList.toggle('hidden', !io);
+      q('.nc-year')?.classList.toggle('hidden', !io);
       q('.nc-budget').classList.toggle('hidden', pc);
       q('.nc-code').disabled = io;
       q('.nc-code').placeholder = io ? 'Nummer wird automatisch vergeben' : pc ? 'Code, z. B. PC_BERUF' : 'Code, z. B. 1000-WOHNEN';
       if (io) q('.nc-code').value = '';
       if (pc) q('.nc-budget').value = '';
+    });
+    q('.nc-month')?.addEventListener('change', () => {
+      if (q('.nc-month').value && q('.nc-year') && !q('.nc-year').value) q('.nc-year').value = String(new Date().getFullYear());
     });
     q('.nc-cancel').addEventListener('click', () => form.classList.add('hidden'));
     q('.nc-save').addEventListener('click', async () => {
@@ -256,10 +305,12 @@ export class JournalController {
           code: q('.nc-code').value,
           name: q('.nc-name').value,
           budget: q('.nc-budget').value,
-          parentId: q('.nc-parent').value
+          parentId: q('.nc-parent').value,
+          periodYear: q('.nc-year')?.value,
+          periodMonth: q('.nc-month')?.value
         });
         form.classList.add('hidden');
-        ['.nc-code', '.nc-name', '.nc-budget'].forEach(sel => { q(sel).value = ''; });
+        ['.nc-code', '.nc-name', '.nc-budget', '.nc-year', '.nc-month'].forEach(sel => { if (q(sel)) q(sel).value = ''; });
         refreshParents(co.type === 'COST_CENTER' ? co.id : '');
         this.onNotify(co.type === 'INTERNAL_ORDER' ? `Innenauftrag ${co.code} · ${co.name} angelegt` : `${co.type === 'PROFIT_CENTER' ? 'Profit Center' : 'Kostenstelle'} ${co.code} angelegt`);
         onCreated?.(co);
@@ -272,7 +323,9 @@ export class JournalController {
   costObjectLabel(id) {
     const co = this.costObjects.find(c => c.id === id);
     if (!co) return '';
-    return co.type === 'INTERNAL_ORDER' ? `${co.code} · ${co.name}` : co.code;
+    if (co.type !== 'INTERNAL_ORDER') return co.code;
+    const p = this.orderPeriodText(co);
+    return p ? `${co.code} · ${co.name} (${p})` : `${co.code} · ${co.name}`;
   }
 
   async loadAccounts() {
@@ -451,9 +504,13 @@ export class JournalController {
   }
 
   renderCostObjectOptions() {
-    const opt = c => `<option value="${esc(c.id)}" ${this.costObjectFilter === c.id ? 'selected' : ''}>${esc(c.code)} – ${esc(c.name)}${c.status === 'CLOSED' ? ' (abgeschlossen)' : ''}</option>`;
+    const opt = c => {
+      const p = c.type === 'INTERNAL_ORDER' ? this.orderPeriodText(c) : '';
+      return `<option value="${esc(c.id)}" ${this.costObjectFilter === c.id ? 'selected' : ''}>${esc(c.code)} – ${esc(c.name)}${p ? ` (${esc(p)})` : ''}${c.status === 'CLOSED' ? ' (abgeschlossen)' : ''}</option>`;
+    };
     const ccs = this.costObjects.filter(c => c.type === 'COST_CENTER');
-    const ios = this.costObjects.filter(c => c.type === 'INTERNAL_ORDER');
+    const iosRaw = this.costObjects.filter(c => c.type === 'INTERNAL_ORDER');
+    const ios = window.FinReport?.sortInternalOrdersByProximity ? window.FinReport.sortInternalOrdersByProximity(iosRaw, '') : iosRaw;
     const pcs = this.costObjects.filter(c => c.type === 'PROFIT_CENTER');
     const rest = this.costObjects.filter(c => c.type !== 'COST_CENTER' && c.type !== 'INTERNAL_ORDER' && c.type !== 'PROFIT_CENTER');
     return `<option value="">Alle Kontierungen</option>
@@ -2818,6 +2875,7 @@ export class JournalController {
             merchantName: doc.fin_merchants?.name || '',
             purpose,
             amount: Number(openItem.amount) || 0,
+            postingDate: this.getDisplayDate(doc, this.activeBankItem) || doc.posting_date || '',
             accounts: this.accounts,
             costObjects: this.costObjects,
             validAccountIds,
@@ -2912,6 +2970,8 @@ export class JournalController {
 
     const withCo = this.coAvailable && this.hasCoColumn;
     const newCoCls = 'bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs text-white min-w-0';
+    const refDate = this.activeDoc ? (this.getDisplayDate(this.activeDoc, this.activeBankItem) || this.activeDoc.posting_date || '') : '';
+    const refYm = /^(\d{4})-(\d{2})/.exec(refDate);
 
     row.innerHTML = `
       <div class="acc-slot col-span-12 sm:col-span-5"></div>
@@ -2922,12 +2982,15 @@ export class JournalController {
       <label class="col-span-12 sm:col-span-3 flex items-center sm:justify-end gap-1.5 text-xs text-zinc-400">auf
         <input type="number" min="1" step="1" value="${Number(accrualMonths) || 1}" class="split-accrual w-14 bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs font-mono text-right text-white">Monate
       </label>
+      <div class="io-suggest hidden col-span-12 flex flex-wrap items-center gap-1.5 text-[11px]"></div>
       <div class="new-co hidden col-span-12 grid grid-cols-6 gap-1.5 border border-zinc-800 rounded-lg p-2 bg-zinc-900/60">
         <select class="nc-type ${newCoCls} col-span-3 sm:col-span-2"><option value="INTERNAL_ORDER">Innenauftrag</option><option value="COST_CENTER">Kostenstelle</option><option value="PROFIT_CENTER">Profit Center</option></select>
         <input class="nc-code ${newCoCls} col-span-3 sm:col-span-2 font-mono uppercase" placeholder="Nummer wird automatisch vergeben" disabled>
         <input class="nc-budget ${newCoCls} col-span-6 sm:col-span-2" inputmode="decimal" placeholder="Budget € (optional)">
         <input class="nc-name ${newCoCls} col-span-6" placeholder="Bezeichnung">
-        <select class="nc-parent ${newCoCls} col-span-6"><option value="">Kostenstelle wählen (Pflicht)</option>${this.costObjects.filter(c => c.type === 'COST_CENTER' && c.status !== 'CLOSED').map(c => `<option value="${esc(c.id)}">${esc(c.code)} – ${esc(c.name)}</option>`).join('')}</select>
+        <select class="nc-parent ${newCoCls} col-span-6 sm:col-span-3"><option value="">Kostenstelle wählen (Pflicht)</option>${this.costObjects.filter(c => c.type === 'COST_CENTER' && c.status !== 'CLOSED').map(c => `<option value="${esc(c.id)}">${esc(c.code)} – ${esc(c.name)}</option>`).join('')}</select>
+        ${this.orderMonthSelectHtml(`nc-month ${newCoCls} col-span-3 sm:col-span-2`, refYm ? Number(refYm[2]) : '')}
+        <input type="number" min="2000" max="2100" class="nc-year ${newCoCls} col-span-3 sm:col-span-1 font-mono" placeholder="Jahr" value="${refYm ? esc(refYm[1]) : ''}">
         <div class="col-span-6 flex justify-end gap-1.5">
           <button type="button" class="nc-cancel px-2.5 py-1.5 text-xs rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300">Abbrechen</button>
           <button type="button" class="nc-save px-2.5 py-1.5 text-xs rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium">Anlegen &amp; wählen</button>
@@ -2954,10 +3017,12 @@ export class JournalController {
         const ccOpts = [{ value: '', label: 'Keine Kostenstelle' }].concat(this.costObjects
           .filter(c => c.type === 'COST_CENTER' && (c.status !== 'CLOSED' || c.id === state.cc))
           .map(c => ({ value: c.id, label: `${c.code} – ${c.name}${closedTag(c)}` })));
-        // Auto-Filter: nur offene Innenaufträge der gewählten Kostenstelle (ohne Kostenstelle: alle offenen)
-        const ioOpts = [{ value: '', label: 'Kein Innenauftrag' }].concat(this.costObjects
-          .filter(c => c.type === 'INTERNAL_ORDER' && (c.status !== 'CLOSED' || c.id === state.io) && (!state.cc || c.parent_cost_object_id === state.cc || c.id === state.io))
-          .map(c => ({ value: c.id, label: `${c.code} · ${c.name}${closedTag(c)}` })));
+        // Auto-Filter: nur offene Innenaufträge der gewählten Kostenstelle, sortiert nach Nähe zum Buchungsdatum
+        const ioOpts = window.FinReport?.buildInternalOrderOptions
+          ? window.FinReport.buildInternalOrderOptions(this.costObjects, { selectedId: state.io, parentCcId: state.cc, refDate })
+          : [{ value: '', label: 'Kein Innenauftrag' }].concat(this.costObjects
+              .filter(c => c.type === 'INTERNAL_ORDER' && (c.status !== 'CLOSED' || c.id === state.io) && (!state.cc || c.parent_cost_object_id === state.cc || c.id === state.io))
+              .map(c => ({ value: c.id, label: `${c.code} · ${c.name}${closedTag(c)}` })));
         const pcOpts = [{ value: '', label: 'Kein Profit Center' }].concat(this.costObjects
           .filter(c => c.type === 'PROFIT_CENTER' && (c.status !== 'CLOSED' || c.id === state.pc))
           .map(c => ({ value: c.id, label: `${c.code} – ${c.name}${closedTag(c)}` })));
@@ -2984,6 +3049,29 @@ export class JournalController {
         slot.prepend(pcP);
         slot.prepend(ioP);
         slot.prepend(ccP);
+        const sugEl = row.querySelector('.io-suggest');
+        if (sugEl) {
+          const nearby = !state.io && refDate && window.FinReport?.suggestNearbyInternalOrders
+            ? window.FinReport.suggestNearbyInternalOrders(this.costObjects, { refDate, parentCcId: state.cc, limit: 3 })
+            : [];
+          if (nearby.length) {
+            sugEl.classList.remove('hidden');
+            sugEl.innerHTML = `<span class="text-zinc-500">Nahe ${esc(refYm ? `${refYm[2]}/${refYm[1]}` : refDate)}:</span>` +
+              nearby.map(c => {
+                const p = this.orderPeriodText(c);
+                return `<button type="button" data-io-pick="${esc(c.id)}" class="px-2 py-0.5 rounded-full border border-sky-500/30 bg-sky-500/10 hover:bg-sky-500/20 text-sky-200 transition">${esc(c.code)} · ${esc(c.name)}${p ? ` (${esc(p)})` : ''}</button>`;
+              }).join('');
+            sugEl.querySelectorAll('[data-io-pick]').forEach(btn => btn.addEventListener('click', () => {
+              state.io = btn.dataset.ioPick;
+              state.cc = byId(state.io)?.parent_cost_object_id || '';
+              state.pc = '';
+              mountPickers();
+            }));
+          } else {
+            sugEl.classList.add('hidden');
+            sugEl.innerHTML = '';
+          }
+        }
         const np = row.querySelector('.nc-parent');
         if (np) {
           const keep = np.value;
@@ -3002,18 +3090,31 @@ export class JournalController {
         const io = t === 'INTERNAL_ORDER';
         const pc = t === 'PROFIT_CENTER';
         q('.nc-parent').classList.toggle('hidden', !io);   // nur Innenaufträge haben eine Oberkostenstelle
+        q('.nc-month')?.classList.toggle('hidden', !io);
+        q('.nc-year')?.classList.toggle('hidden', !io);
         q('.nc-budget').classList.toggle('hidden', pc);
         q('.nc-code').disabled = io;
         q('.nc-code').placeholder = io ? 'Nummer wird automatisch vergeben' : pc ? 'Code, z. B. PC_BERUF' : 'Code, z. B. 1000-WOHNEN';
         if (io) q('.nc-code').value = '';
         if (pc) q('.nc-budget').value = '';
       });
+      q('.nc-month')?.addEventListener('change', () => {
+        if (q('.nc-month').value && q('.nc-year') && !q('.nc-year').value) q('.nc-year').value = String(new Date().getFullYear());
+      });
       q('.nc-cancel').addEventListener('click', () => form.classList.add('hidden'));
       q('.nc-save').addEventListener('click', async () => {
         const btn = q('.nc-save');
         btn.disabled = true;
         try {
-          const co = await this.createCostObject({ type: q('.nc-type').value, code: q('.nc-code').value, name: q('.nc-name').value, budget: q('.nc-budget').value, parentId: q('.nc-parent').value });
+          const co = await this.createCostObject({
+            type: q('.nc-type').value,
+            code: q('.nc-code').value,
+            name: q('.nc-name').value,
+            budget: q('.nc-budget').value,
+            parentId: q('.nc-parent').value,
+            periodYear: q('.nc-year')?.value,
+            periodMonth: q('.nc-month')?.value
+          });
           // In dieser Zeile direkt auswählen, in allen Zeilen die neue Option aufnehmen
           if (co.type === 'INTERNAL_ORDER') { state.io = co.id; state.cc = co.parent_cost_object_id || ''; state.pc = ''; }
           else if (co.type === 'PROFIT_CENTER') { state.pc = co.id; state.cc = ''; state.io = ''; }
@@ -3021,6 +3122,8 @@ export class JournalController {
           document.querySelectorAll('.split-row').forEach(r => r._refreshCo?.());
           form.classList.add('hidden');
           ['.nc-code', '.nc-name', '.nc-budget'].forEach(sel => { q(sel).value = ''; });
+          if (q('.nc-month')) q('.nc-month').value = refYm ? String(Number(refYm[2])) : '';
+          if (q('.nc-year')) q('.nc-year').value = refYm ? refYm[1] : '';
           this.onNotify(co.type === 'INTERNAL_ORDER' ? `Innenauftrag ${co.code} · ${co.name} angelegt` : `${co.type === 'PROFIT_CENTER' ? 'Profit Center' : 'Kostenstelle'} ${co.code} angelegt`);
           this.renderList(); // Filter-Dropdown der Belegliste aktualisieren
         } catch (e) {

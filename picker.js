@@ -73,11 +73,12 @@ export function makePicker({
     let visibleItems = [];
     const fill = (q = '') => {
       const f = q.trim().toLowerCase();
-      visibleItems = options.filter(o => !f || o.label.toLowerCase().includes(f));
+      visibleItems = options.filter(o => !f || `${o.label} ${o.sub || ''} ${o.search || ''}`.toLowerCase().includes(f));
       if (!visibleItems.length) { list.innerHTML = '<div class="col-span-full px-3 py-2 text-xs text-zinc-500">Keine Treffer</div>'; return; }
       const renderBtn = o => {
         const active = multi ? selected.has(o.value) : o.value === input.value;
-        return `<button type="button" data-v="${esc(o.value)}" title="${esc(o.label)}" class="text-left px-2.5 py-2 text-xs rounded-md border ${active ? 'bg-emerald-900/50 border-emerald-700 text-white' : 'bg-zinc-950 border-zinc-800 text-zinc-200 hover:bg-zinc-800'}"><span class="block truncate">${esc(o.label)}</span></button>`;
+        const tip = o.sub ? `${o.label} (${o.sub})` : o.label;
+        return `<button type="button" data-v="${esc(o.value)}" title="${esc(tip)}" class="text-left px-2.5 py-2 text-xs rounded-md border ${active ? 'bg-emerald-900/50 border-emerald-700 text-white' : 'bg-zinc-950 border-zinc-800 text-zinc-200 hover:bg-zinc-800'}"><span class="block truncate">${esc(o.label)}</span>${o.sub ? `<span class="block truncate text-[10px] mt-0.5 ${active ? 'text-emerald-200/80' : 'text-zinc-400'}">${esc(o.sub)}</span>` : ''}</button>`;
       };
       if (!visibleItems.some(o => o.group)) { list.innerHTML = visibleItems.map(renderBtn).join(''); return; }
       const groups = new Map();
