@@ -104,6 +104,7 @@ const P = require('../parse.js');
 
   assert.strictEqual(P.filterDocuments(docs, {}, findBank).length, 3);
   assert.deepStrictEqual(P.filterDocuments(docs, { year: '2025' }, findBank).map(d => d.id), ['d2']);
+  assert.deepStrictEqual(P.filterDocuments(docs, { year: ['2025', '2026'] }, findBank).map(d => d.id), ['d1', 'd2', 'd3']);
   assert.deepStrictEqual(P.filterDocuments(docs, { dateFrom: '2026-06-01', dateTo: '2026-12-01' }, findBank).map(d => d.id), ['d1', 'd3']);
   assert.deepStrictEqual(P.filterDocuments(docs, { dateFrom: '01.12.2026' }, findBank).map(d => d.id), ['d1']);
   assert.deepStrictEqual(P.filterDocuments(docs, { creditor: 'rewe' }, findBank).map(d => d.id), ['d1']);
@@ -128,6 +129,7 @@ const P = require('../parse.js');
   assert.deepStrictEqual(P.filterDocuments(docs, { accountClass: 'income', accountClassIds: new Set(['3000']) }, findBank).map(d => d.id), ['d2']);
   assert.deepStrictEqual(P.filterDocuments(docs, { accountClass: 'asset', accountClassIds: new Set(['1010']) }, findBank).map(d => d.id), []);
   assert.deepStrictEqual(P.filterDocuments(docs, { accountClass: 'equity', accountClassIds: new Set() }, findBank).map(d => d.id), []);
+  assert.deepStrictEqual(P.filterDocuments(docs, { accountClass: ['expense', 'income'], accountClassIds: new Set(['4510', '4530', '4990', '3000']) }, findBank).map(d => d.id), ['d1', 'd2', 'd3']);
 
   // --- Dublettenprüfung (Journal-Bestand) ---
   assert.strictEqual(P.shiftDate('2026-12-01', -2), '2026-11-29');
@@ -293,6 +295,10 @@ const P = require('../parse.js');
   assert.deepStrictEqual(P.filterDocumentsByCostObjects(coDocs, { costCenter: 'none' }, cos, isPay).map(d => d.id), ['d-pc', 'd-none']);
   assert.deepStrictEqual(P.filterDocumentsByCostObjects(coDocs, { internalOrder: 'none' }, cos, isPay).map(d => d.id), ['d-cc', 'd-pc', 'd-none']);
   assert.deepStrictEqual(P.filterDocumentsByCostObjects(coDocs, { profitCenter: 'none' }, cos, isPay).map(d => d.id), ['d-cc', 'd-io', 'd-none']);
+  assert.deepStrictEqual(P.filterDocumentsByCostObjects(coDocs, { costCenter: ['cc-reisen', 'cc-wohnen'] }, cos, isPay).map(d => d.id), ['d-cc', 'd-io']);
+  assert.deepStrictEqual(P.filterDocumentsByCostObjects(coDocs, { costCenter: ['cc-wohnen', 'none'] }, cos, isPay).map(d => d.id), ['d-cc', 'd-pc', 'd-none']);
+  assert.deepStrictEqual(P.filterDocumentsByCostObjects(coDocs, { internalOrder: ['io-argentinien', 'none'] }, cos, isPay).map(d => d.id), ['d-cc', 'd-io', 'd-pc', 'd-none']);
+  assert.deepStrictEqual(P.filterDocumentsByCostObjects(coDocs, { profitCenter: ['pc-beratung', 'none'] }, cos, isPay).map(d => d.id), ['d-cc', 'd-io', 'd-pc', 'd-none']);
 
   // --- Mehrstufige Journal-Gruppierung ---
   const grpCos = [

@@ -352,7 +352,9 @@
     const credQ = String(f.creditor || '').trim().toLowerCase();
     const purpQ = String(f.purpose || '').trim().toLowerCase();
     const amtParsed = parseAmountFilter(f.amount);
-    const yearQ = String(f.year || '').trim();
+    const yearList = Array.isArray(f.year) ? f.year.map(String).filter(Boolean)
+      : (String(f.year || '').trim() ? [String(f.year).trim()] : []);
+    const yearSet = yearList.length ? new Set(yearList) : null;
     const fromQ = parseDate(f.dateFrom) || String(f.dateFrom || '').trim();
     const toQ = parseDate(f.dateTo) || String(f.dateTo || '').trim();
     const accList = Array.isArray(f.account) ? f.account.map(String).filter(Boolean)
@@ -367,18 +369,19 @@
         : new Set(catList))
       : null;
     const catExclude = Boolean(f.categoryExclude);
-    const clsQ = String(f.accountClass || '').trim();
-    const clsSet = clsQ
+    const clsList = Array.isArray(f.accountClass) ? f.accountClass.map(String).filter(Boolean)
+      : (String(f.accountClass || '').trim() ? [String(f.accountClass).trim()] : []);
+    const clsSet = clsList.length
       ? (f.accountClassIds instanceof Set ? f.accountClassIds
         : Array.isArray(f.accountClassIds) ? new Set(f.accountClassIds.map(String))
         : null)
       : null;
-    if (!credQ && !purpQ && !amtParsed && !yearQ && !fromQ && !toQ && !accSet && !catSet && !clsSet) return docs;
+    if (!credQ && !purpQ && !amtParsed && !yearSet && !fromQ && !toQ && !accSet && !catSet && !clsSet) return docs;
 
     return docs.filter(doc => {
       const bankItem = findBankItem ? findBankItem(doc) : ((doc.fin_document_items || [])[0] || {});
       const d = effectiveDocDate(doc, bankItem) || String(doc.posting_date || '').slice(0, 10);
-      if (yearQ && d.slice(0, 4) !== yearQ) return false;
+      if (yearSet && !yearSet.has(d.slice(0, 4))) return false;
       if (fromQ && (!d || d < fromQ)) return false;
       if (toQ && (!d || d > toQ)) return false;
       if (accSet) {
@@ -409,10 +412,15 @@
 
   function filterDocumentsByCostObjects(docs, filters, costObjects, isPaymentAccount) {
     const f = filters || {};
-    const ccF = String(f.costCenter || '').trim();
-    const ioF = String(f.internalOrder || '').trim();
-    const pcF = String(f.profitCenter || '').trim();
-    if (!ccF && !ioF && !pcF) return docs;
+    const toSet = (v) => {
+      const arr = Array.isArray(v) ? v.map(String).filter(Boolean)
+        : (String(v || '').trim() ? [String(v).trim()] : []);
+      return arr.length ? new Set(arr) : null;
+    };
+    const ccSet = toSet(f.costCenter);
+    const ioSet = toSet(f.internalOrder);
+    const pcSet = toSet(f.profitCenter);
+    if (!ccSet && !ioSet && !pcSet) return docs;
 
     const coById = new Map((costObjects || []).map(c => [String(c.id), c]));
     const isPay = isPaymentAccount || (() => false);
@@ -422,24 +430,23 @@
       const co = coId ? coById.get(coId) : null;
       const isCounter = String(i.account_id || '') !== '4990' && !isPay(i.account_id);
 
-      if (ccF === 'none') {
-        if (!isCounter || (co && co.type !== 'PROFIT_CENTER')) return false;
-      } else if (ccF) {
-        const matchesDirect = coId === ccF;
-        const matchesParent = co?.type === 'INTERNAL_ORDER' && String(co.parent_cost_object_id || '') === ccF;
-        if (!matchesDirect && !matchesParent) return false;
+      if (ccSet) {
+        const matchNone = ccSet.has('none') && isCounter && (!co || co.type === 'PROFIT_CENTER');
+        const matchDirect = Boolean(coId) && ccSet.has(coId);
+        const matchParent = co?.type === 'INTERNAL_ORDER' && Boolean(co.parent_cost_object_id) && ccSet.has(String(co.parent_cost_object_id));
+        if (!matchNone && !matchDirect && !matchParent) return false;
       }
 
-      if (ioF === 'none') {
-        if (!isCounter || co?.type === 'INTERNAL_ORDER') return false;
-      } else if (ioF) {
-        if (coId !== ioF) return false;
+      if (ioSet) {
+        const matchNone = ioSet.has('none') && isCounter && co?.type !== 'INTERNAL_ORDER';
+        const matchDirect = Boolean(coId) && ioSet.has(coId);
+        if (!matchNone && !matchDirect) return false;
       }
 
-      if (pcF === 'none') {
-        if (!isCounter || co?.type === 'PROFIT_CENTER') return false;
-      } else if (pcF) {
-        if (coId !== pcF) return false;
+      if (pcSet) {
+        const matchNone = pcSet.has('none') && isCounter && co?.type !== 'PROFIT_CENTER';
+        const matchDirect = Boolean(coId) && pcSet.has(coId);
+        if (!matchNone && !matchDirect) return false;
       }
 
       return true;
