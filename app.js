@@ -1,7 +1,7 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
 import { LedgerService, diag } from './ledger.js?v=20261206-126';
 import { BankImporter, BANK_PROFILES } from './importer.js?v=20261206-128';
-import { JournalController } from './journalView.js?v=20261206-129';
+import { JournalController } from './journalView.js?v=20261206-130';
 import { DashboardController } from './dashboard.js?v=20261206-128';
 import { CostObjectController } from './costObjects.js?v=20261206-126';
 import { AssetsController } from './assetsView.js?v=20261206-126';
@@ -11,7 +11,7 @@ import { AI_DEFAULTS, getAiConfig } from './aiSuggest.js?v=20261206-126';
 import { ChatController } from './chatView.js?v=20261206-126';
 import { loadUserProfile, saveTimelineSyncKeyToProfile, saveAiConfigToProfile, clearProfileLocalCache, isProfileSyncAvailable } from './profile.js?v=20261206-119';
 
-const APP_VERSION = 'v20261206-128';
+const APP_VERSION = 'v20261206-129';
 
 const SUPABASE_URL = 'https://odaxtofsxgzptrmwmpge.supabase.co';           // gleiches Projekt wie Fuel & Flow
 const SUPABASE_ANON_KEY = 'sb_publishable_g6QltrJ_o277vLibdAx8AQ_XY74jXcq'; // publishable Key, Schutz liegt in RLS
@@ -58,29 +58,63 @@ const realAssets = new AssetsController(sb, toast, (list) => {
 });
 
 function openDocumentInJournal(docId) {
+  const returnTab = currentTab;
   journal.pendingDocId = docId;
   journal.filterMode = 'active';
-  currentTab = 'tx';
-  render();
+  journal.returnTo = returnTab !== 'tx'
+    ? {
+        tab: returnTab,
+        label: NAV_BY_ID[returnTab]?.label || 'Übersicht',
+        onReturn: () => {
+          if (history.state?.fromTab === returnTab) history.back();
+          else navigateTo(returnTab);
+        }
+      }
+    : null;
+  navigateTo('tx', { state: { fromTab: returnTab, docId } });
 }
 
 const dashboard = new DashboardController(sb, toast, (tab, navOpts) => {
-  if (typeof navOpts === 'string') {
-    journal.filterMode = navOpts;
-  } else if (navOpts && typeof navOpts === 'object') {
+  if (navOpts && typeof navOpts === 'object' && navOpts.docId) {
     if (navOpts.filter) journal.filterMode = navOpts.filter;
-    if (navOpts.docId) {
-      journal.pendingDocId = navOpts.docId;
-      if (!navOpts.filter) journal.filterMode = 'active';
-    }
+    openDocumentInJournal(navOpts.docId);
+    return;
   }
-  currentTab = tab;
-  render();
+  if (typeof navOpts === 'string') journal.filterMode = navOpts;
+  else if (navOpts && typeof navOpts === 'object' && navOpts.filter) journal.filterMode = navOpts.filter;
+  navigateTo(tab);
 });
 const chat = new ChatController(sb, toast, () => accounts);
 
 let accounts = [];
-let currentTab = ['dash', 'import', 'tx', 'depot', 'assets', 'co', 'co2', 'accounts'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'dash';
+const VALID_TABS = new Set(['dash', 'import', 'tx', 'depot', 'assets', 'co', 'co2', 'accounts']);
+let currentTab = VALID_TABS.has(location.hash.slice(1)) ? location.hash.slice(1) : 'dash';
+try {
+  if (!history.state?.tab) history.replaceState({ tab: currentTab }, '', `#${currentTab}`);
+} catch {}
+
+function navigateTo(tab, { push = true, state = {} } = {}) {
+  if (!VALID_TABS.has(tab)) return;
+  const changed = tab !== currentTab;
+  currentTab = tab;
+  try {
+    if (push) history.pushState({ tab, ...state }, '', `#${tab}`);
+    else history.replaceState({ tab, ...state }, '', `#${tab}`);
+  } catch {}
+  render();
+  if (changed) window.scrollTo({ top: 0 });
+}
+
+window.addEventListener('popstate', (e) => {
+  document.getElementById('doc-modal')?.classList.add('hidden');
+  const hashTab = location.hash.slice(1);
+  const nextTab = e.state?.tab && VALID_TABS.has(e.state.tab)
+    ? e.state.tab
+    : (VALID_TABS.has(hashTab) ? hashTab : 'dash');
+  journal.returnTo = null;
+  currentTab = nextTab;
+  render();
+});
 let pendingImport = null; // { file, profileKey, bankAccountId, rows }
 let coverageAccountFilter = 'all';
 
@@ -271,8 +305,7 @@ function renderNav() {
 
   nav.querySelectorAll('.tab').forEach(b => b.onclick = () => {
     closeMoreMenu();
-    currentTab = b.dataset.tab;
-    render();
+    navigateTo(b.dataset.tab);
   });
 
   const moreBtn = $('tabs-more-btn');
@@ -426,6 +459,7 @@ function render() {
   refreshOpenBadge();
   // Dashboard-Daten verwerfen, sobald man den Tab verlässt (Import/Umbuchen ändert das Hauptbuch) → beim Zurückkehren frisch laden
   if (currentTab !== 'dash') dashboard.docs = null;
+  if (currentTab !== 'tx') journal.returnTo = null;
   // Frischer Container je Render: ein noch ladender, vorheriger Tab schreibt danach nur in das abgehängte alte Element
   const old = $('tab-content');
   const fresh = old.cloneNode(false);
