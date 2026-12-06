@@ -1171,11 +1171,14 @@ export class JournalController {
         ${withCo ? `
         <div class="pt-2 border-t border-zinc-800 flex flex-col sm:flex-row sm:items-center gap-2">
           <span class="text-xs text-zinc-400 shrink-0">Kontierung zuordnen:</span>
-          <div id="bulk-co-slot" class="flex flex-col sm:flex-row sm:flex-wrap gap-1.5 flex-1 min-w-0"></div>
+          <div id="bulk-co-slot" class="flex flex-col sm:flex-row sm:flex-wrap gap-1.5 flex-1 min-w-0">
+            <button type="button" id="bulk-new-co-btn" ${busy ? 'disabled' : ''} class="order-last shrink-0 px-2.5 py-1.5 text-xs rounded border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-emerald-400 disabled:opacity-50" title="Kostenstelle, Innenauftrag oder Profit Center neu anlegen">+ Neu</button>
+          </div>
           <button id="btn-bulk-assign-co" type="button" ${busy || !this.bulkCoId || count === 0 ? 'disabled' : ''} class="px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium text-white bg-sky-600 hover:bg-sky-500 disabled:opacity-40 disabled:cursor-not-allowed transition shrink-0">
             ${this._bulkAssigning ? 'Wird zugeordnet…' : `Auf Kontierung zuordnen (${count})`}
           </button>
-        </div>` : ''}
+        </div>
+        ${this.newCoFormHtml('bulk-new-co')}` : ''}
       </div>
     `;
 
@@ -1197,6 +1200,7 @@ export class JournalController {
     if (withCo) {
       const slot = bar.querySelector('#bulk-co-slot');
       const assignBtn = bar.querySelector('#btn-bulk-assign-co');
+      let coCtrl = null;
       if (slot) {
         const rawById = new Map(this.rawDocuments.map(d => [String(d.id), d]));
         let refDate = '';
@@ -1204,7 +1208,7 @@ export class JournalController {
           const pd = String(rawById.get(id)?.posting_date || '').slice(0, 10);
           if (pd && pd > refDate) refDate = pd;
         }
-        this.mountCoTriplePickers(slot, {
+        coCtrl = this.mountCoTriplePickers(slot, {
           coId: this.bulkCoId,
           refDate,
           onChange: (id) => {
@@ -1213,6 +1217,13 @@ export class JournalController {
           }
         });
       }
+      this.bindNewCoForm(bar.querySelector('.bulk-new-co'), bar.querySelector('#bulk-new-co-btn'), {
+        onCreated: co => {
+          this.bulkCoId = co.id;
+          coCtrl?.setCoId(co.id);
+          if (assignBtn) assignBtn.disabled = this._bulkReversing || this._bulkAssigning || !this.bulkCoId || this.selectedDocIds.size === 0;
+        }
+      });
       assignBtn?.addEventListener('click', () => {
         this.assignSelectedToCostObject().catch(e => this.onNotify('Kontierungs-Zuordnung fehlgeschlagen: ' + (e.message || e)));
       });
