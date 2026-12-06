@@ -1243,6 +1243,7 @@ export class JournalController {
     if (btn) btn.disabled = true;
     try {
       const allActive = [];
+      const seenIds = new Set();
       const coCol = this.hasCoColumn && this.coAvailable ? ', cost_object_id, accrual_months' : '';
       for (let from = 0; ; from += 1000) {
         const { data, error } = await this.sb
@@ -1250,9 +1251,15 @@ export class JournalController {
           .select(`id, posting_date, doc_date, total_amount, status, source, raw_hash, merchant_id, ember_receipt_id, fin_merchants(name), fin_document_items(id, line_no, account_id, amount, description${coCol})`)
           .neq('status', 'reversed')
           .order('posting_date', { ascending: false })
+          .order('id', { ascending: true })
           .range(from, from + 999);
         if (error) throw error;
-        if (data?.length) allActive.push(...data);
+        for (const doc of data || []) {
+          const key = String(doc.id);
+          if (seenIds.has(key)) continue;
+          seenIds.add(key);
+          allActive.push(doc);
+        }
         if (!data || data.length < 1000) break;
       }
 

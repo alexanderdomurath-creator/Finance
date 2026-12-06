@@ -321,8 +321,14 @@
     const maxDays = Number.isFinite(options.maxDays) ? options.maxDays : 2;
     const amountTol = Number.isFinite(options.amountTol) ? options.amountTol : 0.01;
     const entries = [];
+    const seenDocIds = new Set();
     for (const doc of docs || []) {
       if (!doc || doc.status === 'reversed') continue;
+      if (doc.id != null) {
+        const key = String(doc.id);
+        if (seenDocIds.has(key)) continue;
+        seenDocIds.add(key);
+      }
       const date = parseDate(doc.posting_date);
       if (!date) continue;
       const bank = findBankItem ? findBankItem(doc) : ((doc.fin_document_items || [])[0] || null);

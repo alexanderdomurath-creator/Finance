@@ -197,6 +197,14 @@ const P = require('../parse.js');
   ], d => d.fin_document_items[0]);
   assert.strictEqual(diffTextGroups.length, 0);
 
+  // Gleiche Beleg-ID zweimal im Input (z. B. durch Paginierungs-Überlapp) -> keine Selbst-Dublette
+  const selfDup = {
+    id: 'same_id_1', posting_date: '2026-02-10', status: 'open',
+    fin_merchants: { name: 'RAPANUI/CABA' },
+    fin_document_items: [{ id: 'b1', account_id: '1010', amount: -7.50 }, { id: 'c1', account_id: '4990', amount: 7.50 }]
+  };
+  assert.strictEqual(P.findDuplicateGroups([selfDup, selfDup], d => d.fin_document_items[0]).length, 0);
+
   // --- Dublettenprüfung (CSV-Import-Vorabprüfung, 1-zu-1) ---
   const existingForImport = [
     { id: 'ex1', posting_date: '2026-12-01', account_id: '1010', amount: -3.50, counterparty: 'Bäcker', description: 'Kaffee', status: 'cleared' },
