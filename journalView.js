@@ -942,7 +942,8 @@ export class JournalController {
     const renderNodes = (nodes) => nodes.map(node => {
       const isCollapsed = this.collapsedGroups.has(node.path);
       const indentPx = node.level * 16;
-      const sumText = `${node.sum >= 0 ? '+' : ''}${node.sum.toFixed(2).replace('.', ',')} €`;
+      const roundedSum = Math.round((Number(node.sum) || 0) * 100) / 100 || 0;
+      const sumText = `${roundedSum >= 0 ? '+' : '-'}${Math.abs(roundedSum).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
       const sumColor = node.sum >= 0 ? 'text-emerald-400' : 'text-zinc-200';
       const bgCls = node.level === 0
         ? 'bg-zinc-950/90 border-y border-zinc-800/90'
@@ -3039,7 +3040,8 @@ export class JournalController {
     const dbBtnDesktop = dbOrder
       ? `<button type="button" data-order="${esc(dbOrder)}" class="db-lookup-btn inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs border bg-rose-500/10 text-rose-300 border-rose-500/30 hover:bg-rose-500/20 transition" title="Auftragsnummer ${esc(dbOrder)} kopieren &amp; auf bahn.de prüfen">DB ${esc(dbOrder)} ↗</button>`
       : '';
-    const amountText = `${displayAmount >= 0 ? '+' : ''}${displayAmount.toFixed(2).replace('.', ',')} €`;
+    const roundedDisplayAmt = Math.round(displayAmount * 100) / 100 || 0;
+    const amountText = `${roundedDisplayAmt >= 0 ? '+' : '-'}${Math.abs(roundedDisplayAmt).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
     const mobileBadges = counterItems.map(ci => {
       const badgeStyle = ci.account_id === '4990'
         ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'

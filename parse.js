@@ -618,8 +618,9 @@
   const GROUP_DEF_MAP = new Map(GROUP_DEFS.map(d => [d.key, d]));
 
   function formatGroupAmount(amount) {
-    const rounded = Math.round((Number(amount) || 0) * 100) / 100;
-    return `${rounded >= 0 ? '+' : ''}${rounded.toFixed(2).replace('.', ',')} €`;
+    const rounded = Math.round((Number(amount) || 0) * 100) / 100 || 0;
+    const sign = rounded >= 0 ? '+' : '-';
+    return `${sign}${Math.abs(rounded).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
   }
 
   function extractGroupKey(doc, colKey, ctx) {

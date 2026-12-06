@@ -355,6 +355,7 @@ const P = require('../parse.js');
   // Gruppierung nach Betrag (numerisch absteigend) & Status
   const treeAmt = P.buildDocumentGroups(grpDocs, ['amount'], grpCtx);
   assert.deepStrictEqual(treeAmt.map(n => n.sortValue), [1000, -25, -50, -300]);
+  assert.strictEqual(treeAmt[0].label, '+1.000,00 €');
   const treeStatus = P.buildDocumentGroups(grpDocs, ['status'], grpCtx);
   assert.deepStrictEqual(treeStatus.map(n => [n.label, n.count]), [['Aktiv', 3], ['Storniert', 1]]);
 
