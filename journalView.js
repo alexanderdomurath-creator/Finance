@@ -1595,7 +1595,7 @@ export class JournalController {
               <span class="px-2 py-0.5 rounded-full text-xs bg-zinc-800 text-zinc-300 border border-zinc-700">${totalDocs} Belege</span>
               <span class="px-2 py-0.5 rounded-full text-xs bg-red-500/15 text-red-300 border border-red-500/30">${totalToReverse} zum Stornieren</span>
             </div>
-            <p class="text-xs text-zinc-400 mt-0.5">Kriterium: gleiches Zahlungskonto, Betrag ±0,01 €, Datum ±2 Tage. Wähle je Gruppe den Beleg zum Behalten.</p>
+            <p class="text-xs text-zinc-400 mt-0.5">Kriterium: gleiches Zahlungskonto, Betrag ±0,01 €, Datum ±2 Tage, gleicher Text. Wähle je Gruppe den Beleg zum Behalten.</p>
           </div>
           <div class="flex items-center gap-2">
             <button type="button" id="dedupe-reverse-all" ${d.reversing ? 'disabled' : ''} class="${filteredToReverse > 0 ? '' : 'hidden '}px-3.5 py-2 rounded-lg bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white text-xs sm:text-sm font-medium transition">

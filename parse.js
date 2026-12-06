@@ -292,6 +292,31 @@
     return score;
   }
 
+  function duplicateTextKey(doc, bankItem) {
+    const norm = s => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    const info = extractCreditorAndPurpose(doc, bankItem);
+    const creditor = norm(info.creditor);
+    const counterPurposes = (doc?.fin_document_items || [])
+      .filter(i => i !== bankItem && (!bankItem?.id || i.id !== bankItem.id))
+      .map(i => norm(i.description))
+      .filter(Boolean);
+    const bankPurpose = info.descPurpose && norm(info.descPurpose) !== 'split-buchung bankseite'
+      ? norm(info.descPurpose)
+      : '';
+    const purpose = counterPurposes.join(' | ') || bankPurpose;
+    return { creditor, purpose };
+  }
+
+  function sameDuplicateText(a, b) {
+    if (a.creditor || b.creditor) {
+      return Boolean(a.creditor && b.creditor && a.creditor === b.creditor);
+    }
+    if (a.purpose || b.purpose) {
+      return Boolean(a.purpose && b.purpose && a.purpose === b.purpose);
+    }
+    return true;
+  }
+
   function findDuplicateGroups(docs, findBankItem, options = {}) {
     const maxDays = Number.isFinite(options.maxDays) ? options.maxDays : 2;
     const amountTol = Number.isFinite(options.amountTol) ? options.amountTol : 0.01;
@@ -304,7 +329,7 @@
       const account_id = String(bank?.account_id || '');
       const amount = Number(bank?.amount);
       if (!account_id || !Number.isFinite(amount) || Math.abs(amount) < 0.005) continue;
-      entries.push({ doc, date, account_id, amount });
+      entries.push({ doc, date, account_id, amount, textKey: duplicateTextKey(doc, bank) });
     }
 
     const byAcc = new Map();
@@ -328,7 +353,11 @@
           for (let j = 0; j < list.length; j++) {
             if (visited[j]) continue;
             const cand = list[j];
-            if (Math.abs(cand.amount - cur.amount) <= amountTol + 1e-9 && dayDiff(cand.date, cur.date) <= maxDays) {
+            if (
+              Math.abs(cand.amount - cur.amount) <= amountTol + 1e-9
+              && dayDiff(cand.date, cur.date) <= maxDays
+              && sameDuplicateText(cur.textKey, cand.textKey)
+            ) {
               visited[j] = 1;
               comp.push(cand);
               queue.push(j);

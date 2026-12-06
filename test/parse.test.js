@@ -176,6 +176,27 @@ const P = require('../parse.js');
   assert.strictEqual(coGroups.length, 1);
   assert.strictEqual(coGroups[0].keepId, 'with_co');
 
+  // Unterschiedlicher Text bei gleichem Konto/Betrag/Datum -> keine Dublette (betraglicher Zufall)
+  const diffTextGroups = P.findDuplicateGroups([
+    {
+      id: 'fuerte1', posting_date: '2026-11-16', status: 'cleared',
+      fin_merchants: { name: 'HDX.GRANDES.PLAYAS/LA.OLIVA...CO' },
+      fin_document_items: [
+        { id: 'b1', account_id: '1010', amount: -6.40, description: 'Split-Buchung Bankseite' },
+        { id: 'c1', account_id: '4100', amount: 6.40, description: 'VISA Debitkartenumsatz vom 13.11.2026' }
+      ]
+    },
+    {
+      id: 'fuerte2', posting_date: '2026-11-18', status: 'cleared',
+      fin_merchants: { name: 'BAGUS/OLIVA..LA' },
+      fin_document_items: [
+        { id: 'b2', account_id: '1010', amount: -6.40, description: 'Split-Buchung Bankseite' },
+        { id: 'c2', account_id: '4100', amount: 6.40, description: 'VISA Debitkartenumsatz vom 17.11.2026' }
+      ]
+    }
+  ], d => d.fin_document_items[0]);
+  assert.strictEqual(diffTextGroups.length, 0);
+
   // --- Dublettenprüfung (CSV-Import-Vorabprüfung, 1-zu-1) ---
   const existingForImport = [
     { id: 'ex1', posting_date: '2026-12-01', account_id: '1010', amount: -3.50, counterparty: 'Bäcker', description: 'Kaffee', status: 'cleared' },
