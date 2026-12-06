@@ -93,3 +93,25 @@ console.log('amazon: alle Tests ok');
   assert.strictEqual(A.orderUrl(''), '');
   console.log('amazon (Order-Link): alle Tests ok');
 })();
+
+// Direkter Bestellnummer-Abgleich über das 7-Tage-Fenster hinaus
+(() => {
+  const payments = [
+    { orderId: '306-5129070-0377935', date: '2026-04-16', amount: -29.99, description: 'Hair Trimmer', positions: [{ amount: -29.99, description: 'Hair Trimmer' }] },
+    { orderId: '306-9999999-9999999', date: '2026-04-16', amount: -19.99, description: 'Anderer Betrag', positions: [{ amount: -19.99, description: 'Anderer Betrag' }] },
+    { orderId: '306-1234567-1234567', date: '2026-04-01', amount: -10.00, description: 'Teil 1', positions: [{ amount: -10.00, description: 'Teil 1' }] },
+    { orderId: '306-1234567-1234567', date: '2026-04-02', amount: -15.00, description: 'Teil 2', positions: [{ amount: -15.00, description: 'Teil 2' }] },
+  ];
+  const docs = [
+    { id: 'd1', posting_date: '2026-04-27', amount: -29.99, text: 'AMAZON PAYMENTS EUROPE 306-5129070-0377935' },
+    { id: 'd2', posting_date: '2026-04-27', amount: -12.34, text: 'AMAZON PAYMENTS EUROPE 306-9999999-9999999' },
+    { id: 'd3', posting_date: '2026-04-20', amount: -25.00, text: 'AMAZON PAYMENTS EUROPE 306-1234567-1234567' },
+  ];
+  const m = A.matchPayments(payments, docs);
+  assert.deepStrictEqual(m.matches.map(x => [x.payment.orderId, x.docId]), [
+    ['306-1234567-1234567', 'd3'],
+    ['306-5129070-0377935', 'd1'],
+  ]);
+  assert.deepStrictEqual(m.unmatched.map(p => p.orderId), ['306-9999999-9999999']);
+  console.log('amazon (Bestellnummer > 7 Tage): alle Tests ok');
+})();

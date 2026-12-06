@@ -130,13 +130,45 @@
     return { payments, skipped, foreignCurrency };
   }
 
-  // Wie paypal.matchPayments, aber mit Amazon-Besonderheiten: Zeitfenster 7 Tage, „Amazon“ im Bankumsatz bevorzugt.
+  function dayDiff(a, b) {
+    return Math.round(Math.abs(Date.parse(a) - Date.parse(b)) / 86400000);
+  }
+
+  // Direkter Abgleich über die Amazon-Bestellnummer im Banktext (unabhängig vom 7-Tage-Fenster,
+  // solange Vorzeichen und Betrag ±0,01 € passen).
+  function matchByOrderId(payments, docs, usedDocs) {
+    const matches = [], unmatched = [];
+    const docOrders = new Map(docs.map(d => [d.id, extractOrderNumber(d.text)]));
+    for (const p of [...payments].sort((a, b) => a.date.localeCompare(b.date))) {
+      const oid = extractOrderNumber(p.orderId) || String(p.orderId || '').trim().toUpperCase();
+      if (!oid) { unmatched.push(p); continue; }
+      const matchAmt = p.bankAmount != null ? p.bankAmount : p.amount;
+      const cands = docs
+        .filter(d => !usedDocs.has(d.id) && docOrders.get(d.id) === oid &&
+          Math.sign(d.amount) === Math.sign(matchAmt) && Math.abs(d.amount - matchAmt) <= 0.01)
+        .sort((a, b) => dayDiff(a.posting_date, p.date) - dayDiff(b.posting_date, p.date));
+      if (!cands.length) { unmatched.push(p); continue; }
+      const best = cands[0];
+      usedDocs.add(best.id);
+      const ambiguous = cands.length > 1 &&
+        dayDiff(cands[1].posting_date, p.date) === dayDiff(best.posting_date, p.date);
+      matches.push({ payment: p, docId: best.id, ambiguous });
+    }
+    return { matches, unmatched };
+  }
+
+  // Wie paypal.matchPayments, aber mit Amazon-Besonderheiten:
+  // 1) Direkter Bestellnummer-Abgleich im Banktext (auch > 7 Tage Abstand),
+  // 2) sonst Zeitfenster 7 Tage mit „Amazon“ im Bankumsatz bevorzugt.
   // Lieferungen, die einzeln keinen Bankumsatz finden, werden je Bestellung zusammengefasst und nochmals versucht
   // (Amazon bucht Teillieferungen manchmal als eine Summe ab).
   function matchPayments(payments, docs, maxDays = 7) {
     const hint = /amazon|amzn/i;
-    const first = PP.matchPayments(payments, docs, maxDays, hint);
-    const usedDocs = new Set(first.matches.map(m => m.docId));
+    const usedDocs = new Set();
+    const byIdFirst = matchByOrderId(payments, docs, usedDocs);
+    const first = PP.matchPayments(byIdFirst.unmatched, docs.filter(d => !usedDocs.has(d.id)), maxDays, hint);
+    for (const m of first.matches) usedDocs.add(m.docId);
+
     const byOrder = new Map();
     for (const p of first.unmatched) {
       if (!byOrder.has(p.orderId)) byOrder.set(p.orderId, []);
@@ -152,10 +184,12 @@
         positions: list.flatMap(p => p.positions), shipments: list.length, parts: list
       });
     }
-    const second = PP.matchPayments(combined, docs.filter(d => !usedDocs.has(d.id)), maxDays, hint);
+    const byIdSecond = matchByOrderId(combined, docs.filter(d => !usedDocs.has(d.id)), usedDocs);
+    const second = PP.matchPayments(byIdSecond.unmatched, docs.filter(d => !usedDocs.has(d.id)), maxDays, hint);
     for (const p of second.unmatched) stillUnmatched.push(...p.parts);
     return {
-      matches: [...first.matches, ...second.matches].sort((a, b) => a.payment.date.localeCompare(b.payment.date)),
+      matches: [...byIdFirst.matches, ...first.matches, ...byIdSecond.matches, ...second.matches]
+        .sort((a, b) => a.payment.date.localeCompare(b.payment.date)),
       unmatched: stillUnmatched.sort((a, b) => a.date.localeCompare(b.date))
     };
   }
