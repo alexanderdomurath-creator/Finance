@@ -1,17 +1,17 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
 import { LedgerService, diag } from './ledger.js?v=20261206-126';
 import { BankImporter, BANK_PROFILES } from './importer.js?v=20261206-126';
-import { JournalController } from './journalView.js?v=20261206-126';
-import { DashboardController } from './dashboard.js?v=20261206-126';
+import { JournalController } from './journalView.js?v=20261206-127';
+import { DashboardController } from './dashboard.js?v=20261206-127';
 import { CostObjectController } from './costObjects.js?v=20261206-126';
 import { AssetsController } from './assetsView.js?v=20261206-126';
 import { CarbonController } from './carbonView.js?v=20261206-126';
-import { showDrilldown } from './drilldown.js?v=20261206-126';
+import { showDrilldown } from './drilldown.js?v=20261206-127';
 import { AI_DEFAULTS, getAiConfig } from './aiSuggest.js?v=20261206-126';
 import { ChatController } from './chatView.js?v=20261206-126';
 import { loadUserProfile, saveTimelineSyncKeyToProfile, saveAiConfigToProfile, clearProfileLocalCache, isProfileSyncAvailable } from './profile.js?v=20261206-119';
 
-const APP_VERSION = 'v20261206-125';
+const APP_VERSION = 'v20261206-127';
 
 const SUPABASE_URL = 'https://odaxtofsxgzptrmwmpge.supabase.co';           // gleiches Projekt wie Fuel & Flow
 const SUPABASE_ANON_KEY = 'sb_publishable_g6QltrJ_o277vLibdAx8AQ_XY74jXcq'; // publishable Key, Schutz liegt in RLS
@@ -69,7 +69,10 @@ const dashboard = new DashboardController(sb, toast, (tab, navOpts) => {
     journal.filterMode = navOpts;
   } else if (navOpts && typeof navOpts === 'object') {
     if (navOpts.filter) journal.filterMode = navOpts.filter;
-    if (navOpts.docId) journal.pendingDocId = navOpts.docId;
+    if (navOpts.docId) {
+      journal.pendingDocId = navOpts.docId;
+      if (!navOpts.filter) journal.filterMode = 'active';
+    }
   }
   currentTab = tab;
   render();

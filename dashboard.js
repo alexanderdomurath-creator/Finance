@@ -1,10 +1,12 @@
 // dashboard.js – Dashboard & Reporting für Stash (liest nur, bucht nichts). Rechenlogik: report.js (window.FinReport).
-import { showDrilldown } from './drilldown.js?v=51';
+import { showDrilldown } from './drilldown.js?v=20261206-127';
 const R = window.FinReport;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
 const eur0 = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
 const pct = n => (n * 100).toLocaleString('de-DE', { maximumFractionDigits: 0 }) + ' %';
+const pct1 = n => (n * 100).toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' %';
+const ACC_COLORS = ['#10b981', '#38bdf8', '#f59e0b', '#a78bfa', '#fb7185', '#2dd4bf', '#818cf8', '#f97316'];
 const CARD = 'bg-zinc-900 border border-zinc-800 rounded-xl p-4';
 const TILE = 'bg-zinc-950 border border-zinc-800 rounded-lg p-3';
 const SEG_ON = 'bg-emerald-600 text-white', SEG_OFF = 'text-zinc-400 hover:text-white';
@@ -302,7 +304,8 @@ export class DashboardController {
     showDrilldown(this.sb, {
       title: `${co.code} · ${co.name}`,
       subtitle: `Aufwandsbelege · ${sub}${ids.length > 1 ? ' · inkl. Innenaufträge' : ''}`,
-      costObjectIds: ids, accounts: R.accountMap(this.accounts), range: period
+      costObjectIds: ids, accounts: R.accountMap(this.accounts), range: period,
+      onSelectDoc: (docId) => this.onNavigate('tx', { docId })
     });
   }
 
@@ -496,20 +499,70 @@ export class DashboardController {
         ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-red-950/50 text-red-300 border border-red-900/50 shrink-0">Abgeschlossen</span>'
         : '';
 
-    const accountBars = (accounts, totalRef) => {
+    const accountTip = (a, ref, budget = null) => {
+      const share = ref ? a.ist / ref : 0;
+      const lines = [`Betrag: ${eur(a.ist)}`, `Anteil: ${pct1(share)}`];
+      if (budget != null && budget > 0) lines.push(`Budget-Anteil: ${pct1(a.ist / budget)}`);
+      return `data-tip-title="${esc(`${a.id} · ${a.name}`)}" data-tip-lines="${esc(lines.join('||'))}"`;
+    };
+
+    const accountBars = (accounts, totalRef, budget = null) => {
       if (!accounts?.length) return '';
       const maxAcc = Math.max(1, ...accounts.map(a => Math.abs(a.ist)));
       const ref = Math.max(1, totalRef || maxAcc);
-      return accounts.map(a => {
+      return accounts.map((a, idx) => {
         const w = Math.min(100, Math.max(2, (Math.abs(a.ist) / maxAcc) * 100));
-        return `<div class="space-y-0.5">
+        const col = a.ist < 0 ? '#10b981' : ACC_COLORS[idx % ACC_COLORS.length];
+        return `<div class="space-y-0.5 cursor-default rounded px-1 -mx-1 py-0.5 hover:bg-zinc-900/60 transition-colors" ${accountTip(a, ref, budget)}>
           <div class="flex justify-between gap-2 text-xs">
-            <span class="truncate text-zinc-300"><span class="font-mono text-zinc-500">${esc(a.id)}</span> ${esc(a.name)}</span>
+            <span class="truncate text-zinc-300 flex items-center gap-1.5"><span class="w-2 h-2 rounded-full shrink-0" style="background-color:${col}"></span><span class="font-mono text-zinc-500">${esc(a.id)}</span> <span class="truncate">${esc(a.name)}</span></span>
             <span class="font-mono shrink-0 text-zinc-200">${eur(a.ist)} <span class="text-[10px] text-zinc-500">${pct(a.ist / ref)}</span></span>
           </div>
-          <div class="h-1 bg-zinc-900 rounded-full overflow-hidden"><div class="h-full bg-zinc-600 rounded-full" style="width:${w.toFixed(1)}%"></div></div>
+          <div class="h-1 bg-zinc-900 rounded-full overflow-hidden"><div class="h-full rounded-full" style="width:${w.toFixed(1)}%;background-color:${col}"></div></div>
         </div>`;
       }).join('');
+    };
+
+    const ioAccountChart = r => {
+      const accounts = r.accounts || [];
+      if (!accounts.length) return '';
+      const pos = accounts.filter(a => a.ist > 0);
+      const posSum = pos.reduce((s, a) => s + a.ist, 0);
+      const ref = Math.max(0.01, Math.abs(r.ist) || posSum);
+      const barHtml = pos.length && posSum > 0
+        ? `<div class="h-2.5 bg-zinc-900 rounded-full overflow-hidden flex gap-px" role="img" aria-label="Kostenarten ${esc(r.code)}">${pos.map((a, idx) => {
+          const w = (a.ist / posSum) * 100;
+          const col = ACC_COLORS[idx % ACC_COLORS.length];
+          return `<div class="h-full transition-opacity hover:opacity-80 cursor-default" style="width:${w.toFixed(2)}%;min-width:4px;background-color:${col}" ${accountTip(a, ref, r.budget)}></div>`;
+        }).join('')}</div>`
+        : '';
+      const renderRow = (a, idx) => {
+        const col = a.ist < 0 ? '#10b981' : ACC_COLORS[idx % ACC_COLORS.length];
+        return `<div class="flex items-center justify-between gap-2 text-xs cursor-default rounded px-1 -mx-1 py-0.5 hover:bg-zinc-900/60 transition-colors" ${accountTip(a, ref, r.budget)}>
+          <span class="truncate text-zinc-300 flex items-center gap-1.5 min-w-0">
+            <span class="w-2 h-2 rounded-full shrink-0" style="background-color:${col}"></span>
+            <span class="truncate">${esc(a.name)}</span>
+          </span>
+          <span class="font-mono shrink-0 text-zinc-200">${eur(a.ist)} <span class="text-[10px] text-zinc-500">${pct(a.ist / ref)}</span></span>
+        </div>`;
+      };
+      const head = accounts.slice(0, 4);
+      const tail = accounts.slice(4);
+      return `<div class="space-y-2">
+        <div class="flex items-center justify-between text-[11px] text-zinc-400">
+          <span>Kostenarten (${accounts.length})</span>
+          <span class="text-zinc-500">Details per Mouseover</span>
+        </div>
+        ${barHtml}
+        <div class="space-y-0.5">${head.map((a, i) => renderRow(a, i)).join('')}</div>
+        ${tail.length ? `<details class="group/more">
+          <summary class="list-none [&::-webkit-details-marker]:hidden text-[11px] text-zinc-400 cursor-pointer hover:text-zinc-200 flex items-center gap-1 select-none">
+            <span class="text-zinc-500 group-open/more:rotate-90 transition-transform inline-block">›</span>
+            <span>Weitere ${tail.length} ${tail.length === 1 ? 'Kostenart' : 'Kostenarten'}</span>
+          </summary>
+          <div class="space-y-0.5 mt-1">${tail.map((a, i) => renderRow(a, i + 4)).join('')}</div>
+        </details>` : ''}
+      </div>`;
     };
 
     const breakdown = r => {
@@ -599,7 +652,8 @@ export class DashboardController {
       const diffTxt = r.diff == null
         ? '<span class="text-zinc-500">Kein Budget</span>'
         : `<span class="${over ? 'text-red-400 font-medium' : 'text-emerald-400'}">${over ? 'Überschreitung ' + eur(-r.diff) : 'Rest ' + eur(r.diff)}</span>`;
-      const det1 = breakdown(r), det2 = trendChart(r);
+      const det1 = isIO ? ioAccountChart(r) : breakdown(r);
+      const det2 = isIO ? '' : trendChart(r);
       return `<div class="bg-zinc-950/80 border ${over ? 'border-red-900/60' : 'border-zinc-800'} hover:border-zinc-700 transition-colors rounded-xl p-3.5 flex flex-col gap-2.5">
         <div class="flex items-start justify-between gap-2">
           <div class="min-w-0 space-y-1">

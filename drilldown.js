@@ -26,7 +26,8 @@ async function fetchDocs(sb, itemCols, filterCol, ids) {
 
 /**
  * opts: { title, subtitle, accountIds?: string[] (Konto-Modus), costObjectIds?: string[] (Objekt-Modus),
- *         accounts: FinReport.accountMap, creditNature?: boolean, range?: { fromMonth, toMonth } }
+ *         accounts: FinReport.accountMap, creditNature?: boolean, range?: { fromMonth, toMonth },
+ *         onSelectDoc?: (docId: string) => void }
  */
 export async function showDrilldown(sb, opts) {
   const overlay = document.createElement('div');
@@ -44,7 +45,21 @@ export async function showDrilldown(sb, opts) {
       </div>
       <div class="overflow-auto p-4">${body}</div>
     </div>`;
-  const paint = body => { overlay.innerHTML = shell(body); overlay.querySelector('[data-dd-close]').onclick = close; };
+  const canSelect = typeof opts.onSelectDoc === 'function';
+  const paint = body => {
+    overlay.innerHTML = shell(body);
+    overlay.querySelector('[data-dd-close]').onclick = close;
+    if (canSelect) {
+      overlay.querySelectorAll('[data-dd-doc]').forEach(tr => {
+        tr.addEventListener('click', () => {
+          const docId = tr.dataset.ddDoc;
+          if (!docId) return;
+          close();
+          opts.onSelectDoc(docId);
+        });
+      });
+    }
+  };
   paint('<p class="text-sm text-zinc-400">Lade Belege …</p>');
   document.body.appendChild(overlay);
 
@@ -100,9 +115,9 @@ export async function showDrilldown(sb, opts) {
           const tag = r.d.source === 'ember_receipt' ? ' <span class="text-[10px] uppercase bg-sky-500/15 text-sky-300 px-1.5 py-0.5 rounded">Kassenbon</span>' : '';
           const acc = `<td class="py-1.5 pr-3 text-xs text-zinc-400 whitespace-nowrap"><span class="font-mono text-zinc-500">${esc(r.it.account_id)}</span> ${esc(accName(r.it.account_id))}</td>`;
           const accrual = isCo && r.n > 1 ? ` <span class="text-[10px] text-zinc-500">auf ${r.n} Monate</span>` : '';
-          return `<tr class="border-t border-zinc-800/80 align-top">
+          return `<tr ${canSelect ? `data-dd-doc="${esc(r.d.id)}" title="Beleg im Journal öffnen"` : ''} class="border-t border-zinc-800/80 align-top${canSelect ? ' hover:bg-zinc-800/60 cursor-pointer transition-colors group' : ''}">
             <td class="py-1.5 pr-3 text-xs text-zinc-400 whitespace-nowrap">${esc(dateDe(r.d.posting_date))}</td>
-            <td class="py-1.5 pr-3 min-w-0"><div class="text-zinc-200 truncate max-w-[18rem]">${esc(m || txt || '–')}${tag}</div>${m && txt ? `<div class="text-xs text-zinc-500 truncate max-w-[18rem]">${esc(txt)}</div>` : ''}</td>
+            <td class="py-1.5 pr-3 min-w-0"><div class="text-zinc-200 truncate max-w-[18rem]${canSelect ? ' group-hover:text-emerald-300 transition-colors' : ''}">${esc(m || txt || '–')}${tag}</div>${m && txt ? `<div class="text-xs text-zinc-500 truncate max-w-[18rem]">${esc(txt)}</div>` : ''}</td>
             ${acc}
             <td class="py-1.5 pr-3 text-right font-mono whitespace-nowrap ${r.amt < 0 ? 'text-emerald-400' : 'text-zinc-200'}">${eur(r.amt)}${accrual}</td>
             ${showShare ? `<td class="py-1.5 text-right font-mono whitespace-nowrap ${r.share < 0 ? 'text-emerald-400' : 'text-zinc-200'}">${eur(r.share)}</td>` : ''}
@@ -116,7 +131,7 @@ export async function showDrilldown(sb, opts) {
         </tr></tfoot>
       </table>
       ${truncated ? `<p class="text-xs text-amber-400 mt-2">Nur die neuesten ${MAX_ROWS} Belege geladen.</p>` : ''}
-      <p class="text-xs text-zinc-500 mt-2">${isCo
+      <p class="text-xs text-zinc-500 mt-2">${canSelect ? 'Klick auf eine Zeile öffnet den Beleg im Journal. ' : ''}${isCo
         ? (range ? 'Betrag im Zeitraum = periodengerecht nach „auf n Monate“ verteilt – die Summe entspricht dem Ist der Auswertung.' : 'Gesamtbetrag aller Aufwandspositionen des Objekts.')
         : 'Alle aktiven Belege; stornierte zählen nie. Oberkonten enthalten ihre Unterkonten.'}</p>`);
   } catch (e) {
