@@ -1,11 +1,13 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { decodeFileSmart } from './importer.js?v=81';
-import { confirmDialog } from './confirmDialog.js?v=81';
-import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=81';
-import { makePicker, closePicker } from './picker.js?v=81';
+import { decodeFileSmart } from './importer.js?v=82';
+import { confirmDialog } from './confirmDialog.js?v=82';
+import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=82';
+import { makePicker, closePicker } from './picker.js?v=82';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v1';
+const LOAD_LIMIT_STORAGE_KEY = 'stash_journal_load_limit_v1';
+const VALID_LOAD_LIMITS = new Set(['300', '1000', '3000', 'all']);
 const DEFAULT_VISIBLE_FILTERS = ['creditor', 'purpose', 'amount', 'year', 'dateFrom', 'dateTo', 'costObject'];
 const FILTER_DEFS = [
   { key: 'creditor', label: 'Kreditor' },
@@ -29,9 +31,11 @@ export class JournalController {
     this.documents = [];
     this.activeDoc = null;
     this.filterMode = 'active'; // 'active' | 'unassigned' | 'all'
+    this.loadLimit = this.loadLoadLimit(); // '300' | '1000' | '3000' | 'all'
     this.filters = { creditor: '', purpose: '', amount: '', year: '', dateFrom: '', dateTo: '', account: '', category: '' };
     this.visibleFilters = this.loadVisibleFilters();
     this.filterConfigOpen = false;
+    this.mobileFiltersOpen = false;
     this.hasMoreDocs = false;
     this.loadingAll = false;
     this.fetchToken = 0;
@@ -160,6 +164,22 @@ export class JournalController {
     );
   }
 
+  loadLoadLimit() {
+    try {
+      const val = typeof localStorage !== 'undefined' ? localStorage.getItem(LOAD_LIMIT_STORAGE_KEY) : null;
+      return VALID_LOAD_LIMITS.has(val) ? val : '300';
+    } catch {
+      return '300';
+    }
+  }
+
+  setLoadLimit(val) {
+    this.loadLimit = VALID_LOAD_LIMITS.has(val) ? val : '300';
+    try {
+      if (typeof localStorage !== 'undefined') localStorage.setItem(LOAD_LIMIT_STORAGE_KEY, this.loadLimit);
+    } catch {}
+  }
+
   async fetchDocuments(loadAll = false) {
     const coCol = this.hasCoColumn && this.coAvailable ? ', cost_object_id, accrual_months' : '';
     const buildQuery = () => {
@@ -185,23 +205,28 @@ export class JournalController {
       return false;
     };
 
-    if (!loadAll) {
-      const { data, error } = await buildQuery().limit(300);
-      if (handleCoError(error)) return this.fetchDocuments(false);
-      if (error) throw error;
-      this.hasMoreDocs = (data || []).length === 300;
-      return data || [];
-    }
-
+    const fetchAll = loadAll || this.loadLimit === 'all';
+    const target = fetchAll ? Infinity : (Number(this.loadLimit) || 300);
     const out = [];
-    for (let from = 0; ; from += 1000) {
-      const { data, error } = await buildQuery().range(from, from + 999);
-      if (handleCoError(error)) return this.fetchDocuments(true);
+    let mayHaveMore = false;
+    for (let from = 0; out.length < target; ) {
+      const pageSize = Math.min(1000, target - out.length);
+      const { data, error } = await buildQuery().range(from, from + pageSize - 1);
+      if (handleCoError(error)) return this.fetchDocuments(loadAll);
       if (error) throw error;
-      out.push(...(data || []));
-      if (!data || data.length < 1000) break;
+      const rows = data || [];
+      out.push(...rows);
+      if (rows.length < pageSize) {
+        mayHaveMore = false;
+        break;
+      }
+      from += rows.length;
+      if (out.length >= target) {
+        mayHaveMore = true;
+        break;
+      }
     }
-    this.hasMoreDocs = false;
+    this.hasMoreDocs = !fetchAll && mayHaveMore;
     return out;
   }
 
@@ -348,31 +373,44 @@ export class JournalController {
   renderFilterBar() {
     const defs = this.availableFilterDefs();
     const activeDefs = defs.filter(f => this.visibleFilters.has(f.key));
+    const activeCount = defs.filter(f => f.key === 'costObject' ? !!this.costObjectFilter : !!this.filters[f.key]).length;
     return `
-      <div class="mb-4 p-3 bg-zinc-950/70 border border-zinc-800 rounded-lg flex flex-wrap items-end gap-2">
-        ${activeDefs.length
-          ? `<div class="flex-1 min-w-0 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 items-end">${activeDefs.map(f => this.renderFilterField(f.key)).join('')}</div>`
-          : '<div class="flex-1 text-xs text-zinc-500 py-1">Keine Filter eingeblendet – über das Zahnrad aktivieren.</div>'}
-        <div id="filter-config-wrap" class="relative flex items-center gap-1.5 shrink-0 ml-auto">
-          <button id="btn-filter-reset" type="button" title="Filter zurücksetzen" class="${this.hasActiveSearch() ? '' : 'hidden '}px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs text-zinc-300 shrink-0">✕</button>
-          <button id="btn-filter-config" type="button" title="Filter anpassen" aria-label="Filter anpassen" class="p-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border ${this.filterConfigOpen ? 'border-emerald-500 text-emerald-400' : 'border-zinc-700 text-zinc-300'} transition shrink-0">
-            <svg class="w-4 h-4" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="10" cy="10" r="2.75"/>
-              <path d="M16.2 12.1a1.3 1.3 0 0 0 .26 1.43l.05.05a1.58 1.58 0 1 1-2.23 2.23l-.05-.05a1.3 1.3 0 0 0-1.43-.26 1.3 1.3 0 0 0-.79 1.19v.14a1.58 1.58 0 1 1-3.16 0v-.07a1.3 1.3 0 0 0-.85-1.19 1.3 1.3 0 0 0-1.43.26l-.05.05a1.58 1.58 0 1 1-2.23-2.23l.05-.05a1.3 1.3 0 0 0 .26-1.43 1.3 1.3 0 0 0-1.19-.79h-.14a1.58 1.58 0 1 1 0-3.16h.07a1.3 1.3 0 0 0 1.19-.85 1.3 1.3 0 0 0-.26-1.43l-.05-.05a1.58 1.58 0 1 1 2.23-2.23l.05.05a1.3 1.3 0 0 0 1.43.26h.06a1.3 1.3 0 0 0 .79-1.19v-.14a1.58 1.58 0 1 1 3.16 0v.07a1.3 1.3 0 0 0 .79 1.19 1.3 1.3 0 0 0 1.43-.26l.05-.05a1.58 1.58 0 1 1 2.23 2.23l-.05.05a1.3 1.3 0 0 0-.26 1.43v.06a1.3 1.3 0 0 0 1.19.79h.14a1.58 1.58 0 1 1 0 3.16h-.07a1.3 1.3 0 0 0-1.19.79z"/>
-            </svg>
+      <div class="mb-3 sm:mb-4 p-2.5 sm:p-3 bg-zinc-950/70 border border-zinc-800 rounded-lg">
+        <div class="flex sm:hidden items-center justify-between gap-2 ${this.mobileFiltersOpen ? 'mb-2.5 pb-2 border-b border-zinc-800/80' : ''}">
+          <button id="btn-mobile-filters" type="button" class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-zinc-800/90 hover:bg-zinc-700 border ${activeCount > 0 ? 'border-emerald-500/60 text-emerald-300' : 'border-zinc-700 text-zinc-300'} text-xs font-medium transition">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h14M6 10h8M9 15h2"/></svg>
+            <span>Filter${activeCount > 0 ? ` (${activeCount})` : ''}</span>
+            <span class="text-[10px] text-zinc-400">${this.mobileFiltersOpen ? '▲' : '▼'}</span>
           </button>
-          <div id="filter-config-popover" class="${this.filterConfigOpen ? '' : 'hidden '}absolute right-0 top-full mt-2 w-56 z-40 bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl p-3">
-            <div class="flex items-center justify-between mb-2 pb-1.5 border-b border-zinc-800">
-              <span class="text-xs font-semibold text-zinc-200">Sichtbare Filter</span>
-              <button id="btn-filter-defaults" type="button" class="text-[11px] text-emerald-400 hover:text-emerald-300">Standard</button>
-            </div>
-            <div class="space-y-1.5 max-h-64 overflow-y-auto">
-              ${defs.map(f => `
-                <label class="flex items-center gap-2 px-1.5 py-1 rounded hover:bg-zinc-800/70 cursor-pointer text-xs text-zinc-200">
-                  <input type="checkbox" data-filter-key="${esc(f.key)}" ${this.visibleFilters.has(f.key) ? 'checked' : ''} class="rounded border-zinc-600 bg-zinc-950 text-emerald-500 focus:ring-0">
-                  <span>${esc(f.label)}</span>
-                </label>
-              `).join('')}
+          <div class="flex items-center gap-1.5">
+            <button id="btn-filter-reset-mobile" type="button" title="Filter zurücksetzen" class="${this.hasActiveSearch() ? '' : 'hidden '}px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs text-zinc-300">Zurücksetzen</button>
+          </div>
+        </div>
+        <div id="filter-fields-wrap" class="${this.mobileFiltersOpen ? 'flex' : 'hidden sm:flex'} flex-wrap items-end gap-2">
+          ${activeDefs.length
+            ? `<div class="flex-1 min-w-0 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 items-end">${activeDefs.map(f => this.renderFilterField(f.key)).join('')}</div>`
+            : '<div class="flex-1 text-xs text-zinc-500 py-1">Keine Filter eingeblendet – über das Zahnrad aktivieren.</div>'}
+          <div id="filter-config-wrap" class="relative flex items-center gap-1.5 shrink-0 ml-auto">
+            <button id="btn-filter-reset" type="button" title="Filter zurücksetzen" class="${this.hasActiveSearch() ? '' : 'hidden '}hidden sm:inline-flex px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs text-zinc-300 shrink-0">✕</button>
+            <button id="btn-filter-config" type="button" title="Filter anpassen" aria-label="Filter anpassen" class="p-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border ${this.filterConfigOpen ? 'border-emerald-500 text-emerald-400' : 'border-zinc-700 text-zinc-300'} transition shrink-0">
+              <svg class="w-4 h-4" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="10" cy="10" r="2.75"/>
+                <path d="M16.2 12.1a1.3 1.3 0 0 0 .26 1.43l.05.05a1.58 1.58 0 1 1-2.23 2.23l-.05-.05a1.3 1.3 0 0 0-1.43-.26 1.3 1.3 0 0 0-.79 1.19v.14a1.58 1.58 0 1 1-3.16 0v-.07a1.3 1.3 0 0 0-.85-1.19 1.3 1.3 0 0 0-1.43.26l-.05.05a1.58 1.58 0 1 1-2.23-2.23l.05-.05a1.3 1.3 0 0 0 .26-1.43 1.3 1.3 0 0 0-1.19-.79h-.14a1.58 1.58 0 1 1 0-3.16h.07a1.3 1.3 0 0 0 1.19-.85 1.3 1.3 0 0 0-.26-1.43l-.05-.05a1.58 1.58 0 1 1 2.23-2.23l.05.05a1.3 1.3 0 0 0 1.43.26h.06a1.3 1.3 0 0 0 .79-1.19v-.14a1.58 1.58 0 1 1 3.16 0v.07a1.3 1.3 0 0 0 .79 1.19 1.3 1.3 0 0 0 1.43-.26l.05-.05a1.58 1.58 0 1 1 2.23 2.23l-.05.05a1.3 1.3 0 0 0-.26 1.43v.06a1.3 1.3 0 0 0 1.19.79h.14a1.58 1.58 0 1 1 0 3.16h-.07a1.3 1.3 0 0 0-1.19.79z"/>
+              </svg>
+            </button>
+            <div id="filter-config-popover" class="${this.filterConfigOpen ? '' : 'hidden '}absolute right-0 top-full mt-2 w-56 z-40 bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl p-3">
+              <div class="flex items-center justify-between mb-2 pb-1.5 border-b border-zinc-800">
+                <span class="text-xs font-semibold text-zinc-200">Sichtbare Filter</span>
+                <button id="btn-filter-defaults" type="button" class="text-[11px] text-emerald-400 hover:text-emerald-300">Standard</button>
+              </div>
+              <div class="space-y-1.5 max-h-64 overflow-y-auto">
+                ${defs.map(f => `
+                  <label class="flex items-center gap-2 px-1.5 py-1 rounded hover:bg-zinc-800/70 cursor-pointer text-xs text-zinc-200">
+                    <input type="checkbox" data-filter-key="${esc(f.key)}" ${this.visibleFilters.has(f.key) ? 'checked' : ''} class="rounded border-zinc-600 bg-zinc-950 text-emerald-500 focus:ring-0">
+                    <span>${esc(f.label)}</span>
+                  </label>
+                `).join('')}
+              </div>
             </div>
           </div>
         </div>
@@ -391,8 +429,22 @@ export class JournalController {
   renderRowsOnly() {
     const countEl = this.container?.querySelector('#doc-count');
     if (countEl) countEl.textContent = this.countLabel();
+    const hasSearch = this.hasActiveSearch();
     const resetBtn = this.container?.querySelector('#btn-filter-reset');
-    if (resetBtn) resetBtn.classList.toggle('hidden', !this.hasActiveSearch());
+    if (resetBtn) resetBtn.classList.toggle('hidden', !hasSearch);
+    const resetMobileBtn = this.container?.querySelector('#btn-filter-reset-mobile');
+    if (resetMobileBtn) resetMobileBtn.classList.toggle('hidden', !hasSearch);
+    const mobileFilterBtn = this.container?.querySelector('#btn-mobile-filters');
+    if (mobileFilterBtn) {
+      const defs = this.availableFilterDefs();
+      const activeCount = defs.filter(f => f.key === 'costObject' ? !!this.costObjectFilter : !!this.filters[f.key]).length;
+      const span = mobileFilterBtn.querySelector('span');
+      if (span) span.textContent = `Filter${activeCount > 0 ? ` (${activeCount})` : ''}`;
+      mobileFilterBtn.classList.toggle('border-emerald-500/60', activeCount > 0);
+      mobileFilterBtn.classList.toggle('text-emerald-300', activeCount > 0);
+      mobileFilterBtn.classList.toggle('border-zinc-700', activeCount === 0);
+      mobileFilterBtn.classList.toggle('text-zinc-300', activeCount === 0);
+    }
     const listEl = this.container?.querySelector('#doc-list');
     if (!listEl) return;
     listEl.innerHTML = this.documents.length
@@ -560,25 +612,31 @@ export class JournalController {
     ).length;
 
     this.container.innerHTML = `
-      <div class="bg-zinc-900/90 border border-zinc-800 rounded-xl p-5">
-        <div class="flex flex-wrap justify-between items-center gap-3 mb-4">
-          <div class="flex items-center gap-2">
-            <span id="doc-count" class="text-sm text-zinc-300 font-medium">${this.countLabel()}</span>
-            <div class="flex bg-zinc-950 p-1 rounded-lg border border-zinc-800 text-xs">
-              <button data-filter="active" class="filter-btn px-2.5 py-1 rounded ${this.filterMode === 'active' ? 'bg-emerald-600 text-white' : 'text-zinc-400 hover:text-white'}">Aktiv</button>
-              <button data-filter="unassigned" class="filter-btn px-2.5 py-1 rounded ${this.filterMode === 'unassigned' ? 'bg-amber-600 text-white' : 'text-zinc-400 hover:text-white'}">
+      <div class="bg-zinc-900/90 border border-zinc-800 rounded-xl p-3 sm:p-5">
+        <div class="flex flex-wrap justify-between items-center gap-2.5 sm:gap-3 mb-3 sm:mb-4">
+          <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-between sm:justify-start">
+            <span id="doc-count" class="text-xs sm:text-sm text-zinc-300 font-medium">${this.countLabel()}</span>
+            <select id="doc-load-limit" aria-label="Anzahl zu ladender Belege" class="bg-zinc-950 border border-zinc-800 rounded-lg px-2 py-1 text-[11px] sm:text-xs text-zinc-300 focus:outline-none focus:border-emerald-500">
+              <option value="300" ${this.loadLimit === '300' ? 'selected' : ''}>Letzte 300</option>
+              <option value="1000" ${this.loadLimit === '1000' ? 'selected' : ''}>Letzte 1.000</option>
+              <option value="3000" ${this.loadLimit === '3000' ? 'selected' : ''}>Letzte 3.000</option>
+              <option value="all" ${this.loadLimit === 'all' ? 'selected' : ''}>Alle laden</option>
+            </select>
+            <div class="flex bg-zinc-950 p-1 rounded-lg border border-zinc-800 text-[11px] sm:text-xs">
+              <button data-filter="active" class="filter-btn px-2 sm:px-2.5 py-1 rounded ${this.filterMode === 'active' ? 'bg-emerald-600 text-white' : 'text-zinc-400 hover:text-white'}">Aktiv</button>
+              <button data-filter="unassigned" class="filter-btn px-2 sm:px-2.5 py-1 rounded ${this.filterMode === 'unassigned' ? 'bg-amber-600 text-white' : 'text-zinc-400 hover:text-white'}">
                 Klärung 4990 (${unassignedCount})
               </button>
-              <button data-filter="all" class="filter-btn px-2.5 py-1 rounded ${this.filterMode === 'all' ? 'bg-zinc-700 text-white' : 'text-zinc-400 hover:text-white'}">Inkl. Stornos</button>
+              <button data-filter="all" class="filter-btn px-2 sm:px-2.5 py-1 rounded ${this.filterMode === 'all' ? 'bg-zinc-700 text-white' : 'text-zinc-400 hover:text-white'}">Inkl. Stornos</button>
             </div>
           </div>
-          <div class="flex gap-2">
-            ${this.hasRules ? `<button id="btn-rules" class="bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700 text-sm font-medium px-3 py-2 rounded-lg transition">Regeln (${this.rules.length})</button>` : ''}
-            <button id="btn-paypal" class="bg-zinc-800 hover:bg-zinc-700 text-sky-300 border border-zinc-700 text-sm font-medium px-4 py-2 rounded-lg transition">
+          <div class="flex flex-wrap gap-1.5 sm:gap-2 w-full sm:w-auto">
+            ${this.hasRules ? `<button id="btn-rules" class="bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700 text-xs sm:text-sm font-medium px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-lg transition">Regeln (${this.rules.length})</button>` : ''}
+            <button id="btn-paypal" class="bg-zinc-800 hover:bg-zinc-700 text-sky-300 border border-zinc-700 text-xs sm:text-sm font-medium px-2.5 sm:px-4 py-1.5 sm:py-2 rounded-lg transition">
               PayPal-/Amazon-Details
             </button>
-            <button id="btn-mass" class="bg-zinc-800 hover:bg-zinc-700 ${this.mass.open ? 'text-white border-sky-600' : 'text-sky-300 border-zinc-700'} border text-sm font-medium px-3 py-2 rounded-lg transition">Massenzuordnung</button>
-            <button id="btn-reconcile-transfers" class="bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium px-4 py-2 rounded-lg transition">
+            <button id="btn-mass" class="bg-zinc-800 hover:bg-zinc-700 ${this.mass.open ? 'text-white border-sky-600' : 'text-sky-300 border-zinc-700'} border text-xs sm:text-sm font-medium px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-lg transition">Massenzuordnung</button>
+            <button id="btn-reconcile-transfers" class="bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-medium px-2.5 sm:px-4 py-1.5 sm:py-2 rounded-lg transition">
               Umbuchungen abgleichen
             </button>
           </div>
@@ -592,12 +650,13 @@ export class JournalController {
 
         <div class="flex items-center justify-between gap-2 sm:gap-4 px-2 pb-2 text-[11px] uppercase tracking-wide text-zinc-500 border-b border-zinc-800">
           <div class="flex items-center gap-2 sm:gap-4 min-w-0">
-            <label class="flex items-center shrink-0 cursor-pointer" title="Alle sichtbaren Belege auswählen">
+            <label class="flex items-center gap-2 shrink-0 cursor-pointer" title="Alle sichtbaren Belege auswählen">
               <input id="select-all-docs" type="checkbox" class="rounded border-zinc-600 bg-zinc-950 text-emerald-500 focus:ring-0 cursor-pointer">
+              <span class="sm:hidden">Alle</span>
             </label>
-            <span class="sm:w-[5.5rem] shrink-0">Datum</span>
+            <span class="hidden sm:block w-[5.5rem] shrink-0">Datum</span>
             <span class="hidden sm:block w-24 shrink-0">Konto</span>
-            <span class="sm:w-48 shrink-0">Kreditor</span>
+            <span class="hidden sm:block w-48 shrink-0">Kreditor</span>
             <span class="hidden sm:inline">Verwendungszweck</span>
           </div>
           <span class="shrink-0 pr-1">Betrag</span>
@@ -607,6 +666,13 @@ export class JournalController {
         </div>
       </div>
     `;
+
+    this.container.querySelector('#doc-load-limit')?.addEventListener('change', (e) => {
+      this.setLoadLimit(e.target.value);
+      const countEl = this.container?.querySelector('#doc-count');
+      if (countEl) countEl.textContent = 'Lade Belege…';
+      this.refresh().catch(err => this.onNotify('Fehler beim Laden: ' + (err.message || err)));
+    });
 
     this.container.querySelectorAll('.filter-btn').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -694,7 +760,7 @@ export class JournalController {
       onSearchChange();
     });
 
-    this.container.querySelector('#btn-filter-reset')?.addEventListener('click', () => {
+    const resetFilters = () => {
       this.filters = { creditor: '', purpose: '', amount: '', year: '', dateFrom: '', dateTo: '', account: '', category: '' };
       this.costObjectFilter = '';
       ['#f-creditor', '#f-purpose', '#f-amount', '#f-account', '#f-category', '#f-cost-object', '#f-year', '#f-date-from', '#f-date-to'].forEach(sel => {
@@ -702,7 +768,9 @@ export class JournalController {
         if (el) el.value = '';
       });
       this.applyFilters(true);
-    });
+    };
+    this.container.querySelector('#btn-filter-reset')?.addEventListener('click', resetFilters);
+    this.container.querySelector('#btn-filter-reset-mobile')?.addEventListener('click', resetFilters);
 
     const refreshFilterBar = () => {
       const bar = this.container.querySelector('#journal-filter-bar');
@@ -710,6 +778,11 @@ export class JournalController {
       bar.innerHTML = this.renderFilterBar();
       this.bindFilterBar();
     };
+
+    this.container.querySelector('#btn-mobile-filters')?.addEventListener('click', () => {
+      this.mobileFiltersOpen = !this.mobileFiltersOpen;
+      refreshFilterBar();
+    });
 
     this.container.querySelector('#btn-filter-config')?.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -1339,29 +1412,52 @@ export class JournalController {
       ? `<span class="block text-sm font-semibold text-white truncate">${esc(creditor)}</span>`
       : '<span class="block text-sm font-semibold text-amber-300 truncate">Kreditor unbekannt</span>';
 
+    const bankShort = this.getAccountName(bankItem.account_id).replace(/^\d+\s/, '');
+    const amountText = `${displayAmount >= 0 ? '+' : ''}${displayAmount.toFixed(2).replace('.', ',')} €`;
+    const mobileBadges = counterItems.map(ci => {
+      const badgeStyle = ci.account_id === '4990'
+        ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+        : 'bg-zinc-800 text-zinc-300 border-zinc-700';
+      const co = ci.cost_object_id ? this.costObjectLabel(ci.cost_object_id) : '';
+      return `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] leading-tight border ${badgeStyle}">
+        ${esc(this.getAccountName(ci.account_id))}${counterItems.length > 1 ? ` (${Math.abs(Number(ci.amount)).toFixed(2)} €)` : ''}
+      </span>${co ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] leading-tight border bg-sky-500/10 text-sky-300 border-sky-500/30">${esc(co)}</span>` : ''}`;
+    }).join('');
+
     return `
-      <div data-doc-id="${esc(doc.id)}" class="doc-row py-3 px-2 flex items-center justify-between gap-4 hover:bg-zinc-800/40 rounded-lg cursor-pointer transition ${isReversed ? 'opacity-50' : ''} ${isSelected ? 'bg-zinc-800/60' : ''}">
-        <div class="flex items-center gap-2 sm:gap-4 min-w-0 flex-1">
-          <label class="doc-select-wrap flex items-center shrink-0 ${isReversed ? 'cursor-not-allowed' : 'cursor-pointer'}" title="${isReversed ? 'Bereits storniert' : 'Beleg auswählen'}">
-            <input type="checkbox" data-doc-id="${esc(doc.id)}" ${isReversed ? 'disabled' : ''} ${isSelected ? 'checked' : ''} class="doc-select rounded border-zinc-600 bg-zinc-950 text-emerald-500 focus:ring-0 ${isReversed ? 'opacity-30 cursor-not-allowed' : 'cursor-pointer'}">
-          </label>
-          <span class="text-xs font-mono text-zinc-400 shrink-0 sm:w-[5.5rem]">${esc(doc.posting_date)}</span>
-          <span class="hidden sm:block text-xs text-zinc-400 w-24 truncate shrink-0">${esc(this.getAccountName(bankItem.account_id).replace(/^\d+\s/, ''))}</span>
-          <div class="flex-1 sm:flex-none sm:w-48 sm:shrink-0 min-w-0" title="${esc(creditor)}">
-            ${creditorHtml}
-            <div class="sm:hidden text-xs text-zinc-400 truncate">${esc(descPurpose)}</div>
+      <div data-doc-id="${esc(doc.id)}" class="doc-row py-2.5 sm:py-3 px-2 flex items-start sm:items-center gap-2.5 sm:gap-4 hover:bg-zinc-800/40 rounded-lg cursor-pointer transition ${isReversed ? 'opacity-50' : ''} ${isSelected ? 'bg-zinc-800/60' : ''}">
+        <label class="doc-select-wrap flex items-center shrink-0 pt-0.5 sm:pt-0 ${isReversed ? 'cursor-not-allowed' : 'cursor-pointer'}" title="${isReversed ? 'Bereits storniert' : 'Beleg auswählen'}">
+          <input type="checkbox" data-doc-id="${esc(doc.id)}" ${isReversed ? 'disabled' : ''} ${isSelected ? 'checked' : ''} class="doc-select rounded border-zinc-600 bg-zinc-950 text-emerald-500 focus:ring-0 ${isReversed ? 'opacity-30 cursor-not-allowed' : 'cursor-pointer'}">
+        </label>
+
+        <div class="sm:hidden flex-1 min-w-0">
+          <div class="flex items-baseline justify-between gap-2">
+            <div class="min-w-0 flex-1" title="${esc(creditor)}">${creditorHtml}</div>
+            <span class="font-mono text-sm font-semibold shrink-0 tabular-nums ${amountColor}">${amountText}</span>
           </div>
-          <div class="hidden sm:block min-w-0">
-            <div class="text-xs text-zinc-400 truncate">${esc(descPurpose)}</div>
+          ${descPurpose ? `<div class="text-xs text-zinc-400 truncate mt-0.5">${esc(descPurpose)}</div>` : ''}
+          <div class="flex flex-wrap items-center gap-1.5 mt-1.5">
+            <span class="text-[11px] font-mono text-zinc-500">${esc(doc.posting_date)}</span>
+            ${bankShort ? `<span class="text-[11px] text-zinc-500">· ${esc(bankShort)}</span>` : ''}
             ${isReversed ? '<span class="text-[10px] uppercase bg-red-950 text-red-400 px-1.5 py-0.5 rounded">Storniert</span>' : ''}
+            ${mobileBadges}
           </div>
         </div>
 
-        <div class="flex items-center gap-3 shrink-0">
-          <div class="hidden sm:flex flex-wrap gap-1 justify-end">${categoryBadges}</div>
-          <span class="font-mono text-sm font-semibold w-24 text-right ${amountColor}">
-            ${displayAmount >= 0 ? '+' : ''}${displayAmount.toFixed(2).replace('.', ',')} €
-          </span>
+        <div class="hidden sm:flex items-center justify-between gap-4 flex-1 min-w-0">
+          <div class="flex items-center gap-4 min-w-0 flex-1">
+            <span class="text-xs font-mono text-zinc-400 shrink-0 w-[5.5rem]">${esc(doc.posting_date)}</span>
+            <span class="text-xs text-zinc-400 w-24 truncate shrink-0">${esc(bankShort)}</span>
+            <div class="w-48 shrink-0 min-w-0" title="${esc(creditor)}">${creditorHtml}</div>
+            <div class="min-w-0 flex-1">
+              <div class="text-xs text-zinc-400 truncate">${esc(descPurpose)}</div>
+              ${isReversed ? '<span class="text-[10px] uppercase bg-red-950 text-red-400 px-1.5 py-0.5 rounded">Storniert</span>' : ''}
+            </div>
+          </div>
+          <div class="flex items-center gap-3 shrink-0">
+            <div class="flex flex-wrap gap-1 justify-end">${categoryBadges}</div>
+            <span class="font-mono text-sm font-semibold w-24 text-right tabular-nums ${amountColor}">${amountText}</span>
+          </div>
         </div>
       </div>
     `;
