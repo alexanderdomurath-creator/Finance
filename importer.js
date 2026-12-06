@@ -1,5 +1,5 @@
 // importer.js – CSV-Parser & Hauptbuch-Belegbuchung
-import { callWithRetry } from './ledger.js?v=20261206-97';
+import { callWithRetry } from './ledger.js?v=20261206-98';
 
 export const BANK_PROFILES = {
   dkb_giro: {
@@ -184,7 +184,8 @@ export class BankImporter {
    * Hauptfunktion: CSV einlesen, vorhandene Hashes & Händler vorab abgleichen,
    * gegen 1900-Bons prüfen und parallelisiert mit Timeout-Schutz buchen.
    */
-  async importCsvFile(file, profileKey, { bankAccountId, previewData, signal, onProgress } = {}) {
+  async importCsvFile(file, profileKey, { bankAccountId, previewData, signal, onProgress, skipIndices } = {}) {
+    const skipSet = skipIndices instanceof Set ? skipIndices : new Set(Array.isArray(skipIndices) ? skipIndices : []);
     const emit = (payload) => { if (onProgress) onProgress(payload); };
     const notifyRetry = (attempt, err) => emit({
       phase: 'retry',
@@ -219,16 +220,7 @@ export class BankImporter {
     }
 
     // 1. Alle raw_hashes vorab im Speicher berechnen
-    const dailyCounters = new Map();
-    const prepared = [];
-    for (let idx = 0; idx < preview.rows.length; idx++) {
-      const tx = preview.rows[idx];
-      const baseKey = tx.ref || `${targetBankAccountId}|${tx.postingDate}|${tx.amount.toFixed(2)}|${tx.counterparty}|${tx.purpose}`;
-      const count = (dailyCounters.get(baseKey) || 0) + 1;
-      dailyCounters.set(baseKey, count);
-      const rawHash = await sha256(tx.ref ? baseKey : `${baseKey}#${count}`);
-      prepared.push({ idx, tx, rawHash });
-    }
+    const prepared = await this.prepareRows(preview.rows, targetBankAccountId);
 
     // 2. Bereits gebuchte Hashes im Datumsbereich in einem Rutsch laden (überspringt bereits gebuchte Zeilen sofort!)
     emit({ phase: 'dedupe', message: 'Prüfe bereits gebuchte Umsätze im Hauptbuch…', done: 0, total: stats.total, stats: { ...stats } });
@@ -272,8 +264,8 @@ export class BankImporter {
         const entry = prepared[cursor++];
         const { idx, tx, rawHash } = entry;
 
-        // Vorab bekannter Hash -> 0 ms lokaler Skip ohne RPC!
-        if (existingHashes.has(rawHash)) {
+        // Vorab bekannter Hash oder vom Nutzer als Dublette markiert -> 0 ms lokaler Skip ohne RPC!
+        if (existingHashes.has(rawHash) || skipSet.has(idx)) {
           stats.skippedDuplicates++;
           completed++;
           emit({
@@ -387,6 +379,83 @@ export class BankImporter {
 
     emit({ phase: stats.aborted ? 'aborted' : 'done', done: completed, total: stats.total, stats: { ...stats } });
     return stats;
+  }
+
+  /**
+   * Berechnet deterministische raw_hashes für alle Zeilen einer Vorschau.
+   */
+  async prepareRows(rows, targetBankAccountId) {
+    const dailyCounters = new Map();
+    const prepared = [];
+    for (let idx = 0; idx < rows.length; idx++) {
+      const tx = rows[idx];
+      const baseKey = tx.ref || `${targetBankAccountId}|${tx.postingDate}|${tx.amount.toFixed(2)}|${tx.counterparty}|${tx.purpose}`;
+      const count = (dailyCounters.get(baseKey) || 0) + 1;
+      dailyCounters.set(baseKey, count);
+      const rawHash = await sha256(tx.ref ? baseKey : `${baseKey}#${count}`);
+      prepared.push({ idx, tx, rawHash });
+    }
+    return prepared;
+  }
+
+  /**
+   * Prüft Vorschau-Zeilen vorab auf exakte Hash-Duplikate sowie potenzielle Dubletten
+   * (gleiches Zahlungskonto, Betrag ±0,01 €, Datum ±2 Tage).
+   */
+  async checkPreviewDuplicates(rows, targetBankAccountId) {
+    if (!rows?.length) return { exactHashCount: 0, potentialDuplicates: [] };
+    const prepared = await this.prepareRows(rows, targetBankAccountId);
+    const existingHashes = await this.fetchExistingHashes(prepared);
+    const exactHashCount = prepared.filter(p => existingHashes.has(p.rawHash)).length;
+    const remaining = prepared.filter(p => !existingHashes.has(p.rawHash));
+    if (!remaining.length || !window.FinParse?.findImportDuplicates) {
+      return { exactHashCount, potentialDuplicates: [] };
+    }
+
+    const dates = remaining.map(p => p.tx.postingDate).filter(Boolean).sort();
+    const minDate = window.FinParse.shiftDate(dates[0], -2);
+    const maxDate = window.FinParse.shiftDate(dates.at(-1), 2);
+    const existingDocs = [];
+
+    try {
+      for (let from = 0; ; from += 1000) {
+        const { data, error } = await callWithRetry(
+          () => this.sb
+            .from('fin_documents')
+            .select('id, posting_date, status, fin_merchants(name), fin_document_items(account_id, amount, description)')
+            .neq('status', 'reversed')
+            .gte('posting_date', minDate)
+            .lte('posting_date', maxDate)
+            .range(from, from + 999),
+          { timeoutMs: 10000, retries: 1, label: 'Dubletten-Vorabprüfung' }
+        );
+        if (error) throw error;
+        for (const doc of data || []) {
+          const bankItem = (doc.fin_document_items || []).find(i => String(i.account_id) === String(targetBankAccountId));
+          if (!bankItem) continue;
+          existingDocs.push({
+            id: doc.id,
+            posting_date: doc.posting_date,
+            status: doc.status,
+            account_id: String(bankItem.account_id),
+            amount: Number(bankItem.amount),
+            counterparty: doc.fin_merchants?.name || '',
+            description: bankItem.description || ''
+          });
+        }
+        if (!data || data.length < 1000) break;
+      }
+    } catch (e) {
+      console.warn('Inhaltliche Dubletten-Vorabprüfung übersprungen:', e.message || e);
+      return { exactHashCount, potentialDuplicates: [] };
+    }
+
+    const potentialDuplicates = window.FinParse.findImportDuplicates(remaining, existingDocs, {
+      bankAccountId: targetBankAccountId,
+      maxDays: 2,
+      amountTol: 0.01
+    });
+    return { exactHashCount, potentialDuplicates };
   }
 
   /**

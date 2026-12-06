@@ -31,6 +31,12 @@
     return Math.abs(Date.parse(a + 'T00:00:00Z') - Date.parse(b + 'T00:00:00Z')) / 86400000;
   }
 
+  function shiftDate(isoDate, deltaDays) {
+    const ms = Date.parse(isoDate + 'T00:00:00Z');
+    if (!Number.isFinite(ms)) return isoDate;
+    return new Date(ms + deltaDays * 86400000).toISOString().slice(0, 10);
+  }
+
   // ---------- Datenschutz: sensible Metadaten vor dem Upload entfernen ----------
   const IBAN_RE = /\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){3,7}(?:\s?[A-Z0-9]{1,4})?\b/g;
   const REF_RE = /\b(?:Mandatsreferenz|Mandatsref|MREF|Gl[aä]ubiger-?ID|CRED|EREF|Kundenreferenz|KREF|End-to-End-Ref(?:erenz)?)\s*[:+.]?\s*\S+/gi;
@@ -274,9 +280,141 @@
     });
   }
 
+  // ---------- Dublettenprüfung ----------
+  function scoreDocForKeep(doc) {
+    const items = doc?.fin_document_items || [];
+    const has4990 = items.some(i => String(i.account_id) === '4990');
+    let score = 0;
+    if (doc?.status !== 'open' && !has4990) score += 100;
+    if (items.length > 2) score += 20;
+    if (doc?.raw_hash) score += 5;
+    return score;
+  }
+
+  function findDuplicateGroups(docs, findBankItem, options = {}) {
+    const maxDays = Number.isFinite(options.maxDays) ? options.maxDays : 2;
+    const amountTol = Number.isFinite(options.amountTol) ? options.amountTol : 0.01;
+    const entries = [];
+    for (const doc of docs || []) {
+      if (!doc || doc.status === 'reversed') continue;
+      const date = parseDate(doc.posting_date);
+      if (!date) continue;
+      const bank = findBankItem ? findBankItem(doc) : ((doc.fin_document_items || [])[0] || null);
+      const account_id = String(bank?.account_id || '');
+      const amount = Number(bank?.amount);
+      if (!account_id || !Number.isFinite(amount) || Math.abs(amount) < 0.005) continue;
+      entries.push({ doc, date, account_id, amount });
+    }
+
+    const byAcc = new Map();
+    for (const e of entries) {
+      if (!byAcc.has(e.account_id)) byAcc.set(e.account_id, []);
+      byAcc.get(e.account_id).push(e);
+    }
+
+    const groups = [];
+    for (const [account_id, list] of byAcc) {
+      list.sort((a, b) => a.date.localeCompare(b.date) || String(a.doc.id).localeCompare(String(b.doc.id)));
+      const visited = new Uint8Array(list.length);
+      for (let i = 0; i < list.length; i++) {
+        if (visited[i]) continue;
+        visited[i] = 1;
+        const comp = [list[i]];
+        const queue = [i];
+        while (queue.length) {
+          const curIdx = queue.shift();
+          const cur = list[curIdx];
+          for (let j = 0; j < list.length; j++) {
+            if (visited[j]) continue;
+            const cand = list[j];
+            if (Math.abs(cand.amount - cur.amount) <= amountTol + 1e-9 && dayDiff(cand.date, cur.date) <= maxDays) {
+              visited[j] = 1;
+              comp.push(cand);
+              queue.push(j);
+            }
+          }
+        }
+        if (comp.length < 2) continue;
+        comp.sort((a, b) => a.date.localeCompare(b.date) || String(a.doc.id).localeCompare(String(b.doc.id)));
+        let keep = comp[0];
+        let bestScore = scoreDocForKeep(keep.doc);
+        for (let k = 1; k < comp.length; k++) {
+          const s = scoreDocForKeep(comp[k].doc);
+          if (s > bestScore) {
+            bestScore = s;
+            keep = comp[k];
+          }
+        }
+        groups.push({
+          account_id,
+          amount: keep.amount,
+          minDate: comp[0].date,
+          maxDate: comp[comp.length - 1].date,
+          docs: comp.map(x => x.doc),
+          keepId: keep.doc.id,
+          reverseIds: comp.filter(x => x.doc.id !== keep.doc.id).map(x => x.doc.id)
+        });
+      }
+    }
+
+    groups.sort((a, b) => b.maxDate.localeCompare(a.maxDate) || a.account_id.localeCompare(b.account_id));
+    return groups;
+  }
+
+  function hasTextOverlap(a, b) {
+    const wordsA = String(a || '').toLowerCase().split(/[^a-z0-9äöüß]+/).filter(w => w.length >= 4);
+    const bLow = String(b || '').toLowerCase();
+    return wordsA.some(w => bLow.includes(w));
+  }
+
+  function findImportDuplicates(candidates, existingDocs, options = {}) {
+    const maxDays = Number.isFinite(options.maxDays) ? options.maxDays : 2;
+    const amountTol = Number.isFinite(options.amountTol) ? options.amountTol : 0.01;
+    const bankAccountId = options.bankAccountId ? String(options.bankAccountId) : null;
+
+    const pool = (existingDocs || []).filter(d => {
+      if (!d || d.status === 'reversed') return false;
+      if (bankAccountId && String(d.account_id || '') !== bankAccountId) return false;
+      return Boolean(parseDate(d.posting_date)) && Number.isFinite(Number(d.amount));
+    });
+
+    const usedDocIds = new Set();
+    const matches = [];
+    for (const c of candidates || []) {
+      const tx = c.tx || c;
+      const txDate = parseDate(tx.postingDate || tx.posting_date);
+      const txAmt = Number(tx.amount);
+      if (!txDate || !Number.isFinite(txAmt) || Math.abs(txAmt) < 0.005) continue;
+      const txText = `${tx.counterparty || ''} ${tx.purpose || ''}`;
+
+      let best = null;
+      let bestScore = -1;
+      let bestDiff = 0;
+      for (const d of pool) {
+        if (usedDocIds.has(d.id)) continue;
+        if (Math.abs(Number(d.amount) - txAmt) > amountTol + 1e-9) continue;
+        const diff = dayDiff(parseDate(d.posting_date), txDate);
+        if (diff > maxDays) continue;
+        const docText = `${d.counterparty || ''} ${d.description || ''}`;
+        const score = (maxDays - diff) * 10 + (hasTextOverlap(txText, docText) ? 5 : 0);
+        if (score > bestScore) {
+          bestScore = score;
+          best = d;
+          bestDiff = diff;
+        }
+      }
+      if (best) {
+        usedDocIds.add(best.id);
+        matches.push({ idx: c.idx, tx, matchedDoc: best, dayDiff: bestDiff });
+      }
+    }
+    return matches;
+  }
+
   const api = {
-    PROFILES, parseNumber, parseDate, stripSensitive, detectProfile, parseRows, looksLikeTransfer, pairTransfers, pairDepotTransfers,
-    extractCreditorAndPurpose, parseAmountFilter, matchesAmountFilter, filterDocuments
+    PROFILES, parseNumber, parseDate, shiftDate, stripSensitive, detectProfile, parseRows, looksLikeTransfer, pairTransfers, pairDepotTransfers,
+    extractCreditorAndPurpose, parseAmountFilter, matchesAmountFilter, filterDocuments,
+    findDuplicateGroups, findImportDuplicates
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.FinParse = api;
 })(typeof window !== 'undefined' ? window : globalThis);

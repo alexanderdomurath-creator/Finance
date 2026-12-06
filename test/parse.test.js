@@ -121,5 +121,61 @@ const P = require('../parse.js');
   assert.deepStrictEqual(P.filterDocuments(docs, { category: '4530' }, findBank).map(d => d.id), ['d3']);
   assert.deepStrictEqual(P.filterDocuments(docs, { category: '1010' }, findBank).map(d => d.id), []);
 
+  // --- Dublettenprüfung (Journal-Bestand) ---
+  assert.strictEqual(P.shiftDate('2026-12-01', -2), '2026-11-29');
+  assert.strictEqual(P.shiftDate('2026-12-01', 2), '2026-12-03');
+
+  const dupDocs = [
+    // Geklärter Beleg (behalten) + offener 4990-Beleg 1 Tag später (stornieren)
+    {
+      id: 'dup1', posting_date: '2026-12-01', status: 'cleared', raw_hash: 'h1',
+      fin_document_items: [{ account_id: '1010', amount: -49.90 }, { account_id: '4510', amount: 49.90 }]
+    },
+    {
+      id: 'dup2', posting_date: '2026-12-02', status: 'open', raw_hash: 'h2',
+      fin_document_items: [{ account_id: '1010', amount: -49.91 }, { account_id: '4990', amount: 49.91 }]
+    },
+    // Stornierter Beleg -> ignorieren
+    {
+      id: 'dup_rev', posting_date: '2026-12-01', status: 'reversed',
+      fin_document_items: [{ account_id: '1010', amount: -49.90 }, { account_id: '4990', amount: 49.90 }]
+    },
+    // Anderes Konto -> keine Dublette
+    {
+      id: 'other_acc', posting_date: '2026-12-01', status: 'open',
+      fin_document_items: [{ account_id: '2110', amount: -49.90 }, { account_id: '4990', amount: 49.90 }]
+    },
+    // > 2 Tage auseinander -> keine Dublette
+    {
+      id: 'too_far', posting_date: '2026-12-05', status: 'open',
+      fin_document_items: [{ account_id: '1010', amount: -49.90 }, { account_id: '4990', amount: 49.90 }]
+    },
+    // Umgekehrtes Vorzeichen -> keine Dublette
+    {
+      id: 'refund', posting_date: '2026-12-01', status: 'cleared',
+      fin_document_items: [{ account_id: '1010', amount: 49.90 }, { account_id: '4510', amount: -49.90 }]
+    }
+  ];
+  const groups = P.findDuplicateGroups(dupDocs, d => d.fin_document_items[0]);
+  assert.strictEqual(groups.length, 1);
+  assert.strictEqual(groups[0].account_id, '1010');
+  assert.strictEqual(groups[0].keepId, 'dup1');
+  assert.deepStrictEqual(groups[0].reverseIds, ['dup2']);
+
+  // --- Dublettenprüfung (CSV-Import-Vorabprüfung, 1-zu-1) ---
+  const existingForImport = [
+    { id: 'ex1', posting_date: '2026-12-01', account_id: '1010', amount: -3.50, counterparty: 'Bäcker', description: 'Kaffee', status: 'cleared' },
+    { id: 'ex2', posting_date: '2026-12-02', account_id: '2110', amount: -19.99, counterparty: 'Netflix', description: 'Abo', status: 'cleared' }
+  ];
+  const importCandidates = [
+    { idx: 0, tx: { postingDate: '2026-12-02', amount: -3.50, counterparty: 'Bäckerei', purpose: 'Kaffee' } },
+    { idx: 1, tx: { postingDate: '2026-12-02', amount: -3.50, counterparty: 'Bäckerei', purpose: 'Kaffee 2' } }, // 2. Kaffee am selben Tag -> kein 2. Partner in DB!
+    { idx: 2, tx: { postingDate: '2026-12-02', amount: -19.99, counterparty: 'Netflix', purpose: 'Abo' } }       // anderes Konto (1010 vs 2110) -> kein Treffer
+  ];
+  const impMatches = P.findImportDuplicates(importCandidates, existingForImport, { bankAccountId: '1010' });
+  assert.strictEqual(impMatches.length, 1);
+  assert.strictEqual(impMatches[0].idx, 0);
+  assert.strictEqual(impMatches[0].matchedDoc.id, 'ex1');
+
   console.log('alle Tests ok');
 })().catch(e => { console.error(e); process.exit(1); });

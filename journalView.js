@@ -46,6 +46,7 @@ export class JournalController {
     this.coAvailable = false;       // true, sobald fin_cost_objects lesbar ist (auch ohne Einträge)
     this.hasCoColumn = true;        // false, falls fin_document_items.cost_object_id noch nicht existiert
     this.ppResult = null;           // PayPal-/Amazon-Abgleich: { label, matches: [{ payment, doc, ambiguous }], unmatched, skipped, foreignCurrency }
+    this.dedupe = null;             // Dublettenprüfung: { groups, keepByGroup, reversing } | null
     this.rules = [];                // fin_category_rules (leer, solange die Tabelle fehlt)
     this.hasRules = false;
     this.showRules = false;
@@ -646,6 +647,7 @@ export class JournalController {
                   ${this.hasRules ? `<button type="button" data-action="rules" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs ${this.showRules ? 'bg-zinc-800 text-white' : 'text-zinc-200 hover:bg-zinc-800'} flex items-center justify-between"><span>Regeln</span><span class="text-zinc-400">${this.rules.length}</span></button>` : ''}
                   <button type="button" data-action="paypal" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs text-sky-300 hover:bg-zinc-800">PayPal / Amazon / DB</button>
                   <button type="button" data-action="mass" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs ${this.mass.open ? 'bg-zinc-800 text-white' : 'text-sky-300 hover:bg-zinc-800'}">Massenzuordnung</button>
+                  <button type="button" data-action="dedupe" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs ${this.dedupe ? 'bg-zinc-800 text-white' : 'text-amber-300 hover:bg-zinc-800'}">Dubletten prüfen</button>
                   <button type="button" data-action="reconcile" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs text-emerald-400 hover:bg-zinc-800 font-medium">Umbuchungen abgleichen</button>
                 </div>
               </div>
@@ -672,6 +674,7 @@ export class JournalController {
               PayPal / Amazon / DB
             </button>
             <button data-action="mass" id="btn-mass" class="journal-action-btn bg-zinc-800 hover:bg-zinc-700 ${this.mass.open ? 'text-white border-sky-600' : 'text-sky-300 border-zinc-700'} border text-sm font-medium px-3 py-2 rounded-lg transition">Massenzuordnung</button>
+            <button data-action="dedupe" id="btn-dedupe" class="journal-action-btn bg-zinc-800 hover:bg-zinc-700 ${this.dedupe ? 'text-white border-amber-500' : 'text-amber-300 border-zinc-700'} border text-sm font-medium px-3 py-2 rounded-lg transition">Dubletten prüfen</button>
             <button data-action="reconcile" id="btn-reconcile-transfers" class="journal-action-btn bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium px-4 py-2 rounded-lg transition">
               Umbuchungen abgleichen
             </button>
@@ -682,6 +685,7 @@ export class JournalController {
         ${this.renderRulesPanel()}
         ${this.mass.open ? '<div id="mass-panel"></div>' : ''}
         ${this.renderPaypalPanel()}
+        ${this.renderDedupePanel()}
         <div id="bulk-action-bar"></div>
 
         <div class="flex items-center justify-between gap-2 sm:gap-4 px-2 pb-2 text-[11px] uppercase tracking-wide text-zinc-500 border-b border-zinc-800">
@@ -735,11 +739,13 @@ export class JournalController {
           case 'rules': this.showRules = !this.showRules; this.renderList(); break;
           case 'paypal': ppFile?.click(); break;
           case 'mass': this.mass.open = !this.mass.open; this.renderList(); break;
+          case 'dedupe': this.checkDuplicates().catch(e => this.onNotify('Dublettenprüfung fehlgeschlagen: ' + (e.message || e))); break;
           case 'reconcile': this.reconcileTransfers().catch(e => this.onNotify('Abgleich fehlgeschlagen: ' + (e.message || e))); break;
         }
       });
     });
     this.bindRulesPanel();
+    this.bindDedupePanel();
     this.container.querySelector('#pp-close')?.addEventListener('click', () => { this.ppResult = null; this.renderList(); });
     this.container.querySelectorAll('.pp-split').forEach(btn => btn.addEventListener('click', () => {
       const m = this.ppResult?.matches.find(x => x.payment.code === btn.dataset.code && x.payment.date === btn.dataset.date);
@@ -1008,6 +1014,197 @@ export class JournalController {
       this.rules = this.rules.filter(r => String(r.id) !== btn.dataset.id);
       this.renderList();
     }));
+  }
+
+  // --- Dublettenprüfung im Bestand (gleiches Zahlungskonto, Betrag ±0,01 €, Datum ±2 Tage) ---
+  async checkDuplicates() {
+    if (this._deduping) return;
+    this._deduping = true;
+    const btn = this.container?.querySelector('#btn-dedupe');
+    if (btn) btn.disabled = true;
+    try {
+      const allActive = [];
+      for (let from = 0; ; from += 1000) {
+        const { data, error } = await this.sb
+          .from('fin_documents')
+          .select('id, posting_date, doc_date, status, source, raw_hash, fin_merchants(name), fin_document_items(id, account_id, amount, description)')
+          .neq('status', 'reversed')
+          .order('posting_date', { ascending: false })
+          .range(from, from + 999);
+        if (error) throw error;
+        if (data?.length) allActive.push(...data);
+        if (!data || data.length < 1000) break;
+      }
+
+      const groups = window.FinParse.findDuplicateGroups(allActive, d => this.findBankItem(d), { maxDays: 2, amountTol: 0.01 });
+      if (!groups.length) {
+        this.dedupe = null;
+        this.onNotify('Keine potenziellen Dubletten im Bestand gefunden.');
+        this.renderList();
+        return;
+      }
+
+      const keepByGroup = new Map();
+      groups.forEach((g, idx) => keepByGroup.set(idx, String(g.keepId)));
+      this.dedupe = { groups, keepByGroup, reversing: false };
+      this.renderList();
+    } finally {
+      this._deduping = false;
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  async reverseDuplicateIds(docIds) {
+    if (!this.dedupe || this.dedupe.reversing || !docIds.length) return;
+    this.dedupe.reversing = true;
+    this.renderList();
+    let done = 0;
+    try {
+      for (const id of docIds) {
+        const { error } = await this.sb.rpc('fin_reverse_document', { p_doc_id: id });
+        if (error) throw error;
+        done++;
+      }
+      const reversedSet = new Set(docIds.map(String));
+      const nextGroups = [];
+      const nextKeep = new Map();
+      for (let i = 0; i < this.dedupe.groups.length; i++) {
+        const g = this.dedupe.groups[i];
+        const remaining = g.docs.filter(d => !reversedSet.has(String(d.id)));
+        if (remaining.length >= 2) {
+          const prevKeep = this.dedupe.keepByGroup.get(i);
+          const keepId = remaining.some(d => String(d.id) === prevKeep) ? prevKeep : String(remaining[0].id);
+          nextKeep.set(nextGroups.length, keepId);
+          nextGroups.push({
+            ...g,
+            docs: remaining,
+            keepId,
+            reverseIds: remaining.filter(d => String(d.id) !== keepId).map(d => d.id)
+          });
+        }
+      }
+      this.dedupe = nextGroups.length ? { groups: nextGroups, keepByGroup: nextKeep, reversing: false } : null;
+      this.onNotify(`${done} Dublette(n) storniert.`);
+      await this.refresh();
+    } catch (e) {
+      if (this.dedupe) this.dedupe.reversing = false;
+      this.renderList();
+      throw e;
+    }
+  }
+
+  renderDedupePanel() {
+    const d = this.dedupe;
+    if (!d) return '';
+    const eur = n => `${n >= 0 ? '+' : ''}${Number(n || 0).toFixed(2).replace('.', ',')} €`;
+    const totalToReverse = d.groups.reduce((sum, g, idx) => {
+      const keepId = d.keepByGroup.get(idx);
+      return sum + g.docs.filter(doc => String(doc.id) !== keepId).length;
+    }, 0);
+
+    const groupsHtml = d.groups.map((g, gIdx) => {
+      const keepId = d.keepByGroup.get(gIdx);
+      const span = g.minDate === g.maxDate ? g.minDate : `${g.minDate} bis ${g.maxDate}`;
+      const rowsHtml = g.docs.map(doc => {
+        const docId = String(doc.id);
+        const isKeep = docId === keepId;
+        const bank = this.findBankItem(doc);
+        const counters = (doc.fin_document_items || []).filter(i => i.id !== bank.id);
+        const has4990 = counters.some(i => String(i.account_id) === '4990');
+        const catLabel = counters.map(i => `${i.account_id} ${this.getAccountName(i.account_id)}`).join(', ') || '–';
+        const party = doc.fin_merchants?.name || bank.description || '–';
+        const purpose = counters.map(i => i.description).filter(Boolean).join(' · ') || bank.description || '';
+        return `
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 py-2 px-2.5 rounded-lg ${isKeep ? 'bg-emerald-500/10 border border-emerald-500/30' : 'bg-zinc-950/60 border border-zinc-800'}">
+            <label class="flex items-start gap-2.5 min-w-0 cursor-pointer flex-1">
+              <input type="radio" name="dedupe-keep-${gIdx}" value="${esc(docId)}" data-group="${gIdx}" class="dedupe-keep-radio mt-1 text-emerald-500 bg-zinc-900 border-zinc-600 focus:ring-0" ${isKeep ? 'checked' : ''} ${d.reversing ? 'disabled' : ''}>
+              <div class="min-w-0">
+                <div class="flex flex-wrap items-center gap-1.5 text-xs">
+                  <span class="font-mono text-zinc-300">${esc(doc.posting_date)}</span>
+                  <span class="px-1.5 py-0.5 rounded text-[10px] ${has4990 ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30' : 'bg-zinc-800 text-zinc-300 border border-zinc-700'}">${esc(catLabel)}</span>
+                  ${doc.source ? `<span class="text-[10px] text-zinc-500">${esc(doc.source)}</span>` : ''}
+                  ${isKeep ? '<span class="text-[10px] font-medium text-emerald-400">✓ Behalten</span>' : ''}
+                </div>
+                <div class="text-sm text-zinc-100 truncate mt-0.5">${esc(party)}</div>
+                ${purpose && purpose !== party ? `<div class="text-xs text-zinc-400 truncate">${esc(purpose)}</div>` : ''}
+              </div>
+            </label>
+            <div class="flex items-center justify-end gap-2 shrink-0">
+              <span class="font-mono text-xs ${Number(bank.amount) >= 0 ? 'text-emerald-400' : 'text-zinc-200'}">${eur(bank.amount)}</span>
+              ${!isKeep ? `<button type="button" data-doc-id="${esc(docId)}" ${d.reversing ? 'disabled' : ''} class="dedupe-reverse-one px-2.5 py-1 rounded bg-red-600/80 hover:bg-red-500 disabled:opacity-50 text-white text-xs font-medium transition">Stornieren</button>` : ''}
+            </div>
+          </div>`;
+      }).join('');
+
+      return `
+        <div class="border border-zinc-800 rounded-xl p-2.5 bg-zinc-900/60 space-y-1.5">
+          <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-400 px-1">
+            <span><b class="text-zinc-200">${esc(g.account_id)} ${esc(this.getAccountName(g.account_id))}</b> · ${esc(span)} · ${g.docs.length} Belege</span>
+            <span class="font-mono font-medium text-zinc-200">${eur(g.amount)}</span>
+          </div>
+          <div class="space-y-1.5">${rowsHtml}</div>
+        </div>`;
+    }).join('');
+
+    return `<div class="mb-4 border border-amber-500/30 bg-amber-500/5 rounded-xl p-3 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <span class="text-sm font-medium text-amber-300">Dublettenprüfung: ${d.groups.length} potenzielle Gruppe(n) gefunden</span>
+          <p class="text-[11px] text-zinc-400">Kriterium: gleiches Zahlungskonto, Betrag ±0,01 €, Datum ±2 Tage. Wähle je Gruppe den Beleg zum Behalten.</p>
+        </div>
+        <div class="flex items-center gap-2">
+          ${totalToReverse > 0 ? `<button type="button" id="dedupe-reverse-all" ${d.reversing ? 'disabled' : ''} class="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white text-xs font-medium transition">${d.reversing ? 'Storniere…' : `Alle vorgeschlagenen stornieren (${totalToReverse})`}</button>` : ''}
+          <button type="button" id="dedupe-close" ${d.reversing ? 'disabled' : ''} class="text-xs text-zinc-400 hover:text-white px-2 py-1">Schließen</button>
+        </div>
+      </div>
+      <div class="space-y-2.5 max-h-[420px] overflow-auto pr-0.5">${groupsHtml}</div>
+    </div>`;
+  }
+
+  bindDedupePanel() {
+    if (!this.dedupe) return;
+    this.container?.querySelector('#dedupe-close')?.addEventListener('click', () => {
+      this.dedupe = null;
+      this.renderList();
+    });
+    this.container?.querySelectorAll('.dedupe-keep-radio').forEach(radio => {
+      radio.addEventListener('change', () => {
+        const gIdx = Number(radio.dataset.group);
+        this.dedupe.keepByGroup.set(gIdx, radio.value);
+        this.renderList();
+      });
+    });
+    this.container?.querySelectorAll('.dedupe-reverse-one').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const docId = btn.dataset.docId;
+        const ok = await confirmDialog({
+          title: 'Dublette stornieren?',
+          message: 'Der Beleg wird storniert (status = reversed). Ein eventueller CSV-Hash bleibt als Duplikatsperre erhalten.',
+          confirmLabel: 'Stornieren',
+          danger: true
+        });
+        if (!ok) return;
+        this.reverseDuplicateIds([docId]).catch(e => this.onNotify('Storno fehlgeschlagen: ' + (e.message || e)));
+      });
+    });
+    this.container?.querySelector('#dedupe-reverse-all')?.addEventListener('click', async () => {
+      const ids = [];
+      this.dedupe.groups.forEach((g, idx) => {
+        const keepId = this.dedupe.keepByGroup.get(idx);
+        for (const doc of g.docs) {
+          if (String(doc.id) !== keepId) ids.push(doc.id);
+        }
+      });
+      if (!ids.length) return;
+      const ok = await confirmDialog({
+        title: `${ids.length} Dublette(n) stornieren?`,
+        message: 'Alle nicht zum Behalten markierten Belege werden storniert (status = reversed).',
+        confirmLabel: `${ids.length} stornieren`,
+        danger: true
+      });
+      if (!ok) return;
+      this.reverseDuplicateIds(ids).catch(e => this.onNotify('Storno fehlgeschlagen: ' + (e.message || e)));
+    });
   }
 
   renderPaypalPanel() {

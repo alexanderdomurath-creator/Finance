@@ -1,13 +1,13 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
-import { LedgerService, diag } from './ledger.js?v=20261206-97';
-import { BankImporter, BANK_PROFILES } from './importer.js?v=20261206-97';
-import { JournalController } from './journalView.js?v=20261206-97';
-import { DashboardController } from './dashboard.js?v=20261206-97';
-import { CostObjectController } from './costObjects.js?v=20261206-97';
-import { AssetsController } from './assetsView.js?v=20261206-97';
-import { CarbonController } from './carbonView.js?v=20261206-97';
-import { showDrilldown } from './drilldown.js?v=20261206-97';
-import { AI_DEFAULTS, getAiConfig, setAiConfig, clearAiConfig } from './aiSuggest.js?v=20261206-97';
+import { LedgerService, diag } from './ledger.js?v=20261206-98';
+import { BankImporter, BANK_PROFILES } from './importer.js?v=20261206-98';
+import { JournalController } from './journalView.js?v=20261206-98';
+import { DashboardController } from './dashboard.js?v=20261206-98';
+import { CostObjectController } from './costObjects.js?v=20261206-98';
+import { AssetsController } from './assetsView.js?v=20261206-98';
+import { CarbonController } from './carbonView.js?v=20261206-98';
+import { showDrilldown } from './drilldown.js?v=20261206-98';
+import { AI_DEFAULTS, getAiConfig, setAiConfig, clearAiConfig } from './aiSuggest.js?v=20261206-98';
 
 const APP_VERSION = 'v20261206-97';
 
@@ -606,6 +606,7 @@ function renderImport() {
         const accObj = accounts.find(a => a.id === pendingImport.bankAccountId);
         badge.textContent = accObj ? `${accObj.id} – ${accObj.name}` : pendingImport.bankAccountId;
       }
+      refreshPreviewDuplicates(pendingImport.preview.rows, pendingImport.bankAccountId);
     }
   };
 
@@ -907,6 +908,8 @@ async function handlePreviewFile(file) {
         </div>
         ${prev.rows.length > 150 ? `<p class="text-xs text-zinc-500">Vorschau zeigt die ersten 150 von ${prev.rows.length} Umsätzen – beim Import werden alle verarbeitet.</p>` : ''}
 
+        <div id="imp-dedupe-box"></div>
+
         <!-- Aktionsleiste -->
         <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
           <div class="text-xs text-zinc-400">
@@ -919,9 +922,62 @@ async function handlePreviewFile(file) {
       </div>`;
 
     $('imp-go').onclick = runImport;
+    refreshPreviewDuplicates(prev.rows, bankAccountId);
   } catch (e) {
     pendingImport = null;
     out.innerHTML = `<div class="${CARD} border-amber-500/40 text-amber-300 text-sm">${esc(e.message || e)}</div>`;
+  }
+}
+
+let dedupePreviewToken = 0;
+async function refreshPreviewDuplicates(rows, bankAccountId) {
+  const box = $('imp-dedupe-box');
+  if (!box || !rows?.length) return;
+  const token = ++dedupePreviewToken;
+  box.innerHTML = `<div class="rounded-lg border border-zinc-800 bg-zinc-950/60 px-3 py-2 text-xs text-zinc-400 flex items-center gap-2"><span class="inline-block w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span> Prüfe auf bereits gebuchte Dubletten…</div>`;
+  try {
+    const res = await importer.checkPreviewDuplicates(rows, bankAccountId);
+    if (token !== dedupePreviewToken) return;
+    const pot = res.potentialDuplicates || [];
+    const exact = res.exactHashCount || 0;
+    if (!pot.length && !exact) {
+      box.innerHTML = `<div class="rounded-lg border border-emerald-500/20 bg-emerald-500/5 px-3 py-2 text-xs text-emerald-300">✓ Keine Dubletten zu bestehenden Buchungen gefunden.</div>`;
+      return;
+    }
+    if (!pot.length) {
+      box.innerHTML = `<div class="rounded-lg border border-zinc-800 bg-zinc-950/60 px-3 py-2 text-xs text-zinc-400">↺ <b>${exact}</b> bereits exakt gebuchte(r) Umsatz/Umsätze (Hash) werden automatisch übersprungen.</div>`;
+      return;
+    }
+    box.innerHTML = `
+      <div class="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 space-y-2">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="text-xs text-amber-200">
+            <b>⚠ ${pot.length} potenzielle Dublette(n) erkannt</b> (gleiches Konto, Betrag ±0,01 €, Datum ±2 Tage)${exact ? ` · zusätzlich ${exact} exakte Hash-Duplikate` : ''}
+          </div>
+          <span class="text-[11px] text-amber-300/80">Angehakte Zeilen werden beim Import übersprungen</span>
+        </div>
+        <div class="max-h-48 overflow-auto divide-y divide-amber-500/20 border-t border-amber-500/20 pt-1">
+          ${pot.map(m => {
+            const tx = m.tx;
+            const doc = m.matchedDoc;
+            const docLabel = [doc.posting_date, doc.counterparty || doc.description || '–', `${doc.amount >= 0 ? '+' : ''}${eur(doc.amount)}`].join(' · ');
+            return `
+              <label class="flex items-start justify-between gap-2 py-1.5 text-xs cursor-pointer">
+                <span class="flex items-start gap-2 min-w-0">
+                  <input type="checkbox" class="imp-dup-skip mt-0.5 rounded border-amber-500/50 bg-zinc-950 text-amber-500 focus:ring-0" data-idx="${m.idx}" checked>
+                  <span class="min-w-0">
+                    <span class="block text-zinc-100 truncate">CSV: ${esc(tx.postingDate)} · ${esc(tx.counterparty || 'Buchung')}</span>
+                    <span class="block text-[11px] text-amber-300/80 truncate">Bereits gebucht: ${esc(docLabel)}</span>
+                  </span>
+                </span>
+                <span class="font-mono shrink-0 ${tx.amount >= 0 ? 'text-emerald-300' : 'text-zinc-200'}">${tx.amount >= 0 ? '+' : ''}${eur(tx.amount)}</span>
+              </label>`;
+          }).join('')}
+        </div>
+      </div>`;
+  } catch (e) {
+    if (token !== dedupePreviewToken) return;
+    box.innerHTML = '';
   }
 }
 
@@ -945,6 +1001,9 @@ async function runImport() {
   if (!p) return;
 
   const targetAcc = $('imp-acc')?.value || p.bankAccountId;
+  const skipIndices = new Set(
+    [...document.querySelectorAll('#imp-dedupe-box .imp-dup-skip:checked')].map(el => Number(el.dataset.idx))
+  );
   const total = p.preview.rows.length;
   const startedAt = performance.now();
   const recentItems = [];
@@ -1116,6 +1175,7 @@ async function runImport() {
     const stats = await importer.importCsvFile(p.file, p.profileKey, {
       bankAccountId: targetAcc,
       previewData: p.preview,
+      skipIndices,
       signal: abortCtrl.signal,
       onProgress: (ev) => {
         if ((ev.phase === 'dedupe' || ev.phase === 'ember' || ev.phase === 'retry') && ev.message && $('prog-current')) {
