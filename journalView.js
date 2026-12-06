@@ -70,10 +70,21 @@ export class JournalController {
     this.bindModalEvents();
     if (typeof document !== 'undefined') {
       document.addEventListener('keydown', (e) => {
+        const modal = document.getElementById('doc-modal');
+        const modalOpen = modal && !modal.classList.contains('hidden');
+        if (modalOpen && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+          if (document.querySelector('[role="alertdialog"]')) return;
+          const el = document.activeElement;
+          const tag = el?.tagName;
+          if (tag === 'TEXTAREA' || tag === 'SELECT' || el?.isContentEditable) return;
+          if (tag === 'INPUT' && !['checkbox', 'button', 'submit', 'reset'].includes(el.type)) return;
+          e.preventDefault();
+          this.navigateModal(e.key === 'ArrowLeft' ? -1 : 1);
+          return;
+        }
         if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z') {
           const tag = document.activeElement?.tagName;
           if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || document.activeElement?.isContentEditable) return;
-          const modalOpen = !document.getElementById('doc-modal')?.classList.contains('hidden');
           const journalVisible = this.container && this.container.offsetParent !== null;
           if (modalOpen || !journalVisible || !this.undoStack.length || this._undoing) return;
           e.preventDefault();
@@ -3479,9 +3490,55 @@ export class JournalController {
     const revBtn = document.getElementById('btn-reverse-only');
     if (revBtn) revBtn.disabled = false;
     closePicker();
-    document.getElementById('doc-modal').classList.remove('hidden');
+    const modal = document.getElementById('doc-modal');
+    modal.classList.remove('hidden');
+    const modalCard = modal.firstElementChild;
+    if (modalCard) modalCard.scrollTop = 0;
+    this.updateModalNav(doc);
     this.loadReceiptLines(doc);
     this.showModalSuggestion(doc, paypalPayment ? [] : counterItems);
+  }
+
+  getNavigableDocs() {
+    const rowIds = [...(this.container?.querySelectorAll('#doc-list .doc-row[data-doc-id]') || [])]
+      .map(el => String(el.dataset.docId));
+    if (rowIds.length) {
+      const byId = new Map(this.documents.map(d => [String(d.id), d]));
+      return rowIds.map(id => byId.get(id)).filter(d => d && d.status !== 'reversed');
+    }
+    return this.documents.filter(d => d && d.status !== 'reversed');
+  }
+
+  updateModalNav(doc) {
+    const bar = document.getElementById('modal-top-bar');
+    const retBtn = document.getElementById('btn-modal-return');
+    const nav = document.getElementById('modal-nav');
+    const pos = document.getElementById('modal-nav-pos');
+    const prevBtn = document.getElementById('btn-modal-prev');
+    const nextBtn = document.getElementById('btn-modal-next');
+    const hasReturn = !!(retBtn && !retBtn.classList.contains('hidden'));
+    const docs = doc && !this.ppPending ? this.getNavigableDocs() : [];
+    const idx = doc ? docs.findIndex(d => String(d.id) === String(doc.id)) : -1;
+    const showNav = idx >= 0 && docs.length > 1;
+    if (nav) nav.classList.toggle('hidden', !showNav);
+    if (showNav) {
+      if (pos) pos.textContent = `${idx + 1} / ${docs.length}`;
+      if (prevBtn) prevBtn.disabled = idx <= 0;
+      if (nextBtn) nextBtn.disabled = idx >= docs.length - 1;
+    }
+    if (bar) bar.classList.toggle('hidden', !hasReturn && !showNav);
+  }
+
+  navigateModal(delta) {
+    if (!this.activeDoc || this.ppPending) return;
+    const progressEl = document.getElementById('modal-progress');
+    if (progressEl && !progressEl.classList.contains('hidden')) return;
+    const docs = this.getNavigableDocs();
+    const idx = docs.findIndex(d => String(d.id) === String(this.activeDoc.id));
+    if (idx < 0) return;
+    const target = docs[idx + delta];
+    if (!target) return;
+    this.openModal(target);
   }
 
   async ensureHistoryIndex() {
@@ -3904,6 +3961,12 @@ export class JournalController {
   bindModalEvents() {
     document.getElementById('btn-modal-return')?.addEventListener('click', () => {
       this.triggerReturn();
+    });
+    document.getElementById('btn-modal-prev')?.addEventListener('click', () => {
+      this.navigateModal(-1);
+    });
+    document.getElementById('btn-modal-next')?.addEventListener('click', () => {
+      this.navigateModal(1);
     });
     document.getElementById('btn-close-modal')?.addEventListener('click', () => {
       document.getElementById('doc-modal').classList.add('hidden');

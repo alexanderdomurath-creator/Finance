@@ -111,12 +111,19 @@
   <script src="assets.js?v=20261206-126"></script>
   <script src="carbon.js?v=20261206-126"></script>
   <script src="timeline.js?v=20261206-126"></script>
-  <script type="module" src="app.js?v=20261206-137"></script>
+  <script type="module" src="app.js?v=20261206-138"></script>
   
 <!-- Split- & Kategorisierungs-Modal -->
 <div id="doc-modal" class="fixed inset-0 z-50 hidden bg-black/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4">
   <div class="bg-zinc-900 border border-zinc-800 rounded-xl w-full min-w-0 max-w-2xl overflow-y-auto overflow-x-hidden overscroll-contain p-4 sm:p-6 text-zinc-100 shadow-2xl" style="max-height:92vh;max-height:92dvh">
-    <button type="button" id="btn-modal-return" class="hidden mb-3 inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700 transition-colors">← Zurück zur Übersicht</button>
+    <div id="modal-top-bar" class="hidden flex items-center justify-between gap-2 mb-3">
+      <button type="button" id="btn-modal-return" class="hidden inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700 transition-colors">← Zurück zur Übersicht</button>
+      <div id="modal-nav" class="hidden ml-auto flex items-center gap-1.5">
+        <span id="modal-nav-pos" class="text-[11px] font-mono text-zinc-400 tabular-nums mr-1">1 / 1</span>
+        <button type="button" id="btn-modal-prev" title="Vorheriger Beleg (←)" aria-label="Vorheriger Beleg" class="px-2 py-1 text-xs rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700 disabled:opacity-35 disabled:cursor-not-allowed transition-colors">←</button>
+        <button type="button" id="btn-modal-next" title="Nächster Beleg (→)" aria-label="Nächster Beleg" class="px-2 py-1 text-xs rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700 disabled:opacity-35 disabled:cursor-not-allowed transition-colors">→</button>
+      </div>
+    </div>
     <div class="flex justify-between items-start gap-3 mb-4">
       <div class="min-w-0">
         <h3 id="modal-merchant" class="truncate text-lg font-semibold text-white">Händlername</h3>
