@@ -34,6 +34,7 @@ export class CostObjectController {
     this.bulkCloseOpen = false;
     this.bulkFilter = { year: '', month: '', mode: 'exact', onlyBooked: false, activeSuggestion: '' };
     this.bulkSelected = new Set();
+    this.orderFilter = { query: '', month: '', year: '', sort: 'proximity' };
   }
 
   async init(containerEl) {
@@ -146,26 +147,123 @@ export class CostObjectController {
       </div>`;
   }
 
-  renderGroup(type, label) {
-    let rows = this.objects.filter(o => o.type === type);
-    if (type === 'INTERNAL_ORDER' && window.FinReport?.sortInternalOrdersByProximity) {
+  getOrderPeriod(o) {
+    if (window.FinReport?.orderPeriodYM) return window.FinReport.orderPeriodYM(o);
+    const year = Number(o?.period_year) || null;
+    const month = Number(o?.period_month) || null;
+    return { year, month: (month >= 1 && month <= 12) ? month : null };
+  }
+
+  getFilteredOrders(allOrders = this.objects.filter(o => o.type === 'INTERNAL_ORDER')) {
+    const { query, month, year, sort } = this.orderFilter;
+    const q = query.trim().toLowerCase();
+    let rows = allOrders.filter(o => {
+      const p = this.getOrderPeriod(o);
+      if (year === 'none') {
+        if (p.year != null) return false;
+      } else if (year !== '') {
+        if (p.year !== Number(year)) return false;
+      }
+      if (month === 'none') {
+        if (p.month != null) return false;
+      } else if (month !== '') {
+        if (p.month !== Number(month)) return false;
+      }
+      if (q) {
+        const parent = o.parent_cost_object_id ? this.objects.find(x => x.id === o.parent_cost_object_id) : null;
+        const hay = `${o.code || ''} ${o.name || ''} ${parent?.code || ''} ${parent?.name || ''} ${formatPeriod(o)}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+    if (sort === 'month_desc' || sort === 'month_asc') {
+      const dir = sort === 'month_desc' ? -1 : 1;
+      rows = [...rows].sort((a, b) => {
+        const pa = this.getOrderPeriod(a), pb = this.getOrderPeriod(b);
+        if (pa.year == null && pb.year == null) return String(a.code || '').localeCompare(String(b.code || ''));
+        if (pa.year == null) return 1;
+        if (pb.year == null) return -1;
+        const ka = pa.year * 100 + (pa.month || 0);
+        const kb = pb.year * 100 + (pb.month || 0);
+        if (ka !== kb) return (ka - kb) * dir;
+        return String(a.code || '').localeCompare(String(b.code || ''));
+      });
+    } else if (window.FinReport?.sortInternalOrdersByProximity) {
       rows = window.FinReport.sortInternalOrdersByProximity(rows, '');
     }
-    const openOrders = type === 'INTERNAL_ORDER' ? rows.filter(o => o.status !== 'CLOSED') : [];
-    const bulkBtn = type === 'INTERNAL_ORDER'
-      ? `<button type="button" id="co-bulk-close-toggle" class="text-xs px-2.5 py-1 rounded-lg border ${this.bulkCloseOpen ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300' : 'border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-zinc-200'} flex items-center gap-1.5">Massenabschluss <span class="font-mono text-amber-300">(${openOrders.length})</span></button>`
+    return rows;
+  }
+
+  renderOrderToolbar(allOrders) {
+    const curYear = new Date().getFullYear();
+    const yearSet = new Set([curYear]);
+    allOrders.forEach(o => {
+      const p = this.getOrderPeriod(o);
+      if (p.year) yearSet.add(Number(p.year));
+    });
+    const years = [...yearSet].sort((a, b) => b - a);
+    const monthOpts = `<option value="" ${this.orderFilter.month === '' ? 'selected' : ''}>Alle Monate</option>` +
+      `<option value="none" ${this.orderFilter.month === 'none' ? 'selected' : ''}>Ohne Monat</option>` +
+      MONTHS.map((m, i) => `<option value="${i + 1}" ${String(this.orderFilter.month) === String(i + 1) ? 'selected' : ''}>${String(i + 1).padStart(2, '0')} – ${m}</option>`).join('');
+    const yearOpts = `<option value="" ${this.orderFilter.year === '' ? 'selected' : ''}>Alle Jahre</option>` +
+      `<option value="none" ${this.orderFilter.year === 'none' ? 'selected' : ''}>Ohne Jahr</option>` +
+      years.map(y => `<option value="${y}" ${String(this.orderFilter.year) === String(y) ? 'selected' : ''}>${y}</option>`).join('');
+    const sortOpts = [
+      ['proximity', 'Sortierung: Standard'],
+      ['month_desc', 'Monat: neueste zuerst'],
+      ['month_asc', 'Monat: älteste zuerst']
+    ].map(([v, l]) => `<option value="${v}" ${this.orderFilter.sort === v ? 'selected' : ''}>${l}</option>`).join('');
+    return `
+      <div class="grid grid-cols-2 sm:grid-cols-12 gap-2 mb-3">
+        <input id="co-order-search" type="search" class="${INPUT} col-span-2 sm:col-span-5" placeholder="Auftrag suchen (Nr., Name, Kostenstelle…)" value="${esc(this.orderFilter.query)}">
+        <select id="co-order-month" class="${INPUT} sm:col-span-2">${monthOpts}</select>
+        <select id="co-order-year" class="${INPUT} sm:col-span-2">${yearOpts}</select>
+        <select id="co-order-sort" class="${INPUT} col-span-2 sm:col-span-3">${sortOpts}</select>
+      </div>`;
+  }
+
+  renderGroup(type, label) {
+    const allRows = this.objects.filter(o => o.type === type);
+    const isOrder = type === 'INTERNAL_ORDER';
+    const rows = isOrder ? this.getFilteredOrders(allRows) : allRows;
+    const openOrders = isOrder ? allRows.filter(o => o.status !== 'CLOSED') : [];
+    const hasFilter = isOrder && (this.orderFilter.query.trim() || this.orderFilter.month !== '' || this.orderFilter.year !== '' || this.orderFilter.sort !== 'proximity');
+    const titleCount = isOrder && rows.length !== allRows.length ? `${rows.length} / ${allRows.length}` : `${allRows.length}`;
+    const bulkBtn = isOrder
+      ? `<div class="flex items-center gap-2">
+          ${hasFilter ? '<button type="button" id="co-order-reset" class="text-xs text-zinc-400 hover:text-zinc-200 underline">Filter zurücksetzen</button>' : ''}
+          <button type="button" id="co-bulk-close-toggle" class="text-xs px-2.5 py-1 rounded-lg border ${this.bulkCloseOpen ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300' : 'border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-zinc-200'} flex items-center gap-1.5">Massenabschluss <span class="font-mono text-amber-300">(${openOrders.length})</span></button>
+        </div>`
       : '';
+    const emptyMsg = allRows.length ? 'Keine passenden Innenaufträge gefunden.' : 'Noch keine angelegt.';
     return `
       <div id="co-group-${type}" class="${CARD} mb-4 scroll-mt-16">
-        <div class="flex items-center justify-between gap-2 mb-2">
-          <h2 class="font-medium">${groupTitle(type, label)} (${rows.length})</h2>
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+          <h2 id="co-group-title-${type}" class="font-medium">${groupTitle(type, label)} (${titleCount})</h2>
           ${bulkBtn}
         </div>
-        ${type === 'INTERNAL_ORDER' && this.bulkCloseOpen ? this.renderBulkClosePanel() : ''}
-        <div class="divide-y divide-zinc-800/80">
-          ${rows.length ? rows.map(o => this.renderRow(o)).join('') : '<p class="text-sm text-zinc-500 py-2">Noch keine angelegt.</p>'}
+        ${isOrder && this.bulkCloseOpen ? this.renderBulkClosePanel() : ''}
+        ${isOrder && allRows.length ? this.renderOrderToolbar(allRows) : ''}
+        <div id="co-group-list-${type}" class="divide-y divide-zinc-800/80">
+          ${rows.length ? rows.map(o => this.renderRow(o)).join('') : `<p class="text-sm text-zinc-500 py-2">${emptyMsg}</p>`}
         </div>
       </div>`;
+  }
+
+  updateOrderList() {
+    const allRows = this.objects.filter(o => o.type === 'INTERNAL_ORDER');
+    const rows = this.getFilteredOrders(allRows);
+    const listEl = this.container.querySelector('#co-group-list-INTERNAL_ORDER');
+    const titleEl = this.container.querySelector('#co-group-title-INTERNAL_ORDER');
+    if (titleEl) {
+      const titleCount = rows.length !== allRows.length ? `${rows.length} / ${allRows.length}` : `${allRows.length}`;
+      titleEl.textContent = `Innenaufträge (${titleCount})`;
+    }
+    if (listEl) {
+      const emptyMsg = allRows.length ? 'Keine passenden Innenaufträge gefunden.' : 'Noch keine angelegt.';
+      listEl.innerHTML = rows.length ? rows.map(o => this.renderRow(o)).join('') : `<p class="text-sm text-zinc-500 py-2">${emptyMsg}</p>`;
+      this.bindRowActions(listEl);
+    }
   }
 
   getBulkMatches() {
@@ -309,6 +407,18 @@ export class CostObjectController {
       </div>`;
   }
 
+  bindRowActions(root = this.container) {
+    root.querySelectorAll('[data-co-edit]').forEach(b => b.onclick = () => {
+      this.editId = b.dataset.coEdit;
+      this.dialogOpen = true;
+      this.render();
+    });
+    root.querySelectorAll('[data-co-status]').forEach(b => b.onclick = () =>
+      this.setStatus(b.dataset.coStatus, b.dataset.to).catch(e => this.onNotify('Status ändern fehlgeschlagen: ' + (e.message || e))));
+    root.querySelectorAll('[data-co-del]').forEach(b => b.onclick = () =>
+      this.remove(b.dataset.coDel).catch(e => this.onNotify('Löschen fehlgeschlagen: ' + (e.message || e))));
+  }
+
   bind() {
     const $ = id => this.container.querySelector('#' + id);
     if (this._onEsc) { document.removeEventListener('keydown', this._onEsc); this._onEsc = null; }
@@ -343,18 +453,30 @@ export class CostObjectController {
       $('co-modal')?.addEventListener('click', ev => { if (ev.target.id === 'co-modal') this.closeDialog(); });
       $('co-name')?.focus();
     }
-    this.container.querySelectorAll('[data-co-edit]').forEach(b => b.onclick = () => {
-      this.editId = b.dataset.coEdit;
-      this.dialogOpen = true;
-      this.render();
-    });
-    this.container.querySelectorAll('[data-co-status]').forEach(b => b.onclick = () =>
-      this.setStatus(b.dataset.coStatus, b.dataset.to).catch(e => this.onNotify('Status ändern fehlgeschlagen: ' + (e.message || e))));
+    this.bindRowActions(this.container);
     this.container.querySelectorAll('[data-co-jump]').forEach(b => b.onclick = () => {
       this.container.querySelector('#' + b.dataset.coJump)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
-    this.container.querySelectorAll('[data-co-del]').forEach(b => b.onclick = () =>
-      this.remove(b.dataset.coDel).catch(e => this.onNotify('Löschen fehlgeschlagen: ' + (e.message || e))));
+    $('co-order-search')?.addEventListener('input', e => {
+      this.orderFilter = { ...this.orderFilter, query: e.target.value };
+      this.updateOrderList();
+    });
+    $('co-order-month')?.addEventListener('change', e => {
+      this.orderFilter = { ...this.orderFilter, month: e.target.value };
+      this.render();
+    });
+    $('co-order-year')?.addEventListener('change', e => {
+      this.orderFilter = { ...this.orderFilter, year: e.target.value };
+      this.render();
+    });
+    $('co-order-sort')?.addEventListener('change', e => {
+      this.orderFilter = { ...this.orderFilter, sort: e.target.value };
+      this.render();
+    });
+    $('co-order-reset')?.addEventListener('click', () => {
+      this.orderFilter = { query: '', month: '', year: '', sort: 'proximity' };
+      this.render();
+    });
 
     $('co-bulk-close-toggle')?.addEventListener('click', () => {
       this.bulkCloseOpen = !this.bulkCloseOpen;
