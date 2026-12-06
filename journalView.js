@@ -1,7 +1,7 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { decodeFileSmart } from './importer.js?v=69';
-import { confirmDialog } from './confirmDialog.js?v=69';
-import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=69';
+import { decodeFileSmart } from './importer.js?v=75';
+import { confirmDialog } from './confirmDialog.js?v=75';
+import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=75';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v1';
@@ -588,7 +588,15 @@ export class JournalController {
     this.container.querySelector('#pp-close')?.addEventListener('click', () => { this.ppResult = null; this.renderList(); });
     this.container.querySelectorAll('.pp-split').forEach(btn => btn.addEventListener('click', () => {
       const m = this.ppResult?.matches.find(x => x.payment.code === btn.dataset.code && x.payment.date === btn.dataset.date);
-      if (m) this.openModal(m.doc, m.payment);
+      if (!m) return;
+      const freshDoc = this.rawDocuments.find(d => d.id === m.doc.id) || m.doc;
+      if (freshDoc.status === 'reversed') {
+        this.onNotify('Beleg wurde bereits umgebucht.');
+        this.ppResult.matches = this.ppResult.matches.filter(x => x.doc.id !== m.doc.id);
+        this.renderList();
+        return;
+      }
+      this.openModal(freshDoc, m.payment);
     }));
 
     this.container.querySelector('#btn-mass')?.addEventListener('click', () => {
@@ -1029,9 +1037,11 @@ export class JournalController {
 
     q('#mass-apply').addEventListener('click', async () => {
       const btn = q('#mass-apply');
+      if (btn.disabled) return;
       const t = targets();
       const hasTarget = Boolean(m.accountId || (withCo && m.coId));
       if (!hasSource() || !hasTarget || !(t.acc.length || t.co.length || m.setDefault)) return;
+      btn.disabled = true;
       const co = (withCo && m.coId) ? this.costObjects.find(c => c.id === m.coId) : null;
       const mLabel = m.merchantIds.length === 1
         ? `„${m.merchants.find(x => x.id === m.merchantIds[0])?.name || ''}“`
@@ -1050,8 +1060,10 @@ export class JournalController {
         title: 'Massenzuordnung',
         message: `${srcLabel}: ${msgParts.join(' und ')} zuordnen${m.setDefault ? (pq ? ' und als Verwendungszweck-Regel merken' : ' und als Händler-Standard merken') : ''}?`,
         confirmLabel: 'Zuordnen'
-      })) return;
-      btn.disabled = true;
+      })) {
+        updatePreview();
+        return;
+      }
       btn.textContent = 'Wird zugeordnet…';
       const progWrap = q('#mass-progress'), progLabel = q('#mass-progress-label'), progPct = q('#mass-progress-pct'), progBar = q('#mass-progress-bar');
       try {
@@ -1139,12 +1151,16 @@ export class JournalController {
         progWrap.classList.add('hidden');
         btn.textContent = 'Zuordnen';
         this.onNotify('Zuordnung fehlgeschlagen: ' + (e.message || e));
-        btn.disabled = false;
+        // Vorschau verwerfen, damit bereits umgebuchte Belege bei einem erneuten Versuch nicht doppelt laufen
+        m.preview = null;
+        if (hasSource()) loadPreview(); else updatePreview();
       }
     });
   }
 
   async reconcileTransfers() {
+    if (this._reconciling) return;
+    this._reconciling = true;
     const btn = this.container.querySelector('#btn-reconcile-transfers');
     if (btn) btn.disabled = true;
     try {
@@ -1211,6 +1227,7 @@ export class JournalController {
       this.onNotify(`${pairs.length} Umbuchungspaar(e) abgeglichen.`);
       await this.refresh();
     } finally {
+      this._reconciling = false;
       if (btn) btn.disabled = false;
     }
   }
@@ -1655,7 +1672,7 @@ export class JournalController {
 
     document.getElementById('btn-save-splits')?.addEventListener('click', async () => {
       const saveBtn = document.getElementById('btn-save-splits');
-      if (saveBtn.disabled) return;
+      if (saveBtn.disabled || !this.activeDoc) return;
       saveBtn.disabled = true;
       try {
         const bankAmt = Number(this.activeBankItem.amount) || 0;
@@ -1716,7 +1733,7 @@ export class JournalController {
         this.onNotify('Beleg umgebucht.');
         await this.refresh();
       } catch (e) {
-        if (/^Beleg gebucht/i.test(e.message || '')) {
+        if (/^Beleg gebucht|^Beleg wurde bereits storniert|^Beleg wird bereits umgebucht/i.test(e.message || '')) {
           document.getElementById('doc-modal').classList.add('hidden');
           this.activeDoc = null;
           this.ppPending = null;

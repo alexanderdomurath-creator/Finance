@@ -62,6 +62,7 @@ export class LedgerService {
     this.carbonFactors = [];
     this.carbonCostObjects = [];
     this.carbonTariffs = {};
+    this._reclassifyingIds = new Set();
   }
 
   clearMerchantCache() {
@@ -266,61 +267,77 @@ export class LedgerService {
    * 2. Beleg neu kategorisieren oder splitten (Storno-Prinzip!)
    */
   async reclassifyOrSplitDocument(origDocId, bankAccountId, bankAmount, newSplits) {
-    const { data: origDoc, error: origErr } = await callWithRetry(
-      () => this.sb
-        .from('fin_documents')
-        .select('doc_date, posting_date, merchant_id, source, ember_receipt_id')
-        .eq('id', origDocId)
-        .single(),
-      { timeoutMs: 12000, retries: 1, label: 'Ursprungsbeleg lesen' }
-    );
-    if (origErr) throw origErr;
-
-    const { error: revErr } = await callWithRetry(
-      () => this.sb.rpc('fin_reverse_document', { p_doc_id: origDocId }),
-      { timeoutMs: 12000, retries: 1, label: 'Beleg stornieren' }
-    );
-    // Bereits storniert = Rest eines früheren Versuchs (Storno lief durch, Neubuchung nicht): einfach weiter zum Neubuchen
-    if (revErr && !/bereits storniert|already reversed/i.test(revErr.message || '')) throw revErr;
-    if (revErr) diag.add('Beleg war bereits storniert – buche neu: ' + origDocId);
-
-    const items = [
-      {
-        account_id: bankAccountId,
-        amount: Number(bankAmount.toFixed(2)),
-        description: 'Split-Buchung Bankseite'
-      },
-      ...newSplits.map(s => ({
-        account_id: s.account_id,
-        amount: Number(s.amount.toFixed(2)),
-        description: s.description || ''
-      }))
-    ];
-
-    // Kein automatischer Retry bei p_raw_hash: null – ein Timeout-Retry könnte sonst einen zweiten Beleg erzeugen
-    const { data, error } = await callWithRetry(
-      () => this.sb.rpc('fin_post_document', {
-        p_doc_date: origDoc.doc_date,
-        p_posting_date: origDoc.posting_date,
-        p_merchant_id: origDoc.merchant_id,
-        p_total_amount: Math.abs(bankAmount),
-        p_status: 'cleared',
-        p_source: origDoc.source,
-        p_raw_hash: null,
-        p_ember_receipt_id: origDoc.ember_receipt_id,
-        p_items: items
-      }),
-      { timeoutMs: 20000, retries: 0, label: 'Neuen Split-Beleg buchen' }
-    );
-
-    if (error) throw error;
-    // Bon-Positionen (Amber) wandern auf den neuen Beleg; nicht kritisch (Tabelle optional)
-    if (origDoc.source === 'ember_receipt') {
-      const { error: lErr } = await this.sb.from('fin_receipt_lines').update({ document_id: data }).eq('document_id', origDocId);
-      if (lErr) diag.add('Bon-Positionen nicht umgehängt: ' + (lErr.message || lErr));
+    if (!origDocId) throw new Error('Beleg-ID fehlt.');
+    if (this._reclassifyingIds.has(origDocId)) {
+      throw new Error('Beleg wird bereits umgebucht.');
     }
-    await this.applyCostObjects(data, newSplits);
-    return data;
+    this._reclassifyingIds.add(origDocId);
+    try {
+      const { data: origDoc, error: origErr } = await callWithRetry(
+        () => this.sb
+          .from('fin_documents')
+          .select('status, doc_date, posting_date, merchant_id, source, ember_receipt_id')
+          .eq('id', origDocId)
+          .single(),
+        { timeoutMs: 12000, retries: 1, label: 'Ursprungsbeleg lesen' }
+      );
+      if (origErr) throw origErr;
+      if (origDoc.status === 'reversed') {
+        throw new Error('Beleg wurde bereits storniert oder umgebucht. Bitte Ansicht aktualisieren.');
+      }
+
+      // Kein automatischer Retry beim Storno; bereits stornierte Belege dürfen nie erneut gebucht werden
+      const { error: revErr } = await callWithRetry(
+        () => this.sb.rpc('fin_reverse_document', { p_doc_id: origDocId }),
+        { timeoutMs: 12000, retries: 0, label: 'Beleg stornieren' }
+      );
+      if (revErr) {
+        if (/bereits storniert|already reversed/i.test(revErr.message || '')) {
+          throw new Error('Beleg wurde bereits storniert oder umgebucht. Bitte Ansicht aktualisieren.');
+        }
+        throw revErr;
+      }
+
+      const items = [
+        {
+          account_id: bankAccountId,
+          amount: Number(bankAmount.toFixed(2)),
+          description: 'Split-Buchung Bankseite'
+        },
+        ...newSplits.map(s => ({
+          account_id: s.account_id,
+          amount: Number(s.amount.toFixed(2)),
+          description: s.description || ''
+        }))
+      ];
+
+      // Kein automatischer Retry bei p_raw_hash: null – ein Timeout-Retry könnte sonst einen zweiten Beleg erzeugen
+      const { data, error } = await callWithRetry(
+        () => this.sb.rpc('fin_post_document', {
+          p_doc_date: origDoc.doc_date,
+          p_posting_date: origDoc.posting_date,
+          p_merchant_id: origDoc.merchant_id,
+          p_total_amount: Math.abs(bankAmount),
+          p_status: 'cleared',
+          p_source: origDoc.source,
+          p_raw_hash: null,
+          p_ember_receipt_id: origDoc.ember_receipt_id,
+          p_items: items
+        }),
+        { timeoutMs: 20000, retries: 0, label: 'Neuen Split-Beleg buchen' }
+      );
+
+      if (error) throw error;
+      // Bon-Positionen (Amber) wandern auf den neuen Beleg; nicht kritisch (Tabelle optional)
+      if (origDoc.source === 'ember_receipt') {
+        const { error: lErr } = await this.sb.from('fin_receipt_lines').update({ document_id: data }).eq('document_id', origDocId);
+        if (lErr) diag.add('Bon-Positionen nicht umgehängt: ' + (lErr.message || lErr));
+      }
+      await this.applyCostObjects(data, newSplits);
+      return data;
+    } finally {
+      this._reclassifyingIds.delete(origDocId);
+    }
   }
 
   /**
