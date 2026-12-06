@@ -27,23 +27,23 @@ update fin_cost_objects
 set
   period_year  = 2026,
   period_month = case
-    when name ~* '(^|[^[:alpha:]])jan(uar)?([^[:alpha:]]|$)'       then 1
-    when name ~* '(^|[^[:alpha:]])feb(ruar)?([^[:alpha:]]|$)'      then 2
-    when name ~* '(^|[^[:alpha:]])(m(ä|ae)rz|mär)([^[:alpha:]]|$)' then 3
-    when name ~* '(^|[^[:alpha:]])apr(il)?([^[:alpha:]]|$)'        then 4
-    when name ~* '(^|[^[:alpha:]])mai([^[:alpha:]]|$)'             then 5
-    when name ~* '(^|[^[:alpha:]])jun(i)?([^[:alpha:]]|$)'         then 6
-    when name ~* '(^|[^[:alpha:]])jul(i)?([^[:alpha:]]|$)'         then 7
-    when name ~* '(^|[^[:alpha:]])aug(ust)?([^[:alpha:]]|$)'       then 8
-    when name ~* '(^|[^[:alpha:]])sep(t(ember)?)?([^[:alpha:]]|$)' then 9
-    when name ~* '(^|[^[:alpha:]])okt(ober)?([^[:alpha:]]|$)'      then 10
-    when name ~* '(^|[^[:alpha:]])nov(ember)?([^[:alpha:]]|$)'     then 11
-    when name ~* '(^|[^[:alpha:]])dez(ember)?([^[:alpha:]]|$)'     then 12
+    when name ~* '(^|[^a-zA-ZäöüÄÖÜß])jan(uar)?([^a-zA-ZäöüÄÖÜß]|$)'         then 1
+    when name ~* '(^|[^a-zA-ZäöüÄÖÜß])feb(ruar)?([^a-zA-ZäöüÄÖÜß]|$)'        then 2
+    when name ~* '(^|[^a-zA-ZäöüÄÖÜß])(m(ä|Ä|ae)rz|m(ä|Ä)r)([^a-zA-ZäöüÄÖÜß]|$)' then 3
+    when name ~* '(^|[^a-zA-ZäöüÄÖÜß])apr(il)?([^a-zA-ZäöüÄÖÜß]|$)'          then 4
+    when name ~* '(^|[^a-zA-ZäöüÄÖÜß])mai([^a-zA-ZäöüÄÖÜß]|$)'               then 5
+    when name ~* '(^|[^a-zA-ZäöüÄÖÜß])jun(i)?([^a-zA-ZäöüÄÖÜß]|$)'           then 6
+    when name ~* '(^|[^a-zA-ZäöüÄÖÜß])jul(i)?([^a-zA-ZäöüÄÖÜß]|$)'           then 7
+    when name ~* '(^|[^a-zA-ZäöüÄÖÜß])aug(ust)?([^a-zA-ZäöüÄÖÜß]|$)'         then 8
+    when name ~* '(^|[^a-zA-ZäöüÄÖÜß])sep(t(ember)?)?([^a-zA-ZäöüÄÖÜß]|$)'   then 9
+    when name ~* '(^|[^a-zA-ZäöüÄÖÜß])okt(ober)?([^a-zA-ZäöüÄÖÜß]|$)'        then 10
+    when name ~* '(^|[^a-zA-ZäöüÄÖÜß])nov(ember)?([^a-zA-ZäöüÄÖÜß]|$)'       then 11
+    when name ~* '(^|[^a-zA-ZäöüÄÖÜß])dez(ember)?([^a-zA-ZäöüÄÖÜß]|$)'       then 12
     else null
   end
 where type = 'INTERNAL_ORDER'
   and period_year is null
   and period_month is null
-  and name ~* '(^|[^[:alpha:]])(jan(uar)?|feb(ruar)?|m(ä|ae)rz|mär|apr(il)?|mai|jun(i)?|jul(i)?|aug(ust)?|sep(t(ember)?)?|okt(ober)?|nov(ember)?|dez(ember)?)([^[:alpha:]]|$)';
+  and name ~* '(^|[^a-zA-ZäöüÄÖÜß])(jan(uar)?|feb(ruar)?|m(ä|Ä|ae)rz|m(ä|Ä)r|apr(il)?|mai|jun(i)?|jul(i)?|aug(ust)?|sep(t(ember)?)?|okt(ober)?|nov(ember)?|dez(ember)?)([^a-zA-ZäöüÄÖÜß]|$)';
 
 notify pgrst, 'reload schema';
