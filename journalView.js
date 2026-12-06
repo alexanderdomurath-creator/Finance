@@ -1,8 +1,8 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { decodeFileSmart } from './importer.js?v=87';
-import { confirmDialog } from './confirmDialog.js?v=87';
-import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=87';
-import { makePicker, closePicker } from './picker.js?v=87';
+import { decodeFileSmart } from './importer.js?v=88';
+import { confirmDialog } from './confirmDialog.js?v=88';
+import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=88';
+import { makePicker, closePicker } from './picker.js?v=88';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v1';
@@ -36,6 +36,7 @@ export class JournalController {
     this.visibleFilters = this.loadVisibleFilters();
     this.filterConfigOpen = false;
     this.mobileFiltersOpen = false;
+    this.actionsMenuOpen = false;
     this.hasMoreDocs = false;
     this.loadingAll = false;
     this.fetchToken = 0;
@@ -55,9 +56,14 @@ export class JournalController {
     this.bindModalEvents();
     if (typeof document !== 'undefined') {
       document.addEventListener('click', (e) => {
-        if (!this.filterConfigOpen || e.target.closest('#filter-config-wrap')) return;
-        this.filterConfigOpen = false;
-        this.container?.querySelector('#filter-config-popover')?.classList.add('hidden');
+        if (this.filterConfigOpen && !e.target.closest('#filter-config-wrap')) {
+          this.filterConfigOpen = false;
+          this.container?.querySelector('#filter-config-popover')?.classList.add('hidden');
+        }
+        if (this.actionsMenuOpen && !e.target.closest('#actions-menu-wrap')) {
+          this.actionsMenuOpen = false;
+          this.container?.querySelector('#actions-menu-popover')?.classList.add('hidden');
+        }
       });
     }
   }
@@ -370,23 +376,22 @@ export class JournalController {
     }
   }
 
+  activeFilterCount() {
+    return this.availableFilterDefs()
+      .filter(f => f.key === 'costObject' ? !!this.costObjectFilter : !!this.filters[f.key])
+      .length;
+  }
+
   renderFilterBar() {
     const defs = this.availableFilterDefs();
     const activeDefs = defs.filter(f => this.visibleFilters.has(f.key));
-    const activeCount = defs.filter(f => f.key === 'costObject' ? !!this.costObjectFilter : !!this.filters[f.key]).length;
     return `
-      <div class="mb-3 sm:mb-4 p-2.5 sm:p-3 bg-zinc-950/70 border border-zinc-800 rounded-lg">
-        <div class="flex sm:hidden items-center justify-between gap-2 ${this.mobileFiltersOpen ? 'mb-2.5 pb-2 border-b border-zinc-800/80' : ''}">
-          <button id="btn-mobile-filters" type="button" class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-zinc-800/90 hover:bg-zinc-700 border ${activeCount > 0 ? 'border-emerald-500/60 text-emerald-300' : 'border-zinc-700 text-zinc-300'} text-xs font-medium transition">
-            <svg class="w-3.5 h-3.5" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h14M6 10h8M9 15h2"/></svg>
-            <span>Filter${activeCount > 0 ? ` (${activeCount})` : ''}</span>
-            <span class="text-[10px] text-zinc-400">${this.mobileFiltersOpen ? '▲' : '▼'}</span>
-          </button>
-          <div class="flex items-center gap-1.5">
-            <button id="btn-filter-reset-mobile" type="button" title="Filter zurücksetzen" class="${this.hasActiveSearch() ? '' : 'hidden '}px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs text-zinc-300">Zurücksetzen</button>
-          </div>
-        </div>
-        <div id="filter-fields-wrap" class="${this.mobileFiltersOpen ? 'flex' : 'hidden sm:flex'} flex-wrap items-end gap-2">
+      <div class="${this.mobileFiltersOpen ? 'block' : 'hidden sm:block'} mb-3 sm:mb-4 p-2.5 sm:p-3 bg-zinc-950/70 border border-zinc-800 rounded-lg">
+        ${this.hasActiveSearch() ? `
+        <div class="flex sm:hidden items-center justify-end mb-2 pb-1.5 border-b border-zinc-800/80">
+          <button id="btn-filter-reset-mobile" type="button" title="Filter zurücksetzen" class="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs text-zinc-300">Filter zurücksetzen</button>
+        </div>` : ''}
+        <div id="filter-fields-wrap" class="flex flex-wrap items-end gap-2">
           ${activeDefs.length
             ? `<div class="flex-1 min-w-0 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 items-end">${activeDefs.map(f => this.renderFilterField(f.key)).join('')}</div>`
             : '<div class="flex-1 text-xs text-zinc-500 py-1">Keine Filter eingeblendet – über das Zahnrad aktivieren.</div>'}
@@ -607,36 +612,58 @@ export class JournalController {
   }
 
   renderList() {
+    const activeFilterCount = this.activeFilterCount();
     const unassignedCount = this.rawDocuments.filter(d =>
       d.status !== 'reversed' && (d.fin_document_items || []).some(i => i.account_id === '4990')
     ).length;
 
     this.container.innerHTML = `
       <div class="bg-zinc-900/90 border border-zinc-800 rounded-xl p-3 sm:p-5">
-        <div class="flex flex-wrap justify-between items-center gap-2.5 sm:gap-3 mb-3 sm:mb-4">
-          <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-between sm:justify-start">
-            <span id="doc-count" class="text-xs sm:text-sm text-zinc-300 font-medium">${this.countLabel()}</span>
-            <select id="doc-load-limit" aria-label="Anzahl zu ladender Belege" class="bg-zinc-950 border border-zinc-800 rounded-lg px-2 py-1 text-[11px] sm:text-xs text-zinc-300 focus:outline-none focus:border-emerald-500">
-              <option value="300" ${this.loadLimit === '300' ? 'selected' : ''}>Letzte 300</option>
-              <option value="1000" ${this.loadLimit === '1000' ? 'selected' : ''}>Letzte 1.000</option>
-              <option value="3000" ${this.loadLimit === '3000' ? 'selected' : ''}>Letzte 3.000</option>
-              <option value="all" ${this.loadLimit === 'all' ? 'selected' : ''}>Alle laden</option>
-            </select>
-            <div class="flex bg-zinc-950 p-1 rounded-lg border border-zinc-800 text-[11px] sm:text-xs">
-              <button data-filter="active" class="filter-btn px-2 sm:px-2.5 py-1 rounded ${this.filterMode === 'active' ? 'bg-emerald-600 text-white' : 'text-zinc-400 hover:text-white'}">Aktiv</button>
-              <button data-filter="unassigned" class="filter-btn px-2 sm:px-2.5 py-1 rounded ${this.filterMode === 'unassigned' ? 'bg-amber-600 text-white' : 'text-zinc-400 hover:text-white'}">
-                Klärung 4990 (${unassignedCount})
+        <div class="flex flex-wrap justify-between items-center gap-2 sm:gap-3 mb-2.5 sm:mb-4">
+          <div class="flex flex-wrap items-center gap-1.5 sm:gap-2 w-full sm:w-auto">
+            <div class="flex items-center justify-between gap-2 w-full sm:w-auto">
+              <div class="flex items-center gap-1.5 sm:gap-2 min-w-0">
+                <span id="doc-count" class="text-xs sm:text-sm text-zinc-300 font-medium truncate">${this.countLabel()}</span>
+                <select id="doc-load-limit" aria-label="Anzahl zu ladender Belege" class="bg-zinc-950 border border-zinc-800 rounded-lg px-2 py-1 text-xs text-zinc-300 focus:outline-none focus:border-emerald-500 shrink-0">
+                  <option value="300" ${this.loadLimit === '300' ? 'selected' : ''}>Letzte 300</option>
+                  <option value="1000" ${this.loadLimit === '1000' ? 'selected' : ''}>Letzte 1.000</option>
+                  <option value="3000" ${this.loadLimit === '3000' ? 'selected' : ''}>Letzte 3.000</option>
+                  <option value="all" ${this.loadLimit === 'all' ? 'selected' : ''}>Alle laden</option>
+                </select>
+              </div>
+              <div id="actions-menu-wrap" class="relative sm:hidden shrink-0">
+                <button id="btn-actions-menu" type="button" aria-label="Weitere Aktionen" class="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border ${this.actionsMenuOpen || this.mass.open || this.showRules ? 'border-emerald-500 text-emerald-300' : 'border-zinc-700 text-zinc-200'} text-xs font-bold leading-none transition">⋯</button>
+                <div id="actions-menu-popover" class="${this.actionsMenuOpen ? '' : 'hidden '}absolute right-0 top-full mt-1.5 w-56 z-40 bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl p-1 space-y-0.5">
+                  ${this.hasRules ? `<button type="button" data-action="rules" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs ${this.showRules ? 'bg-zinc-800 text-white' : 'text-zinc-200 hover:bg-zinc-800'} flex items-center justify-between"><span>Regeln</span><span class="text-zinc-400">${this.rules.length}</span></button>` : ''}
+                  <button type="button" data-action="paypal" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs text-sky-300 hover:bg-zinc-800">PayPal-/Amazon-Details</button>
+                  <button type="button" data-action="mass" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs ${this.mass.open ? 'bg-zinc-800 text-white' : 'text-sky-300 hover:bg-zinc-800'}">Massenzuordnung</button>
+                  <button type="button" data-action="reconcile" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs text-emerald-400 hover:bg-zinc-800 font-medium">Umbuchungen abgleichen</button>
+                </div>
+              </div>
+            </div>
+            <div class="flex items-center justify-between gap-1.5 w-full sm:w-auto">
+              <div class="flex bg-zinc-950 p-1 rounded-lg border border-zinc-800 text-xs">
+                <button data-filter="active" class="filter-btn px-2 sm:px-2.5 py-1 rounded ${this.filterMode === 'active' ? 'bg-emerald-600 text-white' : 'text-zinc-400 hover:text-white'}">Aktiv</button>
+                <button data-filter="unassigned" class="filter-btn px-2 sm:px-2.5 py-1 rounded ${this.filterMode === 'unassigned' ? 'bg-amber-600 text-white' : 'text-zinc-400 hover:text-white'}">
+                  <span class="sm:hidden">4990 (${unassignedCount})</span><span class="hidden sm:inline">Klärung 4990 (${unassignedCount})</span>
+                </button>
+                <button data-filter="all" class="filter-btn px-2 sm:px-2.5 py-1 rounded ${this.filterMode === 'all' ? 'bg-zinc-700 text-white' : 'text-zinc-400 hover:text-white'}">
+                  <span class="sm:hidden">Alle</span><span class="hidden sm:inline">Inkl. Stornos</span>
+                </button>
+              </div>
+              <button id="btn-mobile-filters" type="button" class="sm:hidden flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-800/90 hover:bg-zinc-700 border ${activeFilterCount > 0 || this.mobileFiltersOpen ? 'border-emerald-500/60 text-emerald-300' : 'border-zinc-700 text-zinc-300'} text-xs font-medium shrink-0 transition">
+                <span>Filter${activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}</span>
+                <span class="text-[10px] text-zinc-400">${this.mobileFiltersOpen ? '▲' : '▼'}</span>
               </button>
-              <button data-filter="all" class="filter-btn px-2 sm:px-2.5 py-1 rounded ${this.filterMode === 'all' ? 'bg-zinc-700 text-white' : 'text-zinc-400 hover:text-white'}">Inkl. Stornos</button>
             </div>
           </div>
-          <div class="flex flex-wrap gap-1.5 sm:gap-2 w-full sm:w-auto">
-            ${this.hasRules ? `<button id="btn-rules" class="bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700 text-xs sm:text-sm font-medium px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-lg transition">Regeln (${this.rules.length})</button>` : ''}
-            <button id="btn-paypal" class="bg-zinc-800 hover:bg-zinc-700 text-sky-300 border border-zinc-700 text-xs sm:text-sm font-medium px-2.5 sm:px-4 py-1.5 sm:py-2 rounded-lg transition">
+          <div class="hidden sm:flex flex-wrap gap-2 w-auto">
+            ${this.hasRules ? `<button data-action="rules" id="btn-rules" class="journal-action-btn bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700 text-sm font-medium px-3 py-2 rounded-lg transition">Regeln (${this.rules.length})</button>` : ''}
+            <button data-action="paypal" id="btn-paypal" class="journal-action-btn bg-zinc-800 hover:bg-zinc-700 text-sky-300 border border-zinc-700 text-sm font-medium px-4 py-2 rounded-lg transition">
               PayPal-/Amazon-Details
             </button>
-            <button id="btn-mass" class="bg-zinc-800 hover:bg-zinc-700 ${this.mass.open ? 'text-white border-sky-600' : 'text-sky-300 border-zinc-700'} border text-xs sm:text-sm font-medium px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-lg transition">Massenzuordnung</button>
-            <button id="btn-reconcile-transfers" class="bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-medium px-2.5 sm:px-4 py-1.5 sm:py-2 rounded-lg transition">
+            <button data-action="mass" id="btn-mass" class="journal-action-btn bg-zinc-800 hover:bg-zinc-700 ${this.mass.open ? 'text-white border-sky-600' : 'text-sky-300 border-zinc-700'} border text-sm font-medium px-3 py-2 rounded-lg transition">Massenzuordnung</button>
+            <button data-action="reconcile" id="btn-reconcile-transfers" class="journal-action-btn bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium px-4 py-2 rounded-lg transition">
               Umbuchungen abgleichen
             </button>
           </div>
@@ -682,12 +709,27 @@ export class JournalController {
     });
 
     const ppFile = this.container.querySelector('#pp-file');
-    this.container.querySelector('#btn-paypal')?.addEventListener('click', () => ppFile.click());
     ppFile?.addEventListener('change', () => {
       const f = ppFile.files[0];
       if (f) this.loadPaypalFile(f).catch(e => this.onNotify('PayPal-Abgleich fehlgeschlagen: ' + (e.message || e)));
     });
-    this.container.querySelector('#btn-rules')?.addEventListener('click', () => { this.showRules = !this.showRules; this.renderList(); });
+    this.container.querySelector('#btn-actions-menu')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.actionsMenuOpen = !this.actionsMenuOpen;
+      this.container.querySelector('#actions-menu-popover')?.classList.toggle('hidden', !this.actionsMenuOpen);
+    });
+    this.container.querySelectorAll('.journal-action-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        this.actionsMenuOpen = false;
+        this.container.querySelector('#actions-menu-popover')?.classList.add('hidden');
+        switch (btn.dataset.action) {
+          case 'rules': this.showRules = !this.showRules; this.renderList(); break;
+          case 'paypal': ppFile?.click(); break;
+          case 'mass': this.mass.open = !this.mass.open; this.renderList(); break;
+          case 'reconcile': this.reconcileTransfers().catch(e => this.onNotify('Abgleich fehlgeschlagen: ' + (e.message || e))); break;
+        }
+      });
+    });
     this.bindRulesPanel();
     this.container.querySelector('#pp-close')?.addEventListener('click', () => { this.ppResult = null; this.renderList(); });
     this.container.querySelectorAll('.pp-split').forEach(btn => btn.addEventListener('click', () => {
@@ -702,15 +744,11 @@ export class JournalController {
       }
       this.openModal(freshDoc, m.payment);
     }));
-
-    this.container.querySelector('#btn-mass')?.addEventListener('click', () => {
-      this.mass.open = !this.mass.open;
-      this.renderList();
-    });
     if (this.mass.open) this.mountMassPanel();
 
-    this.container.querySelector('#btn-reconcile-transfers')?.addEventListener('click', () => {
-      this.reconcileTransfers().catch(e => this.onNotify('Abgleich fehlgeschlagen: ' + (e.message || e)));
+    this.container.querySelector('#btn-mobile-filters')?.addEventListener('click', () => {
+      this.mobileFiltersOpen = !this.mobileFiltersOpen;
+      this.renderList();
     });
 
     this.bindFilterBar();
@@ -778,11 +816,6 @@ export class JournalController {
       bar.innerHTML = this.renderFilterBar();
       this.bindFilterBar();
     };
-
-    this.container.querySelector('#btn-mobile-filters')?.addEventListener('click', () => {
-      this.mobileFiltersOpen = !this.mobileFiltersOpen;
-      refreshFilterBar();
-    });
 
     this.container.querySelector('#btn-filter-config')?.addEventListener('click', (e) => {
       e.stopPropagation();
