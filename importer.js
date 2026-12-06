@@ -1,5 +1,5 @@
 // importer.js – CSV-Parser & Hauptbuch-Belegbuchung
-import { callWithRetry } from './ledger.js?v=20261206-107';
+import { callWithRetry } from './ledger.js?v=20261206-108';
 
 export const BANK_PROFILES = {
   dkb_giro: {
@@ -433,6 +433,9 @@ export class BankImporter {
         for (const doc of data || []) {
           const bankItem = (doc.fin_document_items || []).find(i => String(i.account_id) === String(targetBankAccountId));
           if (!bankItem) continue;
+          const itemDescs = (doc.fin_document_items || [])
+            .map(i => i.description)
+            .filter(desc => desc && desc !== 'Split-Buchung Bankseite');
           existingDocs.push({
             id: doc.id,
             posting_date: doc.posting_date,
@@ -440,7 +443,7 @@ export class BankImporter {
             account_id: String(bankItem.account_id),
             amount: Number(bankItem.amount),
             counterparty: doc.fin_merchants?.name || '',
-            description: bankItem.description || ''
+            description: [...new Set(itemDescs)].join(' ')
           });
         }
         if (!data || data.length < 1000) break;

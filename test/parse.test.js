@@ -200,12 +200,14 @@ const P = require('../parse.js');
   // --- Dublettenprüfung (CSV-Import-Vorabprüfung, 1-zu-1) ---
   const existingForImport = [
     { id: 'ex1', posting_date: '2026-12-01', account_id: '1010', amount: -3.50, counterparty: 'Bäcker', description: 'Kaffee', status: 'cleared' },
-    { id: 'ex2', posting_date: '2026-12-02', account_id: '2110', amount: -19.99, counterparty: 'Netflix', description: 'Abo', status: 'cleared' }
+    { id: 'ex2', posting_date: '2026-12-02', account_id: '2110', amount: -19.99, counterparty: 'Netflix', description: 'Abo', status: 'cleared' },
+    { id: 'ex3', posting_date: '2026-12-02', account_id: '1010', amount: -6.40, counterparty: 'REWE Markt', description: 'Einkauf', status: 'cleared' }
   ];
   const importCandidates = [
-    { idx: 0, tx: { postingDate: '2026-12-02', amount: -3.50, counterparty: 'Bäckerei', purpose: 'Kaffee' } },
+    { idx: 0, tx: { postingDate: '2026-12-02', amount: -3.50, counterparty: 'Bäckerei', purpose: 'Brötchen' } }, // "Bäcker" in "Bäckerei" -> Treffer
     { idx: 1, tx: { postingDate: '2026-12-02', amount: -3.50, counterparty: 'Bäckerei', purpose: 'Kaffee 2' } }, // 2. Kaffee am selben Tag -> kein 2. Partner in DB!
-    { idx: 2, tx: { postingDate: '2026-12-02', amount: -19.99, counterparty: 'Netflix', purpose: 'Abo' } }       // anderes Konto (1010 vs 2110) -> kein Treffer
+    { idx: 2, tx: { postingDate: '2026-12-02', amount: -19.99, counterparty: 'Netflix', purpose: 'Abo' } },      // anderes Konto (1010 vs 2110) -> kein Treffer
+    { idx: 3, tx: { postingDate: '2026-12-02', amount: -6.40, counterparty: 'ALDI SÜD', purpose: 'Filiale 123' } } // gleicher Betrag/Datum, anderer Text -> kein Treffer
   ];
   const impMatches = P.findImportDuplicates(importCandidates, existingForImport, { bankAccountId: '1010' });
   assert.strictEqual(impMatches.length, 1);

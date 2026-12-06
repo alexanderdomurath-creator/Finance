@@ -392,9 +392,13 @@
   }
 
   function hasTextOverlap(a, b) {
-    const wordsA = String(a || '').toLowerCase().split(/[^a-z0-9äöüß]+/).filter(w => w.length >= 4);
+    const words = s => String(s || '').toLowerCase().split(/[^a-z0-9äöüß]+/).filter(w => w.length >= 4);
+    const wordsA = words(a);
+    const wordsB = words(b);
+    if (!wordsA.length || !wordsB.length) return null;
+    const aLow = String(a || '').toLowerCase();
     const bLow = String(b || '').toLowerCase();
-    return wordsA.some(w => bLow.includes(w));
+    return wordsA.some(w => bLow.includes(w)) || wordsB.some(w => aLow.includes(w));
   }
 
   function findImportDuplicates(candidates, existingDocs, options = {}) {
@@ -426,7 +430,9 @@
         const diff = dayDiff(parseDate(d.posting_date), txDate);
         if (diff > maxDays) continue;
         const docText = `${d.counterparty || ''} ${d.description || ''}`;
-        const score = (maxDays - diff) * 10 + (hasTextOverlap(txText, docText) ? 5 : 0);
+        const overlap = hasTextOverlap(txText, docText);
+        if (overlap === false) continue;
+        const score = (maxDays - diff) * 10 + (overlap ? 5 : 0);
         if (score > bestScore) {
           bestScore = score;
           best = d;
