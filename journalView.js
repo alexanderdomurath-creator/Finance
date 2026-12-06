@@ -1,8 +1,8 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { decodeFileSmart } from './importer.js?v=88';
-import { confirmDialog } from './confirmDialog.js?v=88';
-import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=88';
-import { makePicker, closePicker } from './picker.js?v=88';
+import { decodeFileSmart } from './importer.js?v=90';
+import { confirmDialog } from './confirmDialog.js?v=90';
+import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=90';
+import { makePicker, closePicker } from './picker.js?v=90';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v1';

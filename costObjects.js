@@ -7,6 +7,7 @@ const INPUT = 'bg-zinc-950 border border-zinc-800 rounded px-3 py-2 text-sm text
 const BTN = 'bg-emerald-600 hover:bg-emerald-500 rounded px-3 py-2 text-sm text-white font-medium disabled:opacity-40 disabled:cursor-not-allowed';
 
 const TYPES = { COST_CENTER: 'Kostenstelle', INTERNAL_ORDER: 'Innenauftrag', PROFIT_CENTER: 'Profit Center' };
+const groupTitle = (type, label) => `${label}${type === 'COST_CENTER' ? 'n' : type === 'INTERNAL_ORDER' ? 'äge' : ''}`;
 const STATUS = {
   PLANNED: { label: 'Geplant', cls: 'bg-zinc-800 text-zinc-300 border-zinc-700' },
   ACTIVE: { label: 'Aktiv', cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' },
@@ -76,7 +77,17 @@ export class CostObjectController {
       .map(o => `<option value="${esc(o.id)}" ${e?.parent_cost_object_id === o.id ? 'selected' : ''}>${esc(o.code)} – ${esc(o.name)}</option>`).join('');
     const statusOpts = Object.entries(STATUS).map(([k, v]) => `<option value="${k}" ${(e?.status || 'ACTIVE') === k ? 'selected' : ''}>${v.label}</option>`).join('');
 
+    const anchorBar = `
+      <nav aria-label="Kontierungsobjekte" class="sticky top-2 z-20 mb-4 flex flex-wrap items-center gap-1.5 p-1.5 rounded-xl bg-zinc-900/95 backdrop-blur border border-zinc-800 shadow-sm">
+        <span class="text-xs text-zinc-500 px-2">Springen zu:</span>
+        ${Object.entries(TYPES).map(([type, label]) => {
+          const count = this.objects.filter(o => o.type === type).length;
+          return `<button type="button" data-co-jump="co-group-${type}" class="px-2.5 py-1 rounded-lg text-xs font-medium bg-zinc-800/80 hover:bg-zinc-700 text-zinc-200 border border-zinc-700/70 transition">${groupTitle(type, label)} <span class="text-zinc-400 font-mono">(${count})</span></button>`;
+        }).join('')}
+      </nav>`;
+
     this.container.innerHTML = `
+      ${anchorBar}
       <div class="${CARD} mb-4">
         <h2 class="font-medium mb-3">${e ? `Bearbeiten: ${esc(e.code)}` : 'Neues Kontierungsobjekt'}</h2>
         <div class="grid grid-cols-2 sm:grid-cols-6 gap-2">
@@ -104,8 +115,8 @@ export class CostObjectController {
   renderGroup(type, label) {
     const rows = this.objects.filter(o => o.type === type);
     return `
-      <div class="${CARD} mb-4">
-        <h2 class="font-medium mb-2">${label}${type === 'COST_CENTER' ? 'n' : type === 'INTERNAL_ORDER' ? 'äge' : ''} (${rows.length})</h2>
+      <div id="co-group-${type}" class="${CARD} mb-4 scroll-mt-16">
+        <h2 class="font-medium mb-2">${groupTitle(type, label)} (${rows.length})</h2>
         <div class="divide-y divide-zinc-800/80">
           ${rows.length ? rows.map(o => this.renderRow(o)).join('') : '<p class="text-sm text-zinc-500 py-2">Noch keine angelegt.</p>'}
         </div>
@@ -163,6 +174,9 @@ export class CostObjectController {
     });
     this.container.querySelectorAll('[data-co-status]').forEach(b => b.onclick = () =>
       this.setStatus(b.dataset.coStatus, b.dataset.to).catch(e => this.onNotify('Status ändern fehlgeschlagen: ' + (e.message || e))));
+    this.container.querySelectorAll('[data-co-jump]').forEach(b => b.onclick = () => {
+      this.container.querySelector('#' + b.dataset.coJump)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
     this.container.querySelectorAll('[data-co-del]').forEach(b => b.onclick = () =>
       this.remove(b.dataset.coDel).catch(e => this.onNotify('Löschen fehlgeschlagen: ' + (e.message || e))));
   }

@@ -1,13 +1,13 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
-import { LedgerService, diag } from './ledger.js?v=88';
-import { BankImporter, BANK_PROFILES } from './importer.js?v=88';
-import { JournalController } from './journalView.js?v=88';
-import { DashboardController } from './dashboard.js?v=88';
-import { CostObjectController } from './costObjects.js?v=88';
-import { AssetsController } from './assetsView.js?v=88';
-import { CarbonController } from './carbonView.js?v=88';
-import { showDrilldown } from './drilldown.js?v=88';
-import { AI_DEFAULTS, getAiConfig, setAiConfig, clearAiConfig } from './aiSuggest.js?v=88';
+import { LedgerService, diag } from './ledger.js?v=90';
+import { BankImporter, BANK_PROFILES } from './importer.js?v=90';
+import { JournalController } from './journalView.js?v=90';
+import { DashboardController } from './dashboard.js?v=90';
+import { CostObjectController } from './costObjects.js?v=90';
+import { AssetsController } from './assetsView.js?v=90';
+import { CarbonController } from './carbonView.js?v=90';
+import { showDrilldown } from './drilldown.js?v=90';
+import { AI_DEFAULTS, getAiConfig, setAiConfig, clearAiConfig } from './aiSuggest.js?v=90';
 
 const SUPABASE_URL = 'https://odaxtofsxgzptrmwmpge.supabase.co';           // gleiches Projekt wie Fuel & Flow
 const SUPABASE_ANON_KEY = 'sb_publishable_g6QltrJ_o277vLibdAx8AQ_XY74jXcq'; // publishable Key, Schutz liegt in RLS
@@ -104,7 +104,41 @@ const TAB_OFF = TAB_BASE + 'border-transparent text-zinc-400 hover:text-zinc-200
 const MORE_ITEM_BASE = 'tab tab-more w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left transition ';
 const MORE_ITEM_ON = MORE_ITEM_BASE + 'bg-emerald-500/15 text-emerald-300 font-medium';
 const MORE_ITEM_OFF = MORE_ITEM_BASE + 'text-zinc-300 hover:bg-zinc-800';
-const MORE_TABS = new Set(['co', 'co2', 'accounts']);
+
+const NAV_STORAGE_KEY = 'stash.navConfig.v1';
+const NAV_ITEMS = [
+  { id: 'dash', label: 'Übersicht', icon: '<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>' },
+  { id: 'tx', label: 'Buchungen', icon: '<path d="M4 6h16M4 12h16M4 18h10"/>' },
+  { id: 'import', label: 'Import', icon: '<path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/>' },
+  { id: 'depot', label: 'Depot', icon: '<path d="M3 17l6-6 4 4 8-8"/>' },
+  { id: 'assets', label: 'Sachwerte', icon: '<path d="M21 16V8a2 2 0 00-1-1.73l-7-4a2 2 0 00-2 0l-7 4A2 2 0 003 8v8a2 2 0 001 1.73l7 4a2 2 0 002 0l7-4A2 2 0 0021 16z"/>' },
+  { id: 'co', label: 'Kontierung', icon: '<path d="M7 7h10M7 12h6M5 4h14a2 2 0 012 2v12a2 2 0 01-2 2H5a2 2 0 01-2-2V6a2 2 0 012-2z"/>' },
+  { id: 'co2', label: 'CO₂e', icon: '<path d="M11 20A7 7 0 019.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10z"/><path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"/>' },
+  { id: 'accounts', label: 'Konten', icon: '<path d="M4 19.5A2.5 2.5 0 016.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 014 19.5v-15A2.5 2.5 0 016.5 2z"/>' }
+];
+const NAV_BY_ID = Object.fromEntries(NAV_ITEMS.map(x => [x.id, x]));
+const NAV_DEFAULT = { order: NAV_ITEMS.map(x => x.id), more: ['co', 'co2', 'accounts'] };
+
+function loadNavConfig() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(NAV_STORAGE_KEY) || 'null');
+    if (raw && Array.isArray(raw.order)) {
+      const seen = new Set();
+      const order = raw.order.filter(id => NAV_BY_ID[id] && !seen.has(id) && seen.add(id));
+      for (const it of NAV_ITEMS) if (!seen.has(it.id)) order.push(it.id);
+      const more = Array.isArray(raw.more) ? raw.more.filter(id => NAV_BY_ID[id]) : NAV_DEFAULT.more.slice();
+      return { order, more };
+    }
+  } catch { /* Fallback auf Standard */ }
+  return { order: NAV_DEFAULT.order.slice(), more: NAV_DEFAULT.more.slice() };
+}
+
+function saveNavConfig(cfg) {
+  try { localStorage.setItem(NAV_STORAGE_KEY, JSON.stringify(cfg)); } catch { /* ignore */ }
+}
+
+let navConfig = loadNavConfig();
+let openBadgeCount = 0;
 
 function closeMoreMenu() {
   const menu = $('tabs-more-menu');
@@ -113,36 +147,180 @@ function closeMoreMenu() {
   if (btn) btn.setAttribute('aria-expanded', 'false');
 }
 
-document.querySelectorAll('.tab').forEach(b => b.onclick = () => {
-  closeMoreMenu();
-  currentTab = b.dataset.tab;
-  render();
+function applyOpenBadge() {
+  const badge = $('tx-open-badge');
+  if (!badge) return;
+  if (openBadgeCount > 0) {
+    badge.textContent = openBadgeCount > 99 ? '99+' : String(openBadgeCount);
+    badge.classList.remove('hidden');
+  } else {
+    badge.classList.add('hidden');
+  }
+}
+
+function updateTabStates() {
+  const moreSet = new Set(navConfig.more);
+  document.querySelectorAll('#tabs .tab').forEach(b => {
+    const on = b.dataset.tab === currentTab;
+    b.className = b.classList.contains('tab-more') ? (on ? MORE_ITEM_ON : MORE_ITEM_OFF) : (on ? TAB_ON : TAB_OFF);
+  });
+  const moreBtnEl = $('tabs-more-btn');
+  if (moreBtnEl) {
+    const moreOn = moreSet.has(currentTab);
+    moreBtnEl.className = 'flex items-center gap-1 px-2.5 py-1.5 rounded-xl font-medium transition border ' +
+      (moreOn ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30 shadow-sm' : 'border-transparent text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/60');
+  }
+}
+
+function renderNav() {
+  const nav = $('tabs');
+  if (!nav) return;
+  const moreSet = new Set(navConfig.more);
+  const primary = navConfig.order.filter(id => !moreSet.has(id)).map(id => NAV_BY_ID[id]);
+  const more = navConfig.order.filter(id => moreSet.has(id)).map(id => NAV_BY_ID[id]);
+
+  const iconSvg = (d) => `<svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+  const primaryHtml = primary.map(it => `
+    <button type="button" data-tab="${it.id}" class="${TAB_OFF}">
+      ${iconSvg(it.icon)}
+      <span>${esc(it.label)}</span>
+      ${it.id === 'tx' ? '<span id="tx-open-badge" class="hidden ml-0.5 px-1.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 text-[11px] leading-none font-mono"></span>' : ''}
+    </button>`).join('');
+
+  const moreHtml = more.length ? `
+    <div class="relative" id="tabs-more-wrap">
+      <button type="button" id="tabs-more-btn" aria-expanded="false" aria-haspopup="menu" class="flex items-center gap-1 px-2.5 py-1.5 rounded-xl font-medium transition border border-transparent text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/60">
+        <span>Mehr</span>
+        <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg>
+      </button>
+      <div id="tabs-more-menu" role="menu" class="hidden absolute left-0 mt-1.5 w-44 rounded-xl bg-zinc-900 border border-zinc-800 shadow-xl p-1 z-30">
+        ${more.map(it => `
+          <button type="button" data-tab="${it.id}" role="menuitem" class="${MORE_ITEM_OFF}">
+            ${iconSvg(it.icon)}
+            <span>${esc(it.label)}</span>
+            ${it.id === 'tx' ? '<span id="tx-open-badge" class="hidden ml-auto px-1.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 text-[11px] leading-none font-mono"></span>' : ''}
+          </button>`).join('')}
+      </div>
+    </div>` : '';
+
+  nav.innerHTML = `
+    <div class="inline-flex flex-wrap items-center gap-1 max-w-full p-1 rounded-2xl bg-zinc-900/90 border border-zinc-800/90 shadow-sm">
+      ${primaryHtml}
+      ${moreHtml}
+      <button type="button" id="tabs-gear-btn" title="Navigation anpassen" aria-label="Navigation anpassen" class="p-1.5 rounded-xl text-zinc-500 hover:text-zinc-200 hover:bg-zinc-800/60 transition">
+        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
+      </button>
+    </div>`;
+
+  nav.querySelectorAll('.tab').forEach(b => b.onclick = () => {
+    closeMoreMenu();
+    currentTab = b.dataset.tab;
+    render();
+  });
+
+  const moreBtn = $('tabs-more-btn');
+  const moreMenu = $('tabs-more-menu');
+  if (moreBtn && moreMenu) {
+    moreBtn.onclick = (e) => {
+      e.stopPropagation();
+      const opening = moreMenu.classList.contains('hidden');
+      if (opening) {
+        const rect = moreBtn.getBoundingClientRect();
+        const alignRight = rect.left + 176 > window.innerWidth - 8;
+        moreMenu.classList.toggle('right-0', alignRight);
+        moreMenu.classList.toggle('left-0', !alignRight);
+        moreMenu.classList.remove('hidden');
+        moreBtn.setAttribute('aria-expanded', 'true');
+      } else {
+        closeMoreMenu();
+      }
+    };
+  }
+  const gearBtn = $('tabs-gear-btn');
+  if (gearBtn) gearBtn.onclick = () => { closeMoreMenu(); openNavConfigModal(); };
+
+  updateTabStates();
+  applyOpenBadge();
+}
+
+function renderNavConfigList() {
+  const list = $('nav-config-list');
+  if (!list) return;
+  const moreSet = new Set(navConfig.more);
+  list.innerHTML = navConfig.order.map((id, idx) => {
+    const it = NAV_BY_ID[id];
+    const inMore = moreSet.has(id);
+    return `
+      <div class="flex items-center justify-between gap-2 py-2">
+        <div class="flex items-center gap-2 min-w-0 text-sm text-zinc-200">
+          <svg class="w-4 h-4 shrink-0 text-zinc-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${it.icon}</svg>
+          <span class="truncate">${esc(it.label)}</span>
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button type="button" data-nav-toggle="${id}" class="px-2 py-1 text-xs rounded-lg border transition ${inMore ? 'bg-zinc-800 border-zinc-700 text-zinc-300 hover:bg-zinc-700' : 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/25'}">
+            ${inMore ? 'Mehr' : 'Leiste'}
+          </button>
+          <button type="button" data-nav-up="${id}" ${idx === 0 ? 'disabled' : ''} aria-label="Nach oben" class="px-2 py-1 text-xs rounded-lg border border-zinc-800 bg-zinc-950 text-zinc-300 hover:bg-zinc-800 disabled:opacity-30 disabled:cursor-not-allowed">↑</button>
+          <button type="button" data-nav-down="${id}" ${idx === navConfig.order.length - 1 ? 'disabled' : ''} aria-label="Nach unten" class="px-2 py-1 text-xs rounded-lg border border-zinc-800 bg-zinc-950 text-zinc-300 hover:bg-zinc-800 disabled:opacity-30 disabled:cursor-not-allowed">↓</button>
+        </div>
+      </div>`;
+  }).join('');
+
+  const applyChange = () => {
+    saveNavConfig(navConfig);
+    renderNav();
+    renderNavConfigList();
+  };
+  list.querySelectorAll('[data-nav-toggle]').forEach(b => b.onclick = () => {
+    const id = b.dataset.navToggle;
+    const set = new Set(navConfig.more);
+    if (set.has(id)) set.delete(id); else set.add(id);
+    navConfig.more = navConfig.order.filter(x => set.has(x));
+    applyChange();
+  });
+  const move = (id, dir) => {
+    const i = navConfig.order.indexOf(id);
+    const j = i + dir;
+    if (i < 0 || j < 0 || j >= navConfig.order.length) return;
+    [navConfig.order[i], navConfig.order[j]] = [navConfig.order[j], navConfig.order[i]];
+    applyChange();
+  };
+  list.querySelectorAll('[data-nav-up]').forEach(b => b.onclick = () => move(b.dataset.navUp, -1));
+  list.querySelectorAll('[data-nav-down]').forEach(b => b.onclick = () => move(b.dataset.navDown, 1));
+}
+
+function openNavConfigModal() {
+  const modal = $('nav-config-modal');
+  if (!modal) return;
+  renderNavConfigList();
+  modal.classList.remove('hidden');
+}
+
+function closeNavConfigModal() {
+  $('nav-config-modal')?.classList.add('hidden');
+}
+
+$('nav-config-close')?.addEventListener('click', closeNavConfigModal);
+$('nav-config-x')?.addEventListener('click', closeNavConfigModal);
+$('nav-config-modal')?.addEventListener('click', (e) => {
+  if (e.target.id === 'nav-config-modal') closeNavConfigModal();
+});
+$('nav-config-reset')?.addEventListener('click', () => {
+  navConfig = { order: NAV_DEFAULT.order.slice(), more: NAV_DEFAULT.more.slice() };
+  saveNavConfig(navConfig);
+  renderNav();
+  renderNavConfigList();
+  toast('Navigation zurückgesetzt');
 });
 
-const moreBtn = $('tabs-more-btn');
-const moreMenu = $('tabs-more-menu');
-if (moreBtn && moreMenu) {
-  moreBtn.onclick = (e) => {
-    e.stopPropagation();
-    const opening = moreMenu.classList.contains('hidden');
-    if (opening) {
-      const rect = moreBtn.getBoundingClientRect();
-      const alignRight = rect.left + 176 > window.innerWidth - 8;
-      moreMenu.classList.toggle('right-0', alignRight);
-      moreMenu.classList.toggle('left-0', !alignRight);
-      moreMenu.classList.remove('hidden');
-      moreBtn.setAttribute('aria-expanded', 'true');
-    } else {
-      closeMoreMenu();
-    }
-  };
-  document.addEventListener('click', (e) => {
-    if (!e.target.closest('#tabs-more-wrap')) closeMoreMenu();
-  });
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') closeMoreMenu();
-  });
-}
+document.addEventListener('click', (e) => {
+  if (!e.target.closest('#tabs-more-wrap')) closeMoreMenu();
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') { closeMoreMenu(); closeNavConfigModal(); }
+});
+
+renderNav();
 
 let _openBadgeReq = 0;
 async function refreshOpenBadge() {
@@ -154,12 +332,8 @@ async function refreshOpenBadge() {
       .select('id', { count: 'exact', head: true })
       .eq('status', 'open');
     if (error || reqId !== _openBadgeReq) return;
-    if (count > 0) {
-      badge.textContent = count > 99 ? '99+' : String(count);
-      badge.classList.remove('hidden');
-    } else {
-      badge.classList.add('hidden');
-    }
+    openBadgeCount = count || 0;
+    applyOpenBadge();
   } catch { /* Badge ist rein informativ */ }
 }
 
@@ -190,16 +364,7 @@ function getPaymentAccounts() {
 // ---------- Rendering ----------
 function render() {
   closeMoreMenu();
-  document.querySelectorAll('.tab').forEach(b => {
-    const on = b.dataset.tab === currentTab;
-    b.className = b.classList.contains('tab-more') ? (on ? MORE_ITEM_ON : MORE_ITEM_OFF) : (on ? TAB_ON : TAB_OFF);
-  });
-  const moreBtnEl = $('tabs-more-btn');
-  if (moreBtnEl) {
-    const moreOn = MORE_TABS.has(currentTab);
-    moreBtnEl.className = 'flex items-center gap-1 px-2.5 py-1.5 rounded-xl font-medium transition border ' +
-      (moreOn ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30 shadow-sm' : 'border-transparent text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/60');
-  }
+  updateTabStates();
   refreshOpenBadge();
   // Dashboard-Daten verwerfen, sobald man den Tab verlässt (Import/Umbuchen ändert das Hauptbuch) → beim Zurückkehren frisch laden
   if (currentTab !== 'dash') dashboard.docs = null;
