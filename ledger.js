@@ -364,6 +364,66 @@ export class LedgerService {
   }
 
   /**
+   * Stornierten Beleg für "Rückgängig" wiederherstellen (Storno-Prinzip: neuer Beleg mit p_raw_hash: null).
+   */
+  async restoreDocument(snapshot) {
+    if (!snapshot) throw new Error('Beleg-Snapshot fehlt.');
+    const origItems = [...(snapshot.items || [])].sort((a, b) => (a.line_no ?? 0) - (b.line_no ?? 0));
+    if (!origItems.length) throw new Error('Beleg-Snapshot enthält keine Positionen.');
+    const items = origItems.map(i => ({
+      account_id: i.account_id,
+      amount: Number(Number(i.amount).toFixed(2)),
+      description: i.description || ''
+    }));
+    const debitSum = items.reduce((s, i) => s + (i.amount > 0 ? i.amount : 0), 0);
+    const totalAmount = Number((snapshot.total_amount ?? debitSum).toFixed(2));
+    const status = snapshot.status === 'open' ? 'open' : 'cleared';
+
+    const { data, error } = await callWithRetry(
+      () => this.sb.rpc('fin_post_document', {
+        p_doc_date: snapshot.doc_date,
+        p_posting_date: snapshot.posting_date,
+        p_merchant_id: snapshot.merchant_id || null,
+        p_total_amount: totalAmount,
+        p_status: status,
+        p_source: snapshot.source || 'csv',
+        p_raw_hash: null,
+        p_ember_receipt_id: snapshot.ember_receipt_id || null,
+        p_items: items
+      }),
+      { timeoutMs: 20000, retries: 0, label: 'Beleg wiederherstellen' }
+    );
+    if (error) throw error;
+
+    if (snapshot.source === 'ember_receipt' && snapshot.replaced_doc_id) {
+      const { error: lErr } = await this.sb.from('fin_receipt_lines').update({ document_id: data }).eq('document_id', snapshot.replaced_doc_id);
+      if (lErr) diag.add('Bon-Positionen nicht zurückgehängt: ' + (lErr.message || lErr));
+    }
+
+    if (origItems.some(i => i.cost_object_id || (i.accrual_months || 1) > 1)) {
+      const { data: newDoc, error: readErr } = await callWithRetry(
+        () => this.sb.from('fin_documents').select('id, fin_document_items ( id, line_no )').eq('id', data).single(),
+        { timeoutMs: 12000, retries: 1, label: 'Positionen lesen' }
+      );
+      if (readErr) throw readErr;
+      const newItems = [...(newDoc?.fin_document_items || [])].sort((a, b) => a.line_no - b.line_no);
+      for (let i = 0; i < origItems.length; i++) {
+        const src = origItems[i];
+        const dst = newItems[i];
+        if (!dst || (!src.cost_object_id && !((src.accrual_months || 1) > 1))) continue;
+        const { error: upErr } = await callWithRetry(
+          () => this.sb.from('fin_document_items')
+            .update({ cost_object_id: src.cost_object_id || null, accrual_months: src.accrual_months || 1 })
+            .eq('id', dst.id),
+          { timeoutMs: 12000, retries: 1, label: 'Kontierung wiederherstellen' }
+        );
+        if (upErr) throw upErr;
+      }
+    }
+    return data;
+  }
+
+  /**
    * CO-Kontierung: setzt cost_object_id / accrual_months auf den Positionen eines neuen Belegs.
    * Positionsreihenfolge = [Bankzeile, ...newSplits] (nach line_no). Ohne Kontierung kein Request.
    * Ein Fehler (z. B. Spalte fehlt) wird als Hinweis geworfen; die Buchung selbst bleibt bestehen.

@@ -55,8 +55,21 @@ export class JournalController {
     this.historyIndex = null;       // Zwischenspeicher für Historien-Vorschläge (FinSuggest)
     this.selectedDocIds = new Set();
     this._bulkReversing = false;
+    this.undoStack = [];
+    this._undoing = false;
     this.bindModalEvents();
     if (typeof document !== 'undefined') {
+      document.addEventListener('keydown', (e) => {
+        if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z') {
+          const tag = document.activeElement?.tagName;
+          if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || document.activeElement?.isContentEditable) return;
+          const modalOpen = !document.getElementById('doc-modal')?.classList.contains('hidden');
+          const journalVisible = this.container && this.container.offsetParent !== null;
+          if (modalOpen || !journalVisible || !this.undoStack.length || this._undoing) return;
+          e.preventDefault();
+          this.undoLastAction().catch(err => this.onNotify('Rückgängig fehlgeschlagen: ' + (err.message || err)));
+        }
+      });
       document.addEventListener('click', (e) => {
         if (this.filterConfigOpen && !e.target.closest('#filter-config-wrap')) {
           this.filterConfigOpen = false;
@@ -654,6 +667,7 @@ export class JournalController {
     let failed = 0;
     let firstErr = null;
     let nextIdx = 0;
+    const revertedSnaps = [];
 
     this.updateSelectionUi(`Storniere 0 von ${n}…`);
     this.setJournalProgress(0, `Storniere 0 von ${n} Belegen…`);
@@ -662,9 +676,11 @@ export class JournalController {
       await Promise.all(Array.from({ length: workers }, async () => {
         while (nextIdx < n) {
           const id = ids[nextIdx++];
+          const docSnap = rawById.get(id) ? this.snapshotDoc(rawById.get(id)) : null;
           try {
             await this.ledger.reverseDocument(id);
             this.selectedDocIds.delete(id);
+            if (docSnap) revertedSnaps.push(docSnap);
             ok++;
           } catch (e) {
             if (/bereits storniert|already reversed/i.test(e?.message || '')) {
@@ -686,6 +702,12 @@ export class JournalController {
       this._bulkReversing = false;
     }
 
+    if (revertedSnaps.length) {
+      this.pushUndo({
+        label: revertedSnaps.length === 1 ? 'Beleg storniert' : `${revertedSnaps.length} Belege storniert`,
+        recreateDocs: revertedSnaps
+      });
+    }
     await this.refresh();
     this.setJournalProgress(null);
     if (failed === 0) {
@@ -699,6 +721,111 @@ export class JournalController {
   getAccountName(id) {
     const acc = this.accounts.find(a => a.id === id);
     return acc ? `${acc.id} ${acc.name}` : id;
+  }
+
+  snapshotDoc(doc, replacedDocId = null) {
+    if (!doc) return null;
+    const items = [...(doc.fin_document_items || [])]
+      .sort((a, b) => (a.line_no ?? 0) - (b.line_no ?? 0))
+      .map(i => ({
+        line_no: i.line_no ?? 0,
+        account_id: i.account_id,
+        amount: Number(i.amount),
+        description: i.description || '',
+        cost_object_id: i.cost_object_id || null,
+        accrual_months: i.accrual_months || 1
+      }));
+    return {
+      doc_date: doc.doc_date,
+      posting_date: doc.posting_date,
+      merchant_id: doc.merchant_id ?? doc.fin_merchants?.id ?? null,
+      total_amount: doc.total_amount,
+      status: doc.status === 'open' ? 'open' : 'cleared',
+      source: doc.source || 'csv',
+      ember_receipt_id: doc.ember_receipt_id || null,
+      replaced_doc_id: replacedDocId || null,
+      items
+    };
+  }
+
+  pushUndo(entry) {
+    if (!entry) return;
+    this.undoStack.push(entry);
+    if (this.undoStack.length > 20) this.undoStack.shift();
+    this.updateUndoUi();
+  }
+
+  updateUndoUi() {
+    const count = this.undoStack.length;
+    const last = count ? this.undoStack[count - 1] : null;
+    const title = this._undoing
+      ? 'Wird rückgängig gemacht…'
+      : last ? `Rückgängig: ${last.label} (Strg+Z)` : 'Nichts zum Rückgängigmachen';
+    const desktopBtn = this.container?.querySelector('#btn-undo');
+    if (desktopBtn) {
+      desktopBtn.disabled = this._undoing || count === 0;
+      desktopBtn.title = title;
+      desktopBtn.textContent = this._undoing ? 'Rückgängig…' : (count > 0 ? `↩ Rückgängig (${count})` : '↩ Rückgängig');
+    }
+    const mobileBtn = this.container?.querySelector('#btn-undo-mobile');
+    if (mobileBtn) {
+      mobileBtn.disabled = this._undoing || count === 0;
+      mobileBtn.title = title;
+      const countSpan = mobileBtn.querySelector('.undo-count');
+      if (countSpan) countSpan.textContent = count > 0 ? String(count) : '';
+    }
+  }
+
+  async undoLastAction() {
+    if (this._undoing || !this.undoStack.length) return;
+    const entry = this.undoStack[this.undoStack.length - 1];
+    this._undoing = true;
+    this.updateUndoUi();
+    try {
+      const revIds = entry.reverseDocIds || [];
+      const recDocs = entry.recreateDocs || [];
+      const coItems = entry.restoreCoItems || [];
+      const total = Math.max(1, revIds.length + recDocs.length + coItems.length);
+      let done = 0;
+      const step = (msg) => {
+        done++;
+        this.setJournalProgress(Math.min(95, Math.round((done / total) * 95)), msg);
+      };
+
+      this.setJournalProgress(0, `Rückgängig: ${entry.label}…`);
+
+      for (const id of revIds) {
+        try {
+          await this.ledger.reverseDocument(id);
+        } catch (e) {
+          if (!/bereits storniert|already reversed/i.test(e?.message || '')) throw e;
+        }
+        step('Neue Buchung storniert…');
+      }
+
+      for (const snap of recDocs) {
+        await this.ledger.restoreDocument(snap);
+        step('Ursprungsbeleg wiederhergestellt…');
+      }
+
+      for (const item of coItems) {
+        const { error } = await this.sb
+          .from('fin_document_items')
+          .update({ cost_object_id: item.cost_object_id || null, accrual_months: item.accrual_months || 1 })
+          .eq('id', item.id);
+        if (error) throw error;
+        step('Kontierung zurückgesetzt…');
+      }
+
+      this.undoStack.pop();
+      this.setJournalProgress(98, 'Belege werden aktualisiert…');
+      await this.refresh();
+      this.onNotify(`Rückgängig gemacht: ${entry.label}`);
+    } finally {
+      this._undoing = false;
+      this.setJournalProgress(null);
+      this.updateUndoUi();
+    }
   }
 
   renderList() {
@@ -725,6 +852,7 @@ export class JournalController {
                 <button id="btn-actions-menu" type="button" aria-label="Weitere Aktionen" class="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border ${this.actionsMenuOpen || this.mass.open || this.showRules ? 'border-emerald-500 text-emerald-300' : 'border-zinc-700 text-zinc-200'} text-xs font-bold leading-none transition">⋯</button>
                 <div id="actions-menu-popover" class="${this.actionsMenuOpen ? '' : 'hidden '}absolute right-0 top-full mt-1.5 w-56 z-40 bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl p-1 space-y-0.5">
                   ${this.hasRules ? `<button type="button" data-action="rules" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs ${this.showRules ? 'bg-zinc-800 text-white' : 'text-zinc-200 hover:bg-zinc-800'} flex items-center justify-between"><span>Regeln</span><span class="text-zinc-400">${this.rules.length}</span></button>` : ''}
+                  <button type="button" data-action="undo" id="btn-undo-mobile" ${this._undoing || !this.undoStack.length ? 'disabled' : ''} class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs text-zinc-200 hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-between"><span>↩ Rückgängig</span><span class="undo-count text-zinc-400">${this.undoStack.length || ''}</span></button>
                   <button type="button" data-action="paypal" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs text-sky-300 hover:bg-zinc-800">PayPal / Amazon / DB</button>
                   <button type="button" data-action="mass" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs ${this.mass.open ? 'bg-zinc-800 text-white' : 'text-sky-300 hover:bg-zinc-800'}">Massenzuordnung</button>
                   <button type="button" data-action="dedupe" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs ${this.dedupe ? 'bg-zinc-800 text-white' : 'text-amber-300 hover:bg-zinc-800'}">Dubletten prüfen</button>
@@ -749,6 +877,7 @@ export class JournalController {
             </div>
           </div>
           <div class="hidden sm:flex flex-wrap gap-2 w-auto">
+            <button data-action="undo" id="btn-undo" type="button" ${this._undoing || !this.undoStack.length ? 'disabled' : ''} title="${esc(this.undoStack.length ? `Rückgängig: ${this.undoStack[this.undoStack.length - 1].label} (Strg+Z)` : 'Nichts zum Rückgängigmachen')}" class="journal-action-btn bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 disabled:cursor-not-allowed text-zinc-200 border border-zinc-700 text-sm font-medium px-3 py-2 rounded-lg transition">${this._undoing ? 'Rückgängig…' : (this.undoStack.length ? `↩ Rückgängig (${this.undoStack.length})` : '↩ Rückgängig')}</button>
             ${this.hasRules ? `<button data-action="rules" id="btn-rules" class="journal-action-btn bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700 text-sm font-medium px-3 py-2 rounded-lg transition">Regeln (${this.rules.length})</button>` : ''}
             <button data-action="paypal" id="btn-paypal" class="journal-action-btn bg-zinc-800 hover:bg-zinc-700 text-sky-300 border border-zinc-700 text-sm font-medium px-4 py-2 rounded-lg transition">
               PayPal / Amazon / DB
@@ -825,6 +954,7 @@ export class JournalController {
         this.actionsMenuOpen = false;
         this.container.querySelector('#actions-menu-popover')?.classList.add('hidden');
         switch (btn.dataset.action) {
+          case 'undo': this.undoLastAction().catch(e => this.onNotify('Rückgängig fehlgeschlagen: ' + (e.message || e))); break;
           case 'rules': this.showRules = !this.showRules; this.renderList(); break;
           case 'paypal': ppFile?.click(); break;
           case 'mass': this.mass.open = !this.mass.open; this.renderList(); break;
@@ -1118,7 +1248,7 @@ export class JournalController {
       for (let from = 0; ; from += 1000) {
         const { data, error } = await this.sb
           .from('fin_documents')
-          .select('id, posting_date, doc_date, status, source, raw_hash, fin_merchants(name), fin_document_items(id, account_id, amount, description)')
+          .select('id, posting_date, doc_date, total_amount, status, source, raw_hash, merchant_id, ember_receipt_id, fin_merchants(name), fin_document_items(id, line_no, account_id, amount, description)')
           .neq('status', 'reversed')
           .order('posting_date', { ascending: false })
           .range(from, from + 999);
@@ -1150,10 +1280,15 @@ export class JournalController {
     this.dedupe.reversing = true;
     this.renderList();
     let done = 0;
+    const revertedSnaps = [];
+    const docById = new Map();
+    for (const g of this.dedupe.groups) for (const d of g.docs) docById.set(String(d.id), d);
     try {
       for (const id of docIds) {
+        const snap = docById.get(String(id)) ? this.snapshotDoc(docById.get(String(id))) : null;
         const { error } = await this.sb.rpc('fin_reverse_document', { p_doc_id: id });
         if (error) throw error;
+        if (snap) revertedSnaps.push(snap);
         done++;
       }
       const reversedSet = new Set(docIds.map(String));
@@ -1175,6 +1310,12 @@ export class JournalController {
         }
       }
       this.dedupe = nextGroups.length ? { groups: nextGroups, keepByGroup: nextKeep, reversing: false } : null;
+      if (revertedSnaps.length) {
+        this.pushUndo({
+          label: revertedSnaps.length === 1 ? 'Dublette storniert' : `${revertedSnaps.length} Dubletten storniert`,
+          recreateDocs: revertedSnaps
+        });
+      }
       this.onNotify(`${done} Dublette(n) storniert.`);
       await this.refresh();
     } catch (e) {
@@ -1524,6 +1665,8 @@ export class JournalController {
     const accrual = (this.coAvailable && this.hasCoColumn) ? (Math.max(1, parseInt(this.ppBatch.accrual, 10) || 1)) : 1;
     let booked = 0, skipped = 0, done = 0;
     const learnRows = new Map();
+    const batchNewDocIds = [];
+    const batchRevertedSnaps = [];
 
     for (const m of selMatches) {
       const freshDoc = this.rawDocuments.find(d => d.id === m.doc.id) || m.doc;
@@ -1579,7 +1722,10 @@ export class JournalController {
       }
 
       try {
-        await this.ledger.reclassifyOrSplitDocument(freshDoc.id, bankItem.account_id, bankAmt, splits);
+        const snap = this.snapshotDoc(freshDoc, freshDoc.id);
+        const newDocId = await this.ledger.reclassifyOrSplitDocument(freshDoc.id, bankItem.account_id, bankAmt, splits);
+        if (newDocId) batchNewDocIds.push(newDocId);
+        if (snap) batchRevertedSnaps.push(snap);
         booked++;
         this.ppResult.matches = this.ppResult.matches.filter(x => x.doc.id !== freshDoc.id);
         this.ppBatch.selected.delete(String(freshDoc.id));
@@ -1612,6 +1758,13 @@ export class JournalController {
 
     setProgress(total, 'Ansicht wird aktualisiert…');
     this.ppBatch.busy = false;
+    if (batchRevertedSnaps.length) {
+      this.pushUndo({
+        label: batchRevertedSnaps.length === 1 ? 'Beleg umgebucht' : `${batchRevertedSnaps.length} Belege umgebucht`,
+        reverseDocIds: batchNewDocIds,
+        recreateDocs: batchRevertedSnaps
+      });
+    }
     this.onNotify(`${booked} Beleg(e) gebucht${skipped ? `, ${skipped} übersprungen (bitte einzeln prüfen)` : ''}.`);
     await this.refresh();
   }
@@ -1644,7 +1797,7 @@ export class JournalController {
         const chunk = mIds.slice(i, i + 100);
         for (let from = 0; ; from += 500) {
           const { data, error } = await this.sb.from('fin_documents')
-            .select(`id, fin_document_items ( id, line_no, account_id, amount, description${coCol} )`)
+            .select(`id, doc_date, posting_date, total_amount, status, source, ember_receipt_id, merchant_id, fin_document_items ( id, line_no, account_id, amount, description${coCol} )`)
             .in('merchant_id', chunk).neq('status', 'reversed').order('id').range(from, from + 499);
           if (error) throw error;
           docs.push(...(data || []));
@@ -1658,7 +1811,7 @@ export class JournalController {
       const docIds = [...new Set((matchRows || []).map(r => r.document_id).filter(Boolean))];
       for (let i = 0; i < docIds.length; i += 200) {
         const { data, error } = await this.sb.from('fin_documents')
-          .select(`id, fin_document_items ( id, line_no, account_id, amount, description${coCol} )`)
+          .select(`id, doc_date, posting_date, total_amount, status, source, ember_receipt_id, merchant_id, fin_document_items ( id, line_no, account_id, amount, description${coCol} )`)
           .in('id', docIds.slice(i, i + 200)).neq('status', 'reversed');
         if (error) throw error;
         docs.push(...(data || []));
@@ -1677,7 +1830,7 @@ export class JournalController {
         ? counterItems.filter(i => (i.description || '').toLowerCase().includes(q) || bankDesc.includes(q))
         : counterItems;
       if (!matched.length) continue;
-      docsById.set(d.id, { id: d.id, bankItem, counterItems });
+      docsById.set(d.id, { id: d.id, doc: d, bankItem, counterItems });
       for (const it of matched) items.push({ ...it, docId: d.id });
     }
     return { items, docs: docsById.size, docsById };
@@ -1875,6 +2028,9 @@ export class JournalController {
         setProgress('Starte Zuordnung…');
 
         let docIdx = 0;
+        const massNewDocIds = [];
+        const massRevertedSnaps = [];
+        const massCoRestores = [];
         for (const docId of reclassifiedDocIds) {
           const docInfo = m.preview.docsById.get(docId);
           docIdx++;
@@ -1887,16 +2043,24 @@ export class JournalController {
             cost_object_id: coTargetIds.has(i.id) ? m.coId : (i.cost_object_id || null),
             accrual_months: coTargetIds.has(i.id) ? m.accrual : (i.accrual_months || 1)
           }));
-          await this.ledger.reclassifyOrSplitDocument(
+          const snap = this.snapshotDoc(docInfo.doc, docInfo.id);
+          const newDocId = await this.ledger.reclassifyOrSplitDocument(
             docInfo.id,
             docInfo.bankItem.account_id,
             Number(docInfo.bankItem.amount),
             newSplits
           );
+          if (newDocId) massNewDocIds.push(newDocId);
+          if (snap) massRevertedSnaps.push(snap);
           doneSteps++;
           setProgress(`Beleg ${docIdx} von ${reclassifiedDocIds.size} umgebucht`);
         }
 
+        const coItemById = new Map(t.co.map(i => [i.id, i]));
+        for (const id of remainingCoIds) {
+          const prev = coItemById.get(id);
+          if (prev) massCoRestores.push({ id, cost_object_id: prev.cost_object_id || null, accrual_months: prev.accrual_months || 1 });
+        }
         for (let i = 0; i < remainingCoIds.length; i += 100) {
           setProgress(`Kontierung aktualisieren (${Math.min(i + 100, remainingCoIds.length)}/${remainingCoIds.length})…`);
           const { error } = await this.sb.from('fin_document_items')
@@ -1935,6 +2099,14 @@ export class JournalController {
         const doneParts = [];
         if (m.accountId) doneParts.push(`${t.acc.length} Position(en) → Konto ${m.accountId}`);
         if (co) doneParts.push(`${t.co.length} Position(en) → ${co.code}`);
+        if (massRevertedSnaps.length || massCoRestores.length) {
+          this.pushUndo({
+            label: `Massenzuordnung (${doneParts.join(', ')})`,
+            reverseDocIds: massNewDocIds,
+            recreateDocs: massRevertedSnaps,
+            restoreCoItems: massCoRestores
+          });
+        }
         this.onNotify(`${doneParts.join(', ')} zugeordnet${ruleSavedNote}`);
         m.preview = null; m.merchantIds = []; m.purposeFilter = '';
         await this.refresh();
@@ -1957,7 +2129,7 @@ export class JournalController {
     try {
       const { data, error } = await this.sb
         .from('fin_documents')
-        .select('id, posting_date, status, fin_document_items ( id, account_id, amount, description )')
+        .select('id, doc_date, posting_date, total_amount, status, source, ember_receipt_id, merchant_id, fin_document_items ( id, line_no, account_id, amount, description )')
         .neq('status', 'reversed')
         .order('posting_date', { ascending: true });
       if (error) throw error;
@@ -1994,27 +2166,43 @@ export class JournalController {
       }
 
       const transitAcc = this.accounts.find(a => a.id !== '1900' && /transit|geldtransit|umbuch/i.test(a.name || ''));
+      const recNewDocIds = [];
+      const recRevertedSnaps = [];
 
       for (const [outLeg, inLeg] of pairs) {
         const outAmt = Number(outLeg.bank.amount); // negativ
         const inAmt = Number(inLeg.bank.amount);   // positiv
+        const outSnap = this.snapshotDoc(outLeg.doc, outLeg.doc.id);
+        const inSnap = this.snapshotDoc(inLeg.doc, inLeg.doc.id);
         if (transitAcc) {
-          await this.ledger.reclassifyOrSplitDocument(outLeg.doc.id, outLeg.bank.account_id, outAmt, [
+          const id1 = await this.ledger.reclassifyOrSplitDocument(outLeg.doc.id, outLeg.bank.account_id, outAmt, [
             { account_id: transitAcc.id, amount: Math.abs(outAmt), description: `Umbuchung → ${this.getAccountName(inLeg.bank.account_id)}` }
           ]);
-          await this.ledger.reclassifyOrSplitDocument(inLeg.doc.id, inLeg.bank.account_id, inAmt, [
+          const id2 = await this.ledger.reclassifyOrSplitDocument(inLeg.doc.id, inLeg.bank.account_id, inAmt, [
             { account_id: transitAcc.id, amount: -Math.abs(inAmt), description: `Umbuchung ← ${this.getAccountName(outLeg.bank.account_id)}` }
           ]);
+          if (id1) recNewDocIds.push(id1);
+          if (id2) recNewDocIds.push(id2);
         } else {
           // Direktbuchung Bank A -> Bank B; Gegenbeleg stornieren (raw_hash bleibt als Duplikatsperre erhalten)
-          await this.ledger.reclassifyOrSplitDocument(outLeg.doc.id, outLeg.bank.account_id, outAmt, [
+          const id1 = await this.ledger.reclassifyOrSplitDocument(outLeg.doc.id, outLeg.bank.account_id, outAmt, [
             { account_id: inLeg.bank.account_id, amount: Math.abs(outAmt), description: `Umbuchung auf ${this.getAccountName(inLeg.bank.account_id)}` }
           ]);
+          if (id1) recNewDocIds.push(id1);
           const { error: revErr } = await this.sb.rpc('fin_reverse_document', { p_doc_id: inLeg.doc.id });
           if (revErr) throw revErr;
         }
+        if (outSnap) recRevertedSnaps.push(outSnap);
+        if (inSnap) recRevertedSnaps.push(inSnap);
       }
 
+      if (recRevertedSnaps.length) {
+        this.pushUndo({
+          label: `${pairs.length} Umbuchungspaar(e) abgeglichen`,
+          reverseDocIds: recNewDocIds,
+          recreateDocs: recRevertedSnaps
+        });
+      }
       this.onNotify(`${pairs.length} Umbuchungspaar(e) abgeglichen.`);
       await this.refresh();
     } finally {
@@ -2574,8 +2762,10 @@ export class JournalController {
       if (saveBtn) saveBtn.disabled = true;
       try {
         this.setModalProgress(35, 'Beleg wird storniert…');
+        const snap = this.snapshotDoc(this.activeDoc);
         await this.ledger.reverseDocument(this.activeDoc.id);
         this.selectedDocIds.delete(String(this.activeDoc.id));
+        if (snap) this.pushUndo({ label: 'Beleg storniert', recreateDocs: [snap] });
         this.setModalProgress(75, 'Belege werden aktualisiert…');
         await this.refresh();
         this.setModalProgress(100, 'Fertig.');
@@ -2634,13 +2824,21 @@ export class JournalController {
         }
 
         const bookedDocId = this.activeDoc.id;
+        const snap = this.snapshotDoc(this.activeDoc, bookedDocId);
         this.setModalProgress(35, 'Beleg wird umgebucht…');
-        await this.ledger.reclassifyOrSplitDocument(
+        const newDocId = await this.ledger.reclassifyOrSplitDocument(
           bookedDocId,
           this.activeBankItem.account_id,
           bankAmt,
           splits
         );
+        if (snap) {
+          this.pushUndo({
+            label: 'Beleg umgebucht',
+            reverseDocIds: newDocId ? [newDocId] : [],
+            recreateDocs: [snap]
+          });
+        }
 
         this.activeDoc = null;
         if (this.ppPending && this.ppResult) {
