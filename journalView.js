@@ -656,6 +656,7 @@ export class JournalController {
     let nextIdx = 0;
 
     this.updateSelectionUi(`Storniere 0 von ${n}…`);
+    this.setJournalProgress(0, `Storniere 0 von ${n} Belegen…`);
     const workers = Math.min(4, n);
     try {
       await Promise.all(Array.from({ length: workers }, async () => {
@@ -676,14 +677,17 @@ export class JournalController {
           } finally {
             done++;
             this.updateSelectionUi(`Storniere ${done} von ${n}…`);
+            this.setJournalProgress(Math.round((done / n) * 90), `Storniere ${done} von ${n} Belegen…`);
           }
         }
       }));
+      this.setJournalProgress(95, 'Belege werden aktualisiert…');
     } finally {
       this._bulkReversing = false;
     }
 
     await this.refresh();
+    this.setJournalProgress(null);
     if (failed === 0) {
       const extra = already > 0 ? ` (${already} bereits storniert)` : '';
       this.onNotify(`${ok} ${ok === 1 ? 'Beleg' : 'Belege'} storniert.${extra}`);
@@ -758,6 +762,15 @@ export class JournalController {
           <input id="pp-file" type="file" accept=".csv,.json,text/csv,application/json" class="hidden">
         </div>
         <div id="journal-filter-bar">${this.renderFilterBar()}</div>
+        <div id="journal-progress" class="hidden mb-3 p-2.5 rounded-lg border border-zinc-800 bg-zinc-950/70 space-y-1">
+          <div class="flex justify-between text-[11px] text-zinc-400">
+            <span id="journal-progress-label">Wird verarbeitet…</span>
+            <span id="journal-progress-pct" class="font-mono">0 %</span>
+          </div>
+          <div class="w-full h-2 bg-zinc-900 border border-zinc-800 rounded-full overflow-hidden">
+            <div id="journal-progress-bar" class="h-full bg-emerald-500 transition-all duration-150" style="width: 0%"></div>
+          </div>
+        </div>
         ${this.renderRulesPanel()}
         ${this.mass.open ? '<div id="mass-panel"></div>' : ''}
         ${this.renderPaypalPanel()}
@@ -2166,6 +2179,9 @@ export class JournalController {
     }
 
     this.recalcSplitBalance();
+    this.setModalProgress(null);
+    const revBtn = document.getElementById('btn-reverse-only');
+    if (revBtn) revBtn.disabled = false;
     closePicker();
     document.getElementById('doc-modal').classList.remove('hidden');
     this.loadReceiptLines(doc);
@@ -2506,6 +2522,34 @@ export class JournalController {
     }
   }
 
+  setJournalProgress(pct, label = '') {
+    const wrap = this.container?.querySelector('#journal-progress');
+    if (!wrap) return;
+    if (pct == null) { wrap.classList.add('hidden'); return; }
+    const p = Math.max(0, Math.min(100, Math.round(pct)));
+    wrap.classList.remove('hidden');
+    const lbl = wrap.querySelector('#journal-progress-label');
+    const pctEl = wrap.querySelector('#journal-progress-pct');
+    const bar = wrap.querySelector('#journal-progress-bar');
+    if (lbl && label) lbl.textContent = label;
+    if (pctEl) pctEl.textContent = `${p} %`;
+    if (bar) bar.style.width = `${p}%`;
+  }
+
+  setModalProgress(pct, label = '') {
+    const wrap = document.getElementById('modal-progress');
+    if (!wrap) return;
+    if (pct == null) { wrap.classList.add('hidden'); return; }
+    const p = Math.max(0, Math.min(100, Math.round(pct)));
+    wrap.classList.remove('hidden');
+    const lbl = document.getElementById('modal-progress-label');
+    const pctEl = document.getElementById('modal-progress-pct');
+    const bar = document.getElementById('modal-progress-bar');
+    if (lbl && label) lbl.textContent = label;
+    if (pctEl) pctEl.textContent = `${p} %`;
+    if (bar) bar.style.width = `${p}%`;
+  }
+
   bindModalEvents() {
     document.getElementById('btn-close-modal')?.addEventListener('click', () => {
       document.getElementById('doc-modal').classList.add('hidden');
@@ -2524,13 +2568,24 @@ export class JournalController {
 
     document.getElementById('btn-reverse-only')?.addEventListener('click', async () => {
       if (!await confirmDialog({ title: 'Beleg stornieren?', message: 'Der Beleg wird storniert und zählt danach in keiner Auswertung mehr. Der Vorgang bleibt als Storno nachvollziehbar.', confirmLabel: 'Stornieren', danger: true })) return;
+      const revBtn = document.getElementById('btn-reverse-only');
+      const saveBtn = document.getElementById('btn-save-splits');
+      if (revBtn) revBtn.disabled = true;
+      if (saveBtn) saveBtn.disabled = true;
       try {
+        this.setModalProgress(35, 'Beleg wird storniert…');
         await this.ledger.reverseDocument(this.activeDoc.id);
         this.selectedDocIds.delete(String(this.activeDoc.id));
-        document.getElementById('doc-modal').classList.add('hidden');
-        this.onNotify('Beleg storniert.');
+        this.setModalProgress(75, 'Belege werden aktualisiert…');
         await this.refresh();
+        this.setModalProgress(100, 'Fertig.');
+        document.getElementById('doc-modal').classList.add('hidden');
+        this.setModalProgress(null);
+        this.onNotify('Beleg storniert.');
       } catch (e) {
+        this.setModalProgress(null);
+        if (revBtn) revBtn.disabled = false;
+        if (saveBtn) saveBtn.disabled = false;
         this.onNotify('Storno fehlgeschlagen: ' + (e.message || e));
       }
     });
@@ -2559,6 +2614,7 @@ export class JournalController {
         }
 
         if (document.getElementById('chk-save-merchant-rule').checked && this.activeDoc.fin_merchants?.id && splits.length === 1) {
+          this.setModalProgress(15, 'Händler-Standard speichern…');
           await this.sb
             .from('fin_merchants')
             .update({ default_account_id: splits[0].account_id })
@@ -2578,6 +2634,7 @@ export class JournalController {
         }
 
         const bookedDocId = this.activeDoc.id;
+        this.setModalProgress(35, 'Beleg wird umgebucht…');
         await this.ledger.reclassifyOrSplitDocument(
           bookedDocId,
           this.activeBankItem.account_id,
@@ -2585,9 +2642,9 @@ export class JournalController {
           splits
         );
 
-        document.getElementById('doc-modal').classList.add('hidden');
         this.activeDoc = null;
         if (this.ppPending && this.ppResult) {
+          this.setModalProgress(65, 'Stichwortregeln aktualisieren…');
           // Aus der bestätigten Aufteilung lernen (best effort, die Buchung steht bereits)
           try {
             const learnRows = new Map();
@@ -2602,9 +2659,14 @@ export class JournalController {
           this.ppResult.matches = this.ppResult.matches.filter(x => x.doc.id !== bookedDocId);
         }
         this.ppPending = null;
-        this.onNotify('Beleg umgebucht.');
+        this.setModalProgress(80, 'Belege werden aktualisiert…');
         await this.refresh();
+        this.setModalProgress(100, 'Fertig.');
+        document.getElementById('doc-modal').classList.add('hidden');
+        this.setModalProgress(null);
+        this.onNotify('Beleg umgebucht.');
       } catch (e) {
+        this.setModalProgress(null);
         if (/^Beleg gebucht|^Beleg wurde bereits storniert|^Beleg wird bereits umgebucht/i.test(e.message || '')) {
           const staleDocId = this.activeDoc?.id;
           document.getElementById('doc-modal').classList.add('hidden');

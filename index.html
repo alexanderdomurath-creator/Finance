@@ -101,16 +101,16 @@
     </main>
     <div id="toast" class="fixed z-[100] bottom-4 left-1/2 -translate-x-1/2 bg-zinc-800 border border-zinc-700 rounded-lg px-4 py-2 text-sm hidden"></div>
   </div>
-  <script src="parse.js?v=20261206-102"></script>
-  <script src="report.js?v=20261206-102"></script>
-  <script src="paypal.js?v=20261206-102"></script>
-  <script src="amazon.js?v=20261206-102"></script>
-  <script src="bahn.js?v=20261206-102"></script>
-  <script src="rules.js?v=20261206-102"></script>
-  <script src="suggest.js?v=20261206-102"></script>
-  <script src="assets.js?v=20261206-102"></script>
-  <script src="carbon.js?v=20261206-102"></script>
-  <script type="module" src="app.js?v=20261206-102"></script>
+  <script src="parse.js?v=20261206-103"></script>
+  <script src="report.js?v=20261206-103"></script>
+  <script src="paypal.js?v=20261206-103"></script>
+  <script src="amazon.js?v=20261206-103"></script>
+  <script src="bahn.js?v=20261206-103"></script>
+  <script src="rules.js?v=20261206-103"></script>
+  <script src="suggest.js?v=20261206-103"></script>
+  <script src="assets.js?v=20261206-103"></script>
+  <script src="carbon.js?v=20261206-103"></script>
+  <script type="module" src="app.js?v=20261206-103"></script>
   
 <!-- Split- & Kategorisierungs-Modal -->
 <div id="doc-modal" class="fixed inset-0 z-50 hidden bg-black/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4">
@@ -151,6 +151,17 @@
       </label>
       <div id="split-balance-indicator" class="font-mono text-xs font-semibold">
         Rest: 0,00 €
+      </div>
+    </div>
+
+    <!-- Fortschritt beim Buchen/Stornieren -->
+    <div id="modal-progress" class="hidden mt-4 space-y-1">
+      <div class="flex justify-between text-[11px] text-zinc-400">
+        <span id="modal-progress-label">Wird verarbeitet…</span>
+        <span id="modal-progress-pct" class="font-mono">0 %</span>
+      </div>
+      <div class="w-full h-2 bg-zinc-950 border border-zinc-800 rounded-full overflow-hidden">
+        <div id="modal-progress-bar" class="h-full bg-emerald-500 transition-all duration-150" style="width: 0%"></div>
       </div>
     </div>
 
