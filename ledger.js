@@ -163,13 +163,19 @@ export class LedgerService {
       console.warn('Laden fin_merchants übersprungen:', e.message || e);
     }
 
-    // Manuelle Stichwortregeln für die Verwendungszweck-Ableitung vorab laden (Tabelle optional)
+    // Manuelle Stichwortregeln für die Verwendungszweck-Ableitung vorab laden (Tabelle/Spalte optional)
     try {
-      const { data: ruleRows, error: rErr } = await callWithRetry(
-        () => this.sb.from('fin_category_rules').select('keyword, account_id, hits, source').eq('source', 'manual').limit(2000),
+      let ruleRes = await callWithRetry(
+        () => this.sb.from('fin_category_rules').select('keyword, account_id, hits, source, manual_cost_object').eq('source', 'manual').limit(2000),
         { timeoutMs: 12000, retries: 1, label: 'Stichwortregeln laden', onRetry }
       );
-      if (!rErr && ruleRows) this.manualRules = ruleRows;
+      if (ruleRes.error && /manual_cost_object/.test(ruleRes.error.message || '')) {
+        ruleRes = await callWithRetry(
+          () => this.sb.from('fin_category_rules').select('keyword, account_id, hits, source').eq('source', 'manual').limit(2000),
+          { timeoutMs: 12000, retries: 1, label: 'Stichwortregeln laden', onRetry }
+        );
+      }
+      if (!ruleRes.error && ruleRes.data) this.manualRules = ruleRes.data;
     } catch (e) {
       console.warn('Laden fin_category_rules übersprungen:', e.message || e);
     }
@@ -214,13 +220,10 @@ export class LedgerService {
     if (amount === 0) return null;
 
     const merchant = await this.upsertMerchant(counterparty, onRetry);
-    const builtinDefault = globalThis.FinRules?.merchantDefault
-      ? globalThis.FinRules.merchantDefault(merchant?.name || counterparty)
-      : null;
     const ruleMatch = this.manualRules.length && globalThis.FinRules
       ? globalThis.FinRules.suggest(`${counterparty} ${purpose}`, this.manualRules)
       : null;
-    const resolvedTarget = ruleMatch?.account_id || merchant?.default_account_id || builtinDefault?.account_id || targetAccountId;
+    const resolvedTarget = ruleMatch?.account_id || merchant?.default_account_id || targetAccountId;
 
     const items = [
       {
@@ -255,7 +258,7 @@ export class LedgerService {
       throw error;
     }
     // Standard-Kontierungsobjekt des Händlers (nur auf echte Zielkonten, nicht auf das Klärungskonto oder bei manueller CO-Pflicht)
-    const coId = builtinDefault?.manualCostObject ? null : merchant?.default_cost_object_id;
+    const coId = ruleMatch?.manual_cost_object ? null : merchant?.default_cost_object_id;
     if (coId && resolvedTarget !== '4990' && !this.closedCostObjects.has(coId)) {
       try {
         await this.applyCostObjects(data, [{ cost_object_id: coId }]); // Positionsreihenfolge: [Bank, Gegenkonto]

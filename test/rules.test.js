@@ -29,10 +29,16 @@ assert.deepStrictEqual(R.learn('Kabel', '4600', rules), []);
 assert.strictEqual(R.suggest('Kochbuch', [{ keyword: 'koch', account_id: '4100', hits: 1, source: 'manual' }]).account_id, '4100');
 assert.deepStrictEqual(R.learn('Kabel', '', rules), []);
 
-// Feste Händler-Standardkonten (DB Vertrieb GmbH -> 4420 Transport, Kontierungsobjekt manuell)
-assert.deepStrictEqual(R.merchantDefault('DB Vertrieb GmbH'), { account_id: '4420', manualCostObject: true });
-assert.deepStrictEqual(R.merchantDefault('db vertrieb gmbh'), { account_id: '4420', manualCostObject: true });
-assert.strictEqual(R.merchantDefault('REWE Markt'), null);
-assert.strictEqual(R.merchantDefault(''), null);
+// Generische Regel mit manual_cost_object
+const coRules = [
+  { keyword: 'db vertrieb gmbh', account_id: '4420', hits: 1, source: 'manual', manual_cost_object: true },
+  { keyword: 'bahn', account_id: '4420', hits: 1, source: 'manual', manual_cost_object: false }
+];
+assert.deepStrictEqual(R.suggest('DB Vertrieb GmbH Ticket', coRules), {
+  account_id: '4420',
+  keywords: ['db vertrieb gmbh'],
+  manual_cost_object: true
+});
+assert.strictEqual(R.suggest('REWE Markt', coRules), null);
 
 console.log('rules: alle Tests ok');

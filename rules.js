@@ -21,20 +21,22 @@
     return [...out];
   }
 
-  // Bestes Konto für eine Beschreibung oder null (kein Treffer / Gleichstand). { account_id, keywords[] }
+  // Bestes Konto für eine Beschreibung oder null (kein Treffer / Gleichstand). { account_id, keywords[], manual_cost_object }
   function suggest(text, rules) {
     const low = norm(text), toks = new Set(tokens(text));
-    const score = new Map(), kws = new Map();
+    const score = new Map(), kws = new Map(), manualCo = new Map();
     for (const r of rules || []) {
       const manual = r.source === 'manual';
       const kw = norm(r.keyword);
       if (!kw || !(manual ? low.includes(kw) : toks.has(kw))) continue;
       score.set(r.account_id, (score.get(r.account_id) || 0) + (manual ? 10 : 1) * Math.max(1, Number(r.hits) || 1));
       (kws.get(r.account_id) || kws.set(r.account_id, []).get(r.account_id)).push(kw);
+      if (r.manual_cost_object) manualCo.set(r.account_id, true);
     }
     const ranked = [...score.entries()].sort((a, b) => b[1] - a[1]);
     if (!ranked.length || (ranked[1] && ranked[1][1] === ranked[0][1])) return null;
-    return { account_id: ranked[0][0], keywords: kws.get(ranked[0][0]) };
+    const acc = ranked[0][0];
+    return { account_id: acc, keywords: kws.get(acc), manual_cost_object: Boolean(manualCo.get(acc)) };
   }
 
   // Zeilen zum Speichern (Upsert auf keyword + account_id) für eine bestätigte Zuordnung Beschreibung → Konto.
@@ -49,18 +51,6 @@
     return rows;
   }
 
-  // Feste Händler-Standardkonten (manualCostObject: Kontierungsobjekt nie automatisch vorbelegen)
-  const MERCHANT_DEFAULTS = [
-    { pattern: /\bdb\s*vertrieb\b/i, account_id: '4420', manualCostObject: true }
-  ];
-
-  function merchantDefault(merchantName) {
-    const s = String(merchantName || '').trim();
-    if (!s) return null;
-    const hit = MERCHANT_DEFAULTS.find(m => m.pattern.test(s));
-    return hit ? { account_id: hit.account_id, manualCostObject: Boolean(hit.manualCostObject) } : null;
-  }
-
-  const api = { tokens, suggest, learn, merchantDefault };
+  const api = { tokens, suggest, learn };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.FinRules = api;
 })(typeof window !== 'undefined' ? window : globalThis);

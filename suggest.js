@@ -144,6 +144,7 @@
     const low = norm(fullText);
     const toks = tokens(fullText);
     const tokSet = new Set(toks);
+    const manualCoAccs = new Set();
     for (const r of rules || []) {
       const kw = norm(r.keyword);
       if (!kw) continue;
@@ -151,6 +152,7 @@
       if (!(manual ? low.includes(kw) : tokSet.has(kw))) continue;
       const pts = manual ? 25 : 6 + Math.min(Number(r.hits) || 1, 5);
       addScore(r.account_id, pts, manual ? `Regel „${r.keyword}“` : `Stichwort „${r.keyword}“`);
+      if (r.manual_cost_object) manualCoAccs.add(r.account_id);
     }
 
     // 4. Verwendungszweck-Token-Ähnlichkeit aus der Historie
@@ -191,7 +193,7 @@
     const coPick = pickCostObject(coPool.get(bestAcc) || [], bestAcc, closedCoIds);
     return {
       account_id: bestAcc,
-      cost_object_id: coPick.cost_object_id,
+      cost_object_id: manualCoAccs.has(bestAcc) ? '' : coPick.cost_object_id,
       accrual_months: coPick.accrual_months,
       confidence: bestScore >= 14 ? 'hoch' : 'mittel',
       reasons: (reasons.get(bestAcc) || []).slice(0, 2),

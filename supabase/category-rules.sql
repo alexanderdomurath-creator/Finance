@@ -7,9 +7,10 @@ create table if not exists fin_category_rules (
   user_id     uuid not null default auth.uid() references auth.users on delete cascade,
   keyword     text not null,
   account_id  text not null,
-  hits        int  not null default 1 check (hits >= 1),
-  source      text not null default 'learned' check (source in ('manual','learned')),
-  created_at  timestamptz not null default now(),
+  hits               int     not null default 1 check (hits >= 1),
+  source             text    not null default 'learned' check (source in ('manual','learned')),
+  manual_cost_object boolean not null default false,
+  created_at         timestamptz not null default now(),
   unique (user_id, keyword, account_id)
 );
 

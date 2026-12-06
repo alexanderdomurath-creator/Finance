@@ -91,4 +91,15 @@ assert.strictEqual(s5.cost_object_id, '');
 const s6 = S.suggest({ merchantId: 'm_x', merchantName: 'Unbekannt XYZ', purpose: 'Rechnung 12345', amount: 17.33 }, index);
 assert.strictEqual(s6, null);
 
+// 7. Manuelle Regel mit manual_cost_object unterdrückt CO-Vorschlag aus Historie
+const s7 = S.suggest({
+  merchantId: 'm_strom',
+  merchantName: 'Stadtwerke',
+  purpose: 'Abschlag Strom',
+  amount: 89.00,
+  rules: [{ keyword: 'stadtwerke', account_id: '4340', hits: 1, source: 'manual', manual_cost_object: true }]
+}, index);
+assert.strictEqual(s7.account_id, '4340');
+assert.strictEqual(s7.cost_object_id, '');
+
 console.log('suggest: alle Tests ok');

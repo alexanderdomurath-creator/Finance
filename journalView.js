@@ -914,10 +914,18 @@ export class JournalController {
 
   async saveRuleRows(rows) {
     if (!this.hasRules || !rows.length) return;
-    const { data, error } = await this.sb.from('fin_category_rules')
+    let res = await this.sb.from('fin_category_rules')
       .upsert(rows, { onConflict: 'user_id,keyword,account_id' }).select();
-    if (error) throw error;
-    for (const r of data || []) {
+    if (res.error && /manual_cost_object/.test(res.error.message || '')) {
+      const stripped = rows.map(({ manual_cost_object, ...rest }) => rest);
+      res = await this.sb.from('fin_category_rules')
+        .upsert(stripped, { onConflict: 'user_id,keyword,account_id' }).select();
+      if (!res.error && rows.some(r => r.manual_cost_object)) {
+        this.onNotify('Regel gespeichert, aber „Kontierung manuell“ benötigt Migration supabase/category-rules-manual-co.sql.');
+      }
+    }
+    if (res.error) throw res.error;
+    for (const r of res.data || []) {
       const i = this.rules.findIndex(x => x.keyword === r.keyword && x.account_id === r.account_id);
       if (i >= 0) this.rules[i] = r; else this.rules.push(r);
     }
@@ -931,7 +939,7 @@ export class JournalController {
     const groups = [...byAcc.entries()].map(([acc, list]) => `<div class="py-2 px-2">
       <div class="text-xs font-medium text-zinc-300 mb-1">${esc(this.getAccountName(acc))}</div>
       <div class="flex flex-wrap gap-1.5">${list.map(r => `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs border ${r.source === 'manual' ? 'bg-sky-500/10 text-sky-300 border-sky-500/30' : 'bg-zinc-800 text-zinc-300 border-zinc-700'}" title="${r.source === 'manual' ? 'manuell' : 'gelernt'}, ${Number(r.hits)}× bestätigt">
-        ${esc(r.keyword)}${r.source === 'manual' ? '' : ` <span class="text-zinc-500">${Number(r.hits)}</span>`}
+        ${esc(r.keyword)}${r.manual_cost_object ? ' <span class="text-[10px] text-amber-300">· CO manuell</span>' : ''}${r.source === 'manual' ? '' : ` <span class="text-zinc-500">${Number(r.hits)}</span>`}
         <button type="button" class="rule-del text-zinc-500 hover:text-red-400" data-id="${esc(r.id)}" aria-label="Regel löschen">✕</button></span>`).join('')}</div>
     </div>`).join('');
     return `<div class="mb-4 border border-zinc-700 bg-zinc-950/60 rounded-xl p-3">
@@ -939,12 +947,16 @@ export class JournalController {
         <span class="text-sm font-medium text-zinc-200">Stichwortregeln (${this.rules.length})</span>
         <button type="button" id="rules-close" class="text-xs text-zinc-400 hover:text-white px-2 py-1">Schließen</button>
       </div>
-      <p class="text-[11px] text-zinc-500 mb-2">Gelernte Wörter entstehen automatisch, wenn du eine PayPal-/Amazon-Aufteilung buchst. Eigene Regeln (blau) gelten für Teiltexte und haben Vorrang.</p>
+      <p class="text-[11px] text-zinc-500 mb-2">Gelernte Wörter entstehen automatisch, wenn du eine PayPal-/Amazon-Aufteilung buchst. Eigene Regeln (blau) gelten für Teiltexte (Händler oder Verwendungszweck) beim Bank-Import und im Split-Editor.</p>
       <div class="divide-y divide-zinc-800/80">${groups || '<p class="text-sm text-zinc-500 py-2">Noch keine Regeln.</p>'}</div>
       <div class="mt-3 pt-3 border-t border-zinc-800 grid grid-cols-12 gap-2 items-center">
-        <input id="rule-keyword" type="text" placeholder="Stichwort, z. B. kochbuch" class="col-span-12 sm:col-span-5 bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs text-zinc-200">
+        <input id="rule-keyword" type="text" placeholder="Stichwort, z. B. db vertrieb gmbh" class="col-span-12 sm:col-span-5 bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs text-zinc-200">
         <div class="rule-acc-slot col-span-8 sm:col-span-5"></div>
         <button type="button" id="rule-add" class="col-span-4 sm:col-span-2 text-xs bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-1.5 rounded-lg">Hinzufügen</button>
+        <label class="col-span-12 flex items-center gap-2 text-xs text-zinc-400 cursor-pointer pt-0.5">
+          <input id="rule-manual-co" type="checkbox" class="rounded bg-zinc-900 border-zinc-700 text-emerald-500">
+          <span>Kontierungsobjekt manuell (nie automatisch zuordnen/vorschlagen)</span>
+        </label>
       </div>
     </div>`;
   }
@@ -960,9 +972,10 @@ export class JournalController {
     this.container.querySelector('#rule-add')?.addEventListener('click', async () => {
       const keyword = this.container.querySelector('#rule-keyword').value.trim().toLowerCase();
       const account = this.container.querySelector('.rule-account')?.value;
+      const manualCo = Boolean(this.container.querySelector('#rule-manual-co')?.checked);
       if (!keyword || !account) { this.onNotify('Bitte Stichwort und Konto angeben.'); return; }
       try {
-        await this.saveRuleRows([{ keyword, account_id: account, hits: 1, source: 'manual' }]);
+        await this.saveRuleRows([{ keyword, account_id: account, hits: 1, source: 'manual', manual_cost_object: manualCo }]);
         this.renderList();
       } catch (e) { this.onNotify('Regel speichern fehlgeschlagen: ' + (e.message || e)); }
     });
@@ -1478,17 +1491,18 @@ export class JournalController {
     rowsEl.innerHTML = '';
 
     const summaryIds = this.getSummaryIds();
-    const builtinDefault = window.FinRules?.merchantDefault ? window.FinRules.merchantDefault(doc.fin_merchants?.name) : null;
-    const builtinAcc = builtinDefault?.account_id && this.accounts.some(a => a.id === builtinDefault.account_id) && !summaryIds.has(builtinDefault.account_id)
-      ? builtinDefault.account_id
-      : '';
+    const merchantName = doc.fin_merchants?.name || '';
+    const manualRules = this.hasRules ? this.rules.filter(r => r.source === 'manual') : [];
+    const pickValidAcc = (sg) => (sg && this.accounts.some(a => a.id === sg.account_id) && !summaryIds.has(sg.account_id) ? sg.account_id : '');
 
     if (paypalPayment) {
-      // Vorschlag aus PayPal-/Amazon-Datei: je Position eine Zeile; Konto aus Stichwortregeln, sonst Händler-Standard oder leer
+      // Vorschlag aus PayPal-/Amazon-Datei: je Position eine Zeile; Konto aus Stichwortregeln, sonst leer (Auswahl durch den Nutzer)
       let hits = 0;
       paypalPayment.positions.forEach(p => {
-        const sg = window.FinRules && this.hasRules ? window.FinRules.suggest(p.description, this.rules) : null;
-        const acc = (sg && this.accounts.some(a => a.id === sg.account_id) && !summaryIds.has(sg.account_id) ? sg.account_id : '') || builtinAcc;
+        const sg = window.FinRules && this.hasRules
+          ? window.FinRules.suggest(`${merchantName} ${p.description || ''}`, this.rules)
+          : null;
+        const acc = pickValidAcc(sg);
         if (acc) hits++;
         this.appendSplitRow(acc, Math.abs(p.amount), p.description || '');
       });
@@ -1497,7 +1511,11 @@ export class JournalController {
         (paypalPayment.unsplit ? ' · Beträge je Artikel bitte selbst eintragen' : '');
     } else {
       counterItems.forEach(item => {
-        const acc = (item.account_id === '4990' && builtinAcc) ? builtinAcc : item.account_id;
+        let acc = item.account_id;
+        if (acc === '4990' && window.FinRules && manualRules.length) {
+          const sg = window.FinRules.suggest(`${merchantName} ${item.description || ''}`, manualRules);
+          acc = pickValidAcc(sg) || acc;
+        }
         this.appendSplitRow(acc, Math.abs(Number(item.amount)), item.description || '', item.cost_object_id || '', item.accrual_months || 1);
       });
     }
@@ -1548,10 +1566,13 @@ export class JournalController {
       const purpose = openItem.description || this.findBankItem(doc).description || '';
       const hasAiKey = Boolean(getAiConfig().apiKey);
 
-      const builtinDefault = window.FinRules?.merchantDefault ? window.FinRules.merchantDefault(doc.fin_merchants?.name) : null;
+      const manualRules = this.hasRules ? this.rules.filter(r => r.source === 'manual') : [];
+      const manualRule = window.FinRules && manualRules.length
+        ? window.FinRules.suggest(`${doc.fin_merchants?.name || ''} ${purpose}`, manualRules)
+        : null;
 
       const renderSuggestion = (sg) => {
-        if (builtinDefault?.manualCostObject) sg.cost_object_id = '';
+        if (manualRule?.manual_cost_object) sg.cost_object_id = '';
         const coText = sg.cost_object_id ? this.costObjectLabel(sg.cost_object_id) : '';
         host.className = 'mb-3 flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg border border-emerald-800/70 bg-emerald-950/30 text-xs';
         host.innerHTML = `
@@ -1877,8 +1898,11 @@ export class JournalController {
             .update({ default_account_id: splits[0].account_id })
             .eq('id', this.activeDoc.fin_merchants.id);
           if (this.coAvailable && this.hasCoColumn) {
-            const builtinDefault = window.FinRules?.merchantDefault ? window.FinRules.merchantDefault(this.activeDoc.fin_merchants?.name) : null;
-            const defaultCo = builtinDefault?.manualCostObject ? null : (splits[0].cost_object_id || null);
+            const manualRules = this.hasRules ? this.rules.filter(r => r.source === 'manual') : [];
+            const manualRule = window.FinRules && manualRules.length
+              ? window.FinRules.suggest(`${this.activeDoc.fin_merchants?.name || ''} ${splits[0].description || ''}`, manualRules)
+              : null;
+            const defaultCo = manualRule?.manual_cost_object ? null : (splits[0].cost_object_id || null);
             // Kontierung gehört zur gemerkten Zuordnung (leer = Standard entfernen)
             const { error: coErr } = await this.sb.from('fin_merchants')
               .update({ default_cost_object_id: defaultCo })
