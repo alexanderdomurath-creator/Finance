@@ -348,8 +348,10 @@ export class LedgerService {
         }))
       ];
 
-      // Kein automatischer Retry bei p_raw_hash: null – ein Timeout-Retry könnte sonst einen zweiten Beleg erzeugen
-      const { data, error } = await callWithRetry(
+      // Eindeutiger Reklassifizierungs-Hash verhindert physisch per DB-Constraint (23505),
+      // dass derselbe Ursprungsbeleg jemals zweimal nachgebucht wird (auch bei Doppel-Request).
+      const reclassHash = `reclass:${origDocId}`;
+      let { data, error } = await callWithRetry(
         () => this.sb.rpc('fin_post_document', {
           p_doc_date: origDoc.doc_date,
           p_posting_date: origDoc.posting_date,
@@ -357,14 +359,27 @@ export class LedgerService {
           p_total_amount: Math.abs(bankAmount),
           p_status: 'cleared',
           p_source: origDoc.source,
-          p_raw_hash: null,
+          p_raw_hash: reclassHash,
           p_ember_receipt_id: origDoc.ember_receipt_id,
           p_items: items
         }),
         { timeoutMs: 20000, retries: 0, label: 'Neuen Split-Beleg buchen' }
       );
 
-      if (error) throw error;
+      if (error) {
+        if (error.code === '23505') {
+          const { data: existing } = await this.sb
+            .from('fin_documents')
+            .select('id')
+            .eq('raw_hash', reclassHash)
+            .maybeSingle();
+          if (!existing?.id) throw error;
+          diag.add(`Doppel-Buchung für ${origDocId} per DB-Constraint (23505) abgefangen -> nutze ${existing.id}`);
+          data = existing.id;
+        } else {
+          throw error;
+        }
+      }
       // Bon-Positionen (Amber) wandern auf den neuen Beleg; nicht kritisch (Tabelle optional)
       if (origDoc.source === 'ember_receipt') {
         const { error: lErr } = await this.sb.from('fin_receipt_lines').update({ document_id: data }).eq('document_id', origDocId);
