@@ -1,0 +1,775 @@
+// journalSplitModal.js – Split- & Kategorisierungs-Modal inkl. KI-/Historien-Vorschläge, Bon-Positionen und Storno
+import { confirmDialog } from './confirmDialog.js?v=20261206-165';
+import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261206-165';
+import { makePicker, closePicker } from './picker.js?v=20261206-165';
+
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+export function openModal(ctx, doc, paypalPayment = null) {
+  ctx.activeDoc = doc;
+  const retBtn = document.getElementById('btn-modal-return');
+  if (retBtn) {
+    if (ctx.returnTo) {
+      retBtn.textContent = `← Zurück zu ${ctx.returnTo.label}`;
+      retBtn.classList.remove('hidden');
+    } else {
+      retBtn.classList.add('hidden');
+    }
+  }
+  ctx.ppPending = paypalPayment ? { code: paypalPayment.code, date: paypalPayment.date, docId: doc.id } : null;
+  const bankItem = ctx.findBankItem(doc);
+  const counterItems = (doc.fin_document_items || []).filter(i => i.id !== bankItem.id);
+
+  ctx.activeBankItem = bankItem;
+  const bankAmt = Number(bankItem.amount) || 0;
+
+  const displayDate = ctx.getDisplayDate(doc, bankItem);
+  const dateMeta = displayDate && doc.posting_date && displayDate !== doc.posting_date
+    ? `${displayDate} (gebucht ${doc.posting_date})`
+    : (displayDate || doc.posting_date);
+  document.getElementById('modal-merchant').textContent = doc.fin_merchants?.name || 'Beleg aufteilen / kategorisieren';
+  document.getElementById('modal-meta').textContent = `${dateMeta} · ${ctx.getAccountName(bankItem.account_id)} · Quelle: ${doc.source}`;
+  document.getElementById('modal-total').textContent = `${bankAmt >= 0 ? '+' : ''}${bankAmt.toFixed(2).replace('.', ',')} €`;
+  const dbLookupEl = document.getElementById('modal-db-lookup');
+  if (dbLookupEl) {
+    const dbOrder = window.FinBahn ? window.FinBahn.extractOrderNumber(`${doc.fin_merchants?.name || ''} ${bankItem.description || ''}`) : null;
+    const amznOrder = (paypalPayment?.orderId && window.FinAmazon && (ctx.ppResult?.label === 'Amazon' || window.FinAmazon.extractOrderNumber(paypalPayment.orderId))
+      ? paypalPayment.orderId : null)
+      || (window.FinAmazon ? window.FinAmazon.extractOrderNumber(`${doc.fin_merchants?.name || ''} ${bankItem.description || ''} ${counterItems.map(i => i.description || '').join(' ')}`) : null);
+    const amznUrl = amznOrder && window.FinAmazon ? window.FinAmazon.orderUrl(amznOrder) : '';
+    const parts = [];
+    if (dbOrder) {
+      parts.push(`<button type="button" data-order="${esc(dbOrder)}" class="db-modal-lookup inline-flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-lg border bg-rose-500/10 text-rose-300 border-rose-500/30 hover:bg-rose-500/20 transition">Auftragsnummer <span class="font-mono font-semibold">${esc(dbOrder)}</span> kopieren &amp; auf bahn.de prüfen ↗</button>`);
+    }
+    if (amznUrl) {
+      parts.push(`<a href="${esc(amznUrl)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-lg border bg-amber-500/10 text-amber-300 border-amber-500/30 hover:bg-amber-500/20 transition">Amazon-Bestellung <span class="font-mono font-semibold">${esc(amznOrder)}</span> öffnen ↗</a>`);
+    }
+    if (parts.length) {
+      dbLookupEl.innerHTML = `<div class="flex flex-wrap gap-2">${parts.join('')}</div>`;
+      dbLookupEl.querySelector('.db-modal-lookup')?.addEventListener('click', () => ctx.openDbLookup(dbOrder));
+      dbLookupEl.classList.remove('hidden');
+    } else {
+      dbLookupEl.classList.add('hidden');
+      dbLookupEl.innerHTML = '';
+    }
+  }
+  document.getElementById('chk-save-merchant-rule').checked = false;
+  const ruleLbl = document.querySelector('#chk-save-merchant-rule + span');
+  if (ruleLbl) ruleLbl.textContent = ctx.coAvailable && ctx.hasCoColumn ? 'Konto und Kontierung als Standard für diesen Händler merken' : 'Konto als Standard für diesen Händler merken';
+
+  const notesWrap = document.getElementById('modal-notes-wrap');
+  const notesEl = document.getElementById('modal-doc-notes');
+  const saveNotesBtn = document.getElementById('btn-save-doc-notes');
+  if (notesWrap && notesEl) {
+    notesWrap.classList.toggle('hidden', !ctx.hasNotesColumn);
+    notesEl.value = doc.notes || '';
+  }
+  if (saveNotesBtn) saveNotesBtn.disabled = false;
+
+  const rowsEl = document.getElementById('split-rows');
+  rowsEl.innerHTML = '';
+
+  const summaryIds = ctx.getSummaryIds();
+  const merchantName = doc.fin_merchants?.name || '';
+  const manualRules = ctx.hasRules ? ctx.rules.filter(r => r.source === 'manual') : [];
+  const pickValidAcc = (sg) => (sg && ctx.accounts.some(a => a.id === sg.account_id) && !summaryIds.has(sg.account_id) ? sg.account_id : '');
+
+  if (paypalPayment) {
+    let hits = 0;
+    paypalPayment.positions.forEach(p => {
+      const sg = window.FinRules && ctx.hasRules
+        ? window.FinRules.suggest(`${merchantName} ${p.description || ''}`, ctx.rules)
+        : null;
+      const acc = pickValidAcc(sg);
+      if (acc) hits++;
+      const rowAmt = p.amount ? Math.abs(p.amount) : (paypalPayment.positions.length === 1 ? Math.abs(bankAmt) : 0);
+      appendSplitRow(ctx, acc, rowAmt, p.description || '');
+    });
+    const isPartialBank = paypalPayment.bankAmount != null && Math.abs(paypalPayment.bankAmount - paypalPayment.amount) > 0.01;
+    document.getElementById('modal-meta').textContent += ` · ${ctx.ppResult?.label || 'Händler'}-Vorschlag` +
+      (isPartialBank ? ` · Bankanteil ${Math.abs(bankAmt).toFixed(2).replace('.', ',')} € von ${Math.abs(paypalPayment.amount).toFixed(2).replace('.', ',')} €` : '') +
+      (ctx.hasRules ? ` · Konto per Regel: ${hits}/${paypalPayment.positions.length}` : '') +
+      (paypalPayment.unsplit ? ' · Beträge je Artikel bitte selbst eintragen' : '');
+  } else {
+    counterItems.forEach(item => {
+      let acc = item.account_id;
+      if (acc === '4990' && window.FinRules && manualRules.length) {
+        const sg = window.FinRules.suggest(`${merchantName} ${item.description || ''}`, manualRules);
+        acc = pickValidAcc(sg) || acc;
+      }
+      appendSplitRow(ctx, acc, Math.abs(Number(item.amount)), item.description || '', item.cost_object_id || '', item.accrual_months || 1);
+    });
+  }
+
+  recalcSplitBalance(ctx);
+  setModalProgress(null);
+  const revBtn = document.getElementById('btn-reverse-only');
+  if (revBtn) revBtn.disabled = false;
+  closePicker();
+  const modal = document.getElementById('doc-modal');
+  modal.classList.remove('hidden');
+  const modalCard = modal.firstElementChild;
+  if (modalCard) modalCard.scrollTop = 0;
+  updateModalNav(ctx, doc);
+  loadReceiptLines(ctx, doc);
+  showModalSuggestion(ctx, doc, paypalPayment ? [] : counterItems);
+}
+
+export function getNavigableDocs(ctx) {
+  const rowIds = [...(ctx.container?.querySelectorAll('#doc-list .doc-row[data-doc-id]') || [])]
+    .map(el => String(el.dataset.docId));
+  if (rowIds.length) {
+    const byId = new Map(ctx.documents.map(d => [String(d.id), d]));
+    return rowIds.map(id => byId.get(id)).filter(d => d && d.status !== 'reversed');
+  }
+  return ctx.documents.filter(d => d && d.status !== 'reversed');
+}
+
+export function updateModalNav(ctx, doc) {
+  const bar = document.getElementById('modal-top-bar');
+  const retBtn = document.getElementById('btn-modal-return');
+  const nav = document.getElementById('modal-nav');
+  const pos = document.getElementById('modal-nav-pos');
+  const prevBtn = document.getElementById('btn-modal-prev');
+  const nextBtn = document.getElementById('btn-modal-next');
+  const hasReturn = !!(retBtn && !retBtn.classList.contains('hidden'));
+  const docs = doc && !ctx.ppPending ? getNavigableDocs(ctx) : [];
+  const idx = doc ? docs.findIndex(d => String(d.id) === String(doc.id)) : -1;
+  const showNav = idx >= 0 && docs.length > 1;
+  if (nav) nav.classList.toggle('hidden', !showNav);
+  if (showNav) {
+    if (pos) pos.textContent = `${idx + 1} / ${docs.length}`;
+    if (prevBtn) prevBtn.disabled = idx <= 0;
+    if (nextBtn) nextBtn.disabled = idx >= docs.length - 1;
+  }
+  if (bar) bar.classList.toggle('hidden', !hasReturn && !showNav);
+}
+
+export function navigateModal(ctx, delta) {
+  if (!ctx.activeDoc || ctx.ppPending) return;
+  const progressEl = document.getElementById('modal-progress');
+  if (progressEl && !progressEl.classList.contains('hidden')) return;
+  const docs = getNavigableDocs(ctx);
+  const idx = docs.findIndex(d => String(d.id) === String(ctx.activeDoc.id));
+  if (idx < 0) return;
+  const target = docs[idx + delta];
+  if (!target) return;
+  openModal(ctx, target);
+}
+
+export async function ensureHistoryIndex(ctx) {
+  if (ctx.historyIndex) return ctx.historyIndex;
+  let docs = ctx.rawDocuments || [];
+  if (ctx.hasMoreDocs) {
+    const coCol = ctx.hasCoColumn ? ', cost_object_id, accrual_months' : '';
+    const { data, error } = await ctx.sb.from('fin_documents')
+      .select(`id, status, fin_merchants ( id, name ), fin_document_items ( account_id, amount, description${coCol} )`)
+      .eq('status', 'cleared')
+      .order('posting_date', { ascending: false })
+      .limit(2000);
+    if (!error && data) docs = data.map(d => ({ ...d, merchant_id: d.fin_merchants?.id || '' }));
+  } else {
+    docs = docs.map(d => ({ ...d, merchant_id: d.fin_merchants?.id || '' }));
+  }
+  ctx.historyIndex = window.FinSuggest.buildIndex(docs, {
+    summaryIds: ctx.getSummaryIds(),
+    isPaymentAccount: id => ctx.isPaymentAccount(id)
+  });
+  return ctx.historyIndex;
+}
+
+export async function showModalSuggestion(ctx, doc, counterItems) {
+  const host = document.getElementById('split-suggestion');
+  if (!host) return;
+  host.classList.add('hidden');
+  host.innerHTML = '';
+  const openItem = counterItems.find(i => i.account_id === '4990');
+  if (!openItem || !window.FinSuggest) return;
+  host.className = 'mb-3 px-3 py-2 rounded-lg border border-zinc-800 bg-zinc-950/60 text-xs text-zinc-400';
+  host.textContent = 'Prüfe Vorschlag aus Historie…';
+  try {
+    const index = await ensureHistoryIndex(ctx);
+    if (ctx.activeDoc?.id !== doc.id) return;
+    const summaryIds = ctx.getSummaryIds();
+    const validAccountIds = new Set(ctx.accounts.filter(a => !summaryIds.has(a.id)).map(a => a.id));
+    const closedCoIds = new Set(ctx.costObjects.filter(c => c.status === 'CLOSED').map(c => c.id));
+    const purpose = openItem.description || ctx.findBankItem(doc).description || '';
+    const hasAiKey = Boolean(getAiConfig().apiKey);
+
+    const manualRules = ctx.hasRules ? ctx.rules.filter(r => r.source === 'manual') : [];
+    const manualRule = window.FinRules && manualRules.length
+      ? window.FinRules.suggest(`${doc.fin_merchants?.name || ''} ${purpose}`, manualRules)
+      : null;
+
+    const renderSuggestion = (sg) => {
+      if (manualRule?.manual_cost_object) sg.cost_object_id = '';
+      const sgCo = sg.cost_object_id ? ctx.costObjects.find(c => c.id === sg.cost_object_id) : null;
+      const coTypeLabel = sgCo?.type === 'PROFIT_CENTER' ? 'Profit Center'
+        : sgCo?.type === 'COST_CENTER' ? 'Kostenstelle'
+        : sgCo?.type === 'INTERNAL_ORDER' ? 'Auftrag' : '';
+      const coDetail = sgCo ? (sgCo.type === 'INTERNAL_ORDER' ? ctx.costObjectLabel(sg.cost_object_id) : `${sgCo.code} – ${sgCo.name}`) : '';
+      const coText = sgCo ? `${coTypeLabel ? `${coTypeLabel} ` : ''}${coDetail}` : '';
+      host.className = 'mb-3 flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg border border-emerald-800/70 bg-emerald-950/30 text-xs';
+      host.innerHTML = `
+        <div class="min-w-0">
+          <span class="font-medium text-emerald-300">Vorschlag (${esc(sg.confidence)}):</span>
+          <span class="text-white font-medium">${esc(ctx.getAccountName(sg.account_id))}</span>
+          ${coText ? `<span class="text-sky-300">· ${esc(coText)}${sg.accrual_months > 1 ? ` (${sg.accrual_months} Mon.)` : ''}</span>` : ''}
+          ${sg.reasons.length ? `<span class="text-zinc-400 ml-1">(${esc(sg.reasons.join(', '))})</span>` : ''}
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0">
+          ${hasAiKey && sg.source !== 'ai' ? '<button type="button" id="btn-ask-ai" class="px-2 py-1 rounded border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-sky-300">KI fragen</button>' : ''}
+          <button type="button" id="btn-apply-suggestion" class="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium">Übernehmen</button>
+        </div>`;
+      host.querySelector('#btn-apply-suggestion').addEventListener('click', () => {
+        const rowsEl = document.getElementById('split-rows');
+        rowsEl.innerHTML = '';
+        counterItems.forEach(item => {
+          if (item.account_id === '4990') {
+            appendSplitRow(ctx,
+              sg.account_id,
+              Math.abs(Number(item.amount)),
+              item.description || '',
+              sg.cost_object_id || item.cost_object_id || '',
+              sg.accrual_months || item.accrual_months || 1
+            );
+          } else {
+            appendSplitRow(ctx, item.account_id, Math.abs(Number(item.amount)), item.description || '', item.cost_object_id || '', item.accrual_months || 1);
+          }
+        });
+        recalcSplitBalance(ctx);
+        host.classList.add('hidden');
+      });
+      host.querySelector('#btn-ask-ai')?.addEventListener('click', runAi);
+    };
+
+    const runAi = async () => {
+      host.className = 'mb-3 px-3 py-2 rounded-lg border border-sky-900/60 bg-sky-950/20 text-xs text-sky-200';
+      host.textContent = 'Frage KI nach Vorschlag…';
+      try {
+        const aiSg = await suggestWithAi({
+          merchantName: doc.fin_merchants?.name || '',
+          purpose,
+          amount: Number(openItem.amount) || 0,
+          postingDate: ctx.getDisplayDate(doc, ctx.activeBankItem) || doc.posting_date || '',
+          accounts: ctx.accounts,
+          costObjects: ctx.costObjects,
+          validAccountIds,
+          closedCoIds
+        });
+        if (ctx.activeDoc?.id !== doc.id) return;
+        if (!aiSg) {
+          host.className = 'mb-3 px-3 py-2 rounded-lg border border-zinc-800 bg-zinc-950/60 text-xs text-zinc-400';
+          host.textContent = 'KI konnte kein eindeutiges Konto zuordnen.';
+          return;
+        }
+        renderSuggestion(aiSg);
+      } catch (err) {
+        if (ctx.activeDoc?.id !== doc.id) return;
+        host.className = 'mb-3 px-3 py-2 rounded-lg border border-amber-900/60 bg-amber-950/20 text-xs text-amber-300';
+        host.textContent = 'KI-Anfrage fehlgeschlagen: ' + (err.message || err);
+      }
+    };
+
+    const sg = window.FinSuggest.suggest({
+      merchantId: doc.fin_merchants?.id || '',
+      merchantName: doc.fin_merchants?.name || '',
+      purpose,
+      amount: Number(openItem.amount) || 0,
+      rules: ctx.rules,
+      closedCoIds,
+      validAccountIds
+    }, index);
+
+    if (sg) {
+      renderSuggestion(sg);
+    } else if (hasAiKey) {
+      host.className = 'mb-3 flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg border border-zinc-800 bg-zinc-950/60 text-xs';
+      host.innerHTML = `
+        <span class="text-zinc-400">Kein Treffer aus Historie oder Regeln.</span>
+        <button type="button" id="btn-ask-ai" class="shrink-0 px-2.5 py-1 rounded bg-sky-700 hover:bg-sky-600 text-white font-medium">KI-Vorschlag anfordern</button>`;
+      host.querySelector('#btn-ask-ai').addEventListener('click', runAi);
+    } else {
+      host.className = 'mb-3 px-3 py-2 rounded-lg border border-zinc-800 bg-zinc-950/40 text-[11px] text-zinc-500';
+      host.textContent = 'Kein Treffer aus Historie/Regeln · Optional: KI-API-Key unter „Konten“ hinterlegen.';
+    }
+  } catch (e) {
+    console.warn('Vorschlag fehlgeschlagen:', e);
+    host.classList.add('hidden');
+  }
+}
+
+export async function loadReceiptLines(ctx, doc) {
+  const el = document.getElementById('receipt-lines');
+  if (!el) return;
+  el.classList.add('hidden');
+  el.innerHTML = '';
+  if (doc.source !== 'ember_receipt' || ctx.hasReceiptLines === false) return;
+  el.innerHTML = '<p class="text-xs text-zinc-500">Lade Bon-Positionen …</p>';
+  el.classList.remove('hidden');
+  const { data, error } = await ctx.sb.from('fin_receipt_lines')
+    .select('line_no, raw_name, name, quantity, unit, total_price, category')
+    .eq('document_id', doc.id).order('line_no');
+  if (ctx.activeDoc !== doc) return;
+  if (error) {
+    if (/fin_receipt_lines|relation|schema cache/i.test(error.message || '')) ctx.hasReceiptLines = false;
+    el.classList.add('hidden');
+    return;
+  }
+  if (!data.length) {
+    el.innerHTML = '<p class="text-xs text-zinc-500">Keine Bon-Positionen vorhanden (in Amber unter „Ins Finance-Modul buchen“ nachtragen).</p>';
+    return;
+  }
+  const num = v => Number(v).toFixed(2).replace('.', ',');
+  const sum = data.reduce((s, l) => s + (Number(l.total_price) || 0), 0);
+  el.innerHTML = `
+    <div class="mb-2 flex justify-between items-center">
+      <span class="text-xs font-medium uppercase tracking-wider text-zinc-400">Kassenbon (${data.length} Positionen)</span>
+      <span class="text-xs font-mono text-zinc-400">${num(sum)} €</span>
+    </div>
+    <div class="rounded-lg border border-zinc-800 divide-y divide-zinc-800 max-h-56 overflow-y-auto">
+      ${data.map(l => `
+        <div class="flex items-baseline justify-between gap-3 px-2 py-1.5 text-xs">
+          <span class="min-w-0 truncate text-zinc-200" title="${esc(l.raw_name || '')}">${esc(l.name || l.raw_name || '–')}${l.category ? ` <span class="text-zinc-500">· ${esc(l.category)}</span>` : ''}</span>
+          <span class="shrink-0 font-mono ${Number(l.total_price) < 0 ? 'text-emerald-400' : 'text-zinc-300'}">${l.quantity && Number(l.quantity) !== 1 ? `${esc(String(Number(l.quantity)))}${l.unit ? ' ' + esc(l.unit) : ''} · ` : ''}${num(l.total_price)} €</span>
+        </div>`).join('')}
+    </div>`;
+}
+
+export function appendSplitRow(ctx, selectedAccountId = '4100', absAmount = 0, note = '', costObjectId = '', accrualMonths = 1) {
+  const rowsEl = document.getElementById('split-rows');
+  const row = document.createElement('div');
+  row.className = 'split-row grid grid-cols-12 gap-2 items-center min-w-0 bg-zinc-950 p-2 rounded-lg border border-zinc-800';
+
+  const accOptions = ctx.groupedAccountOptions();
+  const withCo = ctx.coAvailable && ctx.hasCoColumn;
+  const newCoCls = 'bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs text-white min-w-0';
+  const refDate = ctx.activeDoc ? (ctx.getDisplayDate(ctx.activeDoc, ctx.activeBankItem) || ctx.activeDoc.posting_date || '') : '';
+  const refYm = /^(\d{4})-(\d{2})/.exec(refDate);
+
+  row.innerHTML = `
+    <div class="acc-slot col-span-12 sm:col-span-5"></div>
+    <input type="text" placeholder="Notiz (optional)" value="${esc(note)}" class="split-note col-span-7 sm:col-span-4 min-w-0 w-full bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs text-zinc-200">
+    <input type="number" step="0.01" min="0.01" value="${absAmount ? absAmount.toFixed(2) : ''}" placeholder="0.00" class="split-amount col-span-4 sm:col-span-2 min-w-0 w-full bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs font-mono text-right text-white">
+    <button type="button" class="btn-remove-row col-span-1 min-w-0 text-zinc-500 hover:text-red-400 text-center text-sm">✕</button>
+    ${withCo ? `<div class="co-slot col-span-12 sm:col-span-9 flex flex-col sm:flex-row sm:flex-wrap gap-1.5 min-w-0"><button type="button" class="btn-new-co order-last shrink-0 px-2.5 py-1.5 text-xs rounded border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-emerald-400" title="Kostenstelle, Innenauftrag oder Profit Center neu anlegen">+ Neu</button></div>
+    <label class="col-span-12 sm:col-span-3 flex items-center sm:justify-end gap-1.5 text-xs text-zinc-400">auf
+      <input type="number" min="1" step="1" value="${Number(accrualMonths) || 1}" class="split-accrual w-14 bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs font-mono text-right text-white">Monate
+    </label>
+    <div class="io-suggest hidden col-span-12 flex flex-wrap items-center gap-1.5 text-[11px]"></div>
+    <div class="new-co hidden col-span-12 grid grid-cols-6 gap-1.5 border border-zinc-800 rounded-lg p-2 bg-zinc-900/60">
+      <select class="nc-type ${newCoCls} col-span-3 sm:col-span-2"><option value="INTERNAL_ORDER">Innenauftrag</option><option value="COST_CENTER">Kostenstelle</option><option value="PROFIT_CENTER">Profit Center</option></select>
+      <input class="nc-code ${newCoCls} col-span-3 sm:col-span-2 font-mono uppercase" placeholder="Nummer wird automatisch vergeben" disabled>
+      <input class="nc-budget ${newCoCls} col-span-6 sm:col-span-2" inputmode="decimal" placeholder="Budget € (optional)">
+      <input class="nc-name ${newCoCls} col-span-6" placeholder="Bezeichnung">
+      <select class="nc-parent ${newCoCls} col-span-6 sm:col-span-3"><option value="">Kostenstelle wählen (Pflicht)</option>${ctx.costObjects.filter(c => c.type === 'COST_CENTER' && c.status !== 'CLOSED').map(c => `<option value="${esc(c.id)}">${esc(c.code)} – ${esc(c.name)}</option>`).join('')}</select>
+      ${ctx.orderMonthSelectHtml(`nc-month ${newCoCls} col-span-3 sm:col-span-2`, refYm ? Number(refYm[2]) : '')}
+      <input type="number" min="2000" max="2100" class="nc-year ${newCoCls} col-span-3 sm:col-span-1 font-mono" placeholder="Jahr" value="${refYm ? esc(refYm[1]) : ''}">
+      <div class="col-span-6 flex justify-end gap-1.5">
+        <button type="button" class="nc-cancel px-2.5 py-1.5 text-xs rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300">Abbrechen</button>
+        <button type="button" class="nc-save px-2.5 py-1.5 text-xs rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium">Anlegen &amp; wählen</button>
+      </div>
+    </div>` : ''}
+  `;
+  row.querySelector('.acc-slot').replaceWith(makePicker({ cls: 'split-account', options: accOptions, value: selectedAccountId, wrapCls: 'col-span-12 sm:col-span-5 min-w-0', btnCls: 'text-xs text-white' }));
+  if (withCo) {
+    const slot = row.querySelector('.co-slot');
+    const byId = id => ctx.costObjects.find(c => c.id === id);
+    const state = { cc: '', io: '', pc: '' };
+    const cur = byId(costObjectId);
+    if (cur?.type === 'INTERNAL_ORDER') { state.io = cur.id; state.cc = cur.parent_cost_object_id || ''; }
+    else if (cur?.type === 'PROFIT_CENTER') state.pc = cur.id;
+    else state.cc = costObjectId || '';
+    const mountPickers = () => {
+      slot.querySelector('.cc-wrap')?.remove();
+      slot.querySelector('.io-wrap')?.remove();
+      slot.querySelector('.pc-wrap')?.remove();
+      const closedTag = c => c.status === 'CLOSED' ? ' (abgeschlossen)' : '';
+      const ccOpts = [{ value: '', label: 'Keine Kostenstelle' }].concat(ctx.costObjects
+        .filter(c => c.type === 'COST_CENTER' && (c.status !== 'CLOSED' || c.id === state.cc))
+        .map(c => ({ value: c.id, label: `${c.code} – ${c.name}${closedTag(c)}` })));
+      const ioOpts = window.FinReport?.buildInternalOrderOptions
+        ? window.FinReport.buildInternalOrderOptions(ctx.costObjects, { selectedId: state.io, parentCcId: state.cc, refDate })
+        : [{ value: '', label: 'Kein Innenauftrag' }].concat(ctx.costObjects
+            .filter(c => c.type === 'INTERNAL_ORDER' && (c.status !== 'CLOSED' || c.id === state.io) && (!state.cc || c.parent_cost_object_id === state.cc || c.id === state.io))
+            .map(c => ({ value: c.id, label: `${c.code} · ${c.name}${closedTag(c)}` })));
+      const pcOpts = [{ value: '', label: 'Kein Profit Center' }].concat(ctx.costObjects
+        .filter(c => c.type === 'PROFIT_CENTER' && (c.status !== 'CLOSED' || c.id === state.pc))
+        .map(c => ({ value: c.id, label: `${c.code} – ${c.name}${closedTag(c)}` })));
+      const ccP = makePicker({ cls: 'split-cc', options: ccOpts, value: state.cc, wrapCls: 'cc-wrap flex-1 min-w-[7.5rem]', btnCls: 'text-xs text-sky-200' });
+      const ioP = makePicker({ cls: 'split-io', options: ioOpts, value: state.io, wrapCls: 'io-wrap flex-1 min-w-[7.5rem]', btnCls: 'text-xs text-sky-200' });
+      const pcP = makePicker({ cls: 'split-pc', options: pcOpts, value: state.pc, wrapCls: 'pc-wrap flex-1 min-w-[7.5rem]', btnCls: 'text-xs text-sky-200' });
+      ccP.querySelector('input').addEventListener('change', ev => {
+        state.cc = ev.target.value;
+        if (state.cc) state.pc = '';
+        if (state.io && state.cc && byId(state.io)?.parent_cost_object_id !== state.cc) state.io = '';
+        mountPickers();
+      });
+      ioP.querySelector('input').addEventListener('change', ev => {
+        state.io = ev.target.value;
+        if (state.io) { state.cc = byId(state.io)?.parent_cost_object_id || ''; state.pc = ''; }
+        mountPickers();
+      });
+      pcP.querySelector('input').addEventListener('change', ev => {
+        state.pc = ev.target.value;
+        if (state.pc) { state.cc = ''; state.io = ''; }
+        mountPickers();
+      });
+      slot.prepend(pcP);
+      slot.prepend(ioP);
+      slot.prepend(ccP);
+      const sugEl = row.querySelector('.io-suggest');
+      if (sugEl) {
+        const nearby = !state.io && refDate && window.FinReport?.suggestNearbyInternalOrders
+          ? window.FinReport.suggestNearbyInternalOrders(ctx.costObjects, { refDate, parentCcId: state.cc, limit: 3 })
+          : [];
+        const recent = !state.io && window.FinReport?.suggestRecentInternalOrders
+          ? window.FinReport.suggestRecentInternalOrders(ctx.costObjects, ctx.recentIoIds, {
+              parentCcId: state.cc,
+              excludeIds: nearby.map(c => c.id),
+              limit: 3
+            })
+          : [];
+        if (nearby.length || recent.length) {
+          sugEl.classList.remove('hidden');
+          const renderBtn = c => {
+            const p = ctx.orderPeriodText(c);
+            return `<button type="button" data-io-pick="${esc(c.id)}" class="px-2 py-0.5 rounded-full border border-sky-500/30 bg-sky-500/10 hover:bg-sky-500/20 text-sky-200 transition">${esc(c.code)} · ${esc(c.name)}${p ? ` (${esc(p)})` : ''}</button>`;
+          };
+          const parts = [];
+          if (nearby.length) {
+            parts.push(`<span class="text-zinc-500">Nahe ${esc(refYm ? `${refYm[2]}/${refYm[1]}` : refDate)}:</span>` + nearby.map(renderBtn).join(''));
+          }
+          if (recent.length) {
+            parts.push(`<span class="text-zinc-500">Zuletzt genutzt:</span>` + recent.map(renderBtn).join(''));
+          }
+          sugEl.innerHTML = parts.join('');
+          sugEl.querySelectorAll('[data-io-pick]').forEach(btn => btn.addEventListener('click', () => {
+            state.io = btn.dataset.ioPick;
+            state.cc = byId(state.io)?.parent_cost_object_id || '';
+            state.pc = '';
+            mountPickers();
+          }));
+        } else {
+          sugEl.classList.add('hidden');
+          sugEl.innerHTML = '';
+        }
+      }
+      const np = row.querySelector('.nc-parent');
+      if (np) {
+        const keep = np.value;
+        np.innerHTML = '<option value="">Kostenstelle wählen (Pflicht)</option>' + ctx.costObjects.filter(c => c.type === 'COST_CENTER' && c.status !== 'CLOSED')
+          .map(c => `<option value="${esc(c.id)}">${esc(c.code)} – ${esc(c.name)}</option>`).join('');
+        np.value = keep || state.cc || '';
+      }
+    };
+    row._refreshCo = mountPickers;
+    mountPickers();
+    const form = row.querySelector('.new-co');
+    const q = sel => form.querySelector(sel);
+    row.querySelector('.btn-new-co').addEventListener('click', () => { form.classList.toggle('hidden'); if (!form.classList.contains('hidden')) q('.nc-name').focus(); });
+    q('.nc-type').addEventListener('change', () => {
+      const t = q('.nc-type').value;
+      const io = t === 'INTERNAL_ORDER';
+      const pc = t === 'PROFIT_CENTER';
+      q('.nc-parent').classList.toggle('hidden', !io);
+      q('.nc-month')?.classList.toggle('hidden', !io);
+      q('.nc-year')?.classList.toggle('hidden', !io);
+      q('.nc-budget').classList.toggle('hidden', pc);
+      q('.nc-code').disabled = io;
+      q('.nc-code').placeholder = io ? 'Nummer wird automatisch vergeben' : pc ? 'Code, z. B. PC_BERUF' : 'Code, z. B. 1000-WOHNEN';
+      if (io) q('.nc-code').value = '';
+      if (pc) q('.nc-budget').value = '';
+    });
+    q('.nc-month')?.addEventListener('change', () => {
+      if (q('.nc-month').value && q('.nc-year') && !q('.nc-year').value) q('.nc-year').value = String(new Date().getFullYear());
+    });
+    q('.nc-cancel').addEventListener('click', () => form.classList.add('hidden'));
+    q('.nc-save').addEventListener('click', async () => {
+      const btn = q('.nc-save');
+      btn.disabled = true;
+      try {
+        const co = await ctx.createCostObject({
+          type: q('.nc-type').value,
+          code: q('.nc-code').value,
+          name: q('.nc-name').value,
+          budget: q('.nc-budget').value,
+          parentId: q('.nc-parent').value,
+          periodYear: q('.nc-year')?.value,
+          periodMonth: q('.nc-month')?.value
+        });
+        if (co.type === 'INTERNAL_ORDER') { state.io = co.id; state.cc = co.parent_cost_object_id || ''; state.pc = ''; }
+        else if (co.type === 'PROFIT_CENTER') { state.pc = co.id; state.cc = ''; state.io = ''; }
+        else { state.cc = co.id; state.io = ''; state.pc = ''; }
+        document.querySelectorAll('.split-row').forEach(r => r._refreshCo?.());
+        form.classList.add('hidden');
+        ['.nc-code', '.nc-name', '.nc-budget'].forEach(sel => { q(sel).value = ''; });
+        if (q('.nc-month')) q('.nc-month').value = refYm ? String(Number(refYm[2])) : '';
+        if (q('.nc-year')) q('.nc-year').value = refYm ? refYm[1] : '';
+        ctx.onNotify(co.type === 'INTERNAL_ORDER' ? `Innenauftrag ${co.code} · ${co.name} angelegt` : `${co.type === 'PROFIT_CENTER' ? 'Profit Center' : 'Kostenstelle'} ${co.code} angelegt`);
+        ctx.renderList();
+      } catch (e) {
+        ctx.onNotify(e.message || String(e));
+      } finally { btn.disabled = false; }
+    });
+  }
+
+  row.querySelector('.split-amount').addEventListener('input', () => recalcSplitBalance(ctx));
+  row.querySelector('.btn-remove-row').addEventListener('click', () => {
+    if (rowsEl.children.length > 1) {
+      row.remove();
+      recalcSplitBalance(ctx);
+    }
+  });
+
+  rowsEl.appendChild(row);
+}
+
+export function recalcSplitBalance(ctx) {
+  const targetAbs = Math.abs(Number(ctx.activeBankItem.amount) || 0);
+  const inputs = [...document.querySelectorAll('.split-amount')];
+  const sum = inputs.reduce((acc, inp) => acc + (parseFloat(inp.value) || 0), 0);
+  const diff = Number((targetAbs - sum).toFixed(2));
+
+  const indicator = document.getElementById('split-balance-indicator');
+  const saveBtn = document.getElementById('btn-save-splits');
+  const nextBtn = document.getElementById('btn-save-splits-next');
+
+  if (diff === 0 && sum > 0) {
+    indicator.textContent = 'Ausgeglichen (0,00 € Rest)';
+    indicator.className = 'font-mono text-xs font-semibold text-emerald-400';
+    if (saveBtn) saveBtn.disabled = false;
+    if (nextBtn) nextBtn.disabled = false;
+  } else {
+    indicator.textContent = `Differenz: ${diff.toFixed(2).replace('.', ',')} €`;
+    indicator.className = 'font-mono text-xs font-semibold text-amber-400';
+    if (saveBtn) saveBtn.disabled = true;
+    if (nextBtn) nextBtn.disabled = true;
+  }
+}
+
+export function setModalProgress(pct, label = '') {
+  const wrap = document.getElementById('modal-progress');
+  if (!wrap) return;
+  if (pct == null) { wrap.classList.add('hidden'); return; }
+  const p = Math.max(0, Math.min(100, Math.round(pct)));
+  wrap.classList.remove('hidden');
+  const lbl = document.getElementById('modal-progress-label');
+  const pctEl = document.getElementById('modal-progress-pct');
+  const bar = document.getElementById('modal-progress-bar');
+  if (lbl && label) lbl.textContent = label;
+  if (pctEl) pctEl.textContent = `${p} %`;
+  if (bar) bar.style.width = `${p}%`;
+}
+
+export function triggerReturn(ctx) {
+  const info = ctx.returnTo;
+  ctx.returnTo = null;
+  document.getElementById('doc-modal')?.classList.add('hidden');
+  if (info?.onReturn) info.onReturn();
+}
+
+export function bindModalEvents(ctx) {
+  document.getElementById('btn-modal-return')?.addEventListener('click', () => {
+    triggerReturn(ctx);
+  });
+  document.getElementById('btn-modal-prev')?.addEventListener('click', () => {
+    navigateModal(ctx, -1);
+  });
+  document.getElementById('btn-modal-next')?.addEventListener('click', () => {
+    navigateModal(ctx, 1);
+  });
+  document.getElementById('btn-close-modal')?.addEventListener('click', () => {
+    document.getElementById('doc-modal').classList.add('hidden');
+  });
+
+  document.getElementById('btn-add-split')?.addEventListener('click', () => {
+    const targetAbs = Math.abs(Number(ctx.activeBankItem.amount) || 0);
+    const currentSum = [...document.querySelectorAll('.split-amount')]
+      .reduce((acc, inp) => acc + (parseFloat(inp.value) || 0), 0);
+    const rest = Math.max(0, Number((targetAbs - currentSum).toFixed(2)));
+    const summaryIds = ctx.getSummaryIds();
+    const fallbackAcc = ctx.accounts.find(a => a.id === '4200' && !summaryIds.has(a.id))?.id || ctx.accounts.find(a => !summaryIds.has(a.id))?.id || '4990';
+    appendSplitRow(ctx, fallbackAcc, rest, '');
+    recalcSplitBalance(ctx);
+  });
+
+  document.getElementById('btn-save-doc-notes')?.addEventListener('click', async () => {
+    const btn = document.getElementById('btn-save-doc-notes');
+    const notesEl = document.getElementById('modal-doc-notes');
+    if (!btn || btn.disabled || !ctx.activeDoc) return;
+    btn.disabled = true;
+    try {
+      const val = notesEl?.value.trim() || '';
+      const ok = await ctx.ledger.updateDocumentNotes(ctx.activeDoc.id, val);
+      if (!ok) {
+        ctx.hasNotesColumn = false;
+        document.getElementById('modal-notes-wrap')?.classList.add('hidden');
+        ctx.onNotify('Belegnotiz nicht gespeichert (Migration supabase/doc-notes.sql noch nicht eingespielt).');
+        return;
+      }
+      ctx.activeDoc.notes = val || null;
+      ctx.renderRowsOnly();
+      ctx.onNotify(val ? 'Belegnotiz gespeichert.' : 'Belegnotiz entfernt.');
+    } catch (e) {
+      ctx.onNotify('Notiz speichern fehlgeschlagen: ' + (e.message || e));
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  document.getElementById('btn-reverse-only')?.addEventListener('click', async () => {
+    if (!await confirmDialog({ title: 'Beleg stornieren?', message: 'Der Beleg wird storniert und zählt danach in keiner Auswertung mehr. Der Vorgang bleibt als Storno nachvollziehbar.', confirmLabel: 'Stornieren', danger: true })) return;
+    const revBtn = document.getElementById('btn-reverse-only');
+    const saveBtn = document.getElementById('btn-save-splits');
+    if (revBtn) revBtn.disabled = true;
+    if (saveBtn) saveBtn.disabled = true;
+    try {
+      setModalProgress(35, 'Beleg wird storniert…');
+      const snap = ctx.snapshotDoc(ctx.activeDoc);
+      await ctx.ledger.reverseDocument(ctx.activeDoc.id);
+      ctx.selectedDocIds.delete(String(ctx.activeDoc.id));
+      if (snap) ctx.pushUndo({ label: 'Beleg storniert', recreateDocs: [snap] });
+      setModalProgress(75, 'Belege werden aktualisiert…');
+      await ctx.refresh();
+      setModalProgress(100, 'Fertig.');
+      document.getElementById('doc-modal').classList.add('hidden');
+      setModalProgress(null);
+      ctx.onNotify('Beleg storniert.');
+    } catch (e) {
+      setModalProgress(null);
+      if (revBtn) revBtn.disabled = false;
+      if (saveBtn) saveBtn.disabled = false;
+      ctx.onNotify('Storno fehlgeschlagen: ' + (e.message || e));
+    }
+  });
+
+  document.getElementById('btn-save-splits')?.addEventListener('click', () => {
+    saveModalSplits(ctx, false);
+  });
+  document.getElementById('btn-save-splits-next')?.addEventListener('click', () => {
+    saveModalSplits(ctx, true);
+  });
+}
+
+export async function saveModalSplits(ctx, goNext = false) {
+  if (ctx._savingModal) return;
+  const saveBtn = document.getElementById('btn-save-splits');
+  const nextBtn = document.getElementById('btn-save-splits-next');
+  const triggerBtn = goNext ? nextBtn : saveBtn;
+  if (!triggerBtn || triggerBtn.disabled || !ctx.activeDoc) return;
+  ctx._savingModal = true;
+  if (saveBtn) saveBtn.disabled = true;
+  if (nextBtn) nextBtn.disabled = true;
+  try {
+    const bankAmt = Number(ctx.activeBankItem.amount) || 0;
+    const sign = bankAmt < 0 ? 1 : -1;
+
+    const splits = [...document.querySelectorAll('.split-row')].map(row => ({
+      account_id: row.querySelector('.split-account').value,
+      amount: sign * Math.abs(parseFloat(row.querySelector('.split-amount').value)),
+      description: row.querySelector('.split-note').value.trim(),
+      cost_object_id: row.querySelector('.split-io')?.value || row.querySelector('.split-cc')?.value || row.querySelector('.split-pc')?.value || null,
+      accrual_months: Math.max(1, parseInt(row.querySelector('.split-accrual')?.value, 10) || 1)
+    }));
+
+    if (splits.some(sp => !sp.account_id)) {
+      ctx.onNotify('Bitte für jede Position ein Konto wählen.');
+      recalcSplitBalance(ctx);
+      return;
+    }
+
+    if (document.getElementById('chk-save-merchant-rule').checked && ctx.activeDoc.fin_merchants?.id && splits.length === 1) {
+      setModalProgress(15, 'Händler-Standard speichern…');
+      await ctx.sb
+        .from('fin_merchants')
+        .update({ default_account_id: splits[0].account_id })
+        .eq('id', ctx.activeDoc.fin_merchants.id);
+      if (ctx.coAvailable && ctx.hasCoColumn) {
+        const manualRules = ctx.hasRules ? ctx.rules.filter(r => r.source === 'manual') : [];
+        const manualRule = window.FinRules && manualRules.length
+          ? window.FinRules.suggest(`${ctx.activeDoc.fin_merchants?.name || ''} ${splits[0].description || ''}`, manualRules)
+          : null;
+        const defaultCo = manualRule?.manual_cost_object ? null : (splits[0].cost_object_id || null);
+        const { error: coErr } = await ctx.sb.from('fin_merchants')
+          .update({ default_cost_object_id: defaultCo })
+          .eq('id', ctx.activeDoc.fin_merchants.id);
+        if (coErr) ctx.onNotify('Standard-Kontierung nicht gespeichert (CO-Migration eingespielt?): ' + coErr.message);
+      }
+    }
+
+    const bookedDocId = ctx.activeDoc.id;
+    const prevDocs = goNext && !ctx.ppPending ? getNavigableDocs(ctx) : [];
+    const prevIdx = prevDocs.findIndex(d => String(d.id) === String(bookedDocId));
+    const nextDocId = (prevIdx >= 0 && prevIdx + 1 < prevDocs.length) ? String(prevDocs[prevIdx + 1].id) : null;
+    const docNotes = document.getElementById('modal-doc-notes')?.value.trim() || '';
+    const snap = ctx.snapshotDoc(ctx.activeDoc, bookedDocId);
+    setModalProgress(35, 'Beleg wird umgebucht…');
+    const newDocId = await ctx.ledger.reclassifyOrSplitDocument(
+      bookedDocId,
+      ctx.activeBankItem.account_id,
+      bankAmt,
+      splits,
+      { notes: docNotes }
+    );
+    ctx.recordRecentInternalOrders(splits.map(sp => sp.cost_object_id));
+    if (snap) {
+      ctx.pushUndo({
+        label: 'Beleg umgebucht',
+        reverseDocIds: newDocId ? [newDocId] : [],
+        recreateDocs: [snap]
+      });
+    }
+
+    ctx.activeDoc = null;
+    if (ctx.ppPending && ctx.ppResult) {
+      setModalProgress(65, 'Stichwortregeln aktualisieren…');
+      try {
+        const learnRows = new Map();
+        for (const sp of splits) {
+          if (!sp.account_id || sp.account_id === '4990' || !window.FinRules) continue;
+          for (const r of window.FinRules.learn(sp.description, sp.account_id, ctx.rules)) learnRows.set(r.keyword + '|' + r.account_id, r);
+        }
+        await ctx.saveRuleRows([...learnRows.values()]);
+      } catch (e) { console.warn('Regeln lernen fehlgeschlagen:', e); }
+    }
+    if (ctx.ppResult) {
+      ctx.ppResult.matches = ctx.ppResult.matches.filter(x => x.doc.id !== bookedDocId);
+    }
+    ctx.ppPending = null;
+    setModalProgress(80, 'Belege werden aktualisiert…');
+    await ctx.refresh();
+    setModalProgress(100, 'Fertig.');
+    if (goNext && (nextDocId || prevIdx >= 0)) {
+      const navDocs = getNavigableDocs(ctx);
+      const nextDoc = (nextDocId && navDocs.find(d => String(d.id) === nextDocId))
+        || (prevIdx >= 0 && prevIdx < navDocs.length ? navDocs[prevIdx] : null);
+      if (nextDoc && String(nextDoc.id) !== String(newDocId)) {
+        openModal(ctx, nextDoc);
+        ctx.onNotify('Beleg umgebucht.');
+        return;
+      }
+    }
+    document.getElementById('doc-modal').classList.add('hidden');
+    setModalProgress(null);
+    ctx.onNotify('Beleg umgebucht.');
+  } catch (e) {
+    setModalProgress(null);
+    if (/^Beleg gebucht|^Beleg wurde bereits storniert|^Beleg wird bereits umgebucht/i.test(e.message || '')) {
+      const staleDocId = ctx.activeDoc?.id;
+      document.getElementById('doc-modal').classList.add('hidden');
+      ctx.activeDoc = null;
+      ctx.ppPending = null;
+      if (ctx.ppResult && staleDocId) {
+        ctx.ppResult.matches = ctx.ppResult.matches.filter(x => x.doc.id !== staleDocId);
+      }
+      ctx.onNotify(e.message);
+      await ctx.refresh();
+      return;
+    }
+    ctx.onNotify('Buchen fehlgeschlagen: ' + (e.message || e));
+    recalcSplitBalance(ctx);
+  } finally {
+    ctx._savingModal = false;
+  }
+}
