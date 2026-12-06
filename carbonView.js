@@ -1,6 +1,6 @@
 // carbonView.js – Tab „CO₂e“: CO₂-Cockpit (Sektor, Kostenträger, Status, Quelle, Verlauf), Rechner & Ledger
-import { confirmDialog } from './confirmDialog.js?v=79';
-import { makePicker, closePicker } from './picker.js?v=79';
+import { confirmDialog } from './confirmDialog.js?v=80';
+import { makePicker, closePicker } from './picker.js?v=80';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const numFmt = (n, d = 1) => Number(n || 0).toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -365,6 +365,7 @@ export class CarbonController {
           this.renderJournalBody(filteredEntries, periodEstCount, coById, range),
           {
             rightHtml: `<div class="flex items-center gap-2" onclick="event.stopPropagation()">
+              <button type="button" id="c-backfill" class="px-2.5 py-1 rounded text-xs bg-zinc-800 hover:bg-zinc-700 text-sky-300 border border-zinc-700">Bankumsätze nachbuchen</button>
               <button type="button" id="c-csv-export" class="px-2.5 py-1 rounded text-xs bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700">CSV-Export</button>
               <button type="button" id="c-reload" class="px-2.5 py-1 rounded text-xs bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700">Neu laden</button>
             </div>`
@@ -964,6 +965,10 @@ export class CarbonController {
       URL.revokeObjectURL(url);
     });
 
+    this.container.querySelector('#c-backfill')?.addEventListener('click', () => {
+      this.backfillFromFinance().catch(e => this.onNotify('Nachbuchen fehlgeschlagen: ' + (e.message || e)));
+    });
+
     this.container.querySelector('#c-reload')?.addEventListener('click', () => {
       this.load().then(() => this.render()).catch(e => this.onNotify('Laden fehlgeschlagen: ' + (e.message || e)));
     });
@@ -1091,6 +1096,75 @@ export class CarbonController {
     await this.load();
     this.render();
     this.onNotify(`CO₂e-Buchung (${numFmt(payload.co2e_kg, 1)} kg) gespeichert`);
+  }
+
+  async backfillFromFinance() {
+    const btn = this.container.querySelector('#c-backfill');
+    if (btn) { btn.disabled = true; btn.textContent = 'Prüfe…'; }
+    try {
+      const C = window.FinCarbon;
+      const { data: docs, error } = await this.loadAllPaged(() =>
+        this.sb.from('fin_documents')
+          .select('id, posting_date, raw_hash, status, source, fin_merchants(name), fin_document_items(account_id, amount, description, cost_object_id)')
+          .neq('status', 'reversed')
+          .eq('source', 'bank_import')
+          .order('posting_date', { ascending: false })
+          .order('id')
+      );
+      if (error) throw error;
+
+      const tariffs = readTariffs();
+      const existingRefs = new Set(
+        this.entries.filter(e => e.source_system === 'finance_import' && e.source_ref_id).map(e => e.source_ref_id)
+      );
+      const toInsert = [];
+      for (const doc of docs || []) {
+        const items = doc.fin_document_items || [];
+        const bankItem = items.find(it => /^(10|11|12|21)\d{2}$/.test(String(it.account_id || '')) && it.account_id !== '1900');
+        if (!bankItem || Number(bankItem.amount) >= 0) continue;
+        const rawHash = doc.raw_hash || doc.id;
+        if (existingRefs.has(rawHash)) continue;
+        const otherItems = items.filter(it => it !== bankItem);
+        const counterparty = doc.fin_merchants?.name || '';
+        const purpose = otherItems.map(it => it.description).filter(Boolean).join(' ') || bankItem.description || '';
+        const preferredCostObjectId = otherItems.find(it => it.cost_object_id)?.cost_object_id || null;
+        const entry = C.matchBankTransactionCarbon(
+          { postingDate: doc.posting_date, amount: Number(bankItem.amount), counterparty, purpose, rawHash },
+          { costObjects: this.costObjects, factors: this.factors, tariffs, preferredCostObjectId }
+        );
+        if (!entry) continue;
+        existingRefs.add(rawHash);
+        toInsert.push(entry);
+      }
+
+      if (!toInsert.length) {
+        this.onNotify('Keine fehlenden Bahn-/Energie-/Mietwagen-Buchungen in den Bankumsätzen gefunden.');
+        return;
+      }
+
+      let inserted = 0;
+      for (let i = 0; i < toInsert.length; i += 100) {
+        const chunk = toInsert.slice(i, i + 100);
+        const { error: insErr } = await this.sb.from('carbon_ledger').insert(chunk);
+        if (!insErr) {
+          inserted += chunk.length;
+        } else if (insErr.code === '23505') {
+          for (const row of chunk) {
+            const { error: rowErr } = await this.sb.from('carbon_ledger').insert(row);
+            if (!rowErr) inserted++;
+            else if (rowErr.code !== '23505') throw rowErr;
+          }
+        } else {
+          throw insErr;
+        }
+      }
+
+      await this.load();
+      this.render();
+      this.onNotify(`${inserted} CO₂e-Buchung${inserted === 1 ? '' : 'en'} aus bestehenden Bankumsätzen nachgetragen`);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = 'Bankumsätze nachbuchen'; }
+    }
   }
 
   async verify(id) {

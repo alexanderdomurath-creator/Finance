@@ -96,6 +96,20 @@ assert.strictEqual(
   null
 );
 
+for (const sample of [
+  { counterparty: 'DB-Vertrieb GmbH', purpose: 'Ticket' },
+  { counterparty: 'PayPal', purpose: 'Deutschland-Ticket Abo' },
+  { counterparty: 'FlixTrain GmbH', purpose: 'Fahrt Berlin-Köln' },
+  { counterparty: 'S-Bahn Berlin', purpose: 'Einzelfahrschein' },
+  { counterparty: 'VBB Verkehrsverbund', purpose: 'Monatskarte' }
+]) {
+  const m = C.matchBankTransactionCarbon(
+    { postingDate: '2026-06-05', amount: -49, ...sample, rawHash: `h_${sample.counterparty}` },
+    { costObjects: bankCos }
+  );
+  assert(m && m.activity_type === 'train_ticket' && m.unit === 'eur', `Bahn-Match fehlgeschlagen für ${sample.counterparty}`);
+}
+
 // 7. Reconciliation-Differenz (Abschläge vs. Zählerstand)
 const rec = C.calcReconciliationDiff({
   estimatedEntries: [{ quantity: 1000, co2e_kg: 201 }, { quantity: 1000, co2e_kg: 201 }],

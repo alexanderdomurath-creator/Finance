@@ -551,7 +551,7 @@
     const cfg = { ...DEFAULT_TARIFFS, ...tariffs };
 
     // 1. DB Vertrieb / Bahn / ÖPNV
-    if (/(\bdb\s*vertrieb\b|deutsche\s*bahn|\bdb\s*fernverkehr|\bdb\s*regio|\bdeutschlandticket\b|\bhvv\b|\brmv\b|\bmvg\b|\bbvg\b|\bgvh\b|\büstra\b)/i.test(text)) {
+    if (/(\bdb[\s.\-]*(vertrieb|fernverkehr|regio|bahn|reisezentrum|navigator|mobility|fahrkart)\w*|deutsche\s*bahn|deutschland[\s\-]?ticket|\b(s[\s\-]?bahn|u[\s\-]?bahn|flixtrain|flixbus|westbahn|eurostar|thalys|sncf|öbb|oebb|sbb|metronom|erixx|nordwestbahn|hvv|rmv|mvg|bvg|gvh|üstra|uestra|vbb|vrr|vrs|mvv|kvv|nvv|vbn|vgn|nah\.sh|rheinbahn|kvb|ssb)\b)/i.test(text)) {
       const costObjectId = pickCostObjectForSector(costObjects, 'mobility', preferredCostObjectId);
       if (!costObjectId) return null;
       const factor = resolveFactor(factors, 'train_ticket', 'eur', date) ?? 0.18;

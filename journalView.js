@@ -1,8 +1,8 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { decodeFileSmart } from './importer.js?v=79';
-import { confirmDialog } from './confirmDialog.js?v=79';
-import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=79';
-import { makePicker, closePicker } from './picker.js?v=79';
+import { decodeFileSmart } from './importer.js?v=80';
+import { confirmDialog } from './confirmDialog.js?v=80';
+import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=80';
+import { makePicker, closePicker } from './picker.js?v=80';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v1';
@@ -910,9 +910,18 @@ export class JournalController {
   // ---------- Massenzuordnung: Positionen eines Händlers einem Konto und/oder Kontierungsobjekt zuordnen ----------
   async loadMassMerchants() {
     if (this.mass.merchants) return;
-    const { data, error } = await this.sb.from('fin_merchants').select('id, name').order('name').limit(5000);
-    if (error) throw error;
-    this.mass.merchants = data || [];
+    const rows = [];
+    for (let from = 0; ; from += 1000) {
+      const { data, error } = await this.sb.from('fin_merchants')
+        .select('id, name')
+        .order('name')
+        .order('id')
+        .range(from, from + 999);
+      if (error) throw error;
+      rows.push(...(data || []));
+      if (!data || data.length < 1000) break;
+    }
+    this.mass.merchants = rows;
   }
 
   /** Gegenpositionen (nicht stornierter Belege) nach Händler(n) und/oder Verwendungszweck inkl. Bankzeile je Beleg. */
