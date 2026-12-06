@@ -8,6 +8,7 @@
 
   const COLS = {
     date: ['Datum', 'Date'],
+    time: ['Uhrzeit', 'Time'],
     name: ['Name'],
     type: ['Typ', 'Type'],
     status: ['Status'],
@@ -21,6 +22,7 @@
     note: ['Hinweis', 'Note']
   };
   // Buchungsarten, die keine Zahlung an/von einem Dritten sind (Umrechnung, Bankeinzug zum Aufladen, Einbehalt …)
+  const BANK_DEPOSIT_RE = /bankgutschrift|bank deposit|abbuchung vom bankkonto|bank withdrawal/i;
   const SKIP_TYPE_RE = /umrechnung|conversion|bankgutschrift|bank deposit|einbehalt|\bhold\b|freigabe|release|auszahlung|withdrawal|autorisierung|authorization|abbuchung vom bankkonto|bank withdrawal/i;
   const DONE_RE = /abgeschlossen|completed|gebucht|cleared/i;
 
@@ -53,17 +55,22 @@
 
     let skipped = 0, foreignCurrency = 0;
     const all = [];
+    const deposits = [];
     for (const o of objs) {
       const date = P.parseDate(pick(o, 'date'));
+      const time = pick(o, 'time');
       const amount = P.parseNumber(pick(o, 'net') || pick(o, 'gross'));
       const type = pick(o, 'type');
-      if (!date || isNaN(amount) || amount === 0 || SKIP_TYPE_RE.test(type) || !DONE_RE.test(pick(o, 'status') || 'Abgeschlossen')) { skipped++; continue; }
       const cur = pick(o, 'currency');
+      if (date && !isNaN(amount) && amount > 0 && BANK_DEPOSIT_RE.test(type) && (!cur || cur === 'EUR')) {
+        deposits.push({ code: pick(o, 'code'), related: pick(o, 'related'), date, time, amount });
+      }
+      if (!date || isNaN(amount) || amount === 0 || SKIP_TYPE_RE.test(type) || !DONE_RE.test(pick(o, 'status') || 'Abgeschlossen')) { skipped++; continue; }
       if (cur && cur !== 'EUR') { foreignCurrency++; continue; }
       const name = pick(o, 'name');
       const what = pick(o, 'item') || pick(o, 'subject') || pick(o, 'note');
       all.push({
-        code: pick(o, 'code'), related: pick(o, 'related'), date, name, type, amount,
+        code: pick(o, 'code'), related: pick(o, 'related'), date, time, name, type, amount,
         description: P.stripSensitive([name, what].filter(Boolean).join(': ')).slice(0, 120)
       });
     }
@@ -86,11 +93,27 @@
       const kidSum = kids ? kids.reduce((s, k) => s + k.amount, 0) : 0;
       const useKids = kids && Math.abs(kidSum - p.amount) < 0.005;
       payments.push({
-        code: p.code, date: p.date, name: p.name, type: p.type, amount: p.amount, description: p.description,
+        code: p.code, date: p.date, time: p.time, name: p.name, type: p.type, amount: p.amount, description: p.description,
         positions: useKids ? kids.map(k => ({ amount: k.amount, description: k.description }))
                            : [{ amount: p.amount, description: p.description }]
       });
       // Kindzeilen, deren Summe nicht passt, werden nicht als eigene Zahlung geführt (Gesamtposition bleibt maßgeblich)
+    }
+
+    // Bankgutschrift auf PayPal-Konto (positiv in PayPal, oft Status „Ausstehend“) liefert den tatsächlichen Bankabbuchungsbetrag
+    // (wichtig bei Teilzahlung aus PayPal-Guthaben, z. B. Zahlung -35,84 € und Bankgutschrift +10,84 € → Bank -10,84 €).
+    for (const dep of deposits) {
+      const cands = payments.filter(p =>
+        p.bankAmount == null && p.amount < 0 && dep.amount <= Math.abs(p.amount) + 0.01 &&
+        ((dep.related && p.code && dep.related === p.code) || (dep.date === p.date && dep.time && p.time && dep.time === p.time))
+      ).sort((a, b) => Math.abs(dep.amount - Math.abs(a.amount)) - Math.abs(dep.amount - Math.abs(b.amount)));
+      if (!cands.length) continue;
+      const p = cands[0];
+      p.bankAmount = -dep.amount;
+      if (Math.abs(p.bankAmount - p.amount) > 0.01) {
+        if (p.positions.length === 1) p.positions[0].amount = p.bankAmount;
+        else p.unsplit = true;
+      }
     }
     return { payments, skipped, foreignCurrency };
   }
@@ -102,10 +125,11 @@
     const used = new Set();
     const matches = [], unmatched = [];
     for (const p of [...payments].sort((a, b) => a.date.localeCompare(b.date))) {
+      const matchAmt = p.bankAmount != null ? p.bankAmount : p.amount;
       const cands = docs
         .filter(d => !used.has(d.id) && (!hint || hint.test(d.text || '')) &&
-          Math.sign(d.amount) === Math.sign(p.amount) &&
-          Math.abs(d.amount - p.amount) <= 0.01 && dayDiff(d.posting_date, p.date) <= maxDays)
+          Math.sign(d.amount) === Math.sign(matchAmt) &&
+          Math.abs(d.amount - matchAmt) <= 0.01 && dayDiff(d.posting_date, p.date) <= maxDays)
         .sort((a, b) => dayDiff(a.posting_date, p.date) - dayDiff(b.posting_date, p.date));
       if (!cands.length) { unmatched.push(p); continue; }
       used.add(cands[0].id);

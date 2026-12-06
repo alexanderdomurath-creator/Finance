@@ -43,4 +43,26 @@ const mNoHint = PP.matchPayments(
 assert.strictEqual(mNoHint.matches.length, 0);
 assert.strictEqual(mNoHint.unmatched.length, 1);
 
+// Bankgutschrift auf PayPal-Konto (positiv, Status Ausstehend) bei Teilzahlung aus PayPal-Guthaben:
+// Zahlung -35,84 € und Bankgutschrift +10,84 € zur selben Uhrzeit → Bankabbuchung -10,84 €
+const rowsPartial = [
+  ['Datum','Uhrzeit','Zeitzone','Name','Typ','Status','Währung','Brutto','Gebühr','Netto','Absender E-Mail-Adresse','Empfänger E-Mail-Adresse','Transaktionscode'],
+  ['15.10.2026','17:17:48','CEST','Anbieter X','Website-Zahlung','Abgeschlossen','EUR','-740,25','0','-740,25','a@example.com','x@example.com','P1'],
+  ['15.10.2026','17:17:48','CEST','','Bankgutschrift auf PayPal-Konto ','Ausstehend','EUR','740,25','0','740,25','','a@example.com','B1'],
+  ['15.10.2026','20:00:56','CEST','Lieferdienst Y','Zahlung im Einzugsverfahren mit Zahlungsrechnung','Abgeschlossen','EUR','-35,84','0','-35,84','a@example.com','y@example.com','P2'],
+  ['15.10.2026','20:00:56','CEST','','Bankgutschrift auf PayPal-Konto ','Ausstehend','EUR','10,84','0','10,84','','a@example.com','B2'],
+];
+const rp = PP.parseRows(rowsPartial);
+assert.strictEqual(rp.payments.length, 2);
+assert.strictEqual(rp.payments[0].bankAmount, -740.25);
+assert.strictEqual(rp.payments[1].amount, -35.84);
+assert.strictEqual(rp.payments[1].bankAmount, -10.84);
+assert.strictEqual(rp.payments[1].positions[0].amount, -10.84);
+
+const mp = PP.matchPayments(rp.payments, [
+  { id: 'bank1', posting_date: '2026-10-19', amount: -10.84, text: 'PayPal Europe S.a.r.l. et Cie' },
+  { id: 'bank2', posting_date: '2026-10-19', amount: -740.25, text: 'PayPal Europe S.a.r.l. et Cie' },
+]);
+assert.deepStrictEqual(mp.matches.map(x => [x.payment.code, x.docId]), [['P1', 'bank2'], ['P2', 'bank1']]);
+
 console.log('paypal: alle Tests ok');

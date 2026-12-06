@@ -1687,7 +1687,9 @@ export class JournalController {
       const ship = p.shipments > 1 ? ` · ${p.shipments} Lieferungen` : '';
       const bankItem = this.findBankItem(m.doc);
       const bankAmt = Number(bankItem?.amount) || 0;
-      const displayAmt = p.noAmount && bankAmt ? bankAmt : p.amount;
+      const displayAmt = (p.noAmount || p.bankAmount != null) && bankAmt ? bankAmt : p.amount;
+      const partialNote = (p.bankAmount != null && Math.abs(p.bankAmount - p.amount) > 0.01)
+        ? ` · Teilzahlung (Gesamt: ${eur(p.amount)})` : '';
       const titleHead = [p.date || m.doc.posting_date, p.name || p.type, p.orderId].filter(Boolean).join(' · ');
       const docId = String(m.doc.id);
       const checked = this.ppBatch.selected.has(docId);
@@ -1695,7 +1697,7 @@ export class JournalController {
         <div class="flex items-start gap-2.5 min-w-0">
           <input type="checkbox" data-doc-id="${esc(docId)}" class="pp-select mt-1 rounded bg-zinc-800 border-zinc-700 text-emerald-500 shrink-0 cursor-pointer" ${checked ? 'checked' : ''} aria-label="Treffer auswählen">
           <div class="min-w-0">
-            <div class="text-sm text-zinc-100 truncate">${esc(titleHead)}${esc(ship)}${many ? ` <span class="text-xs text-zinc-400">(${p.positions.length} Positionen)</span>` : ''}${m.ambiguous ? ' <span class="text-[10px] uppercase bg-amber-500/15 text-amber-300 px-1.5 py-0.5 rounded">mehrdeutig – bitte prüfen</span>' : ''}</div>
+            <div class="text-sm text-zinc-100 truncate">${esc(titleHead)}${esc(ship)}${esc(partialNote)}${many ? ` <span class="text-xs text-zinc-400">(${p.positions.length} Positionen)</span>` : ''}${m.ambiguous ? ' <span class="text-[10px] uppercase bg-amber-500/15 text-amber-300 px-1.5 py-0.5 rounded">mehrdeutig – bitte prüfen</span>' : ''}</div>
             <div class="text-xs text-zinc-400 truncate">${esc(p.positions.map(x => x.description).join(' · '))}</div>
             <div class="text-[11px] text-zinc-500 truncate">Bankumsatz ${esc(m.doc.posting_date)} · ${esc(m.doc.fin_merchants?.name || bankItem.description || '')}</div>
           </div>
@@ -2609,7 +2611,9 @@ export class JournalController {
         const rowAmt = p.amount ? Math.abs(p.amount) : (paypalPayment.positions.length === 1 ? Math.abs(bankAmt) : 0);
         this.appendSplitRow(acc, rowAmt, p.description || '');
       });
+      const isPartialBank = paypalPayment.bankAmount != null && Math.abs(paypalPayment.bankAmount - paypalPayment.amount) > 0.01;
       document.getElementById('modal-meta').textContent += ` · ${this.ppResult?.label || 'Händler'}-Vorschlag` +
+        (isPartialBank ? ` · Bankanteil ${Math.abs(bankAmt).toFixed(2).replace('.', ',')} € von ${Math.abs(paypalPayment.amount).toFixed(2).replace('.', ',')} €` : '') +
         (this.hasRules ? ` · Konto per Regel: ${hits}/${paypalPayment.positions.length}` : '') +
         (paypalPayment.unsplit ? ' · Beträge je Artikel bitte selbst eintragen' : '');
     } else {
