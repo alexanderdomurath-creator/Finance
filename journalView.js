@@ -1017,14 +1017,18 @@ export class JournalController {
     const rows = r.matches.map(m => {
       const p = m.payment, many = p.positions.length > 1;
       const ship = p.shipments > 1 ? ` · ${p.shipments} Lieferungen` : '';
+      const bankItem = this.findBankItem(m.doc);
+      const bankAmt = Number(bankItem?.amount) || 0;
+      const displayAmt = p.noAmount && bankAmt ? bankAmt : p.amount;
+      const titleHead = [p.date || m.doc.posting_date, p.name || p.type, p.orderId].filter(Boolean).join(' · ');
       return `<div class="flex items-center justify-between gap-3 py-2 px-2">
         <div class="min-w-0">
-          <div class="text-sm text-zinc-100 truncate">${esc(p.date)} · ${esc(p.name || p.type)}${p.orderId ? ' · ' + esc(p.orderId) : ''}${esc(ship)}${many ? ` <span class="text-xs text-zinc-400">(${p.positions.length} Positionen)</span>` : ''}${m.ambiguous ? ' <span class="text-[10px] uppercase bg-amber-500/15 text-amber-300 px-1.5 py-0.5 rounded">mehrdeutig – bitte prüfen</span>' : ''}</div>
+          <div class="text-sm text-zinc-100 truncate">${esc(titleHead)}${esc(ship)}${many ? ` <span class="text-xs text-zinc-400">(${p.positions.length} Positionen)</span>` : ''}${m.ambiguous ? ' <span class="text-[10px] uppercase bg-amber-500/15 text-amber-300 px-1.5 py-0.5 rounded">mehrdeutig – bitte prüfen</span>' : ''}</div>
           <div class="text-xs text-zinc-400 truncate">${esc(p.positions.map(x => x.description).join(' · '))}</div>
-          <div class="text-[11px] text-zinc-500 truncate">Bankumsatz ${esc(m.doc.posting_date)} · ${esc(m.doc.fin_merchants?.name || this.findBankItem(m.doc).description || '')}</div>
+          <div class="text-[11px] text-zinc-500 truncate">Bankumsatz ${esc(m.doc.posting_date)} · ${esc(m.doc.fin_merchants?.name || bankItem.description || '')}</div>
         </div>
         <div class="flex items-center gap-3 shrink-0">
-          <span class="font-mono text-sm ${p.amount >= 0 ? 'text-emerald-400' : 'text-zinc-100'}">${eur(p.amount)}</span>
+          <span class="font-mono text-sm ${displayAmt >= 0 ? 'text-emerald-400' : 'text-zinc-100'}">${eur(displayAmt)}</span>
           <button type="button" data-code="${esc(p.code)}" data-date="${esc(p.date)}" class="pp-split text-xs bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-1.5 rounded-lg">Aufteilen</button>
         </div>
       </div>`;

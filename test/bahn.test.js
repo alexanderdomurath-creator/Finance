@@ -15,7 +15,7 @@ assert.strictEqual(B.extractOrderNumber('DB Vertrieb GmbH IBAN DE1234567890'), n
 const csvRows = [
   ['Auftragsnummer', 'Reisedatum', 'Start', 'Ziel', 'Betrag', 'Währung', 'Status'],
   ['A1B2C3D4E5F6', '2026-04-10', 'Berlin Hbf', 'München Hbf', '79,90', 'EUR', 'Gebucht'],
-  ['987654321012', '2026-04-12', 'Hamburg Hbf', 'Köln Hbf', '', 'EUR', 'Gebucht'],
+  ['987654321012', '12.04.2026 08:30', 'Hamburg Hbf', 'Köln Hbf', '', 'EUR', 'Gebucht'],
   ['CANCEL000001', '2026-04-15', 'Berlin', 'Dresden', '29,90', 'EUR', 'Storniert'],
   ['CHF000000001', '2026-04-16', 'Basel', 'Zürich', '35,00', 'CHF', 'Gebucht'],
 ];

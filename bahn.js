@@ -14,8 +14,8 @@
 
   const COLS = {
     order: ['auftragsnummer', 'auftragsnr', 'auftrag', 'buchungsnummer', 'order id', 'orderid', 'order number', 'order'],
-    date: ['reisedatum', 'buchungsdatum', 'abfahrt', 'hinreise', 'datum', 'date', 'departure'],
-    amount: ['gesamtpreis', 'betrag', 'preis', 'total', 'amount', 'price'],
+    date: ['reisedatum', 'buchungsdatum', 'abfahrt', 'abfahrtszeit', 'abfahrt_datum', 'startzeit', 'startdatum', 'beginn', 'hinreise', 'datum', 'date', 'departure', 'departure_date', 'departure_time'],
+    amount: ['gesamtpreis', 'fahrpreis', 'ticketpreis', 'betrag', 'betrag (eur)', 'preis', 'preis (eur)', 'summe', 'total', 'total_price', 'amount', 'price'],
     currency: ['währung', 'waehrung', 'currency'],
     route: ['strecke', 'verbindung', 'route', 'titel', 'title', 'beschreibung', 'description'],
     origin: ['start', 'von', 'abfahrtsbahnhof', 'origin', 'from'],
@@ -25,6 +25,14 @@
 
   const clean = h => String(h || '').replace(/^\uFEFF/, '').trim();
   const isDbText = text => DB_HINT_RE.test(String(text || ''));
+  const parseFlexDate = s => {
+    const raw = String(s || '').trim();
+    if (!raw) return '';
+    const d = P.parseDate(raw);
+    if (d) return d;
+    const head = raw.split(/[\sT,]+/)[0];
+    return P.parseDate(head) || '';
+  };
 
   // Erkennt 9–12-stellige DB-Auftragsnummern nur im DB-Kontext (sonst null).
   function extractOrderNumber(text) {
@@ -110,7 +118,7 @@
       const cur = pick(o, 'currency');
       if (cur && cur.toUpperCase() !== 'EUR') { foreignCurrency++; continue; }
       const orderId = pick(o, 'order').toUpperCase();
-      const date = P.parseDate(pick(o, 'date'));
+      const date = parseFlexDate(pick(o, 'date'));
       const rawAmt = pick(o, 'amount');
       const amount = rawAmt ? Math.abs(P.parseNumber(rawAmt)) : 0;
       if ((!orderId && !date) || (rawAmt && isNaN(amount))) { skipped++; continue; }
@@ -165,7 +173,7 @@
 
       const orderId = String(item.auftragsnummer || item.auftragsNr || item.auftrag || item.orderId || item.orderNumber || item.id || '').trim().toUpperCase();
       const rawDate = item.reisedatum || item.buchungsdatum || item.abfahrt || item.departure || item.date || item.createdAt || '';
-      const date = P.parseDate(String(rawDate).slice(0, 10)) || '';
+      const date = parseFlexDate(rawDate);
       const amount = extractPrice(item);
       if (isNaN(amount)) { foreignCurrency++; continue; }
       if (!orderId && !date) { skipped++; continue; }
