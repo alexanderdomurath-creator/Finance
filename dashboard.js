@@ -6,7 +6,7 @@ const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', cur
 const eur0 = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
 const pct = n => (n * 100).toLocaleString('de-DE', { maximumFractionDigits: 0 }) + ' %';
 const pct1 = n => (n * 100).toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' %';
-const ACC_COLORS = ['#10b981', '#38bdf8', '#f59e0b', '#a78bfa', '#fb7185', '#2dd4bf', '#818cf8', '#f97316'];
+const ACC_COLORS = ['#38bdf8', '#f59e0b', '#a78bfa', '#fb7185', '#22d3ee', '#fb923c', '#818cf8', '#94a3b8'];
 const CARD = 'bg-zinc-900 border border-zinc-800 rounded-xl p-4';
 const TILE = 'bg-zinc-950 border border-zinc-800 rounded-lg p-3';
 const SEG_ON = 'bg-emerald-600 text-white', SEG_OFF = 'text-zinc-400 hover:text-white';
@@ -31,7 +31,9 @@ export class DashboardController {
     try { this.collapsed = new Set(JSON.parse(localStorage.getItem('stash_dash_collapsed_v1') || '[]')); }
     catch { this.collapsed = new Set(); }
     this.hasCo = true; // false, solange die CO-Migration fehlt
-    this.coFilter = { q: '', type: 'all', status: 'all', budget: 'all' };
+    this.coFilter = { q: '', type: 'all', status: 'all', budget: 'all', sort: 'code' };
+    try { this.coCompact = localStorage.getItem('stash_dash_co_compact_v1') === '1'; }
+    catch { this.coCompact = false; }
     this.accounts = [];
     this.loadedAt = null;
   }
@@ -433,6 +435,15 @@ export class DashboardController {
           <option value="no_budget" ${f.budget === 'no_budget' ? 'selected' : ''}>Ohne Budget</option>
           <option value="booked" ${f.budget === 'booked' ? 'selected' : ''}>Mit Ist &gt; 0</option>
         </select>
+        <select id="co-filter-sort" aria-label="Sortierung" class="${selCls}">
+          <option value="code" ${f.sort === 'code' ? 'selected' : ''}>Sortierung: Code</option>
+          <option value="ist_desc" ${f.sort === 'ist_desc' ? 'selected' : ''}>Betrag ↓ (höchster)</option>
+          <option value="ist_asc" ${f.sort === 'ist_asc' ? 'selected' : ''}>Betrag ↑ (niedrigster)</option>
+        </select>
+        <div class="flex bg-zinc-950 p-0.5 rounded-lg border border-zinc-800 text-xs shrink-0" role="group" aria-label="Ansicht">
+          <button type="button" data-co-view="detail" class="px-2.5 py-1 rounded ${!this.coCompact ? SEG_ON : SEG_OFF}">Detail</button>
+          <button type="button" data-co-view="compact" class="px-2.5 py-1 rounded ${this.coCompact ? SEG_ON : SEG_OFF}">Kompakt</button>
+        </div>
         <div id="co-filter-meta" class="flex items-center gap-2 text-xs text-zinc-400 ml-auto">${this.renderCoMeta()}</div>
       </div>
       <div id="co-filter-results">${this.renderCoResults()}</div>
@@ -451,7 +462,7 @@ export class DashboardController {
     const { rep, byId } = this._coCtx;
     const f = this.coFilter;
     const q = f.q.trim().toLowerCase();
-    return rep.rows.filter(r => {
+    const rows = rep.rows.filter(r => {
       if (f.type !== 'all' && r.type !== f.type) return false;
       if (f.status !== 'all' && r.status !== f.status) return false;
       if (f.budget === 'over' && !(r.diff != null && r.diff < 0)) return false;
@@ -469,6 +480,9 @@ export class DashboardController {
       }
       return true;
     });
+    if (f.sort === 'ist_desc') rows.sort((a, b) => (b.ist - a.ist) || a.code.localeCompare(b.code));
+    else if (f.sort === 'ist_asc') rows.sort((a, b) => (a.ist - b.ist) || a.code.localeCompare(b.code));
+    return rows;
   }
 
   renderCoMeta() {
@@ -528,7 +542,7 @@ export class DashboardController {
       if (!accounts.length) return '';
       const pos = accounts.filter(a => a.ist > 0);
       const posSum = pos.reduce((s, a) => s + a.ist, 0);
-      const ref = Math.max(0.01, Math.abs(r.ist) || posSum);
+      const ref = posSum > 0 ? posSum : Math.max(0.01, Math.abs(r.ist));
       const barHtml = pos.length && posSum > 0
         ? `<div class="h-2.5 bg-zinc-900 rounded-full overflow-hidden flex gap-px" role="img" aria-label="Kostenarten ${esc(r.code)}">${pos.map((a, idx) => {
           const w = (a.ist / posSum) * 100;
@@ -536,14 +550,16 @@ export class DashboardController {
           return `<div class="h-full transition-opacity hover:opacity-80 cursor-default" style="width:${w.toFixed(2)}%;min-width:4px;background-color:${col}" ${accountTip(a, ref, r.budget)}></div>`;
         }).join('')}</div>`
         : '';
-      const renderRow = (a, idx) => {
-        const col = a.ist < 0 ? '#10b981' : ACC_COLORS[idx % ACC_COLORS.length];
+      let posIdx = 0;
+      const renderRow = a => {
+        const isCredit = a.ist < 0;
+        const col = isCredit ? '#10b981' : ACC_COLORS[(posIdx++) % ACC_COLORS.length];
         return `<div class="flex items-center justify-between gap-2 text-xs cursor-default rounded px-1 -mx-1 py-0.5 hover:bg-zinc-900/60 transition-colors" ${accountTip(a, ref, r.budget)}>
           <span class="truncate text-zinc-300 flex items-center gap-1.5 min-w-0">
             <span class="w-2 h-2 rounded-full shrink-0" style="background-color:${col}"></span>
             <span class="truncate">${esc(a.name)}</span>
           </span>
-          <span class="font-mono shrink-0 text-zinc-200">${eur(a.ist)} <span class="text-[10px] text-zinc-500">${pct(a.ist / ref)}</span></span>
+          <span class="font-mono shrink-0 ${isCredit ? 'text-emerald-400' : 'text-zinc-200'}">${eur(a.ist)} <span class="text-[10px] text-zinc-500">${isCredit ? 'Gutschrift' : pct(a.ist / ref)}</span></span>
         </div>`;
       };
       const head = accounts.slice(0, 4);
@@ -554,13 +570,13 @@ export class DashboardController {
           <span class="text-zinc-500">Details per Mouseover</span>
         </div>
         ${barHtml}
-        <div class="space-y-0.5">${head.map((a, i) => renderRow(a, i)).join('')}</div>
+        <div class="space-y-0.5">${head.map(renderRow).join('')}</div>
         ${tail.length ? `<details class="group/more">
           <summary class="list-none [&::-webkit-details-marker]:hidden text-[11px] text-zinc-400 cursor-pointer hover:text-zinc-200 flex items-center gap-1 select-none">
             <span class="text-zinc-500 group-open/more:rotate-90 transition-transform inline-block">›</span>
             <span>Weitere ${tail.length} ${tail.length === 1 ? 'Kostenart' : 'Kostenarten'}</span>
           </summary>
-          <div class="space-y-0.5 mt-1">${tail.map((a, i) => renderRow(a, i + 4)).join('')}</div>
+          <div class="space-y-0.5 mt-1">${tail.map(renderRow).join('')}</div>
         </details>` : ''}
       </div>`;
     };
@@ -682,9 +698,40 @@ export class DashboardController {
       </div>`;
     };
 
+    const compactRow = r => {
+      const over = r.diff != null && r.diff < 0;
+      const warn = !over && r.ratio != null && r.ratio > 0.85;
+      const isIO = r.type === 'INTERNAL_ORDER';
+      const parent = isIO && r.parentId ? byId.get(r.parentId) : null;
+      const barCol = over ? 'bg-red-500' : warn ? 'bg-amber-500' : 'bg-emerald-500';
+      const w = r.budget != null ? Math.min(100, Math.max(0, (r.ratio || 0) * 100)) : 0;
+      return `<div class="flex items-center gap-3 px-3 py-2 text-xs hover:bg-zinc-900/50 transition-colors">
+        <div class="min-w-0 flex-1">
+          <div class="flex items-center gap-1.5 min-w-0">
+            <span class="font-mono text-[11px] px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-zinc-400 shrink-0">${esc(r.code)}</span>
+            <span class="font-medium text-zinc-100 truncate">${esc(r.name)}</span>
+            ${statusBadge(r.status)}
+            ${parent ? `<span class="text-[11px] text-zinc-500 truncate hidden sm:inline">↳ ${esc(parent.name)}</span>` : ''}
+          </div>
+        </div>
+        ${r.budget != null ? `<div class="hidden sm:flex items-center gap-2 w-28 shrink-0">
+          <div class="flex-1 h-1.5 bg-zinc-900 rounded-full overflow-hidden"><div class="h-full ${barCol} rounded-full" style="width:${w.toFixed(1)}%"></div></div>
+          <span class="font-mono text-[11px] text-zinc-400 w-9 text-right">${pct(r.ratio)}</span>
+        </div>` : ''}
+        <div class="text-right shrink-0 min-w-[5.5rem]">
+          <span class="font-mono font-semibold ${over ? 'text-red-400' : 'text-zinc-100'}">${eur(r.ist)}</span>
+          ${r.budget != null ? `<span class="font-mono text-[11px] text-zinc-500 hidden md:inline"> / ${eur0(r.budget)}</span>` : ''}
+        </div>
+        <button type="button" data-drill-co="${esc(r.id)}" data-drill-mode="${isIO ? 'io' : 'cc'}" class="px-2 py-0.5 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 transition-colors shrink-0">Belege</button>
+      </div>`;
+    };
+
     const group = (rows, title, hint, key) => {
       if (!rows.length) return '';
       const sum = rows.reduce((s, r) => s + r.ist, 0);
+      const bodyHtml = this.coCompact
+        ? `<div class="divide-y divide-zinc-800/80 border border-zinc-800 rounded-xl bg-zinc-950/60 overflow-hidden">${rows.map(compactRow).join('')}</div>`
+        : `<div class="grid md:grid-cols-2 gap-3">${rows.map(objectTile).join('')}</div>`;
       return `<details data-sec-key="${esc(key)}" ${this.isOpen(key) ? 'open' : ''} class="group/grp mb-5 last:mb-0">
         <summary class="list-none [&::-webkit-details-marker]:hidden cursor-pointer select-none flex flex-wrap items-baseline justify-between gap-2 border-b border-zinc-800 hover:border-zinc-700 pb-1.5 mb-3">
           <div class="flex items-baseline flex-wrap gap-x-1.5">
@@ -695,7 +742,7 @@ export class DashboardController {
           </div>
           <span class="font-mono text-xs text-zinc-400">Summe ${eur(sum)}</span>
         </summary>
-        <div class="grid md:grid-cols-2 gap-3">${rows.map(objectTile).join('')}</div>
+        ${bodyHtml}
       </details>`;
     };
 
@@ -708,6 +755,8 @@ export class DashboardController {
     const typeEl = this.el.querySelector('#co-filter-type');
     const statusEl = this.el.querySelector('#co-filter-status');
     const budgetEl = this.el.querySelector('#co-filter-budget');
+    const sortEl = this.el.querySelector('#co-filter-sort');
+    const viewBtns = this.el.querySelectorAll('[data-co-view]');
     const resultsEl = this.el.querySelector('#co-filter-results');
     const metaEl = this.el.querySelector('#co-filter-meta');
     if (!resultsEl || !metaEl) return;
@@ -724,11 +773,12 @@ export class DashboardController {
     };
 
     const reset = () => {
-      this.coFilter = { q: '', type: 'all', status: 'all', budget: 'all' };
+      this.coFilter = { q: '', type: 'all', status: 'all', budget: 'all', sort: 'code' };
       if (qEl) qEl.value = '';
       if (typeEl) typeEl.value = 'all';
       if (statusEl) statusEl.value = 'all';
       if (budgetEl) budgetEl.value = 'all';
+      if (sortEl) sortEl.value = 'code';
       refresh();
     };
 
@@ -736,6 +786,16 @@ export class DashboardController {
     typeEl?.addEventListener('change', () => { this.coFilter.type = typeEl.value; refresh(); });
     statusEl?.addEventListener('change', () => { this.coFilter.status = statusEl.value; refresh(); });
     budgetEl?.addEventListener('change', () => { this.coFilter.budget = budgetEl.value; refresh(); });
+    sortEl?.addEventListener('change', () => { this.coFilter.sort = sortEl.value; refresh(); });
+    viewBtns.forEach(btn => btn.addEventListener('click', () => {
+      this.coCompact = btn.dataset.coView === 'compact';
+      try { localStorage.setItem('stash_dash_co_compact_v1', this.coCompact ? '1' : '0'); } catch {}
+      viewBtns.forEach(b => {
+        const on = (b.dataset.coView === 'compact') === this.coCompact;
+        b.className = `px-2.5 py-1 rounded ${on ? SEG_ON : SEG_OFF}`;
+      });
+      refresh();
+    }));
     this.el.querySelectorAll('[data-co-reset]').forEach(b => b.onclick = reset);
   }
 
