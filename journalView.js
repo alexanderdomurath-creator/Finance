@@ -68,6 +68,7 @@ export class JournalController {
     this.pendingDocId = null;
     this.pendingFilters = null;
     this.returnTo = null;
+    this._navAnchorIdx = null;
     this.bindModalEvents();
     if (typeof document !== 'undefined') {
       document.addEventListener('keydown', (e) => {
@@ -3411,8 +3412,9 @@ export class JournalController {
 
   // --- Modal & Split-Editor Logik ---
 
-  openModal(doc, paypalPayment = null) {
+  openModal(doc, paypalPayment = null, { navAnchorIdx = null } = {}) {
     this.activeDoc = doc;
+    this._navAnchorIdx = navAnchorIdx;
     const retBtn = document.getElementById('btn-modal-return');
     if (retBtn) {
       if (this.returnTo) {
@@ -3542,12 +3544,19 @@ export class JournalController {
     const hasReturn = !!(retBtn && !retBtn.classList.contains('hidden'));
     const docs = doc && !this.ppPending ? this.getNavigableDocs() : [];
     const idx = doc ? docs.findIndex(d => String(d.id) === String(doc.id)) : -1;
-    const showNav = idx >= 0 && docs.length > 1;
+    const anchor = idx < 0 && this._navAnchorIdx != null && docs.length > 0 ? this._navAnchorIdx : null;
+    const showNav = (idx >= 0 && docs.length > 1) || anchor != null;
     if (nav) nav.classList.toggle('hidden', !showNav);
     if (showNav) {
-      if (pos) pos.textContent = `${idx + 1} / ${docs.length}`;
-      if (prevBtn) prevBtn.disabled = idx <= 0;
-      if (nextBtn) nextBtn.disabled = idx >= docs.length - 1;
+      if (anchor != null) {
+        if (pos) pos.textContent = `gebucht · ${docs.length} offen`;
+        if (prevBtn) prevBtn.disabled = anchor <= 0;
+        if (nextBtn) nextBtn.disabled = anchor >= docs.length;
+      } else {
+        if (pos) pos.textContent = `${idx + 1} / ${docs.length}`;
+        if (prevBtn) prevBtn.disabled = idx <= 0;
+        if (nextBtn) nextBtn.disabled = idx >= docs.length - 1;
+      }
     }
     if (bar) bar.classList.toggle('hidden', !hasReturn && !showNav);
   }
@@ -3558,8 +3567,11 @@ export class JournalController {
     if (progressEl && !progressEl.classList.contains('hidden')) return;
     const docs = this.getNavigableDocs();
     const idx = docs.findIndex(d => String(d.id) === String(this.activeDoc.id));
-    if (idx < 0) return;
-    const target = docs[idx + delta];
+    let targetIdx = idx >= 0 ? idx + delta : -1;
+    if (idx < 0 && this._navAnchorIdx != null) {
+      targetIdx = delta > 0 ? this._navAnchorIdx + delta - 1 : this._navAnchorIdx + delta;
+    }
+    const target = docs[targetIdx];
     if (!target) return;
     this.openModal(target);
   }
@@ -3934,15 +3946,18 @@ export class JournalController {
 
     const indicator = document.getElementById('split-balance-indicator');
     const saveBtn = document.getElementById('btn-save-splits');
+    const stayBtn = document.getElementById('btn-save-splits-stay');
 
     if (diff === 0 && sum > 0) {
       indicator.textContent = 'Ausgeglichen (0,00 € Rest)';
       indicator.className = 'font-mono text-xs font-semibold text-emerald-400';
-      saveBtn.disabled = false;
+      if (saveBtn) saveBtn.disabled = false;
+      if (stayBtn) stayBtn.disabled = false;
     } else {
       indicator.textContent = `Differenz: ${diff.toFixed(2).replace('.', ',')} €`;
       indicator.className = 'font-mono text-xs font-semibold text-amber-400';
-      saveBtn.disabled = true;
+      if (saveBtn) saveBtn.disabled = true;
+      if (stayBtn) stayBtn.disabled = true;
     }
   }
 
@@ -4056,108 +4071,132 @@ export class JournalController {
       }
     });
 
-    document.getElementById('btn-save-splits')?.addEventListener('click', async () => {
-      const saveBtn = document.getElementById('btn-save-splits');
-      if (saveBtn.disabled || !this.activeDoc) return;
-      saveBtn.disabled = true;
-      try {
-        const bankAmt = Number(this.activeBankItem.amount) || 0;
-        const sign = bankAmt < 0 ? 1 : -1;
-
-        const splits = [...document.querySelectorAll('.split-row')].map(row => ({
-          account_id: row.querySelector('.split-account').value,
-          amount: sign * Math.abs(parseFloat(row.querySelector('.split-amount').value)),
-          description: row.querySelector('.split-note').value.trim(),
-          // Innenauftrag hat Vorrang (Kostenstelle ergibt sich über parent_cost_object_id), sonst Kostenstelle oder Profit Center
-          cost_object_id: row.querySelector('.split-io')?.value || row.querySelector('.split-cc')?.value || row.querySelector('.split-pc')?.value || null,
-          accrual_months: Math.max(1, parseInt(row.querySelector('.split-accrual')?.value, 10) || 1)
-        }));
-
-        if (splits.some(sp => !sp.account_id)) {
-          this.onNotify('Bitte für jede Position ein Konto wählen.');
-          saveBtn.disabled = false;
-          return;
-        }
-
-        if (document.getElementById('chk-save-merchant-rule').checked && this.activeDoc.fin_merchants?.id && splits.length === 1) {
-          this.setModalProgress(15, 'Händler-Standard speichern…');
-          await this.sb
-            .from('fin_merchants')
-            .update({ default_account_id: splits[0].account_id })
-            .eq('id', this.activeDoc.fin_merchants.id);
-          if (this.coAvailable && this.hasCoColumn) {
-            const manualRules = this.hasRules ? this.rules.filter(r => r.source === 'manual') : [];
-            const manualRule = window.FinRules && manualRules.length
-              ? window.FinRules.suggest(`${this.activeDoc.fin_merchants?.name || ''} ${splits[0].description || ''}`, manualRules)
-              : null;
-            const defaultCo = manualRule?.manual_cost_object ? null : (splits[0].cost_object_id || null);
-            // Kontierung gehört zur gemerkten Zuordnung (leer = Standard entfernen)
-            const { error: coErr } = await this.sb.from('fin_merchants')
-              .update({ default_cost_object_id: defaultCo })
-              .eq('id', this.activeDoc.fin_merchants.id);
-            if (coErr) this.onNotify('Standard-Kontierung nicht gespeichert (CO-Migration eingespielt?): ' + coErr.message);
-          }
-        }
-
-        const bookedDocId = this.activeDoc.id;
-        const docNotes = document.getElementById('modal-doc-notes')?.value.trim() || '';
-        const snap = this.snapshotDoc(this.activeDoc, bookedDocId);
-        this.setModalProgress(35, 'Beleg wird umgebucht…');
-        const newDocId = await this.ledger.reclassifyOrSplitDocument(
-          bookedDocId,
-          this.activeBankItem.account_id,
-          bankAmt,
-          splits,
-          { notes: docNotes }
-        );
-        if (snap) {
-          this.pushUndo({
-            label: 'Beleg umgebucht',
-            reverseDocIds: newDocId ? [newDocId] : [],
-            recreateDocs: [snap]
-          });
-        }
-
-        this.activeDoc = null;
-        if (this.ppPending && this.ppResult) {
-          this.setModalProgress(65, 'Stichwortregeln aktualisieren…');
-          // Aus der bestätigten Aufteilung lernen (best effort, die Buchung steht bereits)
-          try {
-            const learnRows = new Map();
-            for (const sp of splits) {
-              if (!sp.account_id || sp.account_id === '4990' || !window.FinRules) continue;
-              for (const r of window.FinRules.learn(sp.description, sp.account_id, this.rules)) learnRows.set(r.keyword + '|' + r.account_id, r);
-            }
-            await this.saveRuleRows([...learnRows.values()]);
-          } catch (e) { console.warn('Regeln lernen fehlgeschlagen:', e); }
-        }
-        if (this.ppResult) {
-          this.ppResult.matches = this.ppResult.matches.filter(x => x.doc.id !== bookedDocId);
-        }
-        this.ppPending = null;
-        this.setModalProgress(80, 'Belege werden aktualisiert…');
-        await this.refresh();
-        this.setModalProgress(100, 'Fertig.');
-        document.getElementById('doc-modal').classList.add('hidden');
-        this.setModalProgress(null);
-        this.onNotify('Beleg umgebucht.');
-      } catch (e) {
-        this.setModalProgress(null);
-        if (/^Beleg gebucht|^Beleg wurde bereits storniert|^Beleg wird bereits umgebucht/i.test(e.message || '')) {
-          const staleDocId = this.activeDoc?.id;
-          document.getElementById('doc-modal').classList.add('hidden');
-          this.activeDoc = null;
-          this.ppPending = null;
-          if (this.ppResult && staleDocId) {
-            this.ppResult.matches = this.ppResult.matches.filter(x => x.doc.id !== staleDocId);
-          }
-          this.onNotify(e.message);
-          await this.refresh();
-          return;
-        }
-        this.onNotify('Buchen fehlgeschlagen: ' + (e.message || e));
-        saveBtn.disabled = false;
-      }
+    document.getElementById('btn-save-splits')?.addEventListener('click', () => {
+      this.saveModalSplits(false);
     });
+    document.getElementById('btn-save-splits-stay')?.addEventListener('click', () => {
+      this.saveModalSplits(true);
+    });
+  }
+
+  async saveModalSplits(stayOpen = false) {
+    const saveBtn = document.getElementById('btn-save-splits');
+    const stayBtn = document.getElementById('btn-save-splits-stay');
+    const triggerBtn = stayOpen ? stayBtn : saveBtn;
+    if (!triggerBtn || triggerBtn.disabled || !this.activeDoc) return;
+    if (saveBtn) saveBtn.disabled = true;
+    if (stayBtn) stayBtn.disabled = true;
+    try {
+      const bankAmt = Number(this.activeBankItem.amount) || 0;
+      const sign = bankAmt < 0 ? 1 : -1;
+
+      const splits = [...document.querySelectorAll('.split-row')].map(row => ({
+        account_id: row.querySelector('.split-account').value,
+        amount: sign * Math.abs(parseFloat(row.querySelector('.split-amount').value)),
+        description: row.querySelector('.split-note').value.trim(),
+        // Innenauftrag hat Vorrang (Kostenstelle ergibt sich über parent_cost_object_id), sonst Kostenstelle oder Profit Center
+        cost_object_id: row.querySelector('.split-io')?.value || row.querySelector('.split-cc')?.value || row.querySelector('.split-pc')?.value || null,
+        accrual_months: Math.max(1, parseInt(row.querySelector('.split-accrual')?.value, 10) || 1)
+      }));
+
+      if (splits.some(sp => !sp.account_id)) {
+        this.onNotify('Bitte für jede Position ein Konto wählen.');
+        this.recalcSplitBalance();
+        return;
+      }
+
+      if (document.getElementById('chk-save-merchant-rule').checked && this.activeDoc.fin_merchants?.id && splits.length === 1) {
+        this.setModalProgress(15, 'Händler-Standard speichern…');
+        await this.sb
+          .from('fin_merchants')
+          .update({ default_account_id: splits[0].account_id })
+          .eq('id', this.activeDoc.fin_merchants.id);
+        if (this.coAvailable && this.hasCoColumn) {
+          const manualRules = this.hasRules ? this.rules.filter(r => r.source === 'manual') : [];
+          const manualRule = window.FinRules && manualRules.length
+            ? window.FinRules.suggest(`${this.activeDoc.fin_merchants?.name || ''} ${splits[0].description || ''}`, manualRules)
+            : null;
+          const defaultCo = manualRule?.manual_cost_object ? null : (splits[0].cost_object_id || null);
+          // Kontierung gehört zur gemerkten Zuordnung (leer = Standard entfernen)
+          const { error: coErr } = await this.sb.from('fin_merchants')
+            .update({ default_cost_object_id: defaultCo })
+            .eq('id', this.activeDoc.fin_merchants.id);
+          if (coErr) this.onNotify('Standard-Kontierung nicht gespeichert (CO-Migration eingespielt?): ' + coErr.message);
+        }
+      }
+
+      const bookedDocId = this.activeDoc.id;
+      const prevIdx = stayOpen
+        ? this.getNavigableDocs().findIndex(d => String(d.id) === String(bookedDocId))
+        : -1;
+      const docNotes = document.getElementById('modal-doc-notes')?.value.trim() || '';
+      const snap = this.snapshotDoc(this.activeDoc, bookedDocId);
+      this.setModalProgress(35, 'Beleg wird umgebucht…');
+      const newDocId = await this.ledger.reclassifyOrSplitDocument(
+        bookedDocId,
+        this.activeBankItem.account_id,
+        bankAmt,
+        splits,
+        { notes: docNotes }
+      );
+      if (snap) {
+        this.pushUndo({
+          label: 'Beleg umgebucht',
+          reverseDocIds: newDocId ? [newDocId] : [],
+          recreateDocs: [snap]
+        });
+      }
+
+      this.activeDoc = null;
+      if (this.ppPending && this.ppResult) {
+        this.setModalProgress(65, 'Stichwortregeln aktualisieren…');
+        // Aus der bestätigten Aufteilung lernen (best effort, die Buchung steht bereits)
+        try {
+          const learnRows = new Map();
+          for (const sp of splits) {
+            if (!sp.account_id || sp.account_id === '4990' || !window.FinRules) continue;
+            for (const r of window.FinRules.learn(sp.description, sp.account_id, this.rules)) learnRows.set(r.keyword + '|' + r.account_id, r);
+          }
+          await this.saveRuleRows([...learnRows.values()]);
+        } catch (e) { console.warn('Regeln lernen fehlgeschlagen:', e); }
+      }
+      if (this.ppResult) {
+        this.ppResult.matches = this.ppResult.matches.filter(x => x.doc.id !== bookedDocId);
+      }
+      const wasPpPending = !!this.ppPending;
+      this.ppPending = null;
+      this.setModalProgress(80, 'Belege werden aktualisiert…');
+      await this.refresh();
+      this.setModalProgress(100, 'Fertig.');
+      if (stayOpen && newDocId && !wasPpPending) {
+        const newDoc = this.documents.find(d => String(d.id) === String(newDocId))
+          || this.rawDocuments.find(d => String(d.id) === String(newDocId));
+        if (newDoc) {
+          const inFiltered = this.getNavigableDocs().some(d => String(d.id) === String(newDocId));
+          this.openModal(newDoc, null, { navAnchorIdx: !inFiltered && prevIdx >= 0 ? prevIdx : null });
+          this.onNotify('Beleg umgebucht.');
+          return;
+        }
+      }
+      document.getElementById('doc-modal').classList.add('hidden');
+      this.setModalProgress(null);
+      this.onNotify('Beleg umgebucht.');
+    } catch (e) {
+      this.setModalProgress(null);
+      if (/^Beleg gebucht|^Beleg wurde bereits storniert|^Beleg wird bereits umgebucht/i.test(e.message || '')) {
+        const staleDocId = this.activeDoc?.id;
+        document.getElementById('doc-modal').classList.add('hidden');
+        this.activeDoc = null;
+        this.ppPending = null;
+        if (this.ppResult && staleDocId) {
+          this.ppResult.matches = this.ppResult.matches.filter(x => x.doc.id !== staleDocId);
+        }
+        this.onNotify(e.message);
+        await this.refresh();
+        return;
+      }
+      this.onNotify('Buchen fehlgeschlagen: ' + (e.message || e));
+      this.recalcSplitBalance();
+    }
   }
 }
