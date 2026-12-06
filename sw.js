@@ -1,9 +1,10 @@
 // Network-First Service Worker mit Offline-Fallback für die App-Shell.
 // Bei Änderungen an app.js/parse.js/index.html: SHELL_CACHE hochzählen UND ?v= in index.html.
-const SHELL_CACHE = 'finance-shell-v20261206-166';
+const SHELL_CACHE = 'finance-shell-v20261206-167';
 const SHELL_ASSETS = [
   './',
   './index.html',
+  './styles.css',
   './app.js',
   './parse.js',
   './paypal.js',
@@ -41,11 +42,10 @@ const SHELL_ASSETS = [
   './icon-512.png'
 ];
 const CDN_ASSETS = [
-  'https://cdn.tailwindcss.com/3.4.17',
   'https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js',
   'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js'
 ];
-const CDN_HOSTS = ['cdn.tailwindcss.com', 'cdnjs.cloudflare.com', 'cdn.jsdelivr.net'];
+const CDN_HOSTS = ['cdnjs.cloudflare.com', 'cdn.jsdelivr.net'];
 
 const cacheable = (res) => !!res && (res.ok || res.type === 'opaque');
 

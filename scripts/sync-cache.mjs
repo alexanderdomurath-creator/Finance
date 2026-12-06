@@ -40,8 +40,8 @@ if (assetsMatch) {
 }
 const missingInSw = rootJsFiles.filter(f => !listedAssets.has(f));
 
-// Lokale .js?v=... Referenzen finden (keine externen http(s):// URLs)
-const LOCAL_V_RE = /(?<!https?:\/\/[^\s'"]*)([A-Za-z0-9_./-]+\.js)\?v=([A-Za-z0-9._-]+)/g;
+// Lokale .js?v=... und .css?v=... Referenzen finden (keine externen http(s):// URLs)
+const LOCAL_V_RE = /(?<!https?:\/\/[^\s'"]*)([A-Za-z0-9_./-]+\.(?:js|css))\?v=([A-Za-z0-9._-]+)/g;
 const targetFiles = ['index.html', ...rootJsFiles];
 
 function computeNextVersion(cur) {
