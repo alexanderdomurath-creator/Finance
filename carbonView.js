@@ -1,7 +1,7 @@
 // carbonView.js – Tab „CO₂e“: CO₂-Cockpit (Sektor, Kostenträger, Status, Quelle, Verlauf), Rechner & Ledger
 import { confirmDialog } from './confirmDialog.js?v=20261206-169';
 import { makePicker, closePicker } from './picker.js?v=20261206-171';
-import { carbonCardMixins } from './carbonCards.js?v=20261206-169';
+import { carbonCardMixins, SOURCE_BADGES } from './carbonCards.js?v=20261206-176';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const numFmt = (n, d = 1) => Number(n || 0).toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -17,20 +17,6 @@ const SEG_OFF = 'text-zinc-400 hover:text-white';
 
 const KINDS = [['month', 'Monat'], ['quarter', 'Quartal'], ['year', 'Jahr'], ['last12', '12 Monate'], ['all', 'Gesamt']];
 const nowMonth = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
-
-const SECTOR_COLORS = {
-  mobility: { hex: '#38bdf8', bg: 'bg-sky-400', text: 'text-sky-300' },
-  housing: { hex: '#f59e0b', bg: 'bg-amber-500', text: 'text-amber-300' },
-  nutrition: { hex: '#10b981', bg: 'bg-emerald-500', text: 'text-emerald-300' },
-  consumption: { hex: '#a78bfa', bg: 'bg-violet-400', text: 'text-violet-300' }
-};
-
-const SOURCE_BADGES = {
-  amber_inventory: { short: 'Amber', cls: 'bg-amber-500/15 text-amber-300 border-amber-500/30' },
-  finance_import: { short: 'Bank', cls: 'bg-sky-500/15 text-sky-300 border-sky-500/30' },
-  manual_travel: { short: 'Manuell', cls: 'bg-zinc-800 text-zinc-300 border-zinc-700' },
-  reconciliation: { short: 'Abgleich', cls: 'bg-violet-500/15 text-violet-300 border-violet-500/30' }
-};
 
 const TARIFF_STORAGE_KEY = 'stash_carbon_tariffs_v1';
 const COLLAPSED_STORAGE_KEY = 'stash_carbon_collapsed_v1';

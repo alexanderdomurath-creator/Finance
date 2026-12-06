@@ -1,6 +1,7 @@
 // carbonCards.js – Chart- & Aufschlüsselungskarten für carbonView.js
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const numFmt = (n, d = 1) => Number(n || 0).toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
+const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
 const fmtCo2 = kg => Math.abs(Number(kg || 0)) >= 1000 ? `${numFmt(Number(kg) / 1000, 2)} t` : `${numFmt(kg, 1)} kg`;
 
 const SECTOR_COLORS = {
@@ -8,6 +9,13 @@ const SECTOR_COLORS = {
   housing: { hex: '#f59e0b', bg: 'bg-amber-500', text: 'text-amber-300' },
   nutrition: { hex: '#10b981', bg: 'bg-emerald-500', text: 'text-emerald-300' },
   consumption: { hex: '#a78bfa', bg: 'bg-violet-400', text: 'text-violet-300' }
+};
+
+export const SOURCE_BADGES = {
+  amber_inventory: { short: 'Amber', cls: 'bg-amber-500/15 text-amber-300 border-amber-500/30' },
+  finance_import: { short: 'Bank', cls: 'bg-sky-500/15 text-sky-300 border-sky-500/30' },
+  manual_travel: { short: 'Manuell', cls: 'bg-zinc-800 text-zinc-300 border-zinc-700' },
+  reconciliation: { short: 'Abgleich', cls: 'bg-violet-500/15 text-violet-300 border-violet-500/30' }
 };
 
 export const carbonCardMixins = {
