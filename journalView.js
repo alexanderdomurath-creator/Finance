@@ -1,11 +1,11 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { confirmDialog } from './confirmDialog.js?v=20261206-168';
-import { makePicker } from './picker.js?v=20261206-168';
-import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch } from './journalDetailMatcher.js?v=20261206-168';
-import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261206-168';
-import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261206-168';
-import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261206-168';
-import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl } from './journalSplitModal.js?v=20261206-168';
+import { confirmDialog } from './confirmDialog.js?v=20261206-170';
+import { makePicker } from './picker.js?v=20261206-170';
+import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch } from './journalDetailMatcher.js?v=20261206-170';
+import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261206-170';
+import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261206-170';
+import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261206-170';
+import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl } from './journalSplitModal.js?v=20261206-170';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v2';
@@ -744,6 +744,7 @@ export class JournalController {
         : (this.filters.accountClass ? [this.filters.accountClass] : []);
       if (clsList.length) {
         const clsWanted = new Set(clsList);
+        if (clsWanted.has('liability')) clsWanted.add('equity');
         filters.accountClassIds = new Set(
           this.accounts
             .filter(a => clsWanted.has(this.classifyAccount(a)))
@@ -783,7 +784,6 @@ export class JournalController {
       ['income', 'Ertrag'],
       ['asset', 'Aktiva'],
       ['liability', 'Passiva'],
-      ['equity', 'Eigenkapital'],
     ];
     if (this.accounts.some(a => this.classifyAccount(a) === 'other')) {
       defs.push(['other', 'Sonstige']);
@@ -804,13 +804,36 @@ export class JournalController {
   }
 
   getInternalOrderOptions() {
+    const ccById = new Map(this.costObjects.filter(c => c.type === 'COST_CENTER').map(c => [c.id, c]));
     const iosRaw = this.costObjects.filter(c => c.type === 'INTERNAL_ORDER');
     const ios = window.FinReport?.sortInternalOrdersByProximity ? window.FinReport.sortInternalOrdersByProximity(iosRaw, '') : iosRaw;
+    const months = ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
     return [
       { value: 'none', label: 'Ohne Innenauftrag' },
       ...ios.map(c => {
-        const sub = [this.orderPeriodText(c), c.status === 'CLOSED' ? 'abgeschlossen' : ''].filter(Boolean).join(' · ');
-        return { value: String(c.id), label: `${c.code} – ${c.name}`, sub };
+        const parent = c.parent_cost_object_id ? ccById.get(c.parent_cost_object_id) : null;
+        const p = window.FinReport?.orderPeriodYM ? window.FinReport.orderPeriodYM(c) : { year: Number(c.period_year) || null, month: Number(c.period_month) || null };
+        const sub = [this.orderPeriodText(c), parent?.code, c.status === 'CLOSED' ? 'abgeschlossen' : ''].filter(Boolean).join(' · ');
+        const statusKey = c.status || 'ACTIVE';
+        const statusLabel = statusKey === 'CLOSED' ? 'Abgeschlossen' : statusKey === 'PLANNED' ? 'Geplant' : 'Aktiv';
+        return {
+          value: String(c.id),
+          label: `${c.code} – ${c.name}`,
+          sub,
+          search: parent?.name || '',
+          facets: {
+            month: (p.year && p.month)
+              ? { value: `${p.year}-${String(p.month).padStart(2, '0')}`, label: `${months[p.month - 1]} ${p.year}` }
+              : { value: '__none__', label: 'Ohne Monatsbezug' },
+            cc: parent
+              ? { value: String(parent.id), label: `${parent.code} · ${parent.name}` }
+              : { value: '__none__', label: 'Ohne Kostenstelle' },
+            year: p.year
+              ? { value: String(p.year), label: String(p.year) }
+              : { value: '__none__', label: 'Ohne Jahr' },
+            status: { value: statusKey, label: statusLabel }
+          }
+        };
       })
     ];
   }
