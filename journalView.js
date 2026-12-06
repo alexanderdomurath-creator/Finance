@@ -1,7 +1,7 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
 import { decodeFileSmart } from './importer.js?v=93';
 import { confirmDialog } from './confirmDialog.js?v=93';
-import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261206-121';
+import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261206-125';
 import { makePicker, closePicker } from './picker.js?v=20261206-121';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -2869,7 +2869,12 @@ export class JournalController {
 
       const renderSuggestion = (sg) => {
         if (manualRule?.manual_cost_object) sg.cost_object_id = '';
-        const coText = sg.cost_object_id ? this.costObjectLabel(sg.cost_object_id) : '';
+        const sgCo = sg.cost_object_id ? this.costObjects.find(c => c.id === sg.cost_object_id) : null;
+        const coTypeLabel = sgCo?.type === 'PROFIT_CENTER' ? 'Profit Center'
+          : sgCo?.type === 'COST_CENTER' ? 'Kostenstelle'
+          : sgCo?.type === 'INTERNAL_ORDER' ? 'Auftrag' : '';
+        const coDetail = sgCo ? (sgCo.type === 'INTERNAL_ORDER' ? this.costObjectLabel(sg.cost_object_id) : `${sgCo.code} – ${sgCo.name}`) : '';
+        const coText = sgCo ? `${coTypeLabel ? `${coTypeLabel} ` : ''}${coDetail}` : '';
         host.className = 'mb-3 flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg border border-emerald-800/70 bg-emerald-950/30 text-xs';
         host.innerHTML = `
           <div class="min-w-0">
