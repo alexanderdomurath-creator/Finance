@@ -42,7 +42,7 @@ export class JournalController {
     this.fetchToken = 0;
     this.costObjects = [];          // fin_cost_objects (leer, solange die Tabelle fehlt)
     this.costObjectFilter = '';     // '' = alle, 'none' = ohne Kontierung, sonst cost_object_id
-    this.mass = { open: false, merchants: null, merchantIds: [], purposeFilter: '', accountId: '', coId: '', accrual: 1, overwrite: false, setDefault: false, preview: null, token: 0 };
+    this.mass = { open: false, merchants: null, merchantIds: [], sourceAccountIds: [], purposeFilter: '', accountId: '', coId: '', accrual: 1, overwrite: false, setDefault: false, preview: null, token: 0 };
     this.coAvailable = false;       // true, sobald fin_cost_objects lesbar ist (auch ohne Einträge)
     this.hasCoColumn = true;        // false, falls fin_document_items.cost_object_id noch nicht existiert
     this.ppResult = null;           // PayPal-/Amazon-Abgleich: { label, matches: [{ payment, doc, ambiguous }], unmatched, skipped, foreignCurrency }
@@ -2026,10 +2026,12 @@ export class JournalController {
     this.mass.merchants = rows;
   }
 
-  /** Gegenpositionen (nicht stornierter Belege) nach Händler(n) und/oder Verwendungszweck inkl. Bankzeile je Beleg. */
-  async fetchMassItems({ merchantIds, purposeFilter }) {
+  /** Gegenpositionen (nicht stornierter Belege) nach Händler(n), Quellkonto und/oder Verwendungszweck inkl. Bankzeile je Beleg. */
+  async fetchMassItems({ merchantIds, sourceAccountIds, purposeFilter }) {
     const coCol = this.hasCoColumn ? ', cost_object_id, accrual_months' : '';
     const mIds = (merchantIds || []).filter(Boolean);
+    const srcAccIds = (sourceAccountIds || []).map(String).filter(Boolean);
+    const srcAccSet = srcAccIds.length ? new Set(srcAccIds) : null;
     const q = String(purposeFilter || '').trim().toLowerCase();
     const docs = [];
     if (mIds.length) {
@@ -2056,6 +2058,25 @@ export class JournalController {
         if (error) throw error;
         docs.push(...(data || []));
       }
+    } else if (srcAccIds.length) {
+      const docIdSet = new Set();
+      for (let from = 0; ; from += 5000) {
+        const { data: matchRows, error: mErr } = await this.sb.from('fin_document_items')
+          .select('document_id').in('account_id', srcAccIds).order('document_id').range(from, from + 4999);
+        if (mErr) throw mErr;
+        for (const r of (matchRows || [])) {
+          if (r.document_id) docIdSet.add(r.document_id);
+        }
+        if (!matchRows || matchRows.length < 5000) break;
+      }
+      const docIds = [...docIdSet];
+      for (let i = 0; i < docIds.length; i += 200) {
+        const { data, error } = await this.sb.from('fin_documents')
+          .select(`id, doc_date, posting_date, total_amount, status, source, ember_receipt_id, merchant_id, fin_document_items ( id, line_no, account_id, amount, description${coCol} )`)
+          .in('id', docIds.slice(i, i + 200)).neq('status', 'reversed');
+        if (error) throw error;
+        docs.push(...(data || []));
+      }
     }
 
     const items = [];
@@ -2066,9 +2087,12 @@ export class JournalController {
       const counterItems = docItems.filter(i => i.id !== bankItem.id);
       if (!counterItems.length) continue;
       const bankDesc = (bankItem.description || '').toLowerCase();
-      const matched = q
-        ? counterItems.filter(i => (i.description || '').toLowerCase().includes(q) || bankDesc.includes(q))
-        : counterItems;
+      const bankAccMatch = Boolean(srcAccSet && srcAccSet.has(String(bankItem.account_id)));
+      const matched = counterItems.filter(i => {
+        if (srcAccSet && !srcAccSet.has(String(i.account_id)) && !bankAccMatch) return false;
+        if (q && !(i.description || '').toLowerCase().includes(q) && !bankDesc.includes(q)) return false;
+        return true;
+      });
       if (!matched.length) continue;
       docsById.set(d.id, { id: d.id, doc: d, bankItem, counterItems });
       for (const it of matched) items.push({ ...it, docId: d.id });
@@ -2085,12 +2109,13 @@ export class JournalController {
     host.className = 'mb-4 p-3 rounded-lg border border-sky-900/60 bg-sky-950/20 space-y-2';
     host.innerHTML = `
       <div class="flex justify-between items-center gap-2">
-        <span class="text-sm font-medium text-sky-200">Massenzuordnung nach Händler / Verwendungszweck</span>
+        <span class="text-sm font-medium text-sky-200">Massenzuordnung nach Händler / Konto / Verwendungszweck</span>
         <button type="button" id="mass-close" class="text-xs text-zinc-400 hover:text-white">Schließen</button>
       </div>
       <div class="grid grid-cols-12 gap-2 items-center">
-        <div id="mass-m" class="col-span-12 sm:col-span-6 min-w-0"></div>
-        <input id="mass-purpose" type="text" value="${esc(m.purposeFilter)}" placeholder="Verwendungszweck enthält… (optional)" class="col-span-12 sm:col-span-6 bg-zinc-900 border border-zinc-700 rounded px-2.5 py-1.5 text-xs text-white placeholder-zinc-500">
+        <div id="mass-m" class="col-span-12 sm:col-span-4 min-w-0"></div>
+        <div id="mass-src-a" class="col-span-12 sm:col-span-4 min-w-0"></div>
+        <input id="mass-purpose" type="text" value="${esc(m.purposeFilter)}" placeholder="Verwendungszweck enthält… (optional)" class="col-span-12 sm:col-span-4 bg-zinc-900 border border-zinc-700 rounded px-2.5 py-1.5 text-xs text-white placeholder-zinc-500">
         <div id="mass-a" class="col-span-12 ${withCo ? 'sm:col-span-6' : ''} min-w-0"></div>
         ${withCo ? `<div class="col-span-12 sm:col-span-4 flex items-center gap-1 min-w-0"><div id="mass-c" class="flex-1 min-w-0"></div><button type="button" id="mass-new-co-btn" class="shrink-0 px-2 py-1.5 text-xs rounded border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-emerald-400" title="Neues Kontierungsobjekt anlegen">+ Neu</button></div>
         <label class="col-span-12 sm:col-span-2 flex items-center sm:justify-end gap-1.5 text-xs text-zinc-400">auf
@@ -2122,8 +2147,11 @@ export class JournalController {
     const targets = () => {
       const p = m.preview;
       if (!p) return { acc: [], co: [] };
+      const srcAccSet = m.sourceAccountIds.length ? new Set(m.sourceAccountIds.map(String)) : null;
       const acc = m.accountId
-        ? p.items.filter(i => m.overwrite ? String(i.account_id) !== String(m.accountId) : String(i.account_id) === '4990')
+        ? p.items.filter(i => (m.overwrite || (srcAccSet && srcAccSet.has(String(i.account_id))))
+            ? String(i.account_id) !== String(m.accountId)
+            : String(i.account_id) === '4990')
         : [];
       const accIds = new Set(acc.map(i => i.id));
       const co = (withCo && m.coId)
@@ -2131,7 +2159,7 @@ export class JournalController {
         : [];
       return { acc, co };
     };
-    const hasSource = () => Boolean(m.merchantIds.length || m.purposeFilter.trim().length >= 2);
+    const hasSource = () => Boolean(m.merchantIds.length || m.sourceAccountIds.length || m.purposeFilter.trim().length >= 2);
     const updatePreview = () => {
       const el = q('#mass-preview'), btn = q('#mass-apply');
       const p = m.preview;
@@ -2139,8 +2167,8 @@ export class JournalController {
       const hasTarget = Boolean(m.accountId || (withCo && m.coId));
       if (!hasSource() || !hasTarget) {
         el.textContent = withCo
-          ? 'Händler und/oder Verwendungszweck (min. 2 Zeichen) sowie Konto und/oder Kontierungsobjekt wählen.'
-          : 'Händler und/oder Verwendungszweck (min. 2 Zeichen) sowie Konto wählen.';
+          ? 'Händler, Quellkonto und/oder Verwendungszweck (min. 2 Zeichen) sowie Zielkonto und/oder Kontierungsobjekt wählen.'
+          : 'Händler, Quellkonto und/oder Verwendungszweck (min. 2 Zeichen) sowie Zielkonto wählen.';
         return;
       }
       if (!p) { el.textContent = 'Lade Positionen…'; return; }
@@ -2168,7 +2196,7 @@ export class JournalController {
       updatePreview();
       if (!hasSource()) return;
       try {
-        const r = await this.fetchMassItems({ merchantIds: m.merchantIds, purposeFilter: m.purposeFilter });
+        const r = await this.fetchMassItems({ merchantIds: m.merchantIds, sourceAccountIds: m.sourceAccountIds, purposeFilter: m.purposeFilter });
         if (token === m.token) { m.preview = r; updatePreview(); }
       } catch (e) {
         if (token === m.token) { m.preview = { error: 'Laden fehlgeschlagen: ' + (e.message || e), items: [], docs: 0, docsById: new Map() }; updatePreview(); }
@@ -2187,8 +2215,12 @@ export class JournalController {
     q('#mass-default').addEventListener('change', e => { m.setDefault = e.target.checked; updatePreview(); });
 
     const summaryIds = this.getSummaryIds();
-    const accOpts = [{ value: '', label: withCo ? 'Konto wählen (optional)…' : 'Konto wählen…' }]
-      .concat(this.accounts.filter(a => !summaryIds.has(a.id)).map(a => ({ value: a.id, label: `${a.id} – ${a.name}` })));
+    const selectableAccounts = this.accounts.filter(a => !summaryIds.has(a.id)).map(a => ({ value: a.id, label: `${a.id} – ${a.name}` }));
+    const srcAccPicker = makePicker({ cls: 'mass-src-account', options: selectableAccounts, value: m.sourceAccountIds, placeholder: 'Alle Quellkonten (optional)…', wrapCls: 'col-span-12 sm:col-span-4 min-w-0', btnCls: 'text-xs text-white', multi: true });
+    q('#mass-src-a').replaceWith(srcAccPicker);
+    srcAccPicker.addEventListener('change', () => { m.sourceAccountIds = srcAccPicker.getValues(); loadPreview(); });
+
+    const accOpts = [{ value: '', label: withCo ? 'Zielkonto wählen (optional)…' : 'Zielkonto wählen…' }].concat(selectableAccounts);
     const aPicker = makePicker({ cls: 'mass-account', options: accOpts, value: m.accountId, wrapCls: `col-span-12 ${withCo ? 'sm:col-span-6' : ''} min-w-0`, btnCls: 'text-xs text-white' });
     q('#mass-a').replaceWith(aPicker);
     aPicker.addEventListener('change', e => { m.accountId = e.target.value; updatePreview(); });
@@ -2211,7 +2243,7 @@ export class JournalController {
 
     const mountMerchants = () => {
       const opts = (m.merchants || []).map(x => ({ value: x.id, label: x.name }));
-      const p = makePicker({ cls: 'mass-merchant', options: opts, value: m.merchantIds, placeholder: 'Alle Händler (optional)…', wrapCls: 'col-span-12 sm:col-span-6 min-w-0', btnCls: 'text-xs text-white', multi: true });
+      const p = makePicker({ cls: 'mass-merchant', options: opts, value: m.merchantIds, placeholder: 'Alle Händler (optional)…', wrapCls: 'col-span-12 sm:col-span-4 min-w-0', btnCls: 'text-xs text-white', multi: true });
       host.querySelector('#mass-m, .mass-m-wrap')?.replaceWith(p);
       p.classList.add('mass-m-wrap');
       p.addEventListener('change', () => { m.merchantIds = p.getValues(); loadPreview(); });
@@ -2230,8 +2262,11 @@ export class JournalController {
       const mLabel = m.merchantIds.length === 1
         ? `„${m.merchants.find(x => x.id === m.merchantIds[0])?.name || ''}“`
         : (m.merchantIds.length > 1 ? `${m.merchantIds.length} Händler` : '');
+      const srcAccLabel = m.sourceAccountIds.length === 1
+        ? `Quellkonto ${m.sourceAccountIds[0]}`
+        : (m.sourceAccountIds.length > 1 ? `${m.sourceAccountIds.length} Quellkonten` : '');
       const pq = m.purposeFilter.trim();
-      const srcLabel = [mLabel, pq && `Verwendungszweck „${pq}“`].filter(Boolean).join(' + ');
+      const srcLabel = [mLabel, srcAccLabel, pq && `Verwendungszweck „${pq}“`].filter(Boolean).join(' + ');
       const msgParts = [];
       if (m.accountId) {
         const accDocs = new Set(t.acc.map(i => i.docId)).size;
@@ -2367,7 +2402,7 @@ export class JournalController {
           ? ` (${skippedReversed} bereits stornierte/umgebuchte Beleg${skippedReversed === 1 ? '' : 'e'} übersprungen)`
           : '';
         this.onNotify(`${doneParts.length ? doneParts.join(', ') + ' zugeordnet' : 'Keine offenen Positionen geändert'}${ruleSavedNote}${skippedNote}`);
-        m.preview = null; m.merchantIds = []; m.purposeFilter = '';
+        m.preview = null; m.merchantIds = []; m.sourceAccountIds = []; m.purposeFilter = '';
         await this.refresh();
       } catch (e) {
         progWrap.classList.add('hidden');
