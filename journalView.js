@@ -1331,6 +1331,15 @@ export class JournalController {
         <span id="pp-batch-hint" class="text-[11px] text-zinc-400"></span>
         <button type="button" id="pp-batch-apply" class="text-xs bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-medium px-3 py-1.5 rounded-lg" disabled>Ausgewählte buchen (0)</button>
       </div>
+      <div id="pp-progress" class="hidden space-y-1">
+        <div class="flex justify-between text-[11px] text-zinc-400">
+          <span id="pp-progress-label">Wird gebucht…</span>
+          <span id="pp-progress-pct" class="font-mono">0 %</span>
+        </div>
+        <div class="w-full h-2 bg-zinc-900 border border-zinc-800 rounded-full overflow-hidden">
+          <div id="pp-progress-bar" class="h-full bg-emerald-500 transition-all duration-150" style="width: 0%"></div>
+        </div>
+      </div>
     </div>` : '';
     return `<div class="mb-4 border border-sky-500/30 bg-sky-500/5 rounded-xl p-3">
       <div class="flex justify-between items-center mb-2">
@@ -1480,11 +1489,27 @@ export class JournalController {
 
     this.ppBatch.busy = true;
     const applyBtn = this.container?.querySelector('#pp-batch-apply');
-    if (applyBtn) { applyBtn.disabled = true; applyBtn.textContent = 'Buche…'; }
+    const progWrap = this.container?.querySelector('#pp-progress');
+    const progLbl = this.container?.querySelector('#pp-progress-label');
+    const progPct = this.container?.querySelector('#pp-progress-pct');
+    const progBar = this.container?.querySelector('#pp-progress-bar');
+    const total = selMatches.length;
+    const setProgress = (done, label) => {
+      const pct = total ? Math.round((done / total) * 100) : 0;
+      if (progWrap) progWrap.classList.remove('hidden');
+      if (progLbl) progLbl.textContent = label;
+      if (progPct) progPct.textContent = `${pct} %`;
+      if (progBar) progBar.style.width = `${pct}%`;
+      if (applyBtn) {
+        applyBtn.disabled = true;
+        applyBtn.textContent = `Buche ${done}/${total}…`;
+      }
+    };
+    setProgress(0, `Buche ${total} Beleg(e)…`);
 
     const coId = (this.coAvailable && this.hasCoColumn && this.ppBatch.coId) ? this.ppBatch.coId : null;
     const accrual = (this.coAvailable && this.hasCoColumn) ? (Math.max(1, parseInt(this.ppBatch.accrual, 10) || 1)) : 1;
-    let booked = 0, skipped = 0;
+    let booked = 0, skipped = 0, done = 0;
     const learnRows = new Map();
 
     for (const m of selMatches) {
@@ -1493,6 +1518,8 @@ export class JournalController {
         this.ppResult.matches = this.ppResult.matches.filter(x => x.doc.id !== m.doc.id);
         this.ppBatch.selected.delete(String(m.doc.id));
         skipped++;
+        done++;
+        setProgress(done, `Beleg ${done} / ${total} verarbeitet…`);
         continue;
       }
       const bankItem = this.findBankItem(freshDoc);
@@ -1516,12 +1543,19 @@ export class JournalController {
         const sum = splits.reduce((s, x) => s + x.amount, 0);
         if (splits.some(s => !s.account_id) || Math.abs(sum + bankAmt) > 0.01) {
           skipped++;
+          done++;
+          setProgress(done, `Beleg ${done} / ${total} verarbeitet…`);
           continue;
         }
       } else {
         const desc = p.positions.map(x => x.description).filter(Boolean).join(' · ') || p.name || '';
         const acc = this.ppBatch.accountId || suggestFor(m, desc);
-        if (!acc) { skipped++; continue; }
+        if (!acc) {
+          skipped++;
+          done++;
+          setProgress(done, `Beleg ${done} / ${total} verarbeitet…`);
+          continue;
+        }
         splits = [{
           account_id: acc,
           amount: sign * Math.abs(bankAmt),
@@ -1553,13 +1587,17 @@ export class JournalController {
           throw e;
         }
       }
+      done++;
+      setProgress(done, `Beleg ${done} / ${total} verarbeitet…`);
     }
 
     if (learnRows.size) {
+      setProgress(total, 'Aktualisiere Stichwortregeln…');
       try { await this.saveRuleRows([...learnRows.values()]); }
       catch (e) { console.warn('Regeln lernen fehlgeschlagen:', e); }
     }
 
+    setProgress(total, 'Ansicht wird aktualisiert…');
     this.ppBatch.busy = false;
     this.onNotify(`${booked} Beleg(e) gebucht${skipped ? `, ${skipped} übersprungen (bitte einzeln prüfen)` : ''}.`);
     await this.refresh();
