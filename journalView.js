@@ -150,6 +150,81 @@ export class JournalController {
     return data;
   }
 
+  groupedCoOptions(emptyLabel = 'Kontierungsobjekt (optional)…') {
+    const openCo = this.costObjects.filter(c => c.status !== 'CLOSED');
+    return [{ value: '', label: emptyLabel }]
+      .concat(openCo.filter(c => c.type === 'COST_CENTER').map(c => ({ value: c.id, label: `${c.code} – ${c.name}`, group: 'Kostenstellen' })))
+      .concat(openCo.filter(c => c.type === 'INTERNAL_ORDER').map(c => ({ value: c.id, label: `${c.code} · ${c.name}`, group: 'Innenaufträge' })))
+      .concat(openCo.filter(c => c.type === 'PROFIT_CENTER').map(c => ({ value: c.id, label: `${c.code} – ${c.name}`, group: 'Profit Center' })))
+      .concat(openCo.filter(c => c.type !== 'COST_CENTER' && c.type !== 'INTERNAL_ORDER' && c.type !== 'PROFIT_CENTER').map(c => ({ value: c.id, label: `${c.code} – ${c.name}`, group: 'Sonstige' })));
+  }
+
+  newCoFormHtml(extraCls = '') {
+    const cls = 'bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs text-white min-w-0';
+    return `<div class="new-co hidden ${extraCls} grid grid-cols-6 gap-1.5 border border-zinc-800 rounded-lg p-2 bg-zinc-900/60">
+      <select class="nc-type ${cls} col-span-3 sm:col-span-2"><option value="INTERNAL_ORDER">Innenauftrag</option><option value="COST_CENTER">Kostenstelle</option><option value="PROFIT_CENTER">Profit Center</option></select>
+      <input class="nc-code ${cls} col-span-3 sm:col-span-2 font-mono uppercase" placeholder="Nummer wird automatisch vergeben" disabled>
+      <input class="nc-budget ${cls} col-span-6 sm:col-span-2" inputmode="decimal" placeholder="Budget € (optional)">
+      <input class="nc-name ${cls} col-span-6" placeholder="Bezeichnung">
+      <select class="nc-parent ${cls} col-span-6"><option value="">Kostenstelle wählen (Pflicht)</option>${this.costObjects.filter(c => c.type === 'COST_CENTER' && c.status !== 'CLOSED').map(c => `<option value="${esc(c.id)}">${esc(c.code)} – ${esc(c.name)}</option>`).join('')}</select>
+      <div class="col-span-6 flex justify-end gap-1.5">
+        <button type="button" class="nc-cancel px-2.5 py-1.5 text-xs rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300">Abbrechen</button>
+        <button type="button" class="nc-save px-2.5 py-1.5 text-xs rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium">Anlegen &amp; wählen</button>
+      </div>
+    </div>`;
+  }
+
+  bindNewCoForm(form, toggleBtn, { onCreated } = {}) {
+    if (!form) return;
+    const q = sel => form.querySelector(sel);
+    const refreshParents = (keepVal = '') => {
+      const np = q('.nc-parent');
+      if (!np) return;
+      const keep = keepVal || np.value;
+      np.innerHTML = '<option value="">Kostenstelle wählen (Pflicht)</option>' +
+        this.costObjects.filter(c => c.type === 'COST_CENTER' && c.status !== 'CLOSED')
+          .map(c => `<option value="${esc(c.id)}">${esc(c.code)} – ${esc(c.name)}</option>`).join('');
+      if (keep) np.value = keep;
+    };
+    toggleBtn?.addEventListener('click', () => {
+      refreshParents();
+      form.classList.toggle('hidden');
+      if (!form.classList.contains('hidden')) q('.nc-name').focus();
+    });
+    q('.nc-type').addEventListener('change', () => {
+      const t = q('.nc-type').value;
+      const io = t === 'INTERNAL_ORDER';
+      const pc = t === 'PROFIT_CENTER';
+      q('.nc-parent').classList.toggle('hidden', !io);
+      q('.nc-budget').classList.toggle('hidden', pc);
+      q('.nc-code').disabled = io;
+      q('.nc-code').placeholder = io ? 'Nummer wird automatisch vergeben' : pc ? 'Code, z. B. PC_BERUF' : 'Code, z. B. 1000-WOHNEN';
+      if (io) q('.nc-code').value = '';
+      if (pc) q('.nc-budget').value = '';
+    });
+    q('.nc-cancel').addEventListener('click', () => form.classList.add('hidden'));
+    q('.nc-save').addEventListener('click', async () => {
+      const btn = q('.nc-save');
+      btn.disabled = true;
+      try {
+        const co = await this.createCostObject({
+          type: q('.nc-type').value,
+          code: q('.nc-code').value,
+          name: q('.nc-name').value,
+          budget: q('.nc-budget').value,
+          parentId: q('.nc-parent').value
+        });
+        form.classList.add('hidden');
+        ['.nc-code', '.nc-name', '.nc-budget'].forEach(sel => { q(sel).value = ''; });
+        refreshParents(co.type === 'COST_CENTER' ? co.id : '');
+        this.onNotify(co.type === 'INTERNAL_ORDER' ? `Innenauftrag ${co.code} · ${co.name} angelegt` : `${co.type === 'PROFIT_CENTER' ? 'Profit Center' : 'Kostenstelle'} ${co.code} angelegt`);
+        onCreated?.(co);
+      } catch (e) {
+        this.onNotify(e.message || String(e));
+      } finally { btn.disabled = false; }
+    });
+  }
+
   costObjectLabel(id) {
     const co = this.costObjects.find(c => c.id === id);
     if (!co) return '';
@@ -1246,11 +1321,12 @@ export class JournalController {
           <span id="pp-select-label">Alle wählen</span>
         </label>
         <div id="pp-batch-acc" class="col-span-12 ${withCo ? 'sm:col-span-4' : 'sm:col-span-6'} min-w-0"></div>
-        ${withCo ? `<div id="pp-batch-co" class="col-span-9 sm:col-span-3 min-w-0"></div>
+        ${withCo ? `<div class="col-span-9 sm:col-span-3 flex items-center gap-1 min-w-0"><div id="pp-batch-co" class="flex-1 min-w-0"></div><button type="button" id="pp-new-co-btn" class="shrink-0 px-2 py-1.5 text-xs rounded border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-emerald-400" title="Neues Kontierungsobjekt anlegen">+ Neu</button></div>
         <label class="col-span-3 sm:col-span-2 flex items-center justify-end gap-1 text-xs text-zinc-400">auf
           <input id="pp-batch-accrual" type="number" min="1" step="1" value="${Number(this.ppBatch.accrual) || 1}" class="w-12 bg-zinc-900 border border-zinc-700 rounded px-1.5 py-1.5 text-xs font-mono text-right text-white">Mon.
         </label>` : ''}
       </div>
+      ${withCo ? this.newCoFormHtml('pp-new-co') : ''}
       <div class="flex flex-wrap items-center justify-between gap-2">
         <span id="pp-batch-hint" class="text-[11px] text-zinc-400"></span>
         <button type="button" id="pp-batch-apply" class="text-xs bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-medium px-3 py-1.5 rounded-lg" disabled>Ausgewählte buchen (0)</button>
@@ -1292,15 +1368,19 @@ export class JournalController {
     aPicker.addEventListener('change', e => { this.ppBatch.accountId = e.target.value; updateUi(); });
 
     if (withCo) {
-      const openCo = this.costObjects.filter(c => c.status !== 'CLOSED');
-      const coOpts = [{ value: '', label: 'Kontierungsobjekt (optional)…' }]
-        .concat(openCo.filter(c => c.type === 'COST_CENTER').map(c => ({ value: c.id, label: `${c.code} – ${c.name}`, group: 'Kostenstellen' })))
-        .concat(openCo.filter(c => c.type === 'INTERNAL_ORDER').map(c => ({ value: c.id, label: `${c.code} · ${c.name}`, group: 'Innenaufträge' })))
-        .concat(openCo.filter(c => c.type === 'PROFIT_CENTER').map(c => ({ value: c.id, label: `${c.code} – ${c.name}`, group: 'Profit Center' })))
-        .concat(openCo.filter(c => c.type !== 'COST_CENTER' && c.type !== 'INTERNAL_ORDER' && c.type !== 'PROFIT_CENTER').map(c => ({ value: c.id, label: `${c.code} – ${c.name}`, group: 'Sonstige' })));
-      const cPicker = makePicker({ cls: 'pp-batch-co', options: coOpts, value: this.ppBatch.coId, wrapCls: 'col-span-9 sm:col-span-3 min-w-0', btnCls: 'text-xs text-sky-200' });
-      bar.querySelector('#pp-batch-co')?.replaceWith(cPicker);
-      cPicker.addEventListener('change', e => { this.ppBatch.coId = e.target.value; updateUi(); });
+      const mountCoPicker = () => {
+        const cPicker = makePicker({ cls: 'pp-batch-co', options: this.groupedCoOptions(), value: this.ppBatch.coId, wrapCls: 'pp-batch-co-wrap flex-1 min-w-0', btnCls: 'text-xs text-sky-200' });
+        bar.querySelector('#pp-batch-co, .pp-batch-co-wrap')?.replaceWith(cPicker);
+        cPicker.addEventListener('change', e => { this.ppBatch.coId = e.target.value; updateUi(); });
+      };
+      mountCoPicker();
+      this.bindNewCoForm(bar.querySelector('.pp-new-co'), bar.querySelector('#pp-new-co-btn'), {
+        onCreated: co => {
+          this.ppBatch.coId = co.id;
+          mountCoPicker();
+          updateUi();
+        }
+      });
       bar.querySelector('#pp-batch-accrual')?.addEventListener('input', e => {
         this.ppBatch.accrual = Math.max(1, parseInt(e.target.value, 10) || 1);
       });
@@ -1556,7 +1636,7 @@ export class JournalController {
     const host = this.container.querySelector('#mass-panel');
     if (!host) return;
     const m = this.mass;
-    const withCo = this.coAvailable && this.hasCoColumn && this.costObjects.length > 0;
+    const withCo = this.coAvailable && this.hasCoColumn;
     const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
     host.className = 'mb-4 p-3 rounded-lg border border-sky-900/60 bg-sky-950/20 space-y-2';
     host.innerHTML = `
@@ -1568,10 +1648,11 @@ export class JournalController {
         <div id="mass-m" class="col-span-12 sm:col-span-6 min-w-0"></div>
         <input id="mass-purpose" type="text" value="${esc(m.purposeFilter)}" placeholder="Verwendungszweck enthält… (optional)" class="col-span-12 sm:col-span-6 bg-zinc-900 border border-zinc-700 rounded px-2.5 py-1.5 text-xs text-white placeholder-zinc-500">
         <div id="mass-a" class="col-span-12 ${withCo ? 'sm:col-span-6' : ''} min-w-0"></div>
-        ${withCo ? `<div id="mass-c" class="col-span-12 sm:col-span-4 min-w-0"></div>
+        ${withCo ? `<div class="col-span-12 sm:col-span-4 flex items-center gap-1 min-w-0"><div id="mass-c" class="flex-1 min-w-0"></div><button type="button" id="mass-new-co-btn" class="shrink-0 px-2 py-1.5 text-xs rounded border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-emerald-400" title="Neues Kontierungsobjekt anlegen">+ Neu</button></div>
         <label class="col-span-12 sm:col-span-2 flex items-center sm:justify-end gap-1.5 text-xs text-zinc-400">auf
           <input id="mass-accrual" type="number" min="1" step="1" value="${Number(m.accrual) || 1}" class="w-14 bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs font-mono text-right text-white">Mon.
-        </label>` : ''}
+        </label>
+        ${this.newCoFormHtml('mass-new-co col-span-12')}` : ''}
       </div>
       <label class="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer"><input id="mass-overwrite" type="checkbox" class="rounded bg-zinc-800 border-zinc-700 text-emerald-500" ${m.overwrite ? 'checked' : ''}>Bereits zugeordnete / kontierte Positionen überschreiben</label>
       <label class="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer"><input id="mass-default" type="checkbox" class="rounded bg-zinc-800 border-zinc-700 text-emerald-500" ${m.setDefault ? 'checked' : ''}>Als Standard / Regel für künftige Importe merken</label>
@@ -1669,15 +1750,19 @@ export class JournalController {
     aPicker.addEventListener('change', e => { m.accountId = e.target.value; updatePreview(); });
 
     if (withCo) {
-      const openCo = this.costObjects.filter(c => c.status !== 'CLOSED');
-      const coOpts = [{ value: '', label: 'Kontierungsobjekt (optional)…' }]
-        .concat(openCo.filter(c => c.type === 'COST_CENTER').map(c => ({ value: c.id, label: `${c.code} – ${c.name}`, group: 'Kostenstellen' })))
-        .concat(openCo.filter(c => c.type === 'INTERNAL_ORDER').map(c => ({ value: c.id, label: `${c.code} – ${c.name}`, group: 'Innenaufträge' })))
-        .concat(openCo.filter(c => c.type === 'PROFIT_CENTER').map(c => ({ value: c.id, label: `${c.code} – ${c.name}`, group: 'Profit Center' })))
-        .concat(openCo.filter(c => c.type !== 'COST_CENTER' && c.type !== 'INTERNAL_ORDER' && c.type !== 'PROFIT_CENTER').map(c => ({ value: c.id, label: `${c.code} – ${c.name}`, group: 'Sonstige' })));
-      const cPicker = makePicker({ cls: 'mass-co', options: coOpts, value: m.coId, wrapCls: 'col-span-12 sm:col-span-4 min-w-0', btnCls: 'text-xs text-sky-200' });
-      q('#mass-c').replaceWith(cPicker);
-      cPicker.addEventListener('change', e => { m.coId = e.target.value; updatePreview(); });
+      const mountMassCo = () => {
+        const cPicker = makePicker({ cls: 'mass-co', options: this.groupedCoOptions(), value: m.coId, wrapCls: 'mass-c-wrap flex-1 min-w-0', btnCls: 'text-xs text-sky-200' });
+        host.querySelector('#mass-c, .mass-c-wrap')?.replaceWith(cPicker);
+        cPicker.addEventListener('change', e => { m.coId = e.target.value; updatePreview(); });
+      };
+      mountMassCo();
+      this.bindNewCoForm(host.querySelector('.mass-new-co'), host.querySelector('#mass-new-co-btn'), {
+        onCreated: co => {
+          m.coId = co.id;
+          mountMassCo();
+          updatePreview();
+        }
+      });
     }
 
     const mountMerchants = () => {
