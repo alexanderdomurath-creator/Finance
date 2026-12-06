@@ -1,7 +1,7 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
 import { decodeFileSmart } from './importer.js?v=93';
 import { confirmDialog } from './confirmDialog.js?v=93';
-import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261206-117';
+import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261206-118';
 import { makePicker, closePicker } from './picker.js?v=93';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -161,6 +161,37 @@ export class JournalController {
       : (error.message || error));
     this.costObjects = [...this.costObjects, data].sort((a, b2) => a.code.localeCompare(b2.code));
     return data;
+  }
+
+  accountGroup(acc) {
+    const cls = window.FinReport?.classify
+      ? window.FinReport.classify(acc)
+      : (() => {
+          const c = String(acc?.account_class || '').toLowerCase();
+          if (/income|revenue|ertrag|erlös/.test(c)) return 'income';
+          if (/expense|aufwand/.test(c)) return 'expense';
+          if (/liab|passiv|verbindl|equity|eigenkap/.test(c)) return 'liability';
+          if (/asset|aktiv|vermög/.test(c)) return 'asset';
+          const d = String(acc?.id || '')[0];
+          if (d === '1') return 'asset';
+          if (d === '2') return 'liability';
+          if (d === '3') return 'income';
+          if (d >= '4' && d <= '9') return 'expense';
+          return 'other';
+        })();
+    if (cls === 'income' || cls === 'expense') return 'Ergebniskonten';
+    if (cls === 'asset' || cls === 'liability' || cls === 'equity') return 'Bilanzkonten';
+    return 'Sonstige Konten';
+  }
+
+  groupedAccountOptions({ exclude = [] } = {}) {
+    const summaryIds = this.getSummaryIds();
+    const skip = new Set(exclude);
+    const items = this.accounts
+      .filter(a => !summaryIds.has(a.id) && !skip.has(a.id))
+      .map(a => ({ value: a.id, label: `${a.id} – ${a.name}`, group: this.accountGroup(a) }));
+    const order = { 'Ergebniskonten': 0, 'Bilanzkonten': 1, 'Sonstige Konten': 2 };
+    return items.sort((a, b) => (order[a.group] ?? 9) - (order[b.group] ?? 9));
   }
 
   groupedCoOptions(emptyLabel = 'Kontierungsobjekt (optional)…') {
@@ -410,9 +441,13 @@ export class JournalController {
 
   renderCategoryOptions() {
     const sumIds = this.getSummaryIds();
-    return `<option value="">Alle Kategorien / Gegenkonten</option>${this.accounts.map(a =>
-      `<option value="${esc(a.id)}" ${this.filters.category === a.id ? 'selected' : ''}>${esc(a.id)} ${esc(a.name)}${sumIds.has(a.id) ? ' (Sammelkonto)' : ''}</option>`
-    ).join('')}`;
+    const opt = a => `<option value="${esc(a.id)}" ${this.filters.category === a.id ? 'selected' : ''}>${esc(a.id)} ${esc(a.name)}${sumIds.has(a.id) ? ' (Sammelkonto)' : ''}</option>`;
+    const groups = new Map([['Ergebniskonten', []], ['Bilanzkonten', []], ['Sonstige Konten', []]]);
+    for (const a of this.accounts) groups.get(this.accountGroup(a)).push(a);
+    return `<option value="">Alle Kategorien / Gegenkonten</option>` + [...groups.entries()]
+      .filter(([, list]) => list.length)
+      .map(([g, list]) => `<optgroup label="${esc(g)}">${list.map(opt).join('')}</optgroup>`)
+      .join('');
   }
 
   renderCostObjectOptions() {
@@ -1222,11 +1257,10 @@ export class JournalController {
   }
 
   bindRulesPanel() {
-    const summaryIds = this.getSummaryIds();
     const slot = this.container.querySelector('.rule-acc-slot');
     if (slot) slot.replaceWith(makePicker({
       cls: 'rule-account', wrapCls: 'col-span-8 sm:col-span-5 min-w-0', btnCls: 'text-xs text-white',
-      options: this.accounts.filter(a => !summaryIds.has(a.id)).map(a => ({ value: a.id, label: `${a.id} – ${a.name}` }))
+      options: this.groupedAccountOptions()
     }));
     this.container.querySelector('#rules-close')?.addEventListener('click', () => { this.showRules = false; this.renderList(); });
     this.container.querySelector('#rule-add')?.addEventListener('click', async () => {
@@ -1777,7 +1811,7 @@ export class JournalController {
 
     const withCo = this.coAvailable && this.hasCoColumn;
     const accOpts = [{ value: '', label: this.hasRules ? 'Konto (oder per Regel)…' : 'Konto wählen…' }]
-      .concat(this.accounts.filter(a => !summaryIds.has(a.id) && a.id !== '4990').map(a => ({ value: a.id, label: `${a.id} – ${a.name}` })));
+      .concat(this.groupedAccountOptions({ exclude: ['4990'] }));
     const aPicker = makePicker({ cls: 'pp-batch-account', options: accOpts, value: this.ppBatch.accountId, wrapCls: `col-span-12 ${withCo ? 'sm:col-span-4' : 'sm:col-span-6'} min-w-0`, btnCls: 'text-xs text-white' });
     bar.querySelector('#pp-batch-acc')?.replaceWith(aPicker);
     aPicker.addEventListener('change', e => { this.ppBatch.accountId = e.target.value; updateUi(); });
@@ -2226,8 +2260,7 @@ export class JournalController {
     q('#mass-overwrite').addEventListener('change', e => { m.overwrite = e.target.checked; updatePreview(); });
     q('#mass-default').addEventListener('change', e => { m.setDefault = e.target.checked; updatePreview(); });
 
-    const summaryIds = this.getSummaryIds();
-    const selectableAccounts = this.accounts.filter(a => !summaryIds.has(a.id)).map(a => ({ value: a.id, label: `${a.id} – ${a.name}` }));
+    const selectableAccounts = this.groupedAccountOptions();
     const srcAccPicker = makePicker({ cls: 'mass-src-account', options: selectableAccounts, value: m.sourceAccountIds, placeholder: 'Alle Quellkonten (optional)…', wrapCls: 'col-span-12 sm:col-span-4 min-w-0', btnCls: 'text-xs text-white', multi: true });
     q('#mass-src-a').replaceWith(srcAccPicker);
     srcAccPicker.addEventListener('change', () => { m.sourceAccountIds = srcAccPicker.getValues(); loadPreview(); });
@@ -2875,10 +2908,7 @@ export class JournalController {
     const row = document.createElement('div');
     row.className = 'split-row grid grid-cols-12 gap-2 items-center min-w-0 bg-zinc-950 p-2 rounded-lg border border-zinc-800';
 
-    const summaryIds = this.getSummaryIds();
-    const accOptions = this.accounts
-      .filter(a => !summaryIds.has(a.id))
-      .map(a => ({ value: a.id, label: `${a.id} – ${a.name}` }));
+    const accOptions = this.groupedAccountOptions();
 
     const withCo = this.coAvailable && this.hasCoColumn;
     const newCoCls = 'bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs text-white min-w-0';
