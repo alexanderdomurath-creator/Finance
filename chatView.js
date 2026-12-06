@@ -1,5 +1,5 @@
 // chatView.js – Schwebender Stash-Chat mit Live-Zugriff auf public.timeline_visits & Hauptbuch
-import { getAiConfig, AI_DEFAULTS } from './aiSuggest.js?v=20261206-112';
+import { getAiConfig, AI_DEFAULTS } from './aiSuggest.js?v=20261206-113';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -97,10 +97,9 @@ export class ChatController {
     wrap.id = 'stash-chat-root';
     wrap.innerHTML = `
       <button type="button" id="stash-chat-fab" aria-label="Stash-Chat öffnen" title="Stash-Chat"
-        class="hidden fixed bottom-5 right-5 z-40 w-13 h-13 p-3.5 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white shadow-2xl shadow-black/70 border border-emerald-400/30 transition transform hover:scale-105 active:scale-95 flex items-center justify-center">
-        <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
-          <path d="M12 7v6M9 10h6"/>
+        class="hidden fixed bottom-5 right-5 z-40 w-14 h-14 rounded-2xl bg-gradient-to-br from-emerald-400 to-teal-500 hover:from-emerald-300 hover:to-teal-400 text-zinc-950 shadow-xl shadow-emerald-500/25 transition transform hover:scale-105 active:scale-95 flex items-center justify-center">
+        <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true">
+          <path d="M12 5v14M5 12h14"/>
         </svg>
       </button>
 
