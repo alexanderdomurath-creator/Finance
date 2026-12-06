@@ -65,17 +65,47 @@ export function makePicker({
     if (openPicker && openPicker.btn === btn) { closePicker(); return; }
     closePicker();
     let dirty = false;
+    const facetDefs = Array.isArray(filters) ? filters : DEFAULT_FACETS;
+    const facetControls = [];
+    for (const def of facetDefs) {
+      const map = new Map();
+      for (const o of options) {
+        const entry = o.facets?.[def.key];
+        if (!entry || entry.value == null || entry.value === '') continue;
+        const v = String(entry.value);
+        const prev = map.get(v);
+        if (prev) prev.count += 1;
+        else map.set(v, { value: v, label: String(entry.label ?? v), count: 1 });
+      }
+      if (map.size <= 1) continue;
+      const items = [...map.values()].sort((a, b) => {
+        if (a.value === '__none__') return 1;
+        if (b.value === '__none__') return -1;
+        if (def.sort === 'desc') return b.value.localeCompare(a.value, 'de');
+        return a.label.localeCompare(b.label, 'de');
+      });
+      facetControls.push({ ...def, items });
+    }
+    const activeFacets = {};
     const hasGroups = options.some(o => o.group);
-    const compact = !hasGroups && options.length <= 8;
-    const widthCls = compact ? 'max-w-md' : (options.length <= 24 && !hasGroups ? 'max-w-2xl' : 'max-w-5xl');
+    const compact = !hasGroups && !facetControls.length && options.length <= 8;
+    const widthCls = compact ? 'max-w-md' : (options.length <= 24 && !hasGroups && !facetControls.length ? 'max-w-2xl' : 'max-w-5xl');
     const gridCls = compact
       ? 'grid-cols-2 gap-2'
-      : (options.length <= 24 && !hasGroups ? 'grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-1.5' : 'grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-1.5');
+      : (options.length <= 24 && !hasGroups && !facetControls.length ? 'grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-1.5' : 'grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-1.5');
+    const filterBarHtml = facetControls.length ? `<div data-filters class="flex flex-wrap items-center gap-1.5 px-2.5 pb-2.5 sm:px-3 border-b border-zinc-800 bg-zinc-900/60">
+      ${facetControls.map(fc => `<select data-facet="${esc(fc.key)}" aria-label="${esc(fc.allLabel)}" class="bg-zinc-950 border border-zinc-800 rounded-lg px-2 py-1.5 text-xs text-zinc-200 max-w-full sm:max-w-[14rem]">
+        <option value="">${esc(fc.allLabel)}</option>
+        ${fc.items.map(it => `<option value="${esc(it.value)}">${esc(it.label)} (${it.count})</option>`).join('')}
+      </select>`).join('')}
+      <button type="button" data-reset class="hidden px-2 py-1.5 text-xs rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300">Zurücksetzen</button>
+      <span data-count class="ml-auto text-[11px] text-zinc-400 tabular-nums"></span>
+    </div>` : '';
     // Overlay: Größe und Spaltenanzahl passen sich der Anzahl an Optionen an
     const panel = document.createElement('div');
     panel.className = 'fixed inset-0 z-[70] bg-black/70 backdrop-blur-sm flex items-center justify-center p-2 sm:p-6';
     panel.innerHTML = `<div class="bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl w-full ${widthCls} flex flex-col overflow-hidden" style="max-height:96vh;max-height:96dvh">
-        <div class="flex flex-wrap items-center gap-2 p-2.5 sm:p-3 border-b border-zinc-800">
+        <div class="flex flex-wrap items-center gap-2 p-2.5 sm:p-3 ${facetControls.length ? 'pb-2 sm:pb-2' : 'border-b border-zinc-800'}">
           ${compact
             ? `<span class="flex-1 min-w-0 text-xs font-semibold text-zinc-200 truncate px-1">${esc(placeholder)}</span>`
             : `<input type="text" placeholder="Suchen…" class="flex-1 min-w-[10rem] bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-1.5 text-sm text-white placeholder-zinc-500">`
@@ -84,14 +114,39 @@ export function makePicker({
           <button type="button" data-clear class="shrink-0 px-2.5 py-1.5 text-xs rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300">Leeren</button>` : ''}
           <button type="button" data-close class="shrink-0 px-3 py-1.5 text-xs sm:text-sm rounded-lg ${multi ? 'bg-sky-700 hover:bg-sky-600 text-white font-medium' : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-300'}">${multi ? 'Fertig' : 'Schließen'}</button>
         </div>
-        <div class="overflow-y-auto overscroll-contain p-2.5 sm:p-3 grid ${gridCls} content-start"></div>
+        ${filterBarHtml}
+        <div data-list class="overflow-y-auto overscroll-contain p-2.5 sm:p-3 grid ${gridCls} content-start"></div>
       </div>`;
-    const search = panel.querySelector('input'), list = panel.lastElementChild.lastElementChild;
+    const search = panel.querySelector('input'), list = panel.querySelector('[data-list]');
+    const resetBtn = panel.querySelector('[data-reset]'), countEl = panel.querySelector('[data-count]');
+    const totalFacetItems = facetControls.length ? options.filter(o => o.facets).length : 0;
+    const syncFacetSelectStyles = () => {
+      panel.querySelectorAll('[data-facet]').forEach(sel => {
+        const active = Boolean(sel.value);
+        sel.classList.toggle('border-emerald-700', active);
+        sel.classList.toggle('text-emerald-200', active);
+        sel.classList.toggle('border-zinc-800', !active);
+        sel.classList.toggle('text-zinc-200', !active);
+      });
+    };
     const getQuery = () => (search ? search.value : '');
     let visibleItems = [];
     const fill = (q = '') => {
       const f = q.trim().toLowerCase();
-      visibleItems = options.filter(o => !f || `${o.label} ${o.sub || ''} ${o.search || ''}`.toLowerCase().includes(f));
+      const hasFacet = Object.values(activeFacets).some(Boolean);
+      visibleItems = options.filter(o => {
+        if (f && !`${o.label} ${o.sub || ''} ${o.search || ''}`.toLowerCase().includes(f)) return false;
+        if (!o.facets) return !hasFacet;
+        for (const [k, v] of Object.entries(activeFacets)) {
+          if (v && o.facets[k]?.value !== v) return false;
+        }
+        return true;
+      });
+      if (countEl) {
+        const visibleFacetItems = visibleItems.filter(o => o.facets).length;
+        countEl.textContent = (f || hasFacet) ? `${visibleFacetItems} / ${totalFacetItems}` : `${totalFacetItems} Aufträge`;
+      }
+      if (resetBtn) resetBtn.classList.toggle('hidden', !f && !hasFacet);
       if (!visibleItems.length) { list.innerHTML = '<div class="col-span-full px-3 py-2 text-xs text-zinc-500">Keine Treffer</div>'; return; }
       const renderBtn = o => {
         const active = multi ? selected.has(o.value) : o.value === input.value;
@@ -117,6 +172,38 @@ export function makePicker({
     };
     fill();
     if (search) search.addEventListener('input', () => fill(search.value));
+    panel.querySelectorAll('[data-facet]').forEach(sel => {
+      sel.addEventListener('change', () => {
+        const key = sel.dataset.facet;
+        activeFacets[key] = sel.value;
+        if (key === 'year' && sel.value && activeFacets.month) {
+          const m = activeFacets.month;
+          const compatible = sel.value === '__none__' ? m === '__none__' : m.startsWith(`${sel.value}-`);
+          if (!compatible) {
+            activeFacets.month = '';
+            const mSel = panel.querySelector('[data-facet="month"]');
+            if (mSel) mSel.value = '';
+          }
+        } else if (key === 'month' && sel.value && activeFacets.year) {
+          const y = activeFacets.year;
+          const compatible = sel.value === '__none__' ? y === '__none__' : sel.value.startsWith(`${y}-`);
+          if (!compatible) {
+            activeFacets.year = '';
+            const ySel = panel.querySelector('[data-facet="year"]');
+            if (ySel) ySel.value = '';
+          }
+        }
+        syncFacetSelectStyles();
+        fill(getQuery());
+      });
+    });
+    resetBtn?.addEventListener('click', () => {
+      if (search) search.value = '';
+      for (const k of Object.keys(activeFacets)) activeFacets[k] = '';
+      panel.querySelectorAll('[data-facet]').forEach(sel => { sel.value = ''; });
+      syncFacetSelectStyles();
+      fill('');
+    });
     const finishMulti = () => {
       if (multi && dirty) {
         input.value = [...selected].join(',');

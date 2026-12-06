@@ -1,7 +1,7 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
 import { LedgerService, diag } from './ledger.js?v=20261206-170';
 import { BankImporter, BANK_PROFILES } from './importer.js?v=20261206-170';
-import { JournalController } from './journalView.js?v=20261206-170';
+import { JournalController } from './journalView.js?v=20261206-171';
 import { DashboardController } from './dashboard.js?v=20261206-170';
 import { CostObjectController } from './costObjects.js?v=20261206-170';
 import { AssetsController } from './assetsView.js?v=20261206-170';

@@ -236,11 +236,18 @@ assert.strictEqual(opts[0].value, '');
 assert.strictEqual(opts[1].value, 'io_exact'); // exakter Monat zuerst
 assert.strictEqual(opts[1].group, 'In der Nähe (12/2026)');
 assert.ok(opts[1].sub.includes('Passender Monat'));
+assert.deepStrictEqual(opts[1].facets, {
+  month: { value: '2026-12', label: 'Dez 2026' },
+  cc: { value: 'cc1', label: '5000-REISEN · Reisen' },
+  year: { value: '2026', label: '2026' },
+  status: { value: 'ACTIVE', label: 'Aktiv' }
+});
 assert.ok(opts.slice(1, 4).every(o => o.group === 'In der Nähe (12/2026)'));
 assert.strictEqual(opts[4].value, 'io_far');
 assert.strictEqual(opts[4].group, 'Weitere Aufträge');
 assert.strictEqual(opts[5].value, 'io_none');
 assert.strictEqual(opts[5].group, 'Ohne Monatsbezug');
+assert.deepStrictEqual(opts[5].facets.month, { value: '__none__', label: 'Ohne Monatsbezug' });
 assert.ok(!opts.some(o => o.value === 'io_closed')); // abgeschlossener Auftrag ausgeblendet
 
 const nearby = R.suggestNearbyInternalOrders(periodCos, { refDate: '2026-12-06', parentCcId: 'cc1', limit: 3 });
