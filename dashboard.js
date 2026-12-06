@@ -1,5 +1,5 @@
 // dashboard.js – Dashboard & Reporting für Stash (liest nur, bucht nichts). Rechenlogik: report.js (window.FinReport).
-import { showDrilldown } from './drilldown.js?v=20261206-171';
+import { showDrilldown } from './drilldown.js?v=20261206-178';
 const R = window.FinReport;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
@@ -263,14 +263,7 @@ export class DashboardController {
       this.drillAcc(accId, coId);
     });
     this.el.querySelector('#dash-clearing')?.addEventListener('click', () => this.onNavigate('tx', 'unassigned'));
-    this.el.querySelector('#dash-uncoded')?.addEventListener('click', () => {
-      const f = { accountClass: ['expense'], costCenter: ['none'] };
-      if (range.kind !== 'all') {
-        f.dateFrom = range.from;
-        f.dateTo = range.to;
-      }
-      this.openJournalWithFilters(f);
-    });
+    this.el.querySelector('#dash-uncoded')?.addEventListener('click', () => this.drillUncoded(range));
     this.el.querySelector('#dash-reload').onclick = () => this.reload().catch(e => this.toast('Laden fehlgeschlagen: ' + (e.message || e)));
     this.el.querySelector('#dash-csv-matrix').onclick = () => {
       const mx = R.monthMatrix(docs, map, range);
@@ -386,6 +379,26 @@ export class DashboardController {
       accountIds: [String(accountId)],
       accounts: map,
       onSelectDoc: (docId) => this.onNavigate('tx', { docId })
+    });
+  }
+
+  /** Unkontierte Aufwandspositionen im Zeitraum (exakt wie rep.uncoded). */
+  drillUncoded(range) {
+    const sub = range.kind === 'all'
+      ? 'Alle Zeiten'
+      : `${R.monthLabel(range.fromMonth)}${range.fromMonth === range.toMonth ? '' : ' – ' + R.monthLabel(range.toMonth)}`;
+    showDrilldown(this.sb, {
+      title: 'Ohne Kontierung',
+      subtitle: `Unkontierte Aufwandspositionen · ${sub}`,
+      uncoded: true,
+      accounts: R.accountMap(this.accounts),
+      range,
+      onSelectDoc: (docId) => this.onNavigate('tx', { docId }),
+      onOpenJournal: () => {
+        const f = { accountClass: ['expense'], costCenter: ['none'] };
+        if (range.kind !== 'all') { f.dateFrom = range.from; f.dateTo = range.to; }
+        this.openJournalWithFilters(f);
+      }
     });
   }
 
