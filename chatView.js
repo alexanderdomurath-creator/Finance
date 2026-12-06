@@ -1,5 +1,5 @@
 // chatView.js – Schwebender Stash-Chat mit Live-Zugriff auf public.timeline_visits & Hauptbuch
-import { getAiConfig, AI_DEFAULTS } from './aiSuggest.js?v=20261206-115';
+import { getAiConfig, AI_DEFAULTS } from './aiSuggest.js?v=20261206-116';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 

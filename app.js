@@ -1,14 +1,14 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
-import { LedgerService, diag } from './ledger.js?v=20261206-115';
-import { BankImporter, BANK_PROFILES } from './importer.js?v=20261206-115';
-import { JournalController } from './journalView.js?v=20261206-115';
-import { DashboardController } from './dashboard.js?v=20261206-115';
-import { CostObjectController } from './costObjects.js?v=20261206-115';
-import { AssetsController } from './assetsView.js?v=20261206-115';
-import { CarbonController } from './carbonView.js?v=20261206-115';
-import { showDrilldown } from './drilldown.js?v=20261206-115';
-import { AI_DEFAULTS, getAiConfig, setAiConfig, clearAiConfig } from './aiSuggest.js?v=20261206-115';
-import { ChatController } from './chatView.js?v=20261206-115';
+import { LedgerService, diag } from './ledger.js?v=20261206-116';
+import { BankImporter, BANK_PROFILES } from './importer.js?v=20261206-116';
+import { JournalController } from './journalView.js?v=20261206-116';
+import { DashboardController } from './dashboard.js?v=20261206-116';
+import { CostObjectController } from './costObjects.js?v=20261206-116';
+import { AssetsController } from './assetsView.js?v=20261206-116';
+import { CarbonController } from './carbonView.js?v=20261206-116';
+import { showDrilldown } from './drilldown.js?v=20261206-116';
+import { AI_DEFAULTS, getAiConfig, setAiConfig, clearAiConfig } from './aiSuggest.js?v=20261206-116';
+import { ChatController } from './chatView.js?v=20261206-116';
 
 const APP_VERSION = 'v20261206-97';
 
@@ -1558,7 +1558,7 @@ async function renderAccounts() {
           <option value="gemini" ${aiCfg.provider === 'gemini' ? 'selected' : ''}>Google Gemini</option>
           <option value="openai" ${aiCfg.provider === 'openai' ? 'selected' : ''}>OpenAI</option>
         </select>
-        <input id="ai-model" type="text" value="${esc(aiCfg.model)}" placeholder="Modell (z. B. gemini-2.5-flash)" class="col-span-12 sm:col-span-4 bg-zinc-950 border border-zinc-800 rounded px-2.5 py-2 text-zinc-200 font-mono">
+        <input id="ai-model" type="text" value="${esc(aiCfg.model)}" placeholder="Modell (z. B. gemini-3.5-flash-lite)" class="col-span-12 sm:col-span-4 bg-zinc-950 border border-zinc-800 rounded px-2.5 py-2 text-zinc-200 font-mono">
         <input id="ai-key" type="password" value="${esc(aiCfg.apiKey)}" placeholder="API-Key einfügen…" autocomplete="off" class="col-span-12 sm:col-span-5 bg-zinc-950 border border-zinc-800 rounded px-2.5 py-2 text-zinc-200 font-mono">
       </div>
       <div class="flex justify-end gap-2">

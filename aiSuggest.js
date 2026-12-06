@@ -2,9 +2,17 @@
 const STORAGE_KEY = 'stash_ai_config_v1';
 
 export const AI_DEFAULTS = {
-  gemini: { label: 'Google Gemini', model: 'gemini-2.5-flash' },
+  gemini: { label: 'Google Gemini', model: 'gemini-3.5-flash-lite' },
   openai: { label: 'OpenAI', model: 'gpt-4o-mini' }
 };
+
+function normalizeGeminiModel(model) {
+  const m = String(model || '').trim();
+  if (!m || m === 'gemini-2.5-flash' || m === 'models/gemini-2.5-flash') {
+    return AI_DEFAULTS.gemini.model;
+  }
+  return m;
+}
 
 export function getAiConfig() {
   try {
@@ -12,10 +20,11 @@ export function getAiConfig() {
     if (!raw) return { provider: 'gemini', apiKey: '', model: AI_DEFAULTS.gemini.model };
     const p = JSON.parse(raw);
     const provider = p.provider === 'openai' ? 'openai' : 'gemini';
+    const rawModel = String(p.model || AI_DEFAULTS[provider].model).trim() || AI_DEFAULTS[provider].model;
     return {
       provider,
       apiKey: String(p.apiKey || '').trim(),
-      model: String(p.model || AI_DEFAULTS[provider].model).trim() || AI_DEFAULTS[provider].model
+      model: provider === 'gemini' ? normalizeGeminiModel(rawModel) : rawModel
     };
   } catch {
     return { provider: 'gemini', apiKey: '', model: AI_DEFAULTS.gemini.model };
@@ -24,10 +33,11 @@ export function getAiConfig() {
 
 export function setAiConfig({ provider, apiKey, model }) {
   const prov = provider === 'openai' ? 'openai' : 'gemini';
+  const rawModel = String(model || AI_DEFAULTS[prov].model).trim() || AI_DEFAULTS[prov].model;
   const cfg = {
     provider: prov,
     apiKey: String(apiKey || '').trim(),
-    model: String(model || AI_DEFAULTS[prov].model).trim() || AI_DEFAULTS[prov].model
+    model: prov === 'gemini' ? normalizeGeminiModel(rawModel) : rawModel
   };
   if (!cfg.apiKey) localStorage.removeItem(STORAGE_KEY);
   else localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg));
