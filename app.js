@@ -1,17 +1,18 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
-import { LedgerService, diag } from './ledger.js?v=20261206-172';
-import { BankImporter, BANK_PROFILES } from './importer.js?v=20261206-172';
-import { JournalController } from './journalView.js?v=20261206-172';
-import { DashboardController } from './dashboard.js?v=20261206-172';
-import { CostObjectController } from './costObjects.js?v=20261206-172';
-import { AssetsController } from './assetsView.js?v=20261206-172';
-import { CarbonController } from './carbonView.js?v=20261206-172';
-import { showDrilldown } from './drilldown.js?v=20261206-172';
-import { AI_DEFAULTS, getAiConfig } from './aiSuggest.js?v=20261206-172';
-import { ChatController } from './chatView.js?v=20261206-172';
-import { loadUserProfile, saveTimelineSyncKeyToProfile, saveAiConfigToProfile, clearProfileLocalCache, isProfileSyncAvailable } from './profile.js?v=20261206-172';
-import { createImportView } from './importView.js?v=20261206-172';
-import { createAccountsView } from './accountsView.js?v=20261206-172';
+import { LedgerService, diag } from './ledger.js?v=20261206-173';
+import { BankImporter, BANK_PROFILES } from './importer.js?v=20261206-173';
+import { JournalController } from './journalView.js?v=20261206-173';
+import { DashboardController } from './dashboard.js?v=20261206-173';
+import { StatementsController } from './statements.js?v=20261206-173';
+import { CostObjectController } from './costObjects.js?v=20261206-173';
+import { AssetsController } from './assetsView.js?v=20261206-173';
+import { CarbonController } from './carbonView.js?v=20261206-173';
+import { showDrilldown } from './drilldown.js?v=20261206-173';
+import { AI_DEFAULTS, getAiConfig } from './aiSuggest.js?v=20261206-173';
+import { ChatController } from './chatView.js?v=20261206-173';
+import { loadUserProfile, saveTimelineSyncKeyToProfile, saveAiConfigToProfile, clearProfileLocalCache, isProfileSyncAvailable } from './profile.js?v=20261206-173';
+import { createImportView } from './importView.js?v=20261206-173';
+import { createAccountsView } from './accountsView.js?v=20261206-173';
 
 const APP_VERSION = 'v20261206-156';
 
@@ -76,7 +77,7 @@ function openDocumentInJournal(docId) {
   navigateTo('tx', { state: { fromTab: returnTab, docId } });
 }
 
-const dashboard = new DashboardController(sb, toast, (tab, navOpts) => {
+function handleReportNavigate(tab, navOpts) {
   if (navOpts && typeof navOpts === 'object' && navOpts.docId) {
     if (navOpts.filter) journal.filterMode = navOpts.filter;
     openDocumentInJournal(navOpts.docId);
@@ -102,7 +103,10 @@ const dashboard = new DashboardController(sb, toast, (tab, navOpts) => {
   if (typeof navOpts === 'string') journal.filterMode = navOpts;
   else if (navOpts && typeof navOpts === 'object' && navOpts.filter) journal.filterMode = navOpts.filter;
   navigateTo(tab);
-});
+}
+
+const dashboard = new DashboardController(sb, toast, handleReportNavigate);
+const statements = new StatementsController(sb, toast, handleReportNavigate);
 const chat = new ChatController(sb, toast, () => accounts);
 
 let accounts = [];
@@ -220,12 +224,13 @@ const NAV_ITEMS = [
   { id: 'import', label: 'Import', icon: '<path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/>' },
   { id: 'depot', label: 'Depot', icon: '<path d="M3 17l6-6 4 4 8-8"/>' },
   { id: 'assets', label: 'Sachwerte', icon: '<path d="M21 16V8a2 2 0 00-1-1.73l-7-4a2 2 0 00-2 0l-7 4A2 2 0 003 8v8a2 2 0 001 1.73l7 4a2 2 0 002 0l7-4A2 2 0 0021 16z"/>' },
+  { id: 'statements', label: 'Bilanz & GuV', icon: '<path d="M3 3v18h18"/><path d="M7 14h3v4H7zM12 9h3v9h-3zM17 5h3v13h-3z"/>' },
   { id: 'co', label: 'Kontierung', icon: '<path d="M7 7h10M7 12h6M5 4h14a2 2 0 012 2v12a2 2 0 01-2 2H5a2 2 0 01-2-2V6a2 2 0 012-2z"/>' },
   { id: 'co2', label: 'CO₂e', icon: '<path d="M11 20A7 7 0 019.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10z"/><path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"/>' },
   { id: 'accounts', label: 'Konten', icon: '<path d="M4 19.5A2.5 2.5 0 016.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 014 19.5v-15A2.5 2.5 0 016.5 2z"/>' }
 ];
 const NAV_BY_ID = Object.fromEntries(NAV_ITEMS.map(x => [x.id, x]));
-const NAV_DEFAULT = { order: NAV_ITEMS.map(x => x.id), more: ['co', 'co2', 'accounts'] };
+const NAV_DEFAULT = { order: NAV_ITEMS.map(x => x.id), more: ['statements', 'co', 'co2', 'accounts'] };
 
 function loadNavConfig() {
   try {
@@ -474,14 +479,26 @@ function render() {
   closeMoreMenu();
   updateTabStates();
   refreshOpenBadge();
-  // Dashboard-Daten verwerfen, sobald man den Tab verlässt (Import/Umbuchen ändert das Hauptbuch) → beim Zurückkehren frisch laden
+  // Dashboard-/Abschluss-Daten verwerfen, sobald man den Tab verlässt (Import/Umbuchen ändert das Hauptbuch) → beim Zurückkehren frisch laden
   if (currentTab !== 'dash') dashboard.docs = null;
+  if (currentTab !== 'statements') statements.docs = null;
   if (currentTab !== 'tx') journal.returnTo = null;
   // Frischer Container je Render: ein noch ladender, vorheriger Tab schreibt danach nur in das abgehängte alte Element
   const old = $('tab-content');
   const fresh = old.cloneNode(false);
   old.replaceWith(fresh);
-  ({ dash: renderDash, import: renderImport, tx: renderTx, depot: renderDepot, assets: renderAssets, co: renderCo, co2: renderCo2, accounts: renderAccounts })[currentTab]();
+  ({ dash: renderDash, import: renderImport, tx: renderTx, depot: renderDepot, assets: renderAssets, statements: renderStatements, co: renderCo, co2: renderCo2, accounts: renderAccounts })[currentTab]();
+}
+
+// ----- Bilanz & GuV -----
+async function renderStatements() {
+  const root = $('tab-content');
+  try {
+    await statements.init(root, accounts);
+  } catch (e) {
+    console.error('Bilanz & GuV laden fehlgeschlagen', e);
+    root.innerHTML = `<div class="${CARD} text-amber-400 text-sm">Bilanz & GuV laden fehlgeschlagen: ${esc(e.message || e)}</div>`;
+  }
 }
 
 // ----- Sachwerte & Inventar -----

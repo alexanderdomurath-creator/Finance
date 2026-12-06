@@ -716,12 +716,168 @@
     return { rows, total: r2(rows.reduce((s, r) => s + r.total, 0)) };
   }
 
+  /**
+   * Gewinn- und Verlustrechnung (GuV) für einen Zeitraum `range`:
+   * Erträge (Haben positiv) und Aufwendungen (Soll positiv), gruppiert nach Oberkonto (`parent_id`).
+   */
+  function incomeStatement(docs, accounts, range) {
+    const map = accounts instanceof Map ? accounts : accountMap(accounts);
+    const sums = new Map();
+    let unclear = 0;
+    for (const d of live(docs)) {
+      if (range && !inRange(d, range)) continue;
+      for (const it of d.fin_document_items || []) {
+        const a = accInfo(map, it.account_id);
+        const amt = Number(it.amount) || 0;
+        if (a.cls !== 'income' && a.cls !== 'expense') continue;
+        const val = a.cls === 'income' ? -amt : amt;
+        const cur = sums.get(a.id) || { id: a.id, name: a.name, cls: a.cls, parent: a.parent, amount: 0, count: 0 };
+        cur.amount += val;
+        cur.count++;
+        sums.set(a.id, cur);
+        if (a.id === CLEARING_ACCOUNT) unclear += amt;
+      }
+    }
+    const buildGroups = (cls) => {
+      const rows = [...sums.values()]
+        .filter(x => x.cls === cls)
+        .map(x => ({ ...x, amount: r2(x.amount) }))
+        .filter(x => Math.abs(x.amount) >= 0.005)
+        .sort((a, b) => a.id.localeCompare(b.id));
+      const groups = new Map();
+      for (const r of rows) {
+        const pInfo = r.parent ? accInfo(map, r.parent) : null;
+        const gId = pInfo ? pInfo.id : r.id;
+        const gName = pInfo ? pInfo.name : r.name;
+        if (!groups.has(gId)) groups.set(gId, { id: gId, name: gName, amount: 0, children: [] });
+        const g = groups.get(gId);
+        g.amount = r2(g.amount + r.amount);
+        g.children.push(r);
+      }
+      const list = [...groups.values()].sort((a, b) => a.id.localeCompare(b.id));
+      const total = r2(list.reduce((s, g) => s + g.amount, 0));
+      return { groups: list, rows, total };
+    };
+    const inc = buildGroups('income');
+    const exp = buildGroups('expense');
+    return {
+      incomeGroups: inc.groups,
+      incomeRows: inc.rows,
+      incomeTotal: inc.total,
+      expenseGroups: exp.groups,
+      expenseRows: exp.rows,
+      expenseTotal: exp.total,
+      netResult: r2(inc.total - exp.total),
+      unclear: r2(unclear)
+    };
+  }
+
+  /**
+   * Bilanz zum Stichtag `asOfDate` ('YYYY-MM-DD', inklusive).
+   * Aktiva (Soll positiv), Fremdkapital (Haben positiv), Eigenkapital (2000/equity Haben positiv + kumuliertes Ergebnis).
+   * Im Hauptbuch gilt exakt: assetsTotal === passivaTotal (diff === 0).
+   */
+  function balanceSheet(docs, accounts, asOfDate, realAssets = null) {
+    const map = accounts instanceof Map ? accounts : accountMap(accounts);
+    const bal = new Map();
+    let cumIncome = 0, cumExpense = 0, yearIncome = 0, yearExpense = 0;
+    const yearStart = asOfDate ? `${String(asOfDate).slice(0, 4)}-01-01` : '';
+    for (const d of live(docs)) {
+      if (asOfDate && d.posting_date > asOfDate) continue;
+      const inCurYear = !yearStart || d.posting_date >= yearStart;
+      for (const it of d.fin_document_items || []) {
+        const a = accInfo(map, it.account_id);
+        const amt = Number(it.amount) || 0;
+        if (a.cls === 'income') {
+          cumIncome -= amt;
+          if (inCurYear) yearIncome -= amt;
+        } else if (a.cls === 'expense') {
+          cumExpense += amt;
+          if (inCurYear) yearExpense += amt;
+        } else if (a.cls === 'asset' || a.cls === 'liability' || a.cls === 'equity') {
+          const cur = bal.get(a.id) || { id: a.id, name: a.name, cls: a.cls, parent: a.parent, amount: 0, count: 0 };
+          cur.amount += a.cls === 'asset' ? amt : -amt;
+          cur.count++;
+          bal.set(a.id, cur);
+        }
+      }
+    }
+    const buildGroups = (cls, extraRows = []) => {
+      const rows = [...bal.values()]
+        .filter(x => x.cls === cls)
+        .concat(extraRows)
+        .map(x => ({ ...x, amount: r2(x.amount) }))
+        .filter(x => Math.abs(x.amount) >= 0.005)
+        .sort((a, b) => a.id.localeCompare(b.id));
+      const groups = new Map();
+      for (const r of rows) {
+        const pInfo = r.parent ? accInfo(map, r.parent) : null;
+        const gId = pInfo ? pInfo.id : r.id;
+        const gName = pInfo ? pInfo.name : r.name;
+        if (!groups.has(gId)) groups.set(gId, { id: gId, name: gName, amount: 0, children: [] });
+        const g = groups.get(gId);
+        g.amount = r2(g.amount + r.amount);
+        g.children.push(r);
+      }
+      const list = [...groups.values()].sort((a, b) => a.id.localeCompare(b.id));
+      const total = r2(list.reduce((s, g) => s + g.amount, 0));
+      return { groups: list, rows, total };
+    };
+
+    let revaluationReserve = 0;
+    if (realAssets != null) {
+      let fixedBook = 0;
+      for (const [id, v] of bal) if (v.cls === 'asset' && FIXED_ASSET_ID.test(id)) fixedBook += v.amount;
+      let realTotal = 0;
+      if (typeof realAssets === 'number' && Number.isFinite(realAssets)) {
+        realTotal = r2(Math.max(0, realAssets));
+      } else if (Array.isArray(realAssets) && realAssets.length) {
+        const FA = root.FinAssets || (typeof require === 'function' ? (() => { try { return require('./assets.js'); } catch { return null; } })() : null);
+        if (FA && typeof FA.getTotalAssetsValue === 'function') realTotal = r2(FA.getTotalAssetsValue(realAssets));
+        else if (FA && typeof FA.calculateAssetValue === 'function') realTotal = r2(realAssets.reduce((s, a) => s + FA.calculateAssetValue(a), 0));
+      }
+      if (realTotal > 0) {
+        revaluationReserve = r2(realTotal - fixedBook);
+        for (const id of [...bal.keys()]) if (bal.get(id).cls === 'asset' && FIXED_ASSET_ID.test(id)) bal.delete(id);
+        bal.set('1499', { id: '1499', name: 'Sachwerte (Zeitwert Nebenbuch)', cls: 'asset', parent: null, amount: realTotal, count: 1 });
+      }
+    }
+
+    const assets = buildGroups('asset');
+    const liabilities = buildGroups('liability');
+    const equityBase = buildGroups('equity');
+    const cumResult = r2(cumIncome - cumExpense);
+    const currentYearResult = r2(yearIncome - yearExpense);
+    const priorYearsResult = r2(cumResult - currentYearResult);
+    const equityTotal = r2(equityBase.total + cumResult + revaluationReserve);
+    const passivaTotal = r2(liabilities.total + equityTotal);
+
+    return {
+      asOfDate: asOfDate || '',
+      assetGroups: assets.groups,
+      assetRows: assets.rows,
+      assetsTotal: assets.total,
+      liabilityGroups: liabilities.groups,
+      liabilityRows: liabilities.rows,
+      liabilitiesTotal: liabilities.total,
+      equityRows: equityBase.rows,
+      equityBaseTotal: equityBase.total,
+      priorYearsResult,
+      currentYearResult,
+      cumResult,
+      revaluationReserve,
+      equityTotal,
+      passivaTotal,
+      diff: r2(assets.total - passivaTotal)
+    };
+  }
+
   const api = {
     spreadAmount, costObjectReport, costElementReport, importCoverage,
     formatOrderPeriod, orderDateDistance, sortInternalOrdersByProximity, buildInternalOrderOptions, suggestNearbyInternalOrders, suggestRecentInternalOrders,
     orderPeriodYM, filterOrdersForBulkClose, buildBulkCloseSuggestions,
     CLEARING_ACCOUNT, EMBER_ACCOUNT, DB_NAMES, dbLevel, classify, accountMap, summaryAccountIds, periodRange, previousRange, shiftAnchor, addMonths, monthRange, monthLabel, monthShort,
-    summarize, monthlySeries, balances, netWorth, openClearing, monthMatrix, toCsv, monthMatrixCsv, documentsCsv
+    summarize, monthlySeries, balances, netWorth, openClearing, monthMatrix, incomeStatement, balanceSheet, toCsv, monthMatrixCsv, documentsCsv
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.FinReport = api;
 })(typeof window !== 'undefined' ? window : globalThis);

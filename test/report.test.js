@@ -326,4 +326,43 @@ assert.strictEqual(faNw.liquidNet, 3000);
 assert.strictEqual(faNw.realAssets, 1800);
 assert.strictEqual(faNw.totalNet, 4800);
 
+// GuV (incomeStatement): Erträge, Aufwendungen nach parent_id, Periodenergebnis & ungeklärt
+const pnl = R.incomeStatement(docs, accounts, nov);
+assert.strictEqual(pnl.incomeTotal, 3000);
+assert.strictEqual(pnl.expenseTotal, 1290);
+assert.strictEqual(pnl.netResult, 1710);
+assert.strictEqual(pnl.unclear, 20);
+assert.deepStrictEqual(pnl.expenseGroups.map(g => [g.id, g.amount]), [['4100', 70], ['4300', 1000], ['4600', 200], ['4990', 20]]);
+
+// Bilanz (balanceSheet): Stichtagslogik, Eröffnungsbilanz 2000, Verbindlichkeiten, Vorjahres- vs. Jahresergebnis, diff === 0
+const bsAccs = [
+  ...accounts,
+  { id: '2000', name: 'Eigenkapital / Eröffnungsbilanz', account_class: 'equity' },
+  { id: '1410', name: 'Fahrräder & Fahrzeuge', account_class: 'asset', parent_id: '1400' }
+];
+const bsDocs = [
+  doc('2025-12-31', null, [['1010', 1000], ['2000', -1000]]),                // Eröffnungsbestand
+  doc('2025-12-31', 'Arbeitgeber', [['1010', 500], ['3000', -500]]),          // Vorjahres-Ertrag
+  doc('2026-01-15', 'Radladen', [['1410', 400], ['1010', -400]]),             // Sachanlage
+  doc('2026-02-01', 'REWE', [['4100', 80], ['2110', -80]]),                   // Kreditkarten-Verbindlichkeit
+  doc('2026-03-01', 'Zukunft', [['4100', 999], ['1010', -999]])               // Nach Stichtag -> ignoriert
+];
+const bs = R.balanceSheet(bsDocs, bsAccs, '2026-02-28');
+assert.strictEqual(bs.assetsTotal, 1500);                                     // 1010: 1100 + 1410: 400
+assert.strictEqual(bs.liabilitiesTotal, 80);                                  // 2110: 80
+assert.strictEqual(bs.equityBaseTotal, 1000);                                 // 2000: 1000
+assert.strictEqual(bs.priorYearsResult, 500);                                 // 2025: +500
+assert.strictEqual(bs.currentYearResult, -80);                                // 2026: -80
+assert.strictEqual(bs.cumResult, 420);
+assert.strictEqual(bs.equityTotal, 1420);
+assert.strictEqual(bs.passivaTotal, 1500);
+assert.strictEqual(bs.diff, 0);
+
+// Bilanz mit Nebenbuch-Sachwerten: Bewertungsdifferenz hält Bilanz ausgeglichen
+const bsReal = R.balanceSheet(bsDocs, bsAccs, '2026-02-28', 350);
+assert.strictEqual(bsReal.assetsTotal, 1450);                                 // 1100 + 350
+assert.strictEqual(bsReal.revaluationReserve, -50);                           // 350 - 400
+assert.strictEqual(bsReal.passivaTotal, 1450);
+assert.strictEqual(bsReal.diff, 0);
+
 console.log('report: alle Tests ok');
