@@ -120,6 +120,10 @@ const P = require('../parse.js');
   assert.deepStrictEqual(P.filterDocuments(docs, { account: '1010' }, findBank).map(d => d.id), ['d1', 'd2']);
   assert.deepStrictEqual(P.filterDocuments(docs, { category: '4530' }, findBank).map(d => d.id), ['d3']);
   assert.deepStrictEqual(P.filterDocuments(docs, { category: '1010' }, findBank).map(d => d.id), []);
+  assert.deepStrictEqual(P.filterDocuments(docs, { accountClass: 'expense', accountClassIds: new Set(['4510', '4530', '4990']) }, findBank).map(d => d.id), ['d1', 'd3']);
+  assert.deepStrictEqual(P.filterDocuments(docs, { accountClass: 'income', accountClassIds: new Set(['3000']) }, findBank).map(d => d.id), ['d2']);
+  assert.deepStrictEqual(P.filterDocuments(docs, { accountClass: 'asset', accountClassIds: new Set(['1010']) }, findBank).map(d => d.id), []);
+  assert.deepStrictEqual(P.filterDocuments(docs, { accountClass: 'equity', accountClassIds: new Set() }, findBank).map(d => d.id), []);
 
   // --- Dublettenprüfung (Journal-Bestand) ---
   assert.strictEqual(P.shiftDate('2026-12-01', -2), '2026-11-29');

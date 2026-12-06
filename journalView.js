@@ -9,13 +9,14 @@ const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v2';
 const LOAD_LIMIT_STORAGE_KEY = 'stash_journal_load_limit_v1';
 const GROUP_STORAGE_KEY = 'stash_journal_group_by_v1';
 const VALID_LOAD_LIMITS = new Set(['300', '1000', '3000', 'all']);
-const DEFAULT_VISIBLE_FILTERS = ['creditor', 'purpose', 'amount', 'category', 'costCenter', 'internalOrder', 'profitCenter', 'year', 'dateFrom', 'dateTo'];
+const DEFAULT_VISIBLE_FILTERS = ['creditor', 'purpose', 'amount', 'category', 'accountClass', 'costCenter', 'internalOrder', 'profitCenter', 'year', 'dateFrom', 'dateTo'];
 const FILTER_DEFS = [
   { key: 'creditor', label: 'Geschäftspartner' },
   { key: 'purpose', label: 'Verwendungszweck' },
   { key: 'amount', label: 'Betrag' },
   { key: 'account', label: 'Konto' },
   { key: 'category', label: 'Gegenkonto' },
+  { key: 'accountClass', label: 'Kontoart' },
   { key: 'costCenter', label: 'Kostenstelle' },
   { key: 'internalOrder', label: 'Innenauftrag' },
   { key: 'profitCenter', label: 'Profit Center' },
@@ -35,7 +36,7 @@ export class JournalController {
     this.activeDoc = null;
     this.filterMode = 'active'; // 'active' | 'unassigned' | 'all'
     this.loadLimit = this.loadLoadLimit(); // '300' | '1000' | '3000' | 'all'
-    this.filters = { creditor: '', purpose: '', amount: '', year: '', dateFrom: '', dateTo: '', account: '', category: '', costCenter: '', internalOrder: '', profitCenter: '' };
+    this.filters = { creditor: '', purpose: '', amount: '', year: '', dateFrom: '', dateTo: '', account: '', category: '', accountClass: '', costCenter: '', internalOrder: '', profitCenter: '' };
     this.visibleFilters = this.loadVisibleFilters();
     this.filterConfigOpen = false;
     this.mobileFiltersOpen = false;
@@ -287,22 +288,25 @@ export class JournalController {
     return data;
   }
 
+  classifyAccount(acc) {
+    if (window.FinReport?.classify) return window.FinReport.classify(acc);
+    if (String(acc?.id) === '2000' || /eigenkapital|eröffnungsbilanz/i.test(String(acc?.name || ''))) return 'equity';
+    const c = String(acc?.account_class || '').toLowerCase();
+    if (/income|revenue|ertrag|erlös/.test(c)) return 'income';
+    if (/expense|aufwand/.test(c)) return 'expense';
+    if (/liab|passiv|verbindl/.test(c)) return 'liability';
+    if (/asset|aktiv|vermög/.test(c)) return 'asset';
+    if (/equity|eigenkap/.test(c)) return 'equity';
+    const d = String(acc?.id || '')[0];
+    if (d === '1') return 'asset';
+    if (d === '2') return 'liability';
+    if (d === '3') return 'income';
+    if (d >= '4' && d <= '9') return 'expense';
+    return 'other';
+  }
+
   accountGroup(acc) {
-    const cls = window.FinReport?.classify
-      ? window.FinReport.classify(acc)
-      : (() => {
-          const c = String(acc?.account_class || '').toLowerCase();
-          if (/income|revenue|ertrag|erlös/.test(c)) return 'income';
-          if (/expense|aufwand/.test(c)) return 'expense';
-          if (/liab|passiv|verbindl|equity|eigenkap/.test(c)) return 'liability';
-          if (/asset|aktiv|vermög/.test(c)) return 'asset';
-          const d = String(acc?.id || '')[0];
-          if (d === '1') return 'asset';
-          if (d === '2') return 'liability';
-          if (d === '3') return 'income';
-          if (d >= '4' && d <= '9') return 'expense';
-          return 'other';
-        })();
+    const cls = this.classifyAccount(acc);
     if (cls === 'income' || cls === 'expense') return 'Ergebniskonten';
     if (cls === 'asset' || cls === 'liability' || cls === 'equity') return 'Bilanzkonten';
     return 'Sonstige Konten';
@@ -509,7 +513,7 @@ export class JournalController {
     const f = this.filters;
     return !!(
       f.creditor.trim() || f.purpose.trim() || f.amount.trim() ||
-      f.year || f.dateFrom || f.dateTo || f.account || f.category ||
+      f.year || f.dateFrom || f.dateTo || f.account || f.category || f.accountClass ||
       f.costCenter || f.internalOrder || f.profitCenter
     );
   }
@@ -622,9 +626,17 @@ export class JournalController {
       docs = docs.filter(d => (d.fin_document_items || []).some(i => i.account_id === '4990'));
     }
     if (window.FinParse?.filterDocuments) {
-      const filters = this.filters.category && window.FinParse.expandAccountIds
-        ? { ...this.filters, categoryIds: window.FinParse.expandAccountIds(this.filters.category, this.accounts) }
-        : this.filters;
+      const filters = { ...this.filters };
+      if (this.filters.category && window.FinParse.expandAccountIds) {
+        filters.categoryIds = window.FinParse.expandAccountIds(this.filters.category, this.accounts);
+      }
+      if (this.filters.accountClass) {
+        filters.accountClassIds = new Set(
+          this.accounts
+            .filter(a => this.classifyAccount(a) === this.filters.accountClass)
+            .map(a => String(a.id))
+        );
+      }
       docs = window.FinParse.filterDocuments(docs, filters, (d) => this.findBankItem(d));
     }
     docs = [...docs].sort((a, b) => {
@@ -670,6 +682,22 @@ export class JournalController {
       .filter(([, list]) => list.length)
       .map(([g, list]) => `<optgroup label="${esc(g)}">${list.map(opt).join('')}</optgroup>`)
       .join('');
+  }
+
+  renderAccountClassOptions() {
+    const defs = [
+      ['expense', 'Aufwand'],
+      ['income', 'Ertrag'],
+      ['asset', 'Aktiva'],
+      ['liability', 'Passiva'],
+      ['equity', 'Eigenkapital'],
+    ];
+    if (this.accounts.some(a => this.classifyAccount(a) === 'other')) {
+      defs.push(['other', 'Sonstige']);
+    }
+    return `<option value="">Alle Kontoarten</option>${defs.map(([k, label]) =>
+      `<option value="${esc(k)}" ${this.filters.accountClass === k ? 'selected' : ''}>${esc(label)}</option>`
+    ).join('')}`;
   }
 
   renderCostCenterOptions() {
@@ -723,6 +751,11 @@ export class JournalController {
         return `<div>
           <label for="f-category" class="block text-[11px] text-zinc-400 mb-1">Gegenkonto</label>
           <select id="f-category" class="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-100">${this.renderCategoryOptions()}</select>
+        </div>`;
+      case 'accountClass':
+        return `<div>
+          <label for="f-account-class" class="block text-[11px] text-zinc-400 mb-1">Kontoart</label>
+          <select id="f-account-class" class="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-100">${this.renderAccountClassOptions()}</select>
         </div>`;
       case 'costCenter':
         return `<div>
@@ -1486,6 +1519,7 @@ export class JournalController {
     bindSearch('#f-amount', 'amount', 'input');
     bindSearch('#f-account', 'account', 'change');
     bindSearch('#f-category', 'category', 'change');
+    bindSearch('#f-account-class', 'accountClass', 'change');
     bindSearch('#f-cost-center', 'costCenter', 'change');
     bindSearch('#f-internal-order', 'internalOrder', 'change');
     bindSearch('#f-profit-center', 'profitCenter', 'change');
@@ -1494,8 +1528,8 @@ export class JournalController {
     bindSearch('#f-date-to', 'dateTo', 'change');
 
     const resetFilters = () => {
-      this.filters = { creditor: '', purpose: '', amount: '', year: '', dateFrom: '', dateTo: '', account: '', category: '', costCenter: '', internalOrder: '', profitCenter: '' };
-      ['#f-creditor', '#f-purpose', '#f-amount', '#f-account', '#f-category', '#f-cost-center', '#f-internal-order', '#f-profit-center', '#f-year', '#f-date-from', '#f-date-to'].forEach(sel => {
+      this.filters = { creditor: '', purpose: '', amount: '', year: '', dateFrom: '', dateTo: '', account: '', category: '', accountClass: '', costCenter: '', internalOrder: '', profitCenter: '' };
+      ['#f-creditor', '#f-purpose', '#f-amount', '#f-account', '#f-category', '#f-account-class', '#f-cost-center', '#f-internal-order', '#f-profit-center', '#f-year', '#f-date-from', '#f-date-to'].forEach(sel => {
         const el = this.container.querySelector(sel);
         if (el) el.value = '';
       });

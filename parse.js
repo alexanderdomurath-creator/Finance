@@ -362,7 +362,13 @@
         : Array.isArray(f.categoryIds) ? new Set(f.categoryIds.map(String))
         : new Set([catQ]))
       : null;
-    if (!credQ && !purpQ && !amtParsed && !yearQ && !fromQ && !toQ && !accQ && !catSet) return docs;
+    const clsQ = String(f.accountClass || '').trim();
+    const clsSet = clsQ
+      ? (f.accountClassIds instanceof Set ? f.accountClassIds
+        : Array.isArray(f.accountClassIds) ? new Set(f.accountClassIds.map(String))
+        : null)
+      : null;
+    if (!credQ && !purpQ && !amtParsed && !yearQ && !fromQ && !toQ && !accQ && !catSet && !clsSet) return docs;
 
     return docs.filter(doc => {
       const bankItem = findBankItem ? findBankItem(doc) : ((doc.fin_document_items || [])[0] || {});
@@ -376,6 +382,12 @@
           i !== bankItem && (!bankItem?.id || i.id !== bankItem.id) && catSet.has(String(i.account_id || ''))
         );
         if (!hasCat) return false;
+      }
+      if (clsSet) {
+        const hasCls = (doc.fin_document_items || []).some(i =>
+          i !== bankItem && (!bankItem?.id || i.id !== bankItem.id) && clsSet.has(String(i.account_id || ''))
+        );
+        if (!hasCls) return false;
       }
       if (amtParsed && !matchesAmountFilter(doc, bankItem, amtParsed)) return false;
       if (credQ || purpQ) {
