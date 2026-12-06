@@ -1,5 +1,6 @@
 // chatView.js – Schwebender Stash-Chat mit Live-Zugriff auf public.timeline_visits & Hauptbuch
-import { getAiConfig, AI_DEFAULTS } from './aiSuggest.js?v=20261206-116';
+import { getAiConfig, AI_DEFAULTS } from './aiSuggest.js?v=20261206-117';
+import { saveTimelineSyncKeyToProfile } from './profile.js?v=20261206-117';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -163,12 +164,21 @@ export class ChatController {
       this.messages = [];
       this.renderMessages();
     };
-    document.getElementById('chat-sync-save').onclick = () => {
+    document.getElementById('chat-sync-save').onclick = async () => {
+      const btn = document.getElementById('chat-sync-save');
       const val = document.getElementById('chat-sync-key').value;
-      const saved = window.FinTimeline.setTimelineSyncKey(val);
-      this.toast(saved ? 'Timeline sync_key lokal gespeichert' : 'Timeline sync_key entfernt');
-      this.renderSettings();
-      this.renderMessages();
+      btn.disabled = true;
+      try {
+        const res = await saveTimelineSyncKeyToProfile(this.sb, val);
+        const where = res.synced ? 'im Profil' : 'lokal';
+        this.toast(res.value ? `Timeline sync_key ${where} gespeichert` : `Timeline sync_key ${res.synced ? 'aus dem Profil' : 'lokal'} entfernt`);
+        this.renderSettings();
+        this.renderMessages();
+      } catch (e) {
+        this.toast('Timeline sync_key speichern fehlgeschlagen: ' + (e?.message || e));
+      } finally {
+        btn.disabled = false;
+      }
     };
 
     const input = document.getElementById('chat-input');

@@ -1,16 +1,17 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
-import { LedgerService, diag } from './ledger.js?v=20261206-116';
-import { BankImporter, BANK_PROFILES } from './importer.js?v=20261206-116';
-import { JournalController } from './journalView.js?v=20261206-116';
-import { DashboardController } from './dashboard.js?v=20261206-116';
-import { CostObjectController } from './costObjects.js?v=20261206-116';
-import { AssetsController } from './assetsView.js?v=20261206-116';
-import { CarbonController } from './carbonView.js?v=20261206-116';
-import { showDrilldown } from './drilldown.js?v=20261206-116';
-import { AI_DEFAULTS, getAiConfig, setAiConfig, clearAiConfig } from './aiSuggest.js?v=20261206-116';
-import { ChatController } from './chatView.js?v=20261206-116';
+import { LedgerService, diag } from './ledger.js?v=20261206-117';
+import { BankImporter, BANK_PROFILES } from './importer.js?v=20261206-117';
+import { JournalController } from './journalView.js?v=20261206-117';
+import { DashboardController } from './dashboard.js?v=20261206-117';
+import { CostObjectController } from './costObjects.js?v=20261206-117';
+import { AssetsController } from './assetsView.js?v=20261206-117';
+import { CarbonController } from './carbonView.js?v=20261206-117';
+import { showDrilldown } from './drilldown.js?v=20261206-117';
+import { AI_DEFAULTS, getAiConfig } from './aiSuggest.js?v=20261206-117';
+import { ChatController } from './chatView.js?v=20261206-117';
+import { loadUserProfile, saveTimelineSyncKeyToProfile, saveAiConfigToProfile, clearProfileLocalCache, isProfileSyncAvailable } from './profile.js?v=20261206-117';
 
-const APP_VERSION = 'v20261206-97';
+const APP_VERSION = 'v20261206-117';
 
 const SUPABASE_URL = 'https://odaxtofsxgzptrmwmpge.supabase.co';           // gleiches Projekt wie Fuel & Flow
 const SUPABASE_ANON_KEY = 'sb_publishable_g6QltrJ_o277vLibdAx8AQ_XY74jXcq'; // publishable Key, Schutz liegt in RLS
@@ -116,14 +117,17 @@ async function showSession(session) {
   $('header-menu-auth')?.classList.toggle('hidden', !session);
   if ($('header-menu-email')) $('header-menu-email').textContent = session ? session.user.email : '';
   closeHeaderMenu();
-  chat.setVisible(!!session);
   if (session) {
     $('btn-logout').onclick = () => {
       closeHeaderMenu();
+      clearProfileLocalCache();
       sb.auth.signOut();
     };
-    await loadAccounts();
+    await Promise.all([loadAccounts(), loadUserProfile(sb, session.user.id)]);
+    chat.setVisible(true);
     render();
+  } else {
+    chat.setVisible(false);
   }
 }
 
@@ -1544,12 +1548,16 @@ async function renderAccounts() {
     </div>`;
 
   const aiCfg = getAiConfig();
+  const profileSynced = isProfileSyncAvailable();
+  const storageHint = profileSynced
+    ? 'Wird zentral in deinem Supabase-Profil (<code class="text-zinc-300">user_profiles</code>) gespeichert.'
+    : 'Tabelle <code class="text-zinc-300">user_profiles</code> nicht gefunden – aktuell nur lokal (<code class="text-zinc-300">localStorage</code>) gespeichert.';
   root.insertAdjacentHTML('beforeend', `
     <div class="mt-4 bg-zinc-900 border border-zinc-800 rounded-xl p-4 space-y-3">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 class="text-sm font-medium text-white">KI-Vorschläge (eigener API-Key)</h3>
-          <p class="text-xs text-zinc-400">Optionaler Fallback für 4990-Klärfälle ohne Historien-Treffer. Der Key wird nur lokal in diesem Browser (<code class="text-zinc-300">localStorage</code>) gespeichert.</p>
+          <p class="text-xs text-zinc-400">Optionaler Fallback für 4990-Klärfälle &amp; Stash-Chat. ${storageHint}</p>
         </div>
         <span id="ai-status" class="text-xs ${aiCfg.apiKey ? 'text-emerald-400' : 'text-zinc-500'}">${aiCfg.apiKey ? 'Aktiv' : 'Nicht konfiguriert'}</span>
       </div>
@@ -1563,7 +1571,7 @@ async function renderAccounts() {
       </div>
       <div class="flex justify-end gap-2">
         ${aiCfg.apiKey ? '<button id="ai-clear" type="button" class="px-3 py-1.5 text-xs rounded border border-zinc-700 hover:bg-zinc-800 text-zinc-300">Key entfernen</button>' : ''}
-        <button id="ai-save" type="button" class="px-3 py-1.5 text-xs rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium">Lokal speichern</button>
+        <button id="ai-save" type="button" class="px-3 py-1.5 text-xs rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium">${profileSynced ? 'Im Profil speichern' : 'Lokal speichern'}</button>
       </div>
     </div>`);
 
@@ -1571,20 +1579,41 @@ async function renderAccounts() {
     const prov = $('ai-provider').value;
     $('ai-model').value = AI_DEFAULTS[prov]?.model || '';
   };
-  $('ai-save').onclick = () => {
-    const saved = setAiConfig({
-      provider: $('ai-provider').value,
-      model: $('ai-model').value,
-      apiKey: $('ai-key').value
-    });
-    toast(saved.apiKey ? `KI-Key lokal gespeichert (${AI_DEFAULTS[saved.provider].label})` : 'KI-Key entfernt');
-    renderAccounts();
+  $('ai-save').onclick = async () => {
+    const btn = $('ai-save');
+    btn.disabled = true;
+    try {
+      const res = await saveAiConfigToProfile(sb, {
+        provider: $('ai-provider').value,
+        model: $('ai-model').value,
+        apiKey: $('ai-key').value
+      });
+      chat.renderSettings();
+      const where = res.synced ? 'im Profil' : 'lokal';
+      toast(res.config.apiKey ? `KI-Key ${where} gespeichert (${AI_DEFAULTS[res.config.provider].label})` : `KI-Key ${res.synced ? 'aus dem Profil' : 'lokal'} entfernt`);
+      renderAccounts();
+    } catch (e) {
+      toast('KI-Key speichern fehlgeschlagen: ' + (e.message || e));
+      btn.disabled = false;
+    }
   };
   if ($('ai-clear')) {
-    $('ai-clear').onclick = () => {
-      clearAiConfig();
-      toast('KI-Key aus diesem Browser entfernt');
-      renderAccounts();
+    $('ai-clear').onclick = async () => {
+      const btn = $('ai-clear');
+      btn.disabled = true;
+      try {
+        const res = await saveAiConfigToProfile(sb, {
+          provider: $('ai-provider').value,
+          model: $('ai-model').value,
+          apiKey: ''
+        });
+        chat.renderSettings();
+        toast(res.synced ? 'KI-Key aus dem Profil entfernt' : 'KI-Key aus diesem Browser entfernt');
+        renderAccounts();
+      } catch (e) {
+        toast('KI-Key entfernen fehlgeschlagen: ' + (e.message || e));
+        btn.disabled = false;
+      }
     };
   }
 
@@ -1594,29 +1623,44 @@ async function renderAccounts() {
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 class="text-sm font-medium text-white">Timeline-Sync (Ember / Stash-Chat)</h3>
-          <p class="text-xs text-zinc-400">Verbindet den Stash-Chat mit <code class="text-zinc-300">public.timeline_visits</code> über deinen <code class="text-zinc-300">sync_key</code> (nur lokal gespeichert).</p>
+          <p class="text-xs text-zinc-400">Verbindet den Stash-Chat mit <code class="text-zinc-300">public.timeline_visits</code> über deinen <code class="text-zinc-300">sync_key</code>. ${storageHint}</p>
         </div>
         <span class="text-xs ${syncKey ? 'text-emerald-400' : 'text-zinc-500'}">${syncKey ? 'Aktiv' : 'Nicht konfiguriert'}</span>
       </div>
       <div class="flex flex-wrap gap-2 text-xs">
         <input id="acc-sync-key" type="text" value="${esc(syncKey)}" placeholder="sync_key aus Ember einfügen…" autocomplete="off" class="flex-1 min-w-[14rem] bg-zinc-950 border border-zinc-800 rounded px-2.5 py-2 text-zinc-200 font-mono">
         ${syncKey ? '<button id="acc-sync-clear" type="button" class="px-3 py-1.5 rounded border border-zinc-700 hover:bg-zinc-800 text-zinc-300">Entfernen</button>' : ''}
-        <button id="acc-sync-save" type="button" class="px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium">Lokal speichern</button>
+        <button id="acc-sync-save" type="button" class="px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium">${profileSynced ? 'Im Profil speichern' : 'Lokal speichern'}</button>
       </div>
     </div>`);
 
-  $('acc-sync-save').onclick = () => {
-    const saved = window.FinTimeline?.setTimelineSyncKey($('acc-sync-key').value) || '';
-    chat.renderSettings();
-    toast(saved ? 'Timeline sync_key lokal gespeichert' : 'Timeline sync_key entfernt');
-    renderAccounts();
+  $('acc-sync-save').onclick = async () => {
+    const btn = $('acc-sync-save');
+    btn.disabled = true;
+    try {
+      const res = await saveTimelineSyncKeyToProfile(sb, $('acc-sync-key').value);
+      chat.renderSettings();
+      const where = res.synced ? 'im Profil' : 'lokal';
+      toast(res.value ? `Timeline sync_key ${where} gespeichert` : `Timeline sync_key ${res.synced ? 'aus dem Profil' : 'lokal'} entfernt`);
+      renderAccounts();
+    } catch (e) {
+      toast('Timeline sync_key speichern fehlgeschlagen: ' + (e.message || e));
+      btn.disabled = false;
+    }
   };
   if ($('acc-sync-clear')) {
-    $('acc-sync-clear').onclick = () => {
-      window.FinTimeline?.setTimelineSyncKey('');
-      chat.renderSettings();
-      toast('Timeline sync_key aus diesem Browser entfernt');
-      renderAccounts();
+    $('acc-sync-clear').onclick = async () => {
+      const btn = $('acc-sync-clear');
+      btn.disabled = true;
+      try {
+        const res = await saveTimelineSyncKeyToProfile(sb, '');
+        chat.renderSettings();
+        toast(res.synced ? 'Timeline sync_key aus dem Profil entfernt' : 'Timeline sync_key aus diesem Browser entfernt');
+        renderAccounts();
+      } catch (e) {
+        toast('Timeline sync_key entfernen fehlgeschlagen: ' + (e.message || e));
+        btn.disabled = false;
+      }
     };
   }
 
