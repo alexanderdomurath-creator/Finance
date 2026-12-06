@@ -367,5 +367,13 @@ const P = require('../parse.js');
   const treeStatus = P.buildDocumentGroups(grpDocs, ['status'], grpCtx);
   assert.deepStrictEqual(treeStatus.map(n => [n.label, n.count]), [['Aktiv', 3], ['Storniert', 1]]);
 
+  // Belegnotiz (notes) wird bei der Textsuche (purpose) mit durchsucht
+  const noteDocs = [
+    { id: 'n1', posting_date: '2026-12-01', notes: 'Weihnachtsgeschenk Mama', fin_document_items: [{ id: 'i1', account_id: '1010', amount: -25, description: 'PayPal' }] },
+    { id: 'n2', posting_date: '2026-12-02', notes: null, fin_document_items: [{ id: 'i2', account_id: '1010', amount: -10, description: 'Bäcker' }] }
+  ];
+  const noteHits = P.filterDocuments(noteDocs, { purpose: 'weihnachtsgeschenk' }, d => d.fin_document_items[0]);
+  assert.deepStrictEqual(noteHits.map(d => d.id), ['n1']);
+
   console.log('alle Tests ok');
 })().catch(e => { console.error(e); process.exit(1); });

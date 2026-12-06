@@ -286,10 +286,24 @@ export class LedgerService {
     }
   }
 
+  async updateDocumentNotes(docId, notes) {
+    if (!docId) return false;
+    const val = typeof notes === 'string' && notes.trim() ? notes.trim() : null;
+    const { error } = await callWithRetry(
+      () => this.sb.from('fin_documents').update({ notes: val }).eq('id', docId),
+      { timeoutMs: 12000, retries: 1, label: 'Belegnotiz speichern' }
+    );
+    if (error) {
+      if (/\bnotes\b/i.test(error.message || '')) return false;
+      throw error;
+    }
+    return true;
+  }
+
   /**
    * 2. Beleg neu kategorisieren oder splitten (Storno-Prinzip!)
    */
-  async reclassifyOrSplitDocument(origDocId, bankAccountId, bankAmount, newSplits) {
+  async reclassifyOrSplitDocument(origDocId, bankAccountId, bankAmount, newSplits, options = {}) {
     if (!origDocId) throw new Error('Beleg-ID fehlt.');
     if (this._reclassifyingIds.has(origDocId)) {
       throw new Error('Beleg wird bereits umgebucht.');
@@ -357,6 +371,9 @@ export class LedgerService {
         if (lErr) diag.add('Bon-Positionen nicht umgehängt: ' + (lErr.message || lErr));
       }
       await this.applyCostObjects(data, newSplits);
+      if (options.notes && String(options.notes).trim()) {
+        await this.updateDocumentNotes(data, options.notes);
+      }
       return data;
     } finally {
       this._reclassifyingIds.delete(origDocId);
@@ -419,6 +436,9 @@ export class LedgerService {
         );
         if (upErr) throw upErr;
       }
+    }
+    if (snapshot.notes && String(snapshot.notes).trim()) {
+      await this.updateDocumentNotes(data, snapshot.notes);
     }
     return data;
   }

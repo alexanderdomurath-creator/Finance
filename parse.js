@@ -280,9 +280,9 @@
     const descParty = sepIdx > 0 ? desc.slice(0, sepIdx).trim() : '';
     const descPurpose = sepIdx > 0 ? desc.slice(sepIdx + 3).trim() : desc;
     const creditor = String(doc?.fin_merchants?.name || descParty || '').trim();
-    const purposes = [descPurpose, ...(doc?.fin_document_items || []).map(i => String(i.description || ''))]
-      .filter(Boolean);
-    return { creditor, descParty, descPurpose, purposes };
+    const purposes = [descPurpose, ...(doc?.fin_document_items || []).map(i => String(i.description || ''))];
+    if (doc?.notes) purposes.push(String(doc.notes));
+    return { creditor, descParty, descPurpose, purposes: purposes.filter(Boolean) };
   }
 
   function parseAmountFilter(query) {

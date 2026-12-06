@@ -50,6 +50,7 @@ export class JournalController {
     this.mass = { open: false, merchants: null, merchantIds: [], sourceAccountIds: [], purposeFilter: '', dateFrom: '', dateTo: '', accountId: '', coId: '', accrual: 1, overwrite: false, setDefault: false, preview: null, token: 0 };
     this.coAvailable = false;       // true, sobald fin_cost_objects lesbar ist (auch ohne Einträge)
     this.hasCoColumn = true;        // false, falls fin_document_items.cost_object_id noch nicht existiert
+    this.hasNotesColumn = true;     // false, falls fin_documents.notes noch nicht existiert
     this.ppResult = null;           // PayPal-/Amazon-Abgleich: { label, matches: [{ payment, doc, ambiguous }], unmatched, skipped, foreignCurrency }
     this.ppBatch = { selected: new Set(), accountId: '', coId: '', accrual: 1, busy: false };
     this.dedupe = null;             // Dublettenprüfung: { groups, keepByGroup, reversing } | null
@@ -569,11 +570,12 @@ export class JournalController {
 
   async fetchDocuments(loadAll = false) {
     const coCol = this.hasCoColumn && this.coAvailable ? ', cost_object_id, accrual_months' : '';
+    const notesCol = this.hasNotesColumn ? ', notes' : '';
     const buildQuery = () => {
       let q = this.sb
         .from('fin_documents')
         .select(`
-          id, doc_date, posting_date, total_amount, status, source, ember_receipt_id,
+          id, doc_date, posting_date, total_amount, status, source, ember_receipt_id${notesCol},
           fin_merchants ( id, name, default_account_id ),
           fin_document_items ( id, line_no, account_id, amount, description${coCol} )
         `)
@@ -587,6 +589,11 @@ export class JournalController {
       if (error && coCol && /cost_object_id|accrual_months/.test(error.message || '')) {
         // Migration supabase/co-cost-objects.sql noch nicht eingespielt: ohne CO-Spalten weiterarbeiten
         this.hasCoColumn = false;
+        return true;
+      }
+      if (error && notesCol && /\bnotes\b/.test(error.message || '')) {
+        // Migration supabase/doc-notes.sql noch nicht eingespielt: ohne notes weiterarbeiten
+        this.hasNotesColumn = false;
         return true;
       }
       return false;
@@ -1393,6 +1400,7 @@ export class JournalController {
       status: doc.status === 'open' ? 'open' : 'cleared',
       source: doc.source || 'csv',
       ember_receipt_id: doc.ember_receipt_id || null,
+      notes: doc.notes || null,
       replaced_doc_id: replacedDocId || null,
       items
     };
@@ -2693,7 +2701,7 @@ export class JournalController {
 
       try {
         const snap = this.snapshotDoc(freshDoc, freshDoc.id);
-        const newDocId = await this.ledger.reclassifyOrSplitDocument(freshDoc.id, bankItem.account_id, bankAmt, splits);
+        const newDocId = await this.ledger.reclassifyOrSplitDocument(freshDoc.id, bankItem.account_id, bankAmt, splits, { notes: freshDoc.notes });
         if (newDocId) batchNewDocIds.push(newDocId);
         if (snap) batchRevertedSnaps.push(snap);
         booked++;
@@ -3094,7 +3102,8 @@ export class JournalController {
               docInfo.id,
               docInfo.bankItem.account_id,
               Number(docInfo.bankItem.amount),
-              newSplits
+              newSplits,
+              { notes: docInfo.doc?.notes }
             );
             if (newDocId) massNewDocIds.push(newDocId);
             if (snap) massRevertedSnaps.push(snap);
@@ -3310,6 +3319,7 @@ export class JournalController {
     const sepIdx = desc.indexOf(' – ');
     const descParty = sepIdx > 0 ? desc.slice(0, sepIdx).trim() : '';
     const descPurpose = sepIdx > 0 ? desc.slice(sepIdx + 3).trim() : desc;
+    const docNote = String(doc.notes || '').trim();
     const creditor = doc.fin_merchants?.name || descParty || '';
     const creditorHtml = creditor
       ? `<span class="block text-sm font-semibold text-white truncate">${esc(creditor)}</span>`
@@ -3356,6 +3366,7 @@ export class JournalController {
             <span class="font-mono text-sm font-semibold shrink-0 tabular-nums ${amountColor}">${amountText}</span>
           </div>
           ${descPurpose ? `<div class="text-xs text-zinc-400 truncate mt-0.5">${esc(descPurpose)}</div>` : ''}
+          ${docNote ? `<div class="text-xs text-sky-300/90 truncate mt-0.5" title="${esc(docNote)}"><span class="text-[10px] uppercase tracking-wide text-sky-400/80 mr-1">Notiz:</span>${esc(docNote)}</div>` : ''}
           <div class="flex flex-wrap items-center gap-1.5 mt-1.5">
             ${(() => {
               const displayDate = this.getDisplayDate(doc, bankItem);
@@ -3379,11 +3390,14 @@ export class JournalController {
             })()}
             <span class="text-xs text-zinc-400 w-24 truncate shrink-0">${esc(bankShort)}</span>
             <div class="w-48 shrink-0 min-w-0" title="${esc(creditor)}">${creditorHtml}</div>
-            <div class="min-w-0 flex-1 flex items-center gap-2">
-              ${descPurpose ? `<div class="text-xs text-zinc-400 truncate">${esc(descPurpose)}</div>` : ''}
-              ${amznBtnDesktop}
-              ${dbBtnDesktop}
-              ${isReversed ? '<span class="text-[10px] uppercase bg-red-950 text-red-400 px-1.5 py-0.5 rounded shrink-0">Storniert</span>' : ''}
+            <div class="min-w-0 flex-1 flex flex-col justify-center">
+              <div class="min-w-0 flex items-center gap-2">
+                ${descPurpose ? `<div class="text-xs text-zinc-400 truncate">${esc(descPurpose)}</div>` : ''}
+                ${amznBtnDesktop}
+                ${dbBtnDesktop}
+                ${isReversed ? '<span class="text-[10px] uppercase bg-red-950 text-red-400 px-1.5 py-0.5 rounded shrink-0">Storniert</span>' : ''}
+              </div>
+              ${docNote ? `<div class="text-xs text-sky-300/90 truncate mt-0.5" title="${esc(docNote)}"><span class="text-[10px] uppercase tracking-wide text-sky-400/80 mr-1">Notiz:</span>${esc(docNote)}</div>` : ''}
             </div>
           </div>
           <div class="flex items-center gap-3 shrink-0">
@@ -3448,6 +3462,15 @@ export class JournalController {
     document.getElementById('chk-save-merchant-rule').checked = false;
     const ruleLbl = document.querySelector('#chk-save-merchant-rule + span');
     if (ruleLbl) ruleLbl.textContent = this.coAvailable && this.hasCoColumn ? 'Konto und Kontierung als Standard für diesen Händler merken' : 'Konto als Standard für diesen Händler merken';
+
+    const notesWrap = document.getElementById('modal-notes-wrap');
+    const notesEl = document.getElementById('modal-doc-notes');
+    const saveNotesBtn = document.getElementById('btn-save-doc-notes');
+    if (notesWrap && notesEl) {
+      notesWrap.classList.toggle('hidden', !this.hasNotesColumn);
+      notesEl.value = doc.notes || '';
+    }
+    if (saveNotesBtn) saveNotesBtn.disabled = false;
 
     const rowsEl = document.getElementById('split-rows');
     rowsEl.innerHTML = '';
@@ -3983,6 +4006,30 @@ export class JournalController {
       this.recalcSplitBalance();
     });
 
+    document.getElementById('btn-save-doc-notes')?.addEventListener('click', async () => {
+      const btn = document.getElementById('btn-save-doc-notes');
+      const notesEl = document.getElementById('modal-doc-notes');
+      if (!btn || btn.disabled || !this.activeDoc) return;
+      btn.disabled = true;
+      try {
+        const val = notesEl?.value.trim() || '';
+        const ok = await this.ledger.updateDocumentNotes(this.activeDoc.id, val);
+        if (!ok) {
+          this.hasNotesColumn = false;
+          document.getElementById('modal-notes-wrap')?.classList.add('hidden');
+          this.onNotify('Belegnotiz nicht gespeichert (Migration supabase/doc-notes.sql noch nicht eingespielt).');
+          return;
+        }
+        this.activeDoc.notes = val || null;
+        this.renderRowsOnly();
+        this.onNotify(val ? 'Belegnotiz gespeichert.' : 'Belegnotiz entfernt.');
+      } catch (e) {
+        this.onNotify('Notiz speichern fehlgeschlagen: ' + (e.message || e));
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
     document.getElementById('btn-reverse-only')?.addEventListener('click', async () => {
       if (!await confirmDialog({ title: 'Beleg stornieren?', message: 'Der Beleg wird storniert und zählt danach in keiner Auswertung mehr. Der Vorgang bleibt als Storno nachvollziehbar.', confirmLabel: 'Stornieren', danger: true })) return;
       const revBtn = document.getElementById('btn-reverse-only');
@@ -4053,13 +4100,15 @@ export class JournalController {
         }
 
         const bookedDocId = this.activeDoc.id;
+        const docNotes = document.getElementById('modal-doc-notes')?.value.trim() || '';
         const snap = this.snapshotDoc(this.activeDoc, bookedDocId);
         this.setModalProgress(35, 'Beleg wird umgebucht…');
         const newDocId = await this.ledger.reclassifyOrSplitDocument(
           bookedDocId,
           this.activeBankItem.account_id,
           bankAmt,
-          splits
+          splits,
+          { notes: docNotes }
         );
         if (snap) {
           this.pushUndo({
