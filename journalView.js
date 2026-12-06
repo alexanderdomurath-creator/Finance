@@ -68,7 +68,6 @@ export class JournalController {
     this.pendingDocId = null;
     this.pendingFilters = null;
     this.returnTo = null;
-    this._navAnchorIdx = null;
     this.bindModalEvents();
     if (typeof document !== 'undefined') {
       document.addEventListener('keydown', (e) => {
@@ -3425,9 +3424,8 @@ export class JournalController {
 
   // --- Modal & Split-Editor Logik ---
 
-  openModal(doc, paypalPayment = null, { navAnchorIdx = null } = {}) {
+  openModal(doc, paypalPayment = null) {
     this.activeDoc = doc;
-    this._navAnchorIdx = navAnchorIdx;
     const retBtn = document.getElementById('btn-modal-return');
     if (retBtn) {
       if (this.returnTo) {
@@ -3557,19 +3555,12 @@ export class JournalController {
     const hasReturn = !!(retBtn && !retBtn.classList.contains('hidden'));
     const docs = doc && !this.ppPending ? this.getNavigableDocs() : [];
     const idx = doc ? docs.findIndex(d => String(d.id) === String(doc.id)) : -1;
-    const anchor = idx < 0 && this._navAnchorIdx != null && docs.length > 0 ? this._navAnchorIdx : null;
-    const showNav = (idx >= 0 && docs.length > 1) || anchor != null;
+    const showNav = idx >= 0 && docs.length > 1;
     if (nav) nav.classList.toggle('hidden', !showNav);
     if (showNav) {
-      if (anchor != null) {
-        if (pos) pos.textContent = `gebucht · ${docs.length} offen`;
-        if (prevBtn) prevBtn.disabled = anchor <= 0;
-        if (nextBtn) nextBtn.disabled = anchor >= docs.length;
-      } else {
-        if (pos) pos.textContent = `${idx + 1} / ${docs.length}`;
-        if (prevBtn) prevBtn.disabled = idx <= 0;
-        if (nextBtn) nextBtn.disabled = idx >= docs.length - 1;
-      }
+      if (pos) pos.textContent = `${idx + 1} / ${docs.length}`;
+      if (prevBtn) prevBtn.disabled = idx <= 0;
+      if (nextBtn) nextBtn.disabled = idx >= docs.length - 1;
     }
     if (bar) bar.classList.toggle('hidden', !hasReturn && !showNav);
   }
@@ -3580,11 +3571,8 @@ export class JournalController {
     if (progressEl && !progressEl.classList.contains('hidden')) return;
     const docs = this.getNavigableDocs();
     const idx = docs.findIndex(d => String(d.id) === String(this.activeDoc.id));
-    let targetIdx = idx >= 0 ? idx + delta : -1;
-    if (idx < 0 && this._navAnchorIdx != null) {
-      targetIdx = delta > 0 ? this._navAnchorIdx + delta - 1 : this._navAnchorIdx + delta;
-    }
-    const target = docs[targetIdx];
+    if (idx < 0) return;
+    const target = docs[idx + delta];
     if (!target) return;
     this.openModal(target);
   }
@@ -3959,18 +3947,18 @@ export class JournalController {
 
     const indicator = document.getElementById('split-balance-indicator');
     const saveBtn = document.getElementById('btn-save-splits');
-    const stayBtn = document.getElementById('btn-save-splits-stay');
+    const nextBtn = document.getElementById('btn-save-splits-next');
 
     if (diff === 0 && sum > 0) {
       indicator.textContent = 'Ausgeglichen (0,00 € Rest)';
       indicator.className = 'font-mono text-xs font-semibold text-emerald-400';
       if (saveBtn) saveBtn.disabled = false;
-      if (stayBtn) stayBtn.disabled = false;
+      if (nextBtn) nextBtn.disabled = false;
     } else {
       indicator.textContent = `Differenz: ${diff.toFixed(2).replace('.', ',')} €`;
       indicator.className = 'font-mono text-xs font-semibold text-amber-400';
       if (saveBtn) saveBtn.disabled = true;
-      if (stayBtn) stayBtn.disabled = true;
+      if (nextBtn) nextBtn.disabled = true;
     }
   }
 
@@ -4087,18 +4075,18 @@ export class JournalController {
     document.getElementById('btn-save-splits')?.addEventListener('click', () => {
       this.saveModalSplits(false);
     });
-    document.getElementById('btn-save-splits-stay')?.addEventListener('click', () => {
+    document.getElementById('btn-save-splits-next')?.addEventListener('click', () => {
       this.saveModalSplits(true);
     });
   }
 
-  async saveModalSplits(stayOpen = false) {
+  async saveModalSplits(goNext = false) {
     const saveBtn = document.getElementById('btn-save-splits');
-    const stayBtn = document.getElementById('btn-save-splits-stay');
-    const triggerBtn = stayOpen ? stayBtn : saveBtn;
+    const nextBtn = document.getElementById('btn-save-splits-next');
+    const triggerBtn = goNext ? nextBtn : saveBtn;
     if (!triggerBtn || triggerBtn.disabled || !this.activeDoc) return;
     if (saveBtn) saveBtn.disabled = true;
-    if (stayBtn) stayBtn.disabled = true;
+    if (nextBtn) nextBtn.disabled = true;
     try {
       const bankAmt = Number(this.activeBankItem.amount) || 0;
       const sign = bankAmt < 0 ? 1 : -1;
@@ -4139,9 +4127,9 @@ export class JournalController {
       }
 
       const bookedDocId = this.activeDoc.id;
-      const prevIdx = stayOpen
-        ? this.getNavigableDocs().findIndex(d => String(d.id) === String(bookedDocId))
-        : -1;
+      const prevDocs = goNext && !this.ppPending ? this.getNavigableDocs() : [];
+      const prevIdx = prevDocs.findIndex(d => String(d.id) === String(bookedDocId));
+      const nextDocId = (prevIdx >= 0 && prevIdx + 1 < prevDocs.length) ? String(prevDocs[prevIdx + 1].id) : null;
       const docNotes = document.getElementById('modal-doc-notes')?.value.trim() || '';
       const snap = this.snapshotDoc(this.activeDoc, bookedDocId);
       this.setModalProgress(35, 'Beleg wird umgebucht…');
@@ -4181,26 +4169,12 @@ export class JournalController {
       this.setModalProgress(80, 'Belege werden aktualisiert…');
       await this.refresh();
       this.setModalProgress(100, 'Fertig.');
-      if (stayOpen && newDocId) {
-        let newDoc = this.documents.find(d => String(d.id) === String(newDocId))
-          || this.rawDocuments.find(d => String(d.id) === String(newDocId));
-        if (!newDoc) {
-          const coCol = this.hasCoColumn && this.coAvailable ? ', cost_object_id, accrual_months' : '';
-          const notesCol = this.hasNotesColumn ? ', notes' : '';
-          const { data: fetchedDoc } = await this.sb
-            .from('fin_documents')
-            .select(`
-              id, doc_date, posting_date, total_amount, status, source, ember_receipt_id${notesCol},
-              fin_merchants ( id, name, default_account_id ),
-              fin_document_items ( id, line_no, account_id, amount, description${coCol} )
-            `)
-            .eq('id', newDocId)
-            .single();
-          if (fetchedDoc) newDoc = fetchedDoc;
-        }
-        if (newDoc) {
-          const inFiltered = this.getNavigableDocs().some(d => String(d.id) === String(newDocId));
-          this.openModal(newDoc, null, { navAnchorIdx: !inFiltered && prevIdx >= 0 ? prevIdx : null });
+      if (goNext && (nextDocId || prevIdx >= 0)) {
+        const navDocs = this.getNavigableDocs();
+        const nextDoc = (nextDocId && navDocs.find(d => String(d.id) === nextDocId))
+          || (prevIdx >= 0 && prevIdx < navDocs.length ? navDocs[prevIdx] : null);
+        if (nextDoc && String(nextDoc.id) !== String(newDocId)) {
+          this.openModal(nextDoc);
           this.onNotify('Beleg umgebucht.');
           return;
         }
