@@ -1662,6 +1662,16 @@ export class JournalController {
   async undoLastAction() {
     if (this._undoing || !this.undoStack.length) return;
     const entry = this.undoStack[this.undoStack.length - 1];
+    const bulkCount = Math.max(entry.recreateDocs?.length || 0, entry.reverseDocIds?.length || 0);
+    if (bulkCount > 1) {
+      const ok = await confirmDialog({
+        title: 'Massenaktion rückgängig machen?',
+        message: `„${entry.label}“ betrifft ${bulkCount} Belege und stellt ggf. stornierte Belege wieder her. Fortfahren?`,
+        confirmLabel: 'Rückgängig machen',
+        danger: true
+      });
+      if (!ok) return;
+    }
     this._undoing = true;
     this.updateUndoUi();
     try {
@@ -2199,7 +2209,7 @@ export class JournalController {
       for (let from = 0; ; from += 1000) {
         const { data, error } = await this.sb
           .from('fin_documents')
-          .select(`id, posting_date, doc_date, total_amount, status, source, raw_hash, merchant_id, ember_receipt_id, fin_merchants(name), fin_document_items(id, line_no, account_id, amount, description${coCol})`)
+          .select(`id, created_at, posting_date, doc_date, total_amount, status, source, raw_hash, merchant_id, ember_receipt_id, fin_merchants(name), fin_document_items(id, line_no, account_id, amount, description${coCol})`)
           .neq('status', 'reversed')
           .order('posting_date', { ascending: false })
           .order('id', { ascending: true })
@@ -2396,6 +2406,9 @@ export class JournalController {
         }).join('');
         const party = doc.fin_merchants?.name || bank.description || '–';
         const purpose = counters.map(i => i.description).filter(Boolean).join(' · ') || bank.description || '';
+        const createdLabel = doc.created_at
+          ? new Date(doc.created_at).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
+          : '';
         return `
           <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 py-2.5 px-3 rounded-lg ${isKeep ? 'bg-emerald-500/10 border border-emerald-500/35' : 'bg-zinc-950/70 border border-zinc-800 hover:border-zinc-700'}">
             <label class="flex items-start gap-3 min-w-0 cursor-pointer flex-1">
@@ -2407,6 +2420,7 @@ export class JournalController {
                   ${coBadges}
                   ${isSplit ? '<span class="px-1.5 py-0.5 rounded text-[10px] bg-purple-500/15 text-purple-300 border border-purple-500/30">Split-Buchung</span>' : ''}
                   ${doc.source ? `<span class="text-[10px] text-zinc-500">${esc(doc.source)}</span>` : ''}
+                  ${createdLabel ? `<span class="text-[10px] text-zinc-500 font-mono">· ${esc(createdLabel)}</span>` : ''}
                   ${doc.raw_hash ? '<span class="text-[10px] text-zinc-500">· CSV-Hash</span>' : ''}
                   ${isKeep ? '<span class="text-[11px] font-medium text-emerald-400">✓ Behalten</span>' : ''}
                 </div>
