@@ -1,11 +1,11 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { confirmDialog } from './confirmDialog.js?v=20261206-170';
+import { confirmDialog } from './confirmDialog.js?v=20261206-171';
 import { makePicker } from './picker.js?v=20261206-171';
-import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch } from './journalDetailMatcher.js?v=20261206-170';
-import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261206-170';
-import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261206-170';
-import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261206-170';
-import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl } from './journalSplitModal.js?v=20261206-170';
+import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch } from './journalDetailMatcher.js?v=20261206-171';
+import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261206-171';
+import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261206-171';
+import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261206-171';
+import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl } from './journalSplitModal.js?v=20261206-171';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v2';
@@ -1122,6 +1122,54 @@ export class JournalController {
     });
   }
 
+  formatSignedEur(val) {
+    const n = Math.round((Number(val) || 0) * 100) / 100 || 0;
+    return `${n >= 0 ? '+' : '-'}${Math.abs(n).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
+  }
+
+  computeSummary(docs) {
+    if (window.FinParse?.summarizeDocuments) {
+      return window.FinParse.summarizeDocuments(docs, (d) => this.findBankItem(d));
+    }
+    return { count: 0, activeCount: 0, inflow: 0, outflow: 0, sum: 0 };
+  }
+
+  renderSummaryBar() {
+    if (!this.documents.length) return '';
+    const s = this.computeSummary(this.documents);
+    const saldoCls = s.sum >= 0 ? 'text-emerald-400' : 'text-rose-400';
+    return `
+      <div class="mb-2.5 px-3 py-2 rounded-lg bg-zinc-950/70 border border-zinc-800 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs">
+        <span class="text-zinc-400 font-medium">Gesamtsumme <span class="text-zinc-500">(${s.activeCount} ${s.activeCount === 1 ? 'Beleg' : 'Belege'})</span></span>
+        <div class="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono tabular-nums">
+          <span class="text-zinc-400">Einnahmen <span class="text-emerald-400 font-medium">${this.formatSignedEur(s.inflow)}</span></span>
+          <span class="text-zinc-400">Ausgaben <span class="text-zinc-200 font-medium">${this.formatSignedEur(s.outflow)}</span></span>
+          <span class="text-zinc-300 font-semibold">Saldo <span class="${saldoCls}">${this.formatSignedEur(s.sum)}</span></span>
+        </div>
+      </div>
+    `;
+  }
+
+  renderGrandTotalRow() {
+    const s = this.computeSummary(this.documents);
+    const saldoCls = s.sum >= 0 ? 'text-emerald-400' : 'text-rose-400';
+    const splitInfo = s.inflow > 0 && s.outflow < 0
+      ? `<span class="hidden sm:inline text-[11px] font-normal text-zinc-400 font-mono tabular-nums">${this.formatSignedEur(s.inflow)} / ${this.formatSignedEur(s.outflow)}</span>`
+      : '';
+    return `
+      <div class="px-2.5 py-2.5 bg-zinc-950/90 border-t-2 border-zinc-700 flex items-center justify-between gap-2 text-xs sm:text-sm">
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="font-semibold text-zinc-200">Gesamtsumme</span>
+          <span class="text-[11px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400 tabular-nums">${s.activeCount}</span>
+        </div>
+        <div class="flex items-center gap-3 shrink-0">
+          ${splitInfo}
+          <span class="font-mono font-semibold tabular-nums ${saldoCls}">${this.formatSignedEur(s.sum)}</span>
+        </div>
+      </div>
+    `;
+  }
+
   renderDocListHtml() {
     if (!this.documents.length) {
       return '<p class="text-sm text-zinc-500 py-4">Keine Belege für diesen Filter vorhanden.</p>';
@@ -1131,25 +1179,26 @@ export class JournalController {
       const visible = this.documents.slice(0, this.renderLimit);
       const remaining = this.documents.length - visible.length;
       const rowsHtml = visible.map(doc => this.renderRow(doc)).join('');
-      if (remaining <= 0) return rowsHtml;
-      const nextBatch = Math.min(RENDER_CHUNK_SIZE, remaining);
-      return rowsHtml + `
+      const loadMoreHtml = remaining <= 0 ? '' : `
         <div class="py-3 flex items-center justify-center gap-2">
           <button type="button" id="btn-load-more-rows" class="text-xs px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 transition">
-            Weitere ${nextBatch} anzeigen (${visible.length} von ${this.documents.length})
+            Weitere ${Math.min(RENDER_CHUNK_SIZE, remaining)} anzeigen (${visible.length} von ${this.documents.length})
           </button>
           <button type="button" id="btn-load-all-rows" class="text-xs px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-400 hover:text-zinc-200 transition">
             Alle ${this.documents.length}
           </button>
         </div>
       `;
+      return rowsHtml + loadMoreHtml + this.renderGrandTotalRow();
     }
     const renderNodes = (nodes) => nodes.map(node => {
       const isCollapsed = this.collapsedGroups.has(node.path);
       const indentPx = node.level * 16;
-      const roundedSum = Math.round((Number(node.sum) || 0) * 100) / 100 || 0;
-      const sumText = `${roundedSum >= 0 ? '+' : '-'}${Math.abs(roundedSum).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
+      const sumText = this.formatSignedEur(node.sum);
       const sumColor = node.sum >= 0 ? 'text-emerald-400' : 'text-zinc-200';
+      const splitInfo = node.inflow > 0 && node.outflow < 0
+        ? `<span class="hidden sm:inline text-[11px] font-normal text-zinc-400 font-mono tabular-nums">${this.formatSignedEur(node.inflow)} / ${this.formatSignedEur(node.outflow)}</span>`
+        : '';
       const bgCls = node.level === 0
         ? 'bg-zinc-950/90 border-y border-zinc-800/90'
         : 'bg-zinc-900/60 border-b border-zinc-800/60';
@@ -1162,7 +1211,10 @@ export class JournalController {
             <span class="text-xs sm:text-sm font-semibold text-zinc-100 truncate">${esc(node.label)}</span>
             <span class="text-[11px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400 shrink-0 tabular-nums">${node.count}</span>
           </div>
-          <span class="font-mono text-xs sm:text-sm font-semibold shrink-0 tabular-nums ${sumColor}">${sumText}</span>
+          <div class="flex items-center gap-3 shrink-0">
+            ${splitInfo}
+            <span class="font-mono text-xs sm:text-sm font-semibold tabular-nums ${sumColor}">${sumText}</span>
+          </div>
         </button>
       `;
       if (isCollapsed) return headerHtml;
@@ -1171,12 +1223,14 @@ export class JournalController {
         : `<div style="padding-left: ${indentPx + 12}px" class="divide-y divide-zinc-800/70">${node.docs.map(doc => this.renderRow(doc)).join('')}</div>`;
       return headerHtml + bodyHtml;
     }).join('');
-    return renderNodes(tree);
+    return renderNodes(tree) + this.renderGrandTotalRow();
   }
 
   renderRowsOnly() {
     const countEl = this.container?.querySelector('#doc-count');
     if (countEl) countEl.textContent = this.countLabel();
+    const summaryEl = this.container?.querySelector('#journal-summary-bar');
+    if (summaryEl) summaryEl.innerHTML = this.renderSummaryBar();
     const hasSearch = this.hasActiveSearch();
     const resetBtn = this.container?.querySelector('#btn-filter-reset');
     if (resetBtn) resetBtn.classList.toggle('hidden', !hasSearch);
@@ -1299,12 +1353,18 @@ export class JournalController {
       if (!visibleIdSet.has(id)) hiddenCount++;
     }
     const withCo = this.coAvailable && this.hasCoColumn;
+    const selectedDocs = this.rawDocuments.filter(d => this.selectedDocIds.has(String(d.id)));
+    const selSum = this.computeSummary(selectedDocs);
+    const selSplit = selSum.inflow > 0 && selSum.outflow < 0
+      ? ` <span class="text-[11px] text-zinc-400 font-normal">(${this.formatSignedEur(selSum.inflow)} / ${this.formatSignedEur(selSum.outflow)})</span>`
+      : '';
 
     bar.innerHTML = `
       <div class="mb-3 px-3 py-2.5 rounded-lg bg-zinc-950 border border-zinc-700 space-y-2.5">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="flex flex-wrap items-center gap-2 text-xs sm:text-sm text-zinc-200">
             <span class="font-medium">${count} ${count === 1 ? 'Beleg' : 'Belege'} ausgewählt</span>
+            ${count > 0 ? `<span class="font-mono text-xs px-2 py-0.5 rounded bg-zinc-900 border border-zinc-800 ${selSum.sum >= 0 ? 'text-emerald-400' : 'text-zinc-200'}">Σ ${this.formatSignedEur(selSum.sum)}${selSplit}</span>` : ''}
             ${hiddenCount > 0 ? `<span class="text-xs text-zinc-400">(${hiddenCount} durch Filter ausgeblendet)</span>` : ''}
             ${progressText ? `<span id="bulk-reverse-status" class="text-xs text-amber-300 font-medium">${esc(progressText)}</span>` : ''}
           </div>
@@ -1880,6 +1940,7 @@ export class JournalController {
         ${this.mass.open ? '<div id="mass-panel"></div>' : ''}
         ${this.renderPaypalPanel()}
         <div id="bulk-action-bar"></div>
+        <div id="journal-summary-bar">${this.renderSummaryBar()}</div>
 
         <div class="flex items-center justify-between gap-2 sm:gap-4 px-2 pb-2 text-[11px] uppercase tracking-wide text-zinc-500 border-b border-zinc-800">
           <div class="flex items-center gap-2 sm:gap-4 min-w-0">

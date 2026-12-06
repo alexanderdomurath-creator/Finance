@@ -799,6 +799,8 @@
             path: parentPath ? `${parentPath}\x00${entry.key}` : entry.key,
             docs: [],
             sum: 0,
+            inflow: 0,
+            outflow: 0,
             activeCount: 0
           };
           buckets.set(entry.key, bucket);
@@ -806,7 +808,10 @@
         bucket.docs.push(doc);
         if (doc.status !== 'reversed') {
           const bankItem = enrichedCtx.findBankItem ? enrichedCtx.findBankItem(doc) : ((doc.fin_document_items || [])[0] || {});
-          bucket.sum += Number(bankItem?.amount) || 0;
+          const amt = Number(bankItem?.amount) || 0;
+          bucket.sum += amt;
+          if (amt > 0) bucket.inflow += amt;
+          else if (amt < 0) bucket.outflow += amt;
           bucket.activeCount += 1;
         }
       }
@@ -821,7 +826,9 @@
 
       const hasNext = level + 1 < keys.length;
       for (const node of arr) {
-        node.sum = Math.round(node.sum * 100) / 100;
+        node.sum = Math.round(node.sum * 100) / 100 || 0;
+        node.inflow = Math.round(node.inflow * 100) / 100 || 0;
+        node.outflow = Math.round(node.outflow * 100) / 100 || 0;
         node.count = node.docs.length;
         node.children = hasNext ? buildLevel(node.docs, level + 1, node.path) : null;
       }
@@ -831,10 +838,35 @@
     return buildLevel(docs || [], 0, '');
   }
 
+  function summarizeDocuments(docs, findBankItem) {
+    let count = 0;
+    let activeCount = 0;
+    let inflow = 0;
+    let outflow = 0;
+    let sum = 0;
+    for (const doc of docs || []) {
+      count += 1;
+      if (doc?.status === 'reversed') continue;
+      activeCount += 1;
+      const bankItem = findBankItem ? findBankItem(doc) : ((doc?.fin_document_items || [])[0] || {});
+      const amt = Number(bankItem?.amount) || 0;
+      sum += amt;
+      if (amt > 0) inflow += amt;
+      else if (amt < 0) outflow += amt;
+    }
+    return {
+      count,
+      activeCount,
+      inflow: Math.round(inflow * 100) / 100 || 0,
+      outflow: Math.round(outflow * 100) / 100 || 0,
+      sum: Math.round(sum * 100) / 100 || 0
+    };
+  }
+
   const api = {
     PROFILES, parseNumber, parseDate, shiftDate, extractPurposeDate, effectiveDocDate, stripSensitive, detectProfile, parseRows, looksLikeTransfer, pairTransfers, pairDepotTransfers,
     extractCreditorAndPurpose, parseAmountFilter, matchesAmountFilter, expandAccountIds, filterDocuments, filterDocumentsByCostObjects,
-    GROUP_DEFS, buildDocumentGroups,
+    GROUP_DEFS, buildDocumentGroups, summarizeDocuments,
     findDuplicateGroups, findImportDuplicates
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.FinParse = api;

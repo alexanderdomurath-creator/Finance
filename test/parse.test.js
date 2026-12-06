@@ -381,5 +381,16 @@ const P = require('../parse.js');
   const noteHits = P.filterDocuments(noteDocs, { purpose: 'weihnachtsgeschenk' }, d => d.fin_document_items[0]);
   assert.deepStrictEqual(noteHits.map(d => d.id), ['n1']);
 
+  // summarizeDocuments + Gruppen-Einnahmen/Ausgaben (Stornos bleiben außen vor)
+  assert.deepStrictEqual(P.summarizeDocuments(grpDocs, grpCtx.findBankItem), {
+    count: 4,
+    activeCount: 3,
+    inflow: 1000,
+    outflow: -350,
+    sum: 650
+  });
+  assert.strictEqual(tree2[0].inflow, 1000);
+  assert.strictEqual(tree2[0].outflow, -350);
+
   console.log('alle Tests ok');
 })().catch(e => { console.error(e); process.exit(1); });
