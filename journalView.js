@@ -7,6 +7,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 
 const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v2';
 const LOAD_LIMIT_STORAGE_KEY = 'stash_journal_load_limit_v1';
+const GROUP_STORAGE_KEY = 'stash_journal_group_by_v1';
 const VALID_LOAD_LIMITS = new Set(['300', '1000', '3000', 'all']);
 const DEFAULT_VISIBLE_FILTERS = ['creditor', 'purpose', 'amount', 'category', 'costCenter', 'internalOrder', 'profitCenter', 'year', 'dateFrom', 'dateTo'];
 const FILTER_DEFS = [
@@ -39,6 +40,8 @@ export class JournalController {
     this.filterConfigOpen = false;
     this.mobileFiltersOpen = false;
     this.actionsMenuOpen = false;
+    this.groupBy = this.loadGroupBy();
+    this.collapsedGroups = new Set();
     this.hasMoreDocs = false;
     this.loadingAll = false;
     this.fetchToken = 0;
@@ -109,6 +112,50 @@ export class JournalController {
     const hasCo = this.costObjects.length > 0 && this.hasCoColumn;
     const coKeys = new Set(['costCenter', 'internalOrder', 'profitCenter']);
     return FILTER_DEFS.filter(f => !coKeys.has(f.key) || hasCo);
+  }
+
+  availableGroupDefs() {
+    const defs = window.FinParse?.GROUP_DEFS || [];
+    const hasCo = this.costObjects.length > 0 && this.hasCoColumn;
+    return defs.filter(d => !d.co || hasCo);
+  }
+
+  loadGroupBy() {
+    const valid = new Set((window.FinParse?.GROUP_DEFS || []).map(d => d.key));
+    try {
+      const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(GROUP_STORAGE_KEY) : null;
+      if (raw) {
+        const arr = JSON.parse(raw);
+        if (Array.isArray(arr)) {
+          const seen = new Set();
+          return arr.filter(k => valid.has(k) && !seen.has(k) && seen.add(k));
+        }
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  saveGroupBy() {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(GROUP_STORAGE_KEY, JSON.stringify(this.groupBy));
+      }
+    } catch (_) {}
+  }
+
+  getGroupTree() {
+    if (!window.FinParse?.buildDocumentGroups) return null;
+    const avail = new Set(this.availableGroupDefs().map(d => d.key));
+    const keys = this.groupBy.filter(k => avail.has(k));
+    if (!keys.length) return null;
+    return window.FinParse.buildDocumentGroups(this.documents, keys, {
+      findBankItem: (d) => this.findBankItem(d),
+      getDisplayDate: (d, bankItem) => this.getDisplayDate(d, bankItem),
+      getAccountName: (id) => this.getAccountName(id),
+      isPaymentAccount: (id) => this.isPaymentAccount(id),
+      costObjects: this.costObjects,
+      costObjectLabel: (id) => this.costObjectLabel(id)
+    });
   }
 
   getSummaryIds() {
@@ -756,6 +803,160 @@ export class JournalController {
     return this.hasMoreDocs ? `Letzte ${this.documents.length} Belege` : `${this.documents.length} Belege`;
   }
 
+  renderGroupBar() {
+    const defs = this.availableGroupDefs();
+    if (!defs.length) return '';
+    const defMap = new Map(defs.map(d => [d.key, d]));
+    const activeLevels = this.groupBy.filter(k => defMap.has(k));
+    const activeSet = new Set(activeLevels);
+    const remainingDefs = defs.filter(d => !activeSet.has(d.key));
+
+    const pillsHtml = activeLevels.map((key, idx) => {
+      const def = defMap.get(key);
+      return `
+        <span class="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/35 text-xs text-emerald-200">
+          <span class="text-[10px] text-emerald-400 font-mono">${idx + 1}.</span>
+          <span class="font-medium">${esc(def.label)}</span>
+          ${activeLevels.length > 1 ? `
+            <button type="button" data-idx="${idx}" data-dir="-1" ${idx === 0 ? 'disabled' : ''} title="Ebene nach vorne" class="group-move-btn px-0.5 text-zinc-400 hover:text-white disabled:opacity-25 disabled:cursor-not-allowed">←</button>
+            <button type="button" data-idx="${idx}" data-dir="1" ${idx === activeLevels.length - 1 ? 'disabled' : ''} title="Ebene nach hinten" class="group-move-btn px-0.5 text-zinc-400 hover:text-white disabled:opacity-25 disabled:cursor-not-allowed">→</button>
+          ` : ''}
+          <button type="button" data-idx="${idx}" title="Ebene entfernen" aria-label="${esc(def.label)} entfernen" class="group-remove-btn ml-0.5 text-zinc-400 hover:text-red-300 leading-none">×</button>
+        </span>
+      `;
+    }).join('<span class="text-zinc-600 text-xs">›</span>');
+
+    return `
+      <div class="mb-3 px-2.5 sm:px-3 py-2 bg-zinc-950/60 border border-zinc-800 rounded-lg flex flex-wrap items-center gap-2">
+        <span class="text-[11px] uppercase tracking-wide text-zinc-400 font-medium shrink-0">Gruppierung</span>
+        ${pillsHtml}
+        ${remainingDefs.length ? `
+          <select id="group-add-select" aria-label="Gruppierungsebene hinzufügen" class="bg-zinc-900 border border-zinc-700 rounded-lg px-2 py-1 text-xs text-zinc-200 focus:outline-none focus:border-emerald-500">
+            <option value="">${activeLevels.length ? '+ Ebene hinzufügen…' : 'Keine (flache Liste)'}</option>
+            ${remainingDefs.map(d => `<option value="${esc(d.key)}">${esc(d.label)}</option>`).join('')}
+          </select>
+        ` : ''}
+        ${activeLevels.length ? `
+          <div class="flex items-center gap-1.5 ml-auto">
+            <button id="btn-groups-expand-all" type="button" class="px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-[11px] text-zinc-300 transition">Alle auf</button>
+            <button id="btn-groups-collapse-all" type="button" class="px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-[11px] text-zinc-300 transition">Alle zu</button>
+            <button id="btn-groups-clear" type="button" title="Gruppierung aufheben" class="px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-[11px] text-zinc-300 transition">✕</button>
+          </div>
+        ` : ''}
+      </div>
+    `;
+  }
+
+  bindGroupBar() {
+    const refreshGroupView = () => {
+      const bar = this.container?.querySelector('#journal-group-bar');
+      if (bar) {
+        bar.innerHTML = this.renderGroupBar();
+        this.bindGroupBar();
+      }
+      this.renderRowsOnly();
+    };
+
+    this.container?.querySelector('#group-add-select')?.addEventListener('change', (e) => {
+      const key = e.target.value;
+      if (!key) return;
+      if (!this.groupBy.includes(key)) {
+        this.groupBy = [...this.groupBy, key];
+        this.collapsedGroups.clear();
+        this.saveGroupBy();
+      }
+      refreshGroupView();
+    });
+
+    this.container?.querySelectorAll('.group-move-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.idx);
+        const dir = Number(btn.dataset.dir);
+        const target = idx + dir;
+        if (target < 0 || target >= this.groupBy.length) return;
+        const next = [...this.groupBy];
+        [next[idx], next[target]] = [next[target], next[idx]];
+        this.groupBy = next;
+        this.collapsedGroups.clear();
+        this.saveGroupBy();
+        refreshGroupView();
+      });
+    });
+
+    this.container?.querySelectorAll('.group-remove-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.idx);
+        this.groupBy = this.groupBy.filter((_, i) => i !== idx);
+        this.collapsedGroups.clear();
+        this.saveGroupBy();
+        refreshGroupView();
+      });
+    });
+
+    this.container?.querySelector('#btn-groups-expand-all')?.addEventListener('click', () => {
+      this.collapsedGroups.clear();
+      this.renderRowsOnly();
+    });
+
+    this.container?.querySelector('#btn-groups-collapse-all')?.addEventListener('click', () => {
+      const tree = this.getGroupTree();
+      if (tree) {
+        const walk = (nodes) => {
+          for (const n of nodes) {
+            this.collapsedGroups.add(n.path);
+            if (n.children) walk(n.children);
+          }
+        };
+        walk(tree);
+      }
+      this.renderRowsOnly();
+    });
+
+    this.container?.querySelector('#btn-groups-clear')?.addEventListener('click', () => {
+      this.groupBy = [];
+      this.collapsedGroups.clear();
+      this.saveGroupBy();
+      refreshGroupView();
+    });
+  }
+
+  renderDocListHtml() {
+    if (!this.documents.length) {
+      return '<p class="text-sm text-zinc-500 py-4">Keine Belege für diesen Filter vorhanden.</p>';
+    }
+    const tree = this.getGroupTree();
+    if (!tree) {
+      return this.documents.map(doc => this.renderRow(doc)).join('');
+    }
+    const renderNodes = (nodes) => nodes.map(node => {
+      const isCollapsed = this.collapsedGroups.has(node.path);
+      const indentPx = node.level * 16;
+      const sumText = `${node.sum >= 0 ? '+' : ''}${node.sum.toFixed(2).replace('.', ',')} €`;
+      const sumColor = node.sum >= 0 ? 'text-emerald-400' : 'text-zinc-200';
+      const bgCls = node.level === 0
+        ? 'bg-zinc-950/90 border-y border-zinc-800/90'
+        : 'bg-zinc-900/60 border-b border-zinc-800/60';
+      const headerHtml = `
+        <button type="button" data-group-path="${esc(node.path)}" style="padding-left: ${8 + indentPx}px"
+          class="group-header w-full text-left pr-2 py-2 ${bgCls} hover:bg-zinc-800/70 flex items-center justify-between gap-2 transition">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="text-[10px] text-zinc-400 w-3 shrink-0">${isCollapsed ? '▶' : '▼'}</span>
+            <span class="text-[11px] text-zinc-500 shrink-0">${esc(node.colLabel)}:</span>
+            <span class="text-xs sm:text-sm font-semibold text-zinc-100 truncate">${esc(node.label)}</span>
+            <span class="text-[11px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400 shrink-0 tabular-nums">${node.count}</span>
+          </div>
+          <span class="font-mono text-xs sm:text-sm font-semibold shrink-0 tabular-nums ${sumColor}">${sumText}</span>
+        </button>
+      `;
+      if (isCollapsed) return headerHtml;
+      const bodyHtml = node.children
+        ? renderNodes(node.children)
+        : `<div style="padding-left: ${indentPx + 12}px" class="divide-y divide-zinc-800/70">${node.docs.map(doc => this.renderRow(doc)).join('')}</div>`;
+      return headerHtml + bodyHtml;
+    }).join('');
+    return renderNodes(tree);
+  }
+
   renderRowsOnly() {
     const countEl = this.container?.querySelector('#doc-count');
     if (countEl) countEl.textContent = this.countLabel();
@@ -776,14 +977,21 @@ export class JournalController {
     }
     const listEl = this.container?.querySelector('#doc-list');
     if (!listEl) return;
-    listEl.innerHTML = this.documents.length
-      ? this.documents.map(doc => this.renderRow(doc)).join('')
-      : '<p class="text-sm text-zinc-500 py-4">Keine Belege für diesen Filter vorhanden.</p>';
+    listEl.innerHTML = this.renderDocListHtml();
     this.bindRowClicks();
     this.updateSelectionUi();
   }
 
   bindRowClicks() {
+    this.container?.querySelectorAll('.group-header').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const path = btn.dataset.groupPath;
+        if (!path) return;
+        if (this.collapsedGroups.has(path)) this.collapsedGroups.delete(path);
+        else this.collapsedGroups.add(path);
+        this.renderRowsOnly();
+      });
+    });
     this.container?.querySelectorAll('.doc-row').forEach(row => {
       row.addEventListener('click', (e) => {
         if (e.target.closest('.doc-select-wrap')) return;
@@ -1122,6 +1330,7 @@ export class JournalController {
           <input id="pp-file" type="file" accept=".csv,.json,text/csv,application/json" class="hidden">
         </div>
         <div id="journal-filter-bar">${this.renderFilterBar()}</div>
+        <div id="journal-group-bar">${this.renderGroupBar()}</div>
         <div id="journal-progress" class="hidden mb-3 p-2.5 rounded-lg border border-zinc-800 bg-zinc-950/70 space-y-1">
           <div class="flex justify-between text-[11px] text-zinc-400">
             <span id="journal-progress-label">Wird verarbeitet…</span>
@@ -1150,7 +1359,7 @@ export class JournalController {
           <span class="shrink-0 pr-1">Betrag</span>
         </div>
         <div id="doc-list" class="divide-y divide-zinc-800/80">
-          ${this.documents.length ? this.documents.map(doc => this.renderRow(doc)).join('') : '<p class="text-sm text-zinc-500 py-4">Keine Belege für diesen Filter vorhanden.</p>'}
+          ${this.renderDocListHtml()}
         </div>
       </div>
     `;
@@ -1216,6 +1425,7 @@ export class JournalController {
     });
 
     this.bindFilterBar();
+    this.bindGroupBar();
     this.bindRowClicks();
     this.container.querySelector('#select-all-docs')?.addEventListener('change', (e) => {
       if (this._bulkReversing) return;

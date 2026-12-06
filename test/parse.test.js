@@ -286,5 +286,77 @@ const P = require('../parse.js');
   assert.deepStrictEqual(P.filterDocumentsByCostObjects(coDocs, { internalOrder: 'none' }, cos, isPay).map(d => d.id), ['d-cc', 'd-pc', 'd-none']);
   assert.deepStrictEqual(P.filterDocumentsByCostObjects(coDocs, { profitCenter: 'none' }, cos, isPay).map(d => d.id), ['d-cc', 'd-io', 'd-none']);
 
+  // --- Mehrstufige Journal-Gruppierung ---
+  const grpCos = [
+    { id: 'cc-reisen', code: '5000', name: 'Reisen', type: 'COST_CENTER', parent_cost_object_id: null },
+    { id: 'io-arg', code: '10001', name: 'Argentinien', type: 'INTERNAL_ORDER', parent_cost_object_id: 'cc-reisen' },
+    { id: 'pc-berat', code: 'PC1', name: 'Beratung', type: 'PROFIT_CENTER', parent_cost_object_id: null }
+  ];
+  const grpDocs = [
+    {
+      id: 'g1', posting_date: '2026-12-05', status: 'cleared',
+      fin_merchants: { name: 'REWE' },
+      fin_document_items: [
+        { id: 'g1-b', account_id: '1010', amount: -50, description: 'REWE – Einkauf' },
+        { id: 'g1-c', account_id: '4510', amount: 50, description: '' }
+      ]
+    },
+    {
+      id: 'g2', posting_date: '2026-12-01', status: 'cleared',
+      fin_merchants: { name: 'Lufthansa' },
+      fin_document_items: [
+        { id: 'g2-b', account_id: '2110', amount: -300, description: 'Lufthansa – Flug' },
+        { id: 'g2-c', account_id: '4540', amount: 300, description: '', cost_object_id: 'io-arg' }
+      ]
+    },
+    {
+      id: 'g3', posting_date: '2025-11-10', status: 'reversed',
+      fin_merchants: { name: 'REWE' },
+      fin_document_items: [
+        { id: 'g3-b', account_id: '1010', amount: -25, description: 'REWE – Storno' },
+        { id: 'g3-c', account_id: '4510', amount: 25, description: '' }
+      ]
+    },
+    {
+      id: 'g4', posting_date: '2026-12-02', status: 'cleared',
+      fin_merchants: { name: 'Kunde AG' },
+      fin_document_items: [
+        { id: 'g4-b', account_id: '1010', amount: 1000, description: 'Kunde AG – Honorar' },
+        { id: 'g4-c', account_id: '3000', amount: -1000, description: '', cost_object_id: 'pc-berat' }
+      ]
+    }
+  ];
+  const grpCtx = {
+    findBankItem: d => (d.fin_document_items || []).find(i => i.account_id === '1010' || i.account_id === '2110'),
+    getAccountName: id => ({ '1010': '1010 DKB Giro', '2110': '2110 DKB Visa', '3000': '3000 Einnahmen', '4510': '4510 Lebensmittel', '4540': '4540 Reisen' }[id] || id),
+    isPaymentAccount: id => id === '1010' || id === '2110',
+    costObjects: grpCos
+  };
+
+  assert.strictEqual(P.buildDocumentGroups(grpDocs, [], grpCtx), null);
+
+  // 2-stufig: Jahr -> Konto (2026 vor 2025; in 2026: 1010 DKB Giro vor 2110 DKB Visa; Storno g3 zählt nicht in Summe)
+  const tree2 = P.buildDocumentGroups(grpDocs, ['year', 'account'], grpCtx);
+  assert.deepStrictEqual(tree2.map(n => [n.label, n.count, n.sum]), [
+    ['2026', 3, 650],
+    ['2025', 1, 0]
+  ]);
+  assert.deepStrictEqual(tree2[0].children.map(n => [n.label, n.count, n.sum, n.path]), [
+    ['1010 DKB Giro', 2, 950, '2026\x001010'],
+    ['2110 DKB Visa', 1, -300, '2026\x002110']
+  ]);
+
+  // 3-stufig: Kostenstelle -> Innenauftrag -> Geschäftspartner (leere Gruppen am Ende)
+  const tree3 = P.buildDocumentGroups(grpDocs, ['costCenter', 'internalOrder', 'creditor'], grpCtx);
+  assert.deepStrictEqual(tree3.map(n => n.label), ['5000 · Reisen', '(Ohne Kostenstelle)']);
+  assert.strictEqual(tree3[0].children[0].label, '10001 · Argentinien');
+  assert.strictEqual(tree3[0].children[0].children[0].label, 'Lufthansa');
+
+  // Gruppierung nach Betrag (numerisch absteigend) & Status
+  const treeAmt = P.buildDocumentGroups(grpDocs, ['amount'], grpCtx);
+  assert.deepStrictEqual(treeAmt.map(n => n.sortValue), [1000, -25, -50, -300]);
+  const treeStatus = P.buildDocumentGroups(grpDocs, ['status'], grpCtx);
+  assert.deepStrictEqual(treeStatus.map(n => [n.label, n.count]), [['Aktiv', 3], ['Storniert', 1]]);
+
   console.log('alle Tests ok');
 })().catch(e => { console.error(e); process.exit(1); });

@@ -599,9 +599,214 @@
     return matches;
   }
 
+  // ---------- Mehrstufige Journal-Gruppierung ----------
+  const GROUP_DEFS = [
+    { key: 'date', label: 'Datum', type: 'date' },
+    { key: 'month', label: 'Monat', type: 'date' },
+    { key: 'year', label: 'Jahr', type: 'date' },
+    { key: 'account', label: 'Konto', type: 'text' },
+    { key: 'creditor', label: 'Geschäftspartner', type: 'text' },
+    { key: 'purpose', label: 'Verwendungszweck', type: 'text' },
+    { key: 'category', label: 'Gegenkonto', type: 'text' },
+    { key: 'costCenter', label: 'Kostenstelle', type: 'text', co: true },
+    { key: 'internalOrder', label: 'Innenauftrag', type: 'text', co: true },
+    { key: 'profitCenter', label: 'Profit Center', type: 'text', co: true },
+    { key: 'amount', label: 'Betrag', type: 'number' },
+    { key: 'status', label: 'Status', type: 'text' }
+  ];
+
+  const GROUP_DEF_MAP = new Map(GROUP_DEFS.map(d => [d.key, d]));
+
+  function formatGroupAmount(amount) {
+    const rounded = Math.round((Number(amount) || 0) * 100) / 100;
+    return `${rounded >= 0 ? '+' : ''}${rounded.toFixed(2).replace('.', ',')} €`;
+  }
+
+  function extractGroupKey(doc, colKey, ctx) {
+    const bankItem = ctx.findBankItem ? ctx.findBankItem(doc) : ((doc.fin_document_items || [])[0] || {});
+    const items = doc.fin_document_items || [];
+    const counterItems = items.filter(i => i !== bankItem && (!bankItem?.id || i.id !== bankItem.id));
+    const dateStr = String(
+      (ctx.getDisplayDate ? ctx.getDisplayDate(doc, bankItem) : effectiveDocDate(doc, bankItem)) || doc.posting_date || ''
+    ).slice(0, 10);
+
+    switch (colKey) {
+      case 'date':
+        return dateStr
+          ? { key: dateStr, label: dateStr, sortValue: dateStr, empty: false }
+          : { key: '__empty__', label: '(Ohne Datum)', sortValue: '', empty: true };
+
+      case 'month': {
+        const m = dateStr.slice(0, 7);
+        return /^\d{4}-\d{2}$/.test(m)
+          ? { key: m, label: m, sortValue: m, empty: false }
+          : { key: '__empty__', label: '(Ohne Monat)', sortValue: '', empty: true };
+      }
+
+      case 'year': {
+        const y = dateStr.slice(0, 4);
+        return /^\d{4}$/.test(y)
+          ? { key: y, label: y, sortValue: y, empty: false }
+          : { key: '__empty__', label: '(Ohne Jahr)', sortValue: '', empty: true };
+      }
+
+      case 'account': {
+        const accId = String(bankItem?.account_id || '').trim();
+        if (!accId) return { key: '__empty__', label: '(Ohne Konto)', sortValue: '', empty: true };
+        const label = ctx.getAccountName ? ctx.getAccountName(accId) : accId;
+        return { key: accId, label, sortValue: label, empty: false };
+      }
+
+      case 'creditor': {
+        const { creditor } = extractCreditorAndPurpose(doc, bankItem);
+        return creditor
+          ? { key: creditor.toLowerCase(), label: creditor, sortValue: creditor, empty: false }
+          : { key: '__empty__', label: 'Geschäftspartner unbekannt', sortValue: '', empty: true };
+      }
+
+      case 'purpose': {
+        const { descPurpose } = extractCreditorAndPurpose(doc, bankItem);
+        return descPurpose
+          ? { key: descPurpose, label: descPurpose, sortValue: descPurpose, empty: false }
+          : { key: '__empty__', label: '(Ohne Verwendungszweck)', sortValue: '', empty: true };
+      }
+
+      case 'category': {
+        const accIds = [];
+        const seen = new Set();
+        for (const ci of counterItems) {
+          const id = String(ci.account_id || '').trim();
+          if (id && !seen.has(id)) { seen.add(id); accIds.push(id); }
+        }
+        accIds.sort((a, b) => a.localeCompare(b, 'de'));
+        if (!accIds.length) return { key: '__empty__', label: '(Ohne Gegenkonto)', sortValue: '', empty: true };
+        const label = accIds.map(id => (ctx.getAccountName ? ctx.getAccountName(id) : id)).join(', ');
+        return { key: accIds.join(','), label, sortValue: label, empty: false };
+      }
+
+      case 'costCenter':
+      case 'internalOrder':
+      case 'profitCenter': {
+        const isPay = ctx.isPaymentAccount || (() => false);
+        const coById = ctx.coById || new Map((ctx.costObjects || []).map(c => [String(c.id), c]));
+        const matchedIds = new Set();
+        for (const i of items) {
+          if (String(i.account_id || '') === '4990' || isPay(i.account_id)) continue;
+          const coId = i.cost_object_id ? String(i.cost_object_id) : '';
+          const co = coId ? coById.get(coId) : null;
+          if (!co) continue;
+          if (colKey === 'costCenter') {
+            if (co.type === 'COST_CENTER') matchedIds.add(String(co.id));
+            else if (co.type === 'INTERNAL_ORDER' && co.parent_cost_object_id) matchedIds.add(String(co.parent_cost_object_id));
+          } else if (colKey === 'internalOrder' && co.type === 'INTERNAL_ORDER') {
+            matchedIds.add(String(co.id));
+          } else if (colKey === 'profitCenter' && co.type === 'PROFIT_CENTER') {
+            matchedIds.add(String(co.id));
+          }
+        }
+        const emptyLabels = {
+          costCenter: '(Ohne Kostenstelle)',
+          internalOrder: '(Ohne Innenauftrag)',
+          profitCenter: '(Ohne Profit Center)'
+        };
+        if (!matchedIds.size) return { key: '__empty__', label: emptyLabels[colKey], sortValue: '', empty: true };
+        const formatCo = (id) => {
+          if (ctx.costObjectLabel) return ctx.costObjectLabel(id);
+          const c = coById.get(id);
+          if (!c) return id;
+          return c.code ? `${c.code} · ${c.name}` : c.name;
+        };
+        const entries = [...matchedIds]
+          .map(id => ({ id, label: formatCo(id) }))
+          .sort((a, b) => a.label.localeCompare(b.label, 'de', { sensitivity: 'base' }));
+        const label = entries.map(e => e.label).join(', ');
+        return { key: entries.map(e => e.id).join(','), label, sortValue: label, empty: false };
+      }
+
+      case 'amount': {
+        const rawAmt = Number(bankItem?.amount) || 0;
+        const rounded = Math.round(rawAmt * 100) / 100;
+        const label = formatGroupAmount(rounded);
+        return { key: rounded.toFixed(2), label, sortValue: rounded, empty: false };
+      }
+
+      case 'status': {
+        if (doc.status === 'reversed') return { key: 'reversed', label: 'Storniert', sortValue: '2', empty: false };
+        const isOpen = items.some(i => String(i.account_id || '') === '4990');
+        return isOpen
+          ? { key: 'open', label: 'Klärung 4990', sortValue: '1', empty: false }
+          : { key: 'cleared', label: 'Aktiv', sortValue: '0', empty: false };
+      }
+
+      default:
+        return { key: '__empty__', label: '(Unbekannt)', sortValue: '', empty: true };
+    }
+  }
+
+  function buildDocumentGroups(docs, groupBy, ctx = {}) {
+    const keys = (groupBy || []).filter(k => GROUP_DEF_MAP.has(k));
+    if (!keys.length) return null;
+    const enrichedCtx = {
+      ...ctx,
+      coById: ctx.coById || new Map((ctx.costObjects || []).map(c => [String(c.id), c]))
+    };
+
+    const buildLevel = (list, level, parentPath) => {
+      const colKey = keys[level];
+      const def = GROUP_DEF_MAP.get(colKey);
+      const buckets = new Map();
+
+      for (const doc of list) {
+        const entry = extractGroupKey(doc, colKey, enrichedCtx);
+        let bucket = buckets.get(entry.key);
+        if (!bucket) {
+          bucket = {
+            key: entry.key,
+            label: entry.label,
+            sortValue: entry.sortValue,
+            empty: entry.empty,
+            colKey,
+            colLabel: def.label,
+            level,
+            path: parentPath ? `${parentPath}\x00${entry.key}` : entry.key,
+            docs: [],
+            sum: 0,
+            activeCount: 0
+          };
+          buckets.set(entry.key, bucket);
+        }
+        bucket.docs.push(doc);
+        if (doc.status !== 'reversed') {
+          const bankItem = enrichedCtx.findBankItem ? enrichedCtx.findBankItem(doc) : ((doc.fin_document_items || [])[0] || {});
+          bucket.sum += Number(bankItem?.amount) || 0;
+          bucket.activeCount += 1;
+        }
+      }
+
+      const arr = [...buckets.values()];
+      arr.sort((a, b) => {
+        if (a.empty !== b.empty) return a.empty ? 1 : -1;
+        if (def.type === 'date') return String(b.sortValue).localeCompare(String(a.sortValue));
+        if (def.type === 'number') return b.sortValue - a.sortValue;
+        return String(a.label).localeCompare(String(b.label), 'de', { sensitivity: 'base' });
+      });
+
+      const hasNext = level + 1 < keys.length;
+      for (const node of arr) {
+        node.sum = Math.round(node.sum * 100) / 100;
+        node.count = node.docs.length;
+        node.children = hasNext ? buildLevel(node.docs, level + 1, node.path) : null;
+      }
+      return arr;
+    };
+
+    return buildLevel(docs || [], 0, '');
+  }
+
   const api = {
     PROFILES, parseNumber, parseDate, shiftDate, extractPurposeDate, effectiveDocDate, stripSensitive, detectProfile, parseRows, looksLikeTransfer, pairTransfers, pairDepotTransfers,
     extractCreditorAndPurpose, parseAmountFilter, matchesAmountFilter, expandAccountIds, filterDocuments, filterDocumentsByCostObjects,
+    GROUP_DEFS, buildDocumentGroups,
     findDuplicateGroups, findImportDuplicates
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.FinParse = api;
