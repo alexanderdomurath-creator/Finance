@@ -91,11 +91,11 @@ export const carbonCardMixins = {
       <text x="${W - pr}" y="${(y(max * f) - 3).toFixed(1)}" text-anchor="end" font-size="9" fill="#52525b">${numFmt(max * f, 0)} kg</text>`).join('');
 
     const budgetLine = monthlyBudget <= max
-      ? `<line x1="${pl}" x2="${W - pr}" y1="${y(monthlyBudget).toFixed(1)}" y2="${y(monthlyBudget).toFixed(1)}" stroke="#10b981" stroke-opacity="0.5" stroke-dasharray="4 3"/>
-         <text x="${pl + 2}" y="${(y(monthlyBudget) - 3).toFixed(1)}" font-size="9" fill="#10b981">1,5°-Ziel (~${monthlyBudget} kg/M)</text>`
+      ? `<line x1="${pl}" x2="${W - pr}" y1="${y(monthlyBudget).toFixed(1)}" y2="${y(monthlyBudget).toFixed(1)}" stroke="#10b981" stroke-opacity="0.55" stroke-dasharray="4 3" pointer-events="none"/>
+         <text x="${pl + 2}" y="${(y(monthlyBudget) - 3).toFixed(1)}" font-size="9" fill="#10b981" paint-order="stroke" stroke="#18181b" stroke-width="3" stroke-linejoin="round" pointer-events="none">1,5°-Ziel (~${monthlyBudget} kg/M)</text>`
       : '';
 
-    return `<svg viewBox="0 0 ${W} ${H}" class="w-full h-auto" role="img" aria-label="Balkendiagramm CO₂e je Monat">${gridV}${budgetLine}<line x1="${pl}" x2="${W - pr}" y1="${H - pb}" y2="${H - pb}" stroke="#3f3f46"/>${bars}</svg>`;
+    return `<svg viewBox="0 0 ${W} ${H}" class="w-full h-auto" role="img" aria-label="Balkendiagramm CO₂e je Monat">${gridV}<line x1="${pl}" x2="${W - pr}" y1="${H - pb}" y2="${H - pb}" stroke="#3f3f46"/>${bars}${budgetLine}</svg>`;
   },
 
   renderSectorCard(sum) {
