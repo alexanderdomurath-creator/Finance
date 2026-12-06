@@ -1557,7 +1557,10 @@ export class JournalController {
             <span class="hidden sm:block w-48 shrink-0">Geschäftspartner</span>
             <span class="hidden sm:inline">Verwendungszweck</span>
           </div>
-          <span class="shrink-0 pr-1">Betrag</span>
+          <div class="flex items-center gap-3 shrink-0">
+            <span class="hidden sm:block w-56 text-right">Gegenkonto</span>
+            <span class="sm:w-24 sm:text-right shrink-0 pr-1">Betrag</span>
+          </div>
         </div>
         <div id="doc-list" class="divide-y divide-zinc-800/80">
           ${this.renderDocListHtml()}
@@ -3269,15 +3272,27 @@ export class JournalController {
       ? 'text-zinc-500 line-through'
       : displayAmount >= 0 ? 'text-emerald-400' : 'text-zinc-100';
 
+    const counterDetails = [];
     const categoryBadges = counterItems.map(ci => {
       const badgeStyle = ci.account_id === '4990'
         ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
         : 'bg-zinc-800 text-zinc-300 border-zinc-700';
+      const accName = this.getAccountName(ci.account_id);
+      const amtStr = Math.abs(Number(ci.amount)).toFixed(2).replace('.', ',') + ' €';
+      const amtLabel = counterItems.length > 1 ? ` (${amtStr})` : '';
       const co = ci.cost_object_id ? this.costObjectLabel(ci.cost_object_id) : '';
-      return `<span class="inline-flex items-center px-2 py-0.5 rounded text-xs border ${badgeStyle}">
-        ${esc(this.getAccountName(ci.account_id))}${counterItems.length > 1 ? ` (${Math.abs(Number(ci.amount)).toFixed(2)} €)` : ''}
-      </span>${co ? `<span class="inline-flex items-center px-2 py-0.5 rounded text-xs border bg-sky-500/10 text-sky-300 border-sky-500/30">${esc(co)}</span>` : ''}`;
+      const detailParts = [
+        `${accName}${counterItems.length > 1 ? ` · ${amtStr}` : ''}`,
+        co ? `Kontierung: ${co}` : '',
+        ci.description ? ci.description : ''
+      ].filter(Boolean);
+      const badgeTitle = detailParts.join('\n');
+      counterDetails.push(detailParts.join(' · '));
+      return `<span title="${esc(badgeTitle)}" class="inline-flex items-center max-w-full min-w-0 px-2 py-0.5 rounded text-xs border ${badgeStyle}">
+        <span class="truncate">${esc(accName)}${esc(amtLabel)}</span>
+      </span>${co ? `<span title="${esc(co)}" class="inline-flex items-center max-w-[8rem] min-w-0 px-2 py-0.5 rounded text-xs border bg-sky-500/10 text-sky-300 border-sky-500/30"><span class="truncate">${esc(co)}</span></span>` : ''}`;
     }).join(' ');
+    const counterTooltip = counterDetails.join('\n');
 
     // Kreditor/Zahlungspartner: Händlerstamm, sonst Teil vor „ – “ aus der Beschreibung
     const desc = String(bankItem.description || '');
@@ -3361,7 +3376,7 @@ export class JournalController {
             </div>
           </div>
           <div class="flex items-center gap-3 shrink-0">
-            <div class="flex flex-wrap gap-1 justify-end">${categoryBadges}</div>
+            <div class="w-56 flex flex-wrap gap-1 justify-end min-w-0" title="${esc(counterTooltip)}">${categoryBadges}</div>
             <span class="font-mono text-sm font-semibold w-24 text-right tabular-nums ${amountColor}">${amountText}</span>
           </div>
         </div>
