@@ -903,7 +903,6 @@ export class JournalController {
         ${this.renderRulesPanel()}
         ${this.mass.open ? '<div id="mass-panel"></div>' : ''}
         ${this.renderPaypalPanel()}
-        ${this.renderDedupePanel()}
         <div id="bulk-action-bar"></div>
 
         <div class="flex items-center justify-between gap-2 sm:gap-4 px-2 pb-2 text-[11px] uppercase tracking-wide text-zinc-500 border-b border-zinc-800">
@@ -964,7 +963,6 @@ export class JournalController {
       });
     });
     this.bindRulesPanel();
-    this.bindDedupePanel();
     this.container.querySelector('#pp-close')?.addEventListener('click', () => { this.ppResult = null; this.ppBatch.selected.clear(); this.renderList(); });
     this.mountPaypalBatchBar();
     this.container.querySelectorAll('.pp-split').forEach(btn => btn.addEventListener('click', () => {
@@ -1245,10 +1243,11 @@ export class JournalController {
     if (btn) btn.disabled = true;
     try {
       const allActive = [];
+      const coCol = this.hasCoColumn && this.coAvailable ? ', cost_object_id, accrual_months' : '';
       for (let from = 0; ; from += 1000) {
         const { data, error } = await this.sb
           .from('fin_documents')
-          .select('id, posting_date, doc_date, total_amount, status, source, raw_hash, merchant_id, ember_receipt_id, fin_merchants(name), fin_document_items(id, line_no, account_id, amount, description)')
+          .select(`id, posting_date, doc_date, total_amount, status, source, raw_hash, merchant_id, ember_receipt_id, fin_merchants(name), fin_document_items(id, line_no, account_id, amount, description${coCol})`)
           .neq('status', 'reversed')
           .order('posting_date', { ascending: false })
           .range(from, from + 999);
@@ -1261,14 +1260,14 @@ export class JournalController {
       if (!groups.length) {
         this.dedupe = null;
         this.onNotify('Keine potenziellen Dubletten im Bestand gefunden.');
-        this.renderList();
+        this.renderDedupeModal();
         return;
       }
 
       const keepByGroup = new Map();
       groups.forEach((g, idx) => keepByGroup.set(idx, String(g.keepId)));
-      this.dedupe = { groups, keepByGroup, reversing: false };
-      this.renderList();
+      this.dedupe = { groups, keepByGroup, reversing: false, progress: null, search: '', filter: 'all' };
+      this.renderDedupeModal();
     } finally {
       this._deduping = false;
       if (btn) btn.disabled = false;
@@ -1278,7 +1277,8 @@ export class JournalController {
   async reverseDuplicateIds(docIds) {
     if (!this.dedupe || this.dedupe.reversing || !docIds.length) return;
     this.dedupe.reversing = true;
-    this.renderList();
+    this.dedupe.progress = { done: 0, total: docIds.length };
+    this.renderDedupeModal();
     let done = 0;
     const revertedSnaps = [];
     const docById = new Map();
@@ -1290,6 +1290,10 @@ export class JournalController {
         if (error) throw error;
         if (snap) revertedSnaps.push(snap);
         done++;
+        if (this.dedupe) {
+          this.dedupe.progress = { done, total: docIds.length };
+          this.updateDedupeProgress();
+        }
       }
       const reversedSet = new Set(docIds.map(String));
       const nextGroups = [];
@@ -1309,7 +1313,16 @@ export class JournalController {
           });
         }
       }
-      this.dedupe = nextGroups.length ? { groups: nextGroups, keepByGroup: nextKeep, reversing: false } : null;
+      this.dedupe = nextGroups.length
+        ? {
+            groups: nextGroups,
+            keepByGroup: nextKeep,
+            reversing: false,
+            progress: null,
+            search: this.dedupe.search || '',
+            filter: this.dedupe.filter || 'all'
+          }
+        : null;
       if (revertedSnaps.length) {
         this.pushUndo({
           label: revertedSnaps.length === 1 ? 'Dublette storniert' : `${revertedSnaps.length} Dubletten storniert`,
@@ -1317,24 +1330,97 @@ export class JournalController {
         });
       }
       this.onNotify(`${done} Dublette(n) storniert.`);
+      this.renderDedupeModal();
       await this.refresh();
     } catch (e) {
-      if (this.dedupe) this.dedupe.reversing = false;
-      this.renderList();
+      if (this.dedupe) {
+        this.dedupe.reversing = false;
+        this.dedupe.progress = null;
+      }
+      this.renderDedupeModal();
       throw e;
     }
   }
 
-  renderDedupePanel() {
+  closeDedupeModal() {
+    if (this.dedupe?.reversing) return;
+    this.dedupe = null;
+    this.renderDedupeModal();
+  }
+
+  getDedupeGroupFlags(g) {
+    let hasSplit = false;
+    let has4990 = false;
+    let hasCo = false;
+    for (const doc of g.docs) {
+      const items = doc.fin_document_items || [];
+      if (items.some(i => i.description === 'Split-Buchung Bankseite')) hasSplit = true;
+      if (items.some(i => String(i.account_id) === '4990')) has4990 = true;
+      if (items.some(i => i.cost_object_id)) hasCo = true;
+    }
+    return { hasSplit, has4990, hasCo };
+  }
+
+  getFilteredDedupeGroups() {
+    const d = this.dedupe;
+    if (!d) return [];
+    const q = (d.search || '').trim().toLowerCase();
+    const coMap = new Map(this.costObjects.map(c => [c.id, c]));
+    const out = [];
+    for (let gIdx = 0; gIdx < d.groups.length; gIdx++) {
+      const g = d.groups[gIdx];
+      const flags = this.getDedupeGroupFlags(g);
+      if (d.filter === 'split' && !flags.hasSplit) continue;
+      if (d.filter === '4990' && !flags.has4990) continue;
+      if (d.filter === 'co' && !flags.hasCo) continue;
+      if (q) {
+        const accName = this.getAccountName(g.account_id) || '';
+        const amtStr = Number(g.amount || 0).toFixed(2).replace('.', ',');
+        const hit = g.account_id.toLowerCase().includes(q)
+          || accName.toLowerCase().includes(q)
+          || amtStr.includes(q)
+          || g.docs.some(doc => {
+            if ((doc.posting_date || '').includes(q)) return true;
+            if ((doc.fin_merchants?.name || '').toLowerCase().includes(q)) return true;
+            if ((doc.source || '').toLowerCase().includes(q)) return true;
+            return (doc.fin_document_items || []).some(i => {
+              const co = i.cost_object_id ? coMap.get(i.cost_object_id) : null;
+              return (i.description || '').toLowerCase().includes(q)
+                || String(i.account_id || '').toLowerCase().includes(q)
+                || (this.getAccountName(i.account_id) || '').toLowerCase().includes(q)
+                || (co && `${co.code} ${co.name}`.toLowerCase().includes(q));
+            });
+          });
+        if (!hit) continue;
+      }
+      out.push({ group: g, gIdx });
+    }
+    return out;
+  }
+
+  updateDedupeProgress() {
+    const modal = document.getElementById('dedupe-modal');
+    const prog = this.dedupe?.progress;
+    if (!modal || !prog) return;
+    const pct = prog.total ? Math.round((prog.done / prog.total) * 100) : 0;
+    const lbl = modal.querySelector('#dedupe-progress-label');
+    const pctEl = modal.querySelector('#dedupe-progress-pct');
+    const bar = modal.querySelector('#dedupe-progress-bar');
+    if (lbl) lbl.textContent = `Storniere ${prog.done} / ${prog.total}…`;
+    if (pctEl) pctEl.textContent = `${pct} %`;
+    if (bar) bar.style.width = `${pct}%`;
+  }
+
+  renderDedupeGroupsHtml(filtered) {
     const d = this.dedupe;
     if (!d) return '';
+    if (!filtered.length) {
+      return '<div class="max-w-6xl mx-auto py-12 text-center text-sm text-zinc-500">Keine Gruppen entsprechen dem aktuellen Filter.</div>';
+    }
     const eur = n => `${n >= 0 ? '+' : ''}${Number(n || 0).toFixed(2).replace('.', ',')} €`;
-    const totalToReverse = d.groups.reduce((sum, g, idx) => {
-      const keepId = d.keepByGroup.get(idx);
-      return sum + g.docs.filter(doc => String(doc.id) !== keepId).length;
-    }, 0);
+    const coMap = new Map(this.costObjects.map(c => [c.id, c]));
 
-    const groupsHtml = d.groups.map((g, gIdx) => {
+    const groupsHtml = filtered.map(({ group: g, gIdx }) => {
       const keepId = d.keepByGroup.get(gIdx);
       const span = g.minDate === g.maxDate ? g.minDate : `${g.minDate} bis ${g.maxDate}`;
       const rowsHtml = g.docs.map(doc => {
@@ -1343,70 +1429,62 @@ export class JournalController {
         const bank = this.findBankItem(doc);
         const counters = (doc.fin_document_items || []).filter(i => i.id !== bank.id);
         const has4990 = counters.some(i => String(i.account_id) === '4990');
+        const isSplit = bank.description === 'Split-Buchung Bankseite';
         const catLabel = counters.map(i => `${i.account_id} ${this.getAccountName(i.account_id)}`).join(', ') || '–';
+        const coIds = [...new Set(counters.map(i => i.cost_object_id).filter(Boolean))];
+        const coBadges = coIds.map(id => {
+          const co = coMap.get(id);
+          return co ? `<span class="px-1.5 py-0.5 rounded text-[10px] bg-sky-500/15 text-sky-300 border border-sky-500/30">${esc(co.code)} · ${esc(co.name)}</span>` : '';
+        }).join('');
         const party = doc.fin_merchants?.name || bank.description || '–';
         const purpose = counters.map(i => i.description).filter(Boolean).join(' · ') || bank.description || '';
         return `
-          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 py-2 px-2.5 rounded-lg ${isKeep ? 'bg-emerald-500/10 border border-emerald-500/30' : 'bg-zinc-950/60 border border-zinc-800'}">
-            <label class="flex items-start gap-2.5 min-w-0 cursor-pointer flex-1">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 py-2.5 px-3 rounded-lg ${isKeep ? 'bg-emerald-500/10 border border-emerald-500/35' : 'bg-zinc-950/70 border border-zinc-800 hover:border-zinc-700'}">
+            <label class="flex items-start gap-3 min-w-0 cursor-pointer flex-1">
               <input type="radio" name="dedupe-keep-${gIdx}" value="${esc(docId)}" data-group="${gIdx}" class="dedupe-keep-radio mt-1 text-emerald-500 bg-zinc-900 border-zinc-600 focus:ring-0" ${isKeep ? 'checked' : ''} ${d.reversing ? 'disabled' : ''}>
-              <div class="min-w-0">
+              <div class="min-w-0 flex-1">
                 <div class="flex flex-wrap items-center gap-1.5 text-xs">
-                  <span class="font-mono text-zinc-300">${esc(doc.posting_date)}</span>
+                  <span class="font-mono text-zinc-200">${esc(doc.posting_date)}</span>
                   <span class="px-1.5 py-0.5 rounded text-[10px] ${has4990 ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30' : 'bg-zinc-800 text-zinc-300 border border-zinc-700'}">${esc(catLabel)}</span>
+                  ${coBadges}
+                  ${isSplit ? '<span class="px-1.5 py-0.5 rounded text-[10px] bg-purple-500/15 text-purple-300 border border-purple-500/30">Split-Buchung</span>' : ''}
                   ${doc.source ? `<span class="text-[10px] text-zinc-500">${esc(doc.source)}</span>` : ''}
-                  ${isKeep ? '<span class="text-[10px] font-medium text-emerald-400">✓ Behalten</span>' : ''}
+                  ${doc.raw_hash ? '<span class="text-[10px] text-zinc-500">· CSV-Hash</span>' : ''}
+                  ${isKeep ? '<span class="text-[11px] font-medium text-emerald-400">✓ Behalten</span>' : ''}
                 </div>
-                <div class="text-sm text-zinc-100 truncate mt-0.5">${esc(party)}</div>
-                ${purpose && purpose !== party ? `<div class="text-xs text-zinc-400 truncate">${esc(purpose)}</div>` : ''}
+                <div class="text-sm font-medium text-zinc-100 mt-0.5 break-words">${esc(party)}</div>
+                ${purpose && purpose !== party ? `<div class="text-xs text-zinc-400 break-words">${esc(purpose)}</div>` : ''}
               </div>
             </label>
-            <div class="flex items-center justify-end gap-2 shrink-0">
-              <span class="font-mono text-xs ${Number(bank.amount) >= 0 ? 'text-emerald-400' : 'text-zinc-200'}">${eur(bank.amount)}</span>
-              ${!isKeep ? `<button type="button" data-doc-id="${esc(docId)}" ${d.reversing ? 'disabled' : ''} class="dedupe-reverse-one px-2.5 py-1 rounded bg-red-600/80 hover:bg-red-500 disabled:opacity-50 text-white text-xs font-medium transition">Stornieren</button>` : ''}
+            <div class="flex items-center justify-end gap-3 shrink-0">
+              <span class="font-mono text-sm ${Number(bank.amount) >= 0 ? 'text-emerald-400' : 'text-zinc-200'}">${eur(bank.amount)}</span>
+              ${!isKeep ? `<button type="button" data-doc-id="${esc(docId)}" ${d.reversing ? 'disabled' : ''} class="dedupe-reverse-one px-3 py-1.5 rounded-lg bg-red-600/85 hover:bg-red-500 disabled:opacity-50 text-white text-xs font-medium transition">Stornieren</button>` : '<span class="w-[74px] hidden sm:inline-block"></span>'}
             </div>
           </div>`;
       }).join('');
 
       return `
-        <div class="border border-zinc-800 rounded-xl p-2.5 bg-zinc-900/60 space-y-1.5">
+        <div class="border border-zinc-800 rounded-xl p-3 bg-zinc-900/75 space-y-2">
           <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-400 px-1">
-            <span><b class="text-zinc-200">${esc(g.account_id)} ${esc(this.getAccountName(g.account_id))}</b> · ${esc(span)} · ${g.docs.length} Belege</span>
-            <span class="font-mono font-medium text-zinc-200">${eur(g.amount)}</span>
+            <span><span class="font-mono text-zinc-500 mr-1.5">#${gIdx + 1}</span><b class="text-zinc-200">${esc(g.account_id)} ${esc(this.getAccountName(g.account_id))}</b> · ${esc(span)} · ${g.docs.length} Belege</span>
+            <span class="font-mono font-semibold text-zinc-200">${eur(g.amount)}</span>
           </div>
           <div class="space-y-1.5">${rowsHtml}</div>
         </div>`;
     }).join('');
 
-    return `<div class="mb-4 border border-amber-500/30 bg-amber-500/5 rounded-xl p-3 space-y-3">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <span class="text-sm font-medium text-amber-300">Dublettenprüfung: ${d.groups.length} potenzielle Gruppe(n) gefunden</span>
-          <p class="text-[11px] text-zinc-400">Kriterium: gleiches Zahlungskonto, Betrag ±0,01 €, Datum ±2 Tage. Wähle je Gruppe den Beleg zum Behalten.</p>
-        </div>
-        <div class="flex items-center gap-2">
-          ${totalToReverse > 0 ? `<button type="button" id="dedupe-reverse-all" ${d.reversing ? 'disabled' : ''} class="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white text-xs font-medium transition">${d.reversing ? 'Storniere…' : `Alle vorgeschlagenen stornieren (${totalToReverse})`}</button>` : ''}
-          <button type="button" id="dedupe-close" ${d.reversing ? 'disabled' : ''} class="text-xs text-zinc-400 hover:text-white px-2 py-1">Schließen</button>
-        </div>
-      </div>
-      <div class="space-y-2.5 max-h-[420px] overflow-auto pr-0.5">${groupsHtml}</div>
-    </div>`;
+    return `<div class="max-w-6xl mx-auto space-y-3">${groupsHtml}</div>`;
   }
 
-  bindDedupePanel() {
-    if (!this.dedupe) return;
-    this.container?.querySelector('#dedupe-close')?.addEventListener('click', () => {
-      this.dedupe = null;
-      this.renderList();
-    });
-    this.container?.querySelectorAll('.dedupe-keep-radio').forEach(radio => {
+  bindDedupeGroupEvents(modal) {
+    modal.querySelectorAll('.dedupe-keep-radio').forEach(radio => {
       radio.addEventListener('change', () => {
         const gIdx = Number(radio.dataset.group);
         this.dedupe.keepByGroup.set(gIdx, radio.value);
-        this.renderList();
+        this.refreshDedupeBody();
       });
     });
-    this.container?.querySelectorAll('.dedupe-reverse-one').forEach(btn => {
+    modal.querySelectorAll('.dedupe-reverse-one').forEach(btn => {
       btn.addEventListener('click', async () => {
         const docId = btn.dataset.docId;
         const ok = await confirmDialog({
@@ -1419,18 +1497,171 @@ export class JournalController {
         this.reverseDuplicateIds([docId]).catch(e => this.onNotify('Storno fehlgeschlagen: ' + (e.message || e)));
       });
     });
-    this.container?.querySelector('#dedupe-reverse-all')?.addEventListener('click', async () => {
+  }
+
+  refreshDedupeBody() {
+    const modal = document.getElementById('dedupe-modal');
+    const d = this.dedupe;
+    if (!modal || !d) return;
+    const filtered = this.getFilteredDedupeGroups();
+    const wrap = modal.querySelector('#dedupe-groups-wrap');
+    if (wrap) {
+      const scrollTop = wrap.scrollTop;
+      wrap.innerHTML = this.renderDedupeGroupsHtml(filtered);
+      wrap.scrollTop = scrollTop;
+      this.bindDedupeGroupEvents(modal);
+    }
+    const filteredToReverse = filtered.reduce((sum, { group, gIdx }) => {
+      const keepId = d.keepByGroup.get(gIdx);
+      return sum + group.docs.filter(doc => String(doc.id) !== keepId).length;
+    }, 0);
+    const revAllBtn = modal.querySelector('#dedupe-reverse-all');
+    if (revAllBtn) {
+      const hasFilter = (d.search || '').trim() !== '' || d.filter !== 'all';
+      revAllBtn.classList.toggle('hidden', filteredToReverse === 0);
+      revAllBtn.textContent = d.reversing
+        ? 'Storniere…'
+        : hasFilter
+          ? `Gefilterte stornieren (${filteredToReverse})`
+          : `Alle vorgeschlagenen stornieren (${filteredToReverse})`;
+    }
+  }
+
+  renderDedupeModal() {
+    let modal = document.getElementById('dedupe-modal');
+    const d = this.dedupe;
+    if (!d) {
+      if (modal) modal.remove();
+      document.body.style.overflow = '';
+      if (this._dedupeEscHandler) {
+        document.removeEventListener('keydown', this._dedupeEscHandler);
+        this._dedupeEscHandler = null;
+      }
+      return;
+    }
+
+    if (!modal) {
+      modal = document.createElement('div');
+      modal.id = 'dedupe-modal';
+      modal.className = 'fixed inset-0 z-50 bg-zinc-950/95 backdrop-blur-sm flex flex-col text-zinc-100';
+      document.body.appendChild(modal);
+    }
+    document.body.style.overflow = 'hidden';
+    if (!this._dedupeEscHandler) {
+      this._dedupeEscHandler = (e) => {
+        if (e.key === 'Escape' && this.dedupe && !this.dedupe.reversing) {
+          this.closeDedupeModal();
+        }
+      };
+      document.addEventListener('keydown', this._dedupeEscHandler);
+    }
+
+    const totalDocs = d.groups.reduce((s, g) => s + g.docs.length, 0);
+    const totalToReverse = d.groups.reduce((sum, g, idx) => {
+      const keepId = d.keepByGroup.get(idx);
+      return sum + g.docs.filter(doc => String(doc.id) !== keepId).length;
+    }, 0);
+    let splitCount = 0;
+    let count4990 = 0;
+    let countCo = 0;
+    for (const g of d.groups) {
+      const f = this.getDedupeGroupFlags(g);
+      if (f.hasSplit) splitCount++;
+      if (f.has4990) count4990++;
+      if (f.hasCo) countCo++;
+    }
+
+    const filtered = this.getFilteredDedupeGroups();
+    const filteredToReverse = filtered.reduce((sum, { group, gIdx }) => {
+      const keepId = d.keepByGroup.get(gIdx);
+      return sum + group.docs.filter(doc => String(doc.id) !== keepId).length;
+    }, 0);
+    const hasFilter = (d.search || '').trim() !== '' || d.filter !== 'all';
+    const filterBtnCls = (key) => d.filter === key
+      ? 'px-2.5 py-1 rounded-lg text-xs font-medium bg-amber-500/20 text-amber-300 border border-amber-500/40'
+      : 'px-2.5 py-1 rounded-lg text-xs text-zinc-400 hover:text-zinc-200 bg-zinc-900 border border-zinc-800 hover:border-zinc-700';
+
+    const prevScroll = modal.querySelector('#dedupe-groups-wrap')?.scrollTop || 0;
+    const prog = d.progress;
+    const progPct = prog?.total ? Math.round((prog.done / prog.total) * 100) : 0;
+
+    modal.innerHTML = `
+      <div class="shrink-0 border-b border-zinc-800 bg-zinc-900/95 px-4 sm:px-6 py-3.5">
+        <div class="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div class="flex flex-wrap items-center gap-2">
+              <h2 class="text-base sm:text-lg font-semibold text-amber-300">Dublettenprüfung</h2>
+              <span class="px-2 py-0.5 rounded-full text-xs bg-amber-500/15 text-amber-300 border border-amber-500/30">${d.groups.length} Gruppen</span>
+              <span class="px-2 py-0.5 rounded-full text-xs bg-zinc-800 text-zinc-300 border border-zinc-700">${totalDocs} Belege</span>
+              <span class="px-2 py-0.5 rounded-full text-xs bg-red-500/15 text-red-300 border border-red-500/30">${totalToReverse} zum Stornieren</span>
+            </div>
+            <p class="text-xs text-zinc-400 mt-0.5">Kriterium: gleiches Zahlungskonto, Betrag ±0,01 €, Datum ±2 Tage. Wähle je Gruppe den Beleg zum Behalten.</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <button type="button" id="dedupe-reverse-all" ${d.reversing ? 'disabled' : ''} class="${filteredToReverse > 0 ? '' : 'hidden '}px-3.5 py-2 rounded-lg bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white text-xs sm:text-sm font-medium transition">
+              ${d.reversing ? 'Storniere…' : hasFilter ? `Gefilterte stornieren (${filteredToReverse})` : `Alle vorgeschlagenen stornieren (${filteredToReverse})`}
+            </button>
+            <button type="button" id="dedupe-close" ${d.reversing ? 'disabled' : ''} class="px-3 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 disabled:opacity-50 text-zinc-200 text-xs sm:text-sm transition">
+              Schließen
+            </button>
+          </div>
+        </div>
+        <div id="dedupe-progress" class="${d.reversing ? '' : 'hidden '}max-w-6xl mx-auto mt-3 space-y-1">
+          <div class="flex justify-between text-[11px] text-zinc-400">
+            <span id="dedupe-progress-label">${prog ? `Storniere ${prog.done} / ${prog.total}…` : 'Wird verarbeitet…'}</span>
+            <span id="dedupe-progress-pct" class="font-mono">${progPct} %</span>
+          </div>
+          <div class="w-full h-2 bg-zinc-950 border border-zinc-800 rounded-full overflow-hidden">
+            <div id="dedupe-progress-bar" class="h-full bg-red-500 transition-all duration-150" style="width: ${progPct}%"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="shrink-0 border-b border-zinc-800/80 bg-zinc-900/60 px-4 sm:px-6 py-2.5">
+        <div class="max-w-6xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <input type="search" id="dedupe-search" value="${esc(d.search || '')}" ${d.reversing ? 'disabled' : ''} placeholder="Suche nach Händler, Verwendungszweck, Konto, Betrag oder Datum…" class="w-full sm:max-w-md px-3 py-1.5 rounded-lg bg-zinc-950 border border-zinc-800 text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-amber-500/60">
+          <div class="flex flex-wrap items-center gap-1.5">
+            <button type="button" data-dedupe-filter="all" ${d.reversing ? 'disabled' : ''} class="${filterBtnCls('all')}">Alle (${d.groups.length})</button>
+            <button type="button" data-dedupe-filter="split" ${d.reversing ? 'disabled' : ''} class="${filterBtnCls('split')}">Split-Buchungen (${splitCount})</button>
+            <button type="button" data-dedupe-filter="4990" ${d.reversing ? 'disabled' : ''} class="${filterBtnCls('4990')}">Mit 4990 (${count4990})</button>
+            <button type="button" data-dedupe-filter="co" ${d.reversing ? 'disabled' : ''} class="${filterBtnCls('co')}">Mit Kostenträger (${countCo})</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="dedupe-groups-wrap" class="flex-1 overflow-y-auto overscroll-contain px-4 sm:px-6 py-4">
+        ${this.renderDedupeGroupsHtml(filtered)}
+      </div>
+    `;
+
+    const wrap = modal.querySelector('#dedupe-groups-wrap');
+    if (wrap && prevScroll) wrap.scrollTop = prevScroll;
+
+    modal.querySelector('#dedupe-close')?.addEventListener('click', () => this.closeDedupeModal());
+    modal.querySelector('#dedupe-search')?.addEventListener('input', (e) => {
+      this.dedupe.search = e.target.value;
+      this.refreshDedupeBody();
+    });
+    modal.querySelectorAll('[data-dedupe-filter]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        this.dedupe.filter = btn.dataset.dedupeFilter;
+        this.renderDedupeModal();
+      });
+    });
+    this.bindDedupeGroupEvents(modal);
+    modal.querySelector('#dedupe-reverse-all')?.addEventListener('click', async () => {
+      const activeFiltered = this.getFilteredDedupeGroups();
       const ids = [];
-      this.dedupe.groups.forEach((g, idx) => {
-        const keepId = this.dedupe.keepByGroup.get(idx);
-        for (const doc of g.docs) {
+      for (const { group, gIdx } of activeFiltered) {
+        const keepId = this.dedupe.keepByGroup.get(gIdx);
+        for (const doc of group.docs) {
           if (String(doc.id) !== keepId) ids.push(doc.id);
         }
-      });
+      }
       if (!ids.length) return;
       const ok = await confirmDialog({
         title: `${ids.length} Dublette(n) stornieren?`,
-        message: 'Alle nicht zum Behalten markierten Belege werden storniert (status = reversed).',
+        message: 'Alle nicht zum Behalten markierten Belege in der aktuellen Ansicht werden storniert (status = reversed).',
         confirmLabel: `${ids.length} stornieren`,
         danger: true
       });

@@ -162,6 +162,20 @@ const P = require('../parse.js');
   assert.strictEqual(groups[0].keepId, 'dup1');
   assert.deepStrictEqual(groups[0].reverseIds, ['dup2']);
 
+  // Beleg mit Kostenträger wird gegenüber gleichem Beleg ohne Kostenträger bevorzugt
+  const coGroups = P.findDuplicateGroups([
+    {
+      id: 'no_co', posting_date: '2026-03-18', status: 'cleared',
+      fin_document_items: [{ account_id: '1010', amount: -38.19 }, { account_id: '4420', amount: 38.19 }]
+    },
+    {
+      id: 'with_co', posting_date: '2026-03-18', status: 'cleared',
+      fin_document_items: [{ account_id: '1010', amount: -38.19 }, { account_id: '4420', amount: 38.19, cost_object_id: 'co1' }]
+    }
+  ], d => d.fin_document_items[0]);
+  assert.strictEqual(coGroups.length, 1);
+  assert.strictEqual(coGroups[0].keepId, 'with_co');
+
   // --- Dublettenprüfung (CSV-Import-Vorabprüfung, 1-zu-1) ---
   const existingForImport = [
     { id: 'ex1', posting_date: '2026-12-01', account_id: '1010', amount: -3.50, counterparty: 'Bäcker', description: 'Kaffee', status: 'cleared' },

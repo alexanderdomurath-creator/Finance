@@ -286,6 +286,7 @@
     const has4990 = items.some(i => String(i.account_id) === '4990');
     let score = 0;
     if (doc?.status !== 'open' && !has4990) score += 100;
+    if (items.some(i => i.cost_object_id)) score += 30;
     if (items.length > 2) score += 20;
     if (doc?.raw_hash) score += 5;
     return score;
