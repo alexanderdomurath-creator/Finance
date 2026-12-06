@@ -1607,16 +1607,28 @@ async function renderAccounts() {
   const parentOpts = '<option value="">(kein Oberkonto)</option>' +
     accounts.map(a => `<option value="${esc(a.id)}">${esc(a.id)} – ${esc(a.name)}</option>`).join('');
 
-  root.innerHTML = `
+  const haveIds = new Set(accounts.map(a => String(a.id)));
+  const missingKostenarten = KOSTENARTEN.filter(k => !haveIds.has(k.id));
+  const seedSample = missingKostenarten.slice(0, 3).map(k => `${esc(k.id)} ${esc(k.name)}`).join(', ');
+  const seedMore = missingKostenarten.length > 3 ? ' …' : '';
+  const seedCountLabel = missingKostenarten.length === 1
+    ? '1 fehlendes Standardkonto'
+    : `${missingKostenarten.length} fehlende Standardkonten`;
+  const seedBtnLabel = missingKostenarten.length === 1
+    ? '1 Konto ergänzen'
+    : `${missingKostenarten.length} Konten ergänzen`;
+  const seedCardHtml = missingKostenarten.length ? `
     <div class="${CARD} mb-4">
       <div class="flex justify-between items-center gap-3">
         <div>
           <h2 class="font-medium">Standard-Kontenrahmen</h2>
-          <p class="text-xs text-zinc-500">Legt ${KOSTENARTEN.length} fehlende Konten unter 1400 (Sachanlagen) sowie 4300–4800 an (Fahrräder, Elektronik, Miete, Strom/Gas, Auto, Essen …). Vorhandene Nummern werden übersprungen.</p>
+          <p class="text-xs text-zinc-500">Legt ${seedCountLabel} an (z. B. ${seedSample}${seedMore}). Vorhandene Nummern werden übersprungen.</p>
         </div>
-        <button id="acc-seed" class="${BTN}">Standardkonten anlegen</button>
+        <button id="acc-seed" class="${BTN}">${seedBtnLabel}</button>
       </div>
-    </div>
+    </div>` : '';
+
+  root.innerHTML = `${seedCardHtml}
 
     <div class="${CARD} mb-4">
       <h2 class="font-medium mb-3">Neues Konto im Kontenrahmen</h2>
@@ -1789,11 +1801,13 @@ async function renderAccounts() {
     };
   }
 
-  $('acc-seed').onclick = async () => {
-    $('acc-seed').disabled = true;
-    try { await seedKostenarten(); }
-    catch (e) { toast('Kostenarten anlegen fehlgeschlagen: ' + (e.message || e)); if ($('acc-seed')) $('acc-seed').disabled = false; }
-  };
+  if ($('acc-seed')) {
+    $('acc-seed').onclick = async () => {
+      $('acc-seed').disabled = true;
+      try { await seedKostenarten(); }
+      catch (e) { toast('Kostenarten anlegen fehlgeschlagen: ' + (e.message || e)); if ($('acc-seed')) $('acc-seed').disabled = false; }
+    };
+  }
 
   $('acc-add').onclick = async () => {
     const id = $('acc-id').value.trim();
