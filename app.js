@@ -11,7 +11,7 @@ import { AI_DEFAULTS, getAiConfig } from './aiSuggest.js?v=20261206-126';
 import { ChatController } from './chatView.js?v=20261206-141';
 import { loadUserProfile, saveTimelineSyncKeyToProfile, saveAiConfigToProfile, clearProfileLocalCache, isProfileSyncAvailable } from './profile.js?v=20261206-119';
 
-const APP_VERSION = 'v20261206-152';
+const APP_VERSION = 'v20261206-154';
 
 const SUPABASE_URL = 'https://odaxtofsxgzptrmwmpge.supabase.co';           // gleiches Projekt wie Fuel & Flow
 const SUPABASE_ANON_KEY = 'sb_publishable_g6QltrJ_o277vLibdAx8AQ_XY74jXcq'; // publishable Key, Schutz liegt in RLS
@@ -1506,11 +1506,11 @@ async function renderDepot() {
 // Lebensmittel = vorhandenes 4100, Lohn = vorhandenes 3000, Sparen = Umbuchung (kein Aufwand).
 // Urlaub kommt später als Innenauftrag, nicht als Konto.
 const KOSTENARTEN = [
-  { id: '1300', name: 'Sachanlagen', parent: null, cls: 'asset' },
-  { id: '1310', name: 'Fahrräder & Fahrzeuge', parent: '1300', cls: 'asset' },
-  { id: '1320', name: 'Elektronik & Geräte', parent: '1300', cls: 'asset' },
-  { id: '1330', name: 'Möbel & Einrichtung', parent: '1300', cls: 'asset' },
-  { id: '1390', name: 'Sonstige Sachanlagen', parent: '1300', cls: 'asset' },
+  { id: '1400', name: 'Sachanlagen', parent: null, cls: 'asset' },
+  { id: '1410', name: 'Fahrräder & Fahrzeuge', parent: '1400', cls: 'asset' },
+  { id: '1420', name: 'Elektronik & Geräte', parent: '1400', cls: 'asset' },
+  { id: '1430', name: 'Möbel & Einrichtung', parent: '1400', cls: 'asset' },
+  { id: '1490', name: 'Sonstige Sachanlagen', parent: '1400', cls: 'asset' },
   { id: '4600', name: 'Persönliches & Familie', parent: null },
   { id: '4700', name: 'Versicherungen', parent: null },
   { id: '4800', name: 'Abschreibungen', parent: null },
@@ -1542,7 +1542,7 @@ async function seedKostenarten() {
   const rows = KOSTENARTEN.filter(k => !have.has(k.id))
     .map(k => ({ id: k.id, name: k.name, account_class: k.cls || 'expense', parent_id: k.parent, is_active: true }));
   if (!rows.length) return toast('Alle Standardkonten sind bereits angelegt.');
-  // Eltern vor Kindern (1300 und 4600/4700 stehen vorn)
+  // Eltern vor Kindern (1400 und 4600/4700 stehen vorn)
   const { error } = await sb.from('fin_accounts').insert(rows);
   if (error) throw error;
   await loadAccounts();
@@ -1612,7 +1612,7 @@ async function renderAccounts() {
       <div class="flex justify-between items-center gap-3">
         <div>
           <h2 class="font-medium">Standard-Kontenrahmen</h2>
-          <p class="text-xs text-zinc-500">Legt ${KOSTENARTEN.length} fehlende Konten unter 1300 (Sachanlagen) sowie 4300–4800 an (Fahrräder, Elektronik, Miete, Strom/Gas, Auto, Essen …). Vorhandene Nummern werden übersprungen.</p>
+          <p class="text-xs text-zinc-500">Legt ${KOSTENARTEN.length} fehlende Konten unter 1400 (Sachanlagen) sowie 4300–4800 an (Fahrräder, Elektronik, Miete, Strom/Gas, Auto, Essen …). Vorhandene Nummern werden übersprungen.</p>
         </div>
         <button id="acc-seed" class="${BTN}">Standardkonten anlegen</button>
       </div>
