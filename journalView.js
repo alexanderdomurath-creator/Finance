@@ -1,12 +1,13 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { confirmDialog } from './confirmDialog.js?v=20261207-226';
-import { makePicker } from './picker.js?v=20261207-226';
-import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch } from './journalDetailMatcher.js?v=20261207-226';
-import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261207-226';
-import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261207-226';
-import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261207-226';
-import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl } from './journalSplitModal.js?v=20261207-226';
-import { openDepositModal } from './depositModal.js?v=20261207-226';
+import { confirmDialog } from './confirmDialog.js?v=20261207-227';
+import { makePicker } from './picker.js?v=20261207-227';
+import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch } from './journalDetailMatcher.js?v=20261207-227';
+import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261207-227';
+import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261207-227';
+import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261207-227';
+import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl } from './journalSplitModal.js?v=20261207-227';
+import { openDepositModal } from './depositModal.js?v=20261207-227';
+import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261207-227';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v2';
@@ -64,6 +65,7 @@ export class JournalController {
     this.ppResult = null;           // PayPal-/Amazon-Abgleich: { label, matches: [{ payment, doc, ambiguous }], unmatched, skipped, foreignCurrency }
     this.ppBatch = { selected: new Set(), accountId: '', coId: '', accrual: 1, busy: false };
     this.dedupe = null;             // Dublettenprüfung: { groups, keepByGroup, reversing } | null
+    this.openItems = null;          // Offene Postenliste Modal state | null
     this.rules = [];                // fin_category_rules (leer, solange die Tabelle fehlt)
     this.hasRules = false;
     this.showRules = false;
@@ -1883,64 +1885,78 @@ export class JournalController {
       d.status !== 'reversed' && (d.fin_document_items || []).some(i => i.account_id === '4990')
     ).length;
 
+    const toolBtn = 'journal-action-btn h-8 px-2.5 rounded-lg text-xs font-medium border transition inline-flex items-center gap-1.5 whitespace-nowrap';
+    const toolIdle = `${toolBtn} bg-zinc-950/70 hover:bg-zinc-800 border-zinc-800 text-zinc-300 hover:text-zinc-100`;
+    const toolActive = `${toolBtn} bg-zinc-800 border-emerald-500/60 text-emerald-300`;
+
     this.container.innerHTML = `
       ${this.returnTo ? `<div class="mb-3"><button type="button" id="btn-journal-return" class="inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-zinc-800 transition-colors">← Zurück zu ${esc(this.returnTo.label)}</button></div>` : ''}
       <div class="bg-zinc-900/90 border border-zinc-800 rounded-xl p-3 sm:p-5">
-        <div class="flex flex-wrap justify-between items-center gap-2 sm:gap-3 mb-2.5 sm:mb-4">
-          <div class="flex flex-wrap items-center gap-1.5 sm:gap-2 w-full sm:w-auto">
-            <div class="flex items-center justify-between gap-2 w-full sm:w-auto">
-              <div class="flex items-center gap-1.5 sm:gap-2 min-w-0">
-                <span id="doc-count" class="text-xs sm:text-sm text-zinc-300 font-medium truncate">${this.countLabel()}</span>
-                <select id="doc-load-limit" aria-label="Anzahl zu ladender Belege" class="bg-zinc-950 border border-zinc-800 rounded-lg px-2 py-1 text-xs text-zinc-300 focus:outline-none focus:border-emerald-500 shrink-0">
-                  <option value="300" ${this.loadLimit === '300' ? 'selected' : ''}>Letzte 300</option>
-                  <option value="1000" ${this.loadLimit === '1000' ? 'selected' : ''}>Letzte 1.000</option>
-                  <option value="3000" ${this.loadLimit === '3000' ? 'selected' : ''}>Letzte 3.000</option>
-                  <option value="all" ${this.loadLimit === 'all' ? 'selected' : ''}>Alle laden</option>
-                </select>
-              </div>
-              <div id="actions-menu-wrap" class="relative sm:hidden shrink-0">
-                <button id="btn-actions-menu" type="button" aria-label="Weitere Aktionen" class="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border ${this.actionsMenuOpen || this.mass.open || this.showRules ? 'border-emerald-500 text-emerald-300' : 'border-zinc-700 text-zinc-200'} text-xs font-bold leading-none transition">⋯</button>
-                <div id="actions-menu-popover" class="${this.actionsMenuOpen ? '' : 'hidden '}absolute right-0 top-full mt-1.5 w-56 z-40 bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl p-1 space-y-0.5">
-                  ${this.hasRules ? `<button type="button" data-action="rules" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs ${this.showRules ? 'bg-zinc-800 text-white' : 'text-zinc-200 hover:bg-zinc-800'} flex items-center justify-between"><span>Regeln</span><span class="text-zinc-400">${this.rules.length}</span></button>` : ''}
-                  <button type="button" data-action="undo" id="btn-undo-mobile" ${this._undoing || !this.undoStack.length ? 'disabled' : ''} class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs text-zinc-200 hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-between"><span>↩ Rückgängig</span><span class="undo-count text-zinc-400">${this.undoStack.length || ''}</span></button>
-                  <button type="button" data-action="paypal" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs text-sky-300 hover:bg-zinc-800">PayPal / Amazon / DB / Myprotein</button>
-                  <button type="button" data-action="deposit" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs text-emerald-300 hover:bg-zinc-800">Pfand-Foto</button>
-                  <button type="button" data-action="mass" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs ${this.mass.open ? 'bg-zinc-800 text-white' : 'text-sky-300 hover:bg-zinc-800'}">Massenzuordnung</button>
-                  <button type="button" data-action="dedupe" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs ${this.dedupe ? 'bg-zinc-800 text-white' : 'text-amber-300 hover:bg-zinc-800'}">Dubletten prüfen</button>
-                  <button type="button" data-action="reconcile" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs text-emerald-400 hover:bg-zinc-800 font-medium">Umbuchungen abgleichen</button>
+        <div class="mb-2.5 sm:mb-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+              <div class="flex items-center justify-between gap-2 w-full sm:w-auto">
+                <div class="flex items-center gap-2 min-w-0">
+                  <span id="doc-count" class="text-xs sm:text-sm text-zinc-300 font-medium truncate">${this.countLabel()}</span>
+                  <select id="doc-load-limit" aria-label="Anzahl zu ladender Belege" class="h-8 bg-zinc-950 border border-zinc-800 rounded-lg px-2 text-xs text-zinc-300 focus:outline-none focus:border-emerald-500 shrink-0">
+                    <option value="300" ${this.loadLimit === '300' ? 'selected' : ''}>Letzte 300</option>
+                    <option value="1000" ${this.loadLimit === '1000' ? 'selected' : ''}>Letzte 1.000</option>
+                    <option value="3000" ${this.loadLimit === '3000' ? 'selected' : ''}>Letzte 3.000</option>
+                    <option value="all" ${this.loadLimit === 'all' ? 'selected' : ''}>Alle laden</option>
+                  </select>
+                </div>
+                <div id="actions-menu-wrap" class="relative sm:hidden shrink-0">
+                  <button id="btn-actions-menu" type="button" aria-label="Weitere Aktionen" class="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border ${this.actionsMenuOpen || this.mass.open || this.showRules || this.openItems ? 'border-emerald-500 text-emerald-300' : 'border-zinc-700 text-zinc-200'} text-xs font-bold leading-none transition">⋯</button>
+                  <div id="actions-menu-popover" class="${this.actionsMenuOpen ? '' : 'hidden '}absolute right-0 top-full mt-1.5 w-56 z-40 bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl p-1 space-y-0.5">
+                    <button type="button" data-action="undo" id="btn-undo-mobile" ${this._undoing || !this.undoStack.length ? 'disabled' : ''} class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs text-zinc-200 hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-between"><span>↩ Rückgängig</span><span class="undo-count text-zinc-400">${this.undoStack.length || ''}</span></button>
+                    <button type="button" data-action="open-items" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs text-zinc-200 hover:bg-zinc-800">Offene Posten</button>
+                    <button type="button" data-action="paypal" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs text-zinc-200 hover:bg-zinc-800">PayPal / Amazon / DB / Myprotein</button>
+                    <button type="button" data-action="deposit" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs text-zinc-200 hover:bg-zinc-800">Pfand-Foto</button>
+                    <button type="button" data-action="mass" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs ${this.mass.open ? 'bg-zinc-800 text-emerald-300' : 'text-zinc-200 hover:bg-zinc-800'}">Massenzuordnung</button>
+                    ${this.hasRules ? `<button type="button" data-action="rules" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs ${this.showRules ? 'bg-zinc-800 text-emerald-300' : 'text-zinc-200 hover:bg-zinc-800'} flex items-center justify-between"><span>Regeln</span><span class="text-zinc-400">${this.rules.length}</span></button>` : ''}
+                    <button type="button" data-action="dedupe" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs ${this.dedupe ? 'bg-zinc-800 text-amber-300' : 'text-zinc-200 hover:bg-zinc-800'}">Dubletten prüfen</button>
+                    <button type="button" data-action="reconcile" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs text-emerald-400 hover:bg-zinc-800 font-medium">Umbuchungen abgleichen</button>
+                  </div>
                 </div>
               </div>
-            </div>
-            <div class="flex items-center justify-between gap-1.5 w-full sm:w-auto">
-              <div class="flex bg-zinc-950 p-1 rounded-lg border border-zinc-800 text-xs">
-                <button data-filter="active" class="filter-btn px-2 sm:px-2.5 py-1 rounded ${this.filterMode === 'active' ? 'bg-emerald-600 text-white' : 'text-zinc-400 hover:text-white'}">Aktiv</button>
-                <button data-filter="unassigned" class="filter-btn px-2 sm:px-2.5 py-1 rounded ${this.filterMode === 'unassigned' ? 'bg-amber-600 text-white' : 'text-zinc-400 hover:text-white'}">
-                  <span class="sm:hidden">4990 (${unassignedCount})</span><span class="hidden sm:inline">Klärung 4990 (${unassignedCount})</span>
-                </button>
-                <button data-filter="all" class="filter-btn px-2 sm:px-2.5 py-1 rounded ${this.filterMode === 'all' ? 'bg-zinc-700 text-white' : 'text-zinc-400 hover:text-white'}">
-                  <span class="sm:hidden">Alle</span><span class="hidden sm:inline">Inkl. Stornos</span>
+              <div class="flex items-center justify-between gap-1.5 w-full sm:w-auto">
+                <div class="flex bg-zinc-950 p-1 rounded-lg border border-zinc-800 text-xs h-8 items-center">
+                  <button data-filter="active" class="filter-btn px-2 sm:px-2.5 py-1 rounded ${this.filterMode === 'active' ? 'bg-emerald-600 text-white' : 'text-zinc-400 hover:text-white'}">Aktiv</button>
+                  <button data-filter="unassigned" class="filter-btn px-2 sm:px-2.5 py-1 rounded ${this.filterMode === 'unassigned' ? 'bg-amber-600 text-white' : 'text-zinc-400 hover:text-white'}">
+                    <span class="sm:hidden">4990 (${unassignedCount})</span><span class="hidden sm:inline">Klärung 4990 (${unassignedCount})</span>
+                  </button>
+                  <button data-filter="all" class="filter-btn px-2 sm:px-2.5 py-1 rounded ${this.filterMode === 'all' ? 'bg-zinc-700 text-white' : 'text-zinc-400 hover:text-white'}">
+                    <span class="sm:hidden">Alle</span><span class="hidden sm:inline">Inkl. Stornos</span>
+                  </button>
+                </div>
+                <button id="btn-mobile-filters" type="button" class="sm:hidden flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-800/90 hover:bg-zinc-700 border ${activeFilterCount > 0 || this.mobileFiltersOpen ? 'border-emerald-500/60 text-emerald-300' : 'border-zinc-700 text-zinc-300'} text-xs font-medium shrink-0 transition">
+                  <span>Filter${activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}</span>
+                  <span class="text-[10px] text-zinc-400">${this.mobileFiltersOpen ? '▲' : '▼'}</span>
                 </button>
               </div>
-              <button id="btn-mobile-filters" type="button" class="sm:hidden flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-800/90 hover:bg-zinc-700 border ${activeFilterCount > 0 || this.mobileFiltersOpen ? 'border-emerald-500/60 text-emerald-300' : 'border-zinc-700 text-zinc-300'} text-xs font-medium shrink-0 transition">
-                <span>Filter${activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}</span>
-                <span class="text-[10px] text-zinc-400">${this.mobileFiltersOpen ? '▲' : '▼'}</span>
+            </div>
+            <div class="hidden sm:flex items-center gap-2 shrink-0">
+              <button data-action="undo" id="btn-undo" type="button" ${this._undoing || !this.undoStack.length ? 'disabled' : ''} title="${esc(this.undoStack.length ? `Rückgängig: ${this.undoStack[this.undoStack.length - 1].label} (Strg+Z)` : 'Nichts zum Rückgängigmachen')}" class="${toolIdle} disabled:opacity-40 disabled:cursor-not-allowed">${this._undoing ? 'Rückgängig…' : (this.undoStack.length ? `↩ Rückgängig (${this.undoStack.length})` : '↩ Rückgängig')}</button>
+              <button data-action="reconcile" id="btn-reconcile-transfers" type="button" class="journal-action-btn h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium transition whitespace-nowrap inline-flex items-center">
+                Umbuchungen abgleichen
               </button>
             </div>
           </div>
-          <div class="hidden sm:flex flex-wrap gap-2 w-auto">
-            <button data-action="undo" id="btn-undo" type="button" ${this._undoing || !this.undoStack.length ? 'disabled' : ''} title="${esc(this.undoStack.length ? `Rückgängig: ${this.undoStack[this.undoStack.length - 1].label} (Strg+Z)` : 'Nichts zum Rückgängigmachen')}" class="journal-action-btn bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 disabled:cursor-not-allowed text-zinc-200 border border-zinc-700 text-sm font-medium px-3 py-2 rounded-lg transition">${this._undoing ? 'Rückgängig…' : (this.undoStack.length ? `↩ Rückgängig (${this.undoStack.length})` : '↩ Rückgängig')}</button>
-            ${this.hasRules ? `<button data-action="rules" id="btn-rules" class="journal-action-btn bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700 text-sm font-medium px-3 py-2 rounded-lg transition">Regeln (${this.rules.length})</button>` : ''}
-            <button data-action="paypal" id="btn-paypal" class="journal-action-btn bg-zinc-800 hover:bg-zinc-700 text-sky-300 border border-zinc-700 text-sm font-medium px-4 py-2 rounded-lg transition">
+
+          <div class="hidden sm:flex flex-wrap items-center gap-1.5 pt-2.5 mt-2.5 border-t border-zinc-800/80">
+            <button data-action="open-items" id="btn-open-items" type="button" class="${this.openItems ? toolActive : toolIdle}">
+              <span class="w-1.5 h-1.5 rounded-full ${unassignedCount > 0 ? 'bg-amber-400' : 'bg-emerald-400/70'}"></span>
+              <span>Offene Posten</span>
+            </button>
+            <button data-action="paypal" id="btn-paypal" type="button" class="${toolIdle}">
               PayPal / Amazon / DB / Myprotein
             </button>
-            <button data-action="deposit" id="btn-deposit" class="journal-action-btn bg-zinc-800 hover:bg-zinc-700 text-emerald-300 border border-zinc-700 text-sm font-medium px-3 py-2 rounded-lg transition">
+            <button data-action="deposit" id="btn-deposit" type="button" class="${toolIdle}">
               Pfand-Foto
             </button>
-            <button data-action="mass" id="btn-mass" class="journal-action-btn bg-zinc-800 hover:bg-zinc-700 ${this.mass.open ? 'text-white border-sky-600' : 'text-sky-300 border-zinc-700'} border text-sm font-medium px-3 py-2 rounded-lg transition">Massenzuordnung</button>
-            <button data-action="dedupe" id="btn-dedupe" class="journal-action-btn bg-zinc-800 hover:bg-zinc-700 ${this.dedupe ? 'text-white border-amber-500' : 'text-amber-300 border-zinc-700'} border text-sm font-medium px-3 py-2 rounded-lg transition">Dubletten prüfen</button>
-            <button data-action="reconcile" id="btn-reconcile-transfers" class="journal-action-btn bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium px-4 py-2 rounded-lg transition">
-              Umbuchungen abgleichen
-            </button>
+            <button data-action="mass" id="btn-mass" type="button" class="${this.mass.open ? toolActive : toolIdle}">Massenzuordnung</button>
+            ${this.hasRules ? `<button data-action="rules" id="btn-rules" type="button" class="${this.showRules ? toolActive : toolIdle}">Regeln (${this.rules.length})</button>` : ''}
+            <button data-action="dedupe" id="btn-dedupe" type="button" class="${this.dedupe ? `${toolBtn} bg-zinc-800 border-amber-500/60 text-amber-300` : toolIdle}">Dubletten prüfen</button>
           </div>
           <input id="pp-file" type="file" accept=".csv,.json,text/csv,application/json" class="hidden">
         </div>
@@ -2014,6 +2030,7 @@ export class JournalController {
         this.container.querySelector('#actions-menu-popover')?.classList.add('hidden');
         switch (btn.dataset.action) {
           case 'undo': this.undoLastAction().catch(e => this.onNotify('Rückgängig fehlgeschlagen: ' + (e.message || e))); break;
+          case 'open-items': openOpenItemsModal(this).catch(e => this.onNotify('Offene Posten konnten nicht geladen werden: ' + (e.message || e))); break;
           case 'rules': this.showRules = !this.showRules; this.renderList(); break;
           case 'paypal': ppFile?.click(); break;
           case 'deposit':
