@@ -1,7 +1,7 @@
 // payslipView.js – SAP-PDF-Import, Vorschau-Modal, Bank-Abgleich & Gehalts-Übersicht.
-import { callWithRetry } from './ledger.js?v=20261207-197';
-import { getAiConfig } from './aiSuggest.js?v=20261207-197';
-import { confirmDialog } from './confirmDialog.js?v=20261207-197';
+import { callWithRetry } from './ledger.js?v=20261207-198';
+import { getAiConfig } from './aiSuggest.js?v=20261207-198';
+import { confirmDialog } from './confirmDialog.js?v=20261207-198';
 
 const PDFJS_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
 const PDFJS_WORKER_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
@@ -62,6 +62,7 @@ async function extractPayslipWithAi(sanitizedText) {
       body: JSON.stringify({
         model: cfg.model,
         temperature: 0,
+        response_format: { type: 'json_object' },
         messages: [{ role: 'user', content: prompt }]
       })
     });
@@ -75,7 +76,7 @@ async function extractPayslipWithAi(sanitizedText) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { temperature: 0 }
+        generationConfig: { temperature: 0, responseMimeType: 'application/json' }
       })
     });
     if (!res.ok) throw new Error(`Gemini-Fehler (${res.status})`);
@@ -84,7 +85,11 @@ async function extractPayslipWithAi(sanitizedText) {
   }
 
   const cleaned = String(raw).trim().replace(/^```(?:json)?\s*/i, '').replace(/```$/i, '').trim();
-  return JSON.parse(cleaned);
+  const start = cleaned.indexOf('{');
+  const end = cleaned.lastIndexOf('}');
+  const jsonSlice = (start >= 0 && end > start ? cleaned.slice(start, end + 1) : cleaned)
+    .replace(/,\s*([}\]])/g, '$1');
+  return JSON.parse(jsonSlice);
 }
 
 export function createPayslipView(ctx) {
