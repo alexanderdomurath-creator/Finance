@@ -493,6 +493,8 @@
 
       acc.byMonth.push({
         period: p.period,
+        payslipId: p.id || null,
+        matchedDocumentId: p.matched_document_id || null,
         grossTotal: gTotal,
         totalTaxes: tSum,
         totalSv: sSum,

@@ -329,15 +329,19 @@ export class DashboardController {
       if (g.dataset.tipJournal) {
         try { jSpec = JSON.parse(g.dataset.tipJournal); } catch {}
       }
+      const docId = g.dataset.tipDocId || '';
+      const hasAction = Boolean(jSpec || docId);
+      const actionLabel = docId ? 'Beleg &amp; Positionen öffnen →' : 'Belege im Belegjournal →';
       tip.innerHTML = `<div class="font-medium text-zinc-200 mb-0.5">${esc(title)}</div>` +
         lines.map(l => `<div class="font-mono text-[11px] text-zinc-300">${esc(l)}</div>`).join('') +
-        (jSpec ? `<button type="button" data-tip-go class="mt-1.5 pt-1 border-t border-zinc-800 w-full text-left text-[11px] text-emerald-400 hover:text-emerald-300 underline font-medium cursor-pointer">Belege im Belegjournal →</button>` : '');
-      if (jSpec) {
+        (hasAction ? `<button type="button" data-tip-go class="mt-1.5 pt-1 border-t border-zinc-800 w-full text-left text-[11px] text-emerald-400 hover:text-emerald-300 underline font-medium cursor-pointer">${actionLabel}</button>` : '');
+      if (hasAction) {
         tip.querySelector('[data-tip-go]')?.addEventListener('click', (e) => {
           e.preventDefault();
           e.stopPropagation();
           tip.classList.add('hidden');
-          this.openJournalWithFilters(jSpec);
+          if (docId) this.onNavigate('tx', { docId });
+          else this.openJournalWithFilters(jSpec);
         });
       }
       tip.classList.remove('hidden');
@@ -346,10 +350,17 @@ export class DashboardController {
     tip.addEventListener('mouseenter', cancelHide);
     tip.addEventListener('mouseleave', scheduleHide);
     this.el.querySelectorAll('[data-tip-title]').forEach(g => {
+      const hasAction = Boolean(g.dataset.tipJournal || g.dataset.tipDocId);
       g.addEventListener('mouseenter', e => show(g, e.clientX, e.clientY));
-      g.addEventListener('mousemove', e => { if (!g.dataset.tipJournal) place(e.clientX, e.clientY); });
+      g.addEventListener('mousemove', e => { if (!hasAction) place(e.clientX, e.clientY); });
       g.addEventListener('mouseleave', scheduleHide);
-      if (g.dataset.tipJournal) {
+      if (g.dataset.tipDocId) {
+        g.addEventListener('click', e => {
+          if (e.target.closest('button, a, summary')) return;
+          tip.classList.add('hidden');
+          this.onNavigate('tx', { docId: g.dataset.tipDocId });
+        });
+      } else if (g.dataset.tipJournal) {
         g.addEventListener('click', e => {
           if (e.target.closest('button, a, summary')) return;
           try {
@@ -1094,7 +1105,41 @@ export class DashboardController {
 
     const sum = PS.summarizePayslips(this.payslips, range);
     const allSum = PS.summarizePayslips(this.payslips, null);
-    const trendMonths = allSum.byMonth.slice(-12);
+    const activeDocIds = new Set((this.docs || []).map(d => String(d.id)));
+    let inflows = null;
+    const resolvePayslipDocId = (p) => {
+      if (!p) return null;
+      if (p.matched_document_id && activeDocIds.has(String(p.matched_document_id))) {
+        return String(p.matched_document_id);
+      }
+      if (!PS.matchPayslipToDocuments || !this.docs?.length) return null;
+      if (!inflows) {
+        inflows = [];
+        for (const d of this.docs) {
+          const items = d.fin_document_items || [];
+          const bankItem = items.find(it => PAYMENT_ID.test(String(it.account_id || '')) && Number(it.amount) > 0);
+          if (!bankItem) continue;
+          const catItem = items.find(it => String(it.account_id || '') === '3000') || items.find(it => it !== bankItem);
+          inflows.push({
+            id: d.id,
+            posting_date: d.posting_date,
+            amount: Number(bankItem.amount),
+            text: d.fin_merchants?.name || '',
+            account_id: bankItem.account_id,
+            category_account_id: catItem ? catItem.account_id : ''
+          });
+        }
+      }
+      const match = PS.matchPayslipToDocuments(p, inflows);
+      return match?.matched && Math.abs(match.amtDiff || 0) <= 0.01 ? String(match.matched.id) : null;
+    };
+    const payslipById = new Map(this.payslips.filter(p => p?.id).map(p => [String(p.id), p]));
+    const trendMonths = allSum.byMonth.slice(-12).map(m => {
+      const p = (m.payslipId && payslipById.get(String(m.payslipId)))
+        || this.payslips.find(x => x.period === m.period)
+        || null;
+      return { ...m, docId: resolvePayslipDocId(p) };
+    });
     const inRangePayslips = this.payslips.filter((p) => {
       if (!p || !p.period) return false;
       if (range?.fromMonth && p.period < range.fromMonth) return false;
@@ -1196,7 +1241,9 @@ export class DashboardController {
         `SV:      ${eur(m.totalSv)}`,
         `Steuern: ${eur(m.totalTaxes)}`
       ].join('||');
-      return `<g class="cursor-pointer" data-tip-title="${esc(m.period)}" data-tip-lines="${esc(tipLines)}">
+      const docAttr = m.docId ? ` data-tip-doc-id="${esc(m.docId)}"` : '';
+      const cls = m.docId ? 'group/bar cursor-pointer' : 'cursor-default';
+      return `<g class="${cls}" data-tip-title="${esc(m.period)}" data-tip-lines="${esc(tipLines)}"${docAttr}>
         <rect x="${(padL + i * step).toFixed(1)}" y="${padT}" width="${step.toFixed(1)}" height="${plotH}" fill="transparent"/>
         <rect x="${x.toFixed(1)}" y="${yNet.toFixed(1)}" width="${barW.toFixed(1)}" height="${hNet.toFixed(1)}" rx="1.5" fill="#10b981"/>
         <rect x="${x.toFixed(1)}" y="${ySv.toFixed(1)}" width="${barW.toFixed(1)}" height="${hSv.toFixed(1)}" fill="#38bdf8"/>
