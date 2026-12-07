@@ -1,6 +1,6 @@
 // journalMassPanel.js – Massenzuordnung im Buchungsjournal nach Händler, Quellkonto, Zeitraum und Verwendungszweck
-import { confirmDialog } from './confirmDialog.js?v=20261207-215';
-import { makePicker } from './picker.js?v=20261207-215';
+import { confirmDialog } from './confirmDialog.js?v=20261207-220';
+import { makePicker } from './picker.js?v=20261207-220';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -99,6 +99,7 @@ export async function fetchMassItems(ctx, { merchantIds, sourceAccountIds, purpo
   const items = [];
   const docsById = new Map();
   for (const d of docs) {
+    if (window.FinPrivacy?.isVapeHidden() && window.FinPrivacy?.isVapeDoc(d)) continue;
     const docDate = String(d.posting_date || '').slice(0, 10);
     if (df && (!docDate || docDate < df)) continue;
     if (dt && (!docDate || docDate > dt)) continue;

@@ -57,7 +57,9 @@ export class ClosingWizardController {
     if (costRes.error) throw costRes.error;
     if (histRes.error) throw histRes.error;
 
-    this.accounts = accRes.data || [];
+    const rawAccs = accRes.data || [];
+    window.FinPrivacy?.setAccounts?.(rawAccs);
+    this.accounts = window.FinPrivacy?.filterAccounts ? window.FinPrivacy.filterAccounts(rawAccs) : rawAccs;
     this.costObjects = costRes.data || [];
     this.history = histRes.data || [];
   }

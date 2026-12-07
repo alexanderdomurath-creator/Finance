@@ -1,7 +1,7 @@
 // accountsView.js – Depot- & Kontenrahmen-Tab für Stash
-import { showDrilldown } from './drilldown.js?v=20261207-215';
-import { AI_DEFAULTS, getAiConfig } from './aiSuggest.js?v=20261207-215';
-import { saveTimelineSyncKeyToProfile, saveAiConfigToProfile, isProfileSyncAvailable } from './profile.js?v=20261207-215';
+import { showDrilldown } from './drilldown.js?v=20261207-220';
+import { AI_DEFAULTS, getAiConfig } from './aiSuggest.js?v=20261207-220';
+import { saveTimelineSyncKeyToProfile, saveAiConfigToProfile, isProfileSyncAvailable } from './profile.js?v=20261207-220';
 
 export function createAccountsView(ctx) {
   const { sb, $, esc, eur, CARD, INPUT, BTN, toast, fetchAll, loadAccounts, chat, openDocumentInJournal } = ctx;
@@ -120,7 +120,8 @@ async function renderAccounts() {
         .select('id, status, fin_document_items ( account_id, amount )')
         .neq('status', 'reversed')
     );
-    for (const d of docs) {
+    const visibleDocs = window.FinPrivacy?.filterDocs ? window.FinPrivacy.filterDocs(docs) : docs;
+    for (const d of visibleDocs) {
       for (const it of (d.fin_document_items || [])) {
         const amt = Number(it.amount || 0);
         balances.set(it.account_id, (balances.get(it.account_id) || 0) + amt);
@@ -132,9 +133,11 @@ async function renderAccounts() {
     console.warn('Salden konnten nicht berechnet werden:', e);
   }
 
+  const visibleAccounts = window.FinPrivacy?.filterAccounts ? window.FinPrivacy.filterAccounts(ctx.accounts) : ctx.accounts;
+
   // Sammelkonten (z. B. 1000) zeigen die Summe ihrer Unterkonten (rekursiv) plus eigene Buchungen
   const childrenOf = new Map();
-  for (const a of ctx.accounts) {
+  for (const a of visibleAccounts) {
     if (a.parent_id) {
       if (!childrenOf.has(a.parent_id)) childrenOf.set(a.parent_id, []);
       childrenOf.get(a.parent_id).push(a.id);
@@ -152,16 +155,16 @@ async function renderAccounts() {
     }
     rolled.set(id, net); rolledDr.set(id, dr); rolledCr.set(id, cr);
   };
-  ctx.accounts.forEach(a => rollup(a.id));
+  visibleAccounts.forEach(a => rollup(a.id));
   // Anzeige-Saldo in natürlicher Richtung: Aktiva/Aufwand = Soll − Haben, Passiva/Eigenkapital/Ertrag = Haben − Soll
   const creditNature = a => ['liability', 'equity', 'income'].includes(window.FinReport.classify(a));
   const CLS_LABEL = { asset: 'Aktiva', liability: 'Passiva', equity: 'Eigenkapital', income: 'Ertrag', expense: 'Aufwand', other: 'Sonstige' };
 
-  const existingClasses = [...new Set(ctx.accounts.map(a => a.account_class).filter(Boolean))];
+  const existingClasses = [...new Set(visibleAccounts.map(a => a.account_class).filter(Boolean))];
   const classList = existingClasses.length ? existingClasses : ['asset', 'liability', 'equity', 'income', 'expense'];
   const classOpts = classList.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
   const parentOpts = '<option value="">(kein Oberkonto)</option>' +
-    ctx.accounts.map(a => `<option value="${esc(a.id)}">${esc(a.id)} – ${esc(a.name)}</option>`).join('');
+    visibleAccounts.map(a => `<option value="${esc(a.id)}">${esc(a.id)} – ${esc(a.name)}</option>`).join('');
 
   const haveIds = new Set(ctx.accounts.map(a => String(a.id)));
   const missingKostenarten = KOSTENARTEN.filter(k => !haveIds.has(k.id));
@@ -202,7 +205,7 @@ async function renderAccounts() {
 
     <div class="${CARD}">
       <div class="flex justify-between items-center mb-3">
-        <h2 class="font-medium">Kontenrahmen (${ctx.accounts.length})</h2>
+        <h2 class="font-medium">Kontenrahmen (${visibleAccounts.length})</h2>
         <span class="text-xs text-zinc-500">Aus aktiven Belegen, Oberkonten inkl. Unterkonten · Saldo in natürlicher Richtung (Aktiva/Aufwand: Soll − Haben, Passiva/Eigenkapital/Ertrag: Haben − Soll)</span>
       </div>
       <div class="overflow-auto">
@@ -216,7 +219,7 @@ async function renderAccounts() {
             <th class="pb-2 pr-3 text-right">Saldo</th>
             <th class="pb-2 text-right">Aktion</th>
           </tr>
-          ${ctx.accounts.map(a => {
+          ${visibleAccounts.map(a => {
             const net = rolled.get(a.id) || 0;
             const bal = creditNature(a) ? -net : net;
             const dr = rolledDr.get(a.id) || 0, cr = rolledCr.get(a.id) || 0;

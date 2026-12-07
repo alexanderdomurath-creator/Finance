@@ -1,16 +1,16 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
-import { LedgerService, diag } from './ledger.js?v=20261207-215';
-import { BankImporter, BANK_PROFILES } from './importer.js?v=20261207-215';
-import { JournalController } from './journalView.js?v=20261207-215';
-import { DashboardController } from './dashboard.js?v=20261207-215';
-import { StatementsController } from './statements.js?v=20261207-215';
-import { CostObjectController } from './costObjects.js?v=20261207-215';
-import { AssetsController } from './assetsView.js?v=20261207-215';
-import { CarbonController } from './carbonView.js?v=20261207-215';
-import { ChatController } from './chatView.js?v=20261207-215';
-import { loadUserProfile, clearProfileLocalCache } from './profile.js?v=20261207-215';
-import { createImportView } from './importView.js?v=20261207-215';
-import { createAccountsView } from './accountsView.js?v=20261207-215';
+import { LedgerService, diag } from './ledger.js?v=20261207-220';
+import { BankImporter, BANK_PROFILES } from './importer.js?v=20261207-220';
+import { JournalController } from './journalView.js?v=20261207-220';
+import { DashboardController } from './dashboard.js?v=20261207-220';
+import { StatementsController } from './statements.js?v=20261207-220';
+import { CostObjectController } from './costObjects.js?v=20261207-220';
+import { AssetsController } from './assetsView.js?v=20261207-220';
+import { CarbonController } from './carbonView.js?v=20261207-220';
+import { ChatController } from './chatView.js?v=20261207-220';
+import { loadUserProfile, clearProfileLocalCache } from './profile.js?v=20261207-220';
+import { createImportView } from './importView.js?v=20261207-220';
+import { createAccountsView } from './accountsView.js?v=20261207-220';
 
 const APP_VERSION = 'v20261206-156';
 
@@ -32,11 +32,29 @@ const BTN = 'stash-brand-grad font-semibold rounded-xl px-3.5 py-2 text-sm trans
 const SALARY_PRIVACY_KEY = 'stash.hideSalary.v1';
 let hideSalary = false;
 try { hideSalary = localStorage.getItem(SALARY_PRIVACY_KEY) === '1'; } catch {}
+const VAPE_PRIVACY_KEY = 'stash.hideVape.v1';
+let hideVape = false;
+try { hideVape = localStorage.getItem(VAPE_PRIVACY_KEY) === '1'; } catch {}
+let vapeAccountIds = new Set(['4550']);
+const isVapeName = (name = '') => /\bvape\b/i.test(String(name || ''));
+const isVapeAccount = (id, name = '') => isVapeName(name) || vapeAccountIds.has(String(id || ''));
+const isVapeDoc = (doc) => Array.isArray(doc?.fin_document_items) && doc.fin_document_items.some(it => isVapeAccount(it?.account_id, it?.account_name));
+
 window.FinPrivacy = {
   MASK: '•••• €',
   isSalaryHidden: () => hideSalary,
   isSalaryAccount: (id, name = '') => String(id || '') === '3000' || /\b(?:lohn|gehalt)\b/i.test(String(name || '')),
-  isSalaryDoc: (doc) => Array.isArray(doc?.fin_document_items) && doc.fin_document_items.some(it => String(it?.account_id || '') === '3000')
+  isSalaryDoc: (doc) => Array.isArray(doc?.fin_document_items) && doc.fin_document_items.some(it => String(it?.account_id || '') === '3000'),
+  isVapeHidden: () => hideVape,
+  isVapeAccount,
+  isVapeDoc,
+  getVapeAccountIds: () => [...vapeAccountIds],
+  setAccounts: (accs = []) => {
+    const ids = new Set((accs || []).filter(a => isVapeName(a?.name)).map(a => String(a.id)));
+    vapeAccountIds = ids.size ? ids : new Set(['4550']);
+  },
+  filterAccounts: (accs = []) => hideVape ? (accs || []).filter(a => !isVapeAccount(a?.id, a?.name)) : (accs || []),
+  filterDocs: (docs = []) => hideVape ? (docs || []).filter(d => !isVapeDoc(d)) : (docs || [])
 };
 
 function toast(msg) {
@@ -115,7 +133,7 @@ function handleReportNavigate(tab, navOpts) {
 
 const dashboard = new DashboardController(sb, toast, handleReportNavigate);
 const statements = new StatementsController(sb, toast, handleReportNavigate);
-const chat = new ChatController(sb, toast, () => accounts);
+const chat = new ChatController(sb, toast, () => window.FinPrivacy.filterAccounts(accounts));
 
 let accounts = [];
 const VALID_TABS = new Set(['dash', 'import', 'tx', 'depot', 'assets', 'statements', 'co', 'co2', 'closing', 'accounts']);
@@ -175,6 +193,30 @@ $('btn-salary-privacy')?.addEventListener('click', () => {
   if (!$('view-main')?.classList.contains('hidden')) render();
 });
 updateSalaryPrivacyBtn();
+
+function updateVapePrivacyBtn() {
+  const btn = $('btn-vape-privacy');
+  if (!btn) return;
+  btn.setAttribute('aria-checked', String(hideVape));
+  btn.classList.toggle('bg-emerald-600/80', hideVape);
+  btn.classList.toggle('border-emerald-500/60', hideVape);
+  btn.classList.toggle('bg-zinc-800', !hideVape);
+  btn.classList.toggle('border-zinc-700', !hideVape);
+  const thumb = btn.querySelector('[data-vape-thumb]');
+  if (thumb) {
+    thumb.style.transform = hideVape ? 'translateX(14px)' : 'translateX(2px)';
+    thumb.classList.toggle('bg-white', hideVape);
+    thumb.classList.toggle('bg-zinc-400', !hideVape);
+  }
+}
+
+$('btn-vape-privacy')?.addEventListener('click', () => {
+  hideVape = !hideVape;
+  try { localStorage.setItem(VAPE_PRIVACY_KEY, hideVape ? '1' : '0'); } catch {}
+  updateVapePrivacyBtn();
+  if (!$('view-main')?.classList.contains('hidden')) render();
+});
+updateVapePrivacyBtn();
 
 const THEME_STORAGE_KEY = 'stash.theme.v1';
 const SUN_SVG = '<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>';
@@ -261,6 +303,7 @@ async function showSession(session) {
   $('bottom-nav')?.classList.toggle('hidden', !session);
   $('userbox').textContent = session ? session.user.email : 'Menü';
   $('btn-salary-privacy')?.classList.toggle('hidden', !session);
+  $('vape-privacy-row')?.classList.toggle('hidden', !session);
   $('header-menu-auth')?.classList.toggle('hidden', !session);
   if ($('header-menu-email')) $('header-menu-email').textContent = session ? session.user.email : '';
   closeHeaderMenu();
@@ -661,6 +704,7 @@ async function loadAccounts() {
   const { data, error } = await sb.from('fin_accounts').select('*').order('id');
   if (error) return toast('Konten laden fehlgeschlagen: ' + error.message);
   accounts = data || [];
+  window.FinPrivacy.setAccounts(accounts);
 }
 
 async function fetchAll(buildQuery) {
@@ -747,7 +791,7 @@ async function renderClosing() {
   const root = $('tab-content');
   try {
     if (!closingWizard) {
-      const { ClosingWizardController } = await import('./closingWizard.js?v=20261207-215');
+      const { ClosingWizardController } = await import('./closingWizard.js?v=20261207-220');
       closingWizard = new ClosingWizardController(sb, { toast, esc, eur });
     }
     await closingWizard.init(root);

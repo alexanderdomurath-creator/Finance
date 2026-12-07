@@ -1,5 +1,5 @@
 // statements.js – Vollständige Bilanz & GuV für Stash (liest nur, bucht nichts). Rechenlogik: report.js (window.FinReport).
-import { showDrilldown } from './drilldown.js?v=20261207-215';
+import { showDrilldown } from './drilldown.js?v=20261207-220';
 const R = window.FinReport;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
@@ -157,14 +157,16 @@ export class StatementsController {
   }
 
   render() {
-    const minDate = this.docs.reduce((m, d) => (!m || d.posting_date < m ? d.posting_date : m), null);
+    const docs = window.FinPrivacy?.filterDocs ? window.FinPrivacy.filterDocs(this.docs || []) : (this.docs || []);
+    const accounts = window.FinPrivacy?.filterAccounts ? window.FinPrivacy.filterAccounts(this.accounts || []) : (this.accounts || []);
+    const minDate = docs.reduce((m, d) => (!m || d.posting_date < m ? d.posting_date : m), null);
     const range = R.periodRange(this.kind, this.anchor, minDate);
     const prevRange = R.previousRange(range);
-    const pnl = R.incomeStatement(this.docs, this.accounts, range);
-    const prevPnl = prevRange ? R.incomeStatement(this.docs, this.accounts, prevRange) : null;
+    const pnl = R.incomeStatement(docs, accounts, range);
+    const prevPnl = prevRange ? R.incomeStatement(docs, accounts, prevRange) : null;
     const realParam = this.includeRealAssets ? this.realAssets : null;
-    const bs = R.balanceSheet(this.docs, this.accounts, range.to, realParam);
-    const prevBs = prevRange ? R.balanceSheet(this.docs, this.accounts, prevRange.to, realParam) : null;
+    const bs = R.balanceSheet(docs, accounts, range.to, realParam);
+    const prevBs = prevRange ? R.balanceSheet(docs, accounts, prevRange.to, realParam) : null;
 
     const prevIncMap = prevPnl ? new Map(prevPnl.incomeRows.map(r => [r.id, r.amount])) : null;
     const prevExpMap = prevPnl ? new Map(prevPnl.expenseRows.map(r => [r.id, r.amount])) : null;
@@ -338,7 +340,7 @@ export class StatementsController {
     const clrBtn = this.el.querySelector('#stmt-open-4990');
     if (clrBtn) clrBtn.onclick = () => this.onNavigate('tx', { filter: 'open' });
 
-    const accMap = R.accountMap(this.accounts);
+    const accMap = R.accountMap(accounts);
     this.el.querySelectorAll('[data-acc-id]').forEach(b => {
       b.onclick = () => {
         const id = b.dataset.accId;

@@ -1,5 +1,5 @@
 // dashboard.js – Dashboard & Reporting für Stash (liest nur, bucht nichts). Rechenlogik: report.js (window.FinReport).
-import { showDrilldown } from './drilldown.js?v=20261207-215';
+import { showDrilldown } from './drilldown.js?v=20261207-220';
 const R = window.FinReport;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
@@ -129,8 +129,9 @@ export class DashboardController {
 
   // ---------- Darstellung ----------
   render() {
-    const docs = this.docs || [];
-    const map = R.accountMap(this.accounts);
+    const docs = window.FinPrivacy?.filterDocs ? window.FinPrivacy.filterDocs(this.docs || []) : (this.docs || []);
+    const accounts = window.FinPrivacy?.filterAccounts ? window.FinPrivacy.filterAccounts(this.accounts || []) : (this.accounts || []);
+    const map = R.accountMap(accounts);
     const minDate = docs.length ? docs.reduce((m, d) => (d.posting_date < m ? d.posting_date : m), docs[0].posting_date) : null;
     const range = R.periodRange(this.kind, this.anchor, minDate);
     const prev = R.previousRange(range);
@@ -382,7 +383,8 @@ export class DashboardController {
 
   /** Belege hinter einer Kostenart (optional gefiltert auf eine Kostenstelle oder einen Innenauftrag). */
   drillAcc(accountId, costObjectId = null) {
-    const map = R.accountMap(this.accounts);
+    const accounts = window.FinPrivacy?.filterAccounts ? window.FinPrivacy.filterAccounts(this.accounts || []) : (this.accounts || []);
+    const map = R.accountMap(accounts);
     const acc = map.get(String(accountId));
     const accTitle = acc ? `${acc.id} · ${acc.name}` : String(accountId);
     if (costObjectId) {
@@ -418,7 +420,7 @@ export class DashboardController {
       title: 'Ohne Kontierung',
       subtitle: `Unkontierte Aufwandspositionen · ${sub}`,
       uncoded: true,
-      accounts: R.accountMap(this.accounts),
+      accounts: R.accountMap(window.FinPrivacy?.filterAccounts ? window.FinPrivacy.filterAccounts(this.accounts || []) : (this.accounts || [])),
       range,
       onSelectDoc: (docId) => this.onNavigate('tx', { docId }),
       onOpenJournal: () => {
@@ -443,7 +445,7 @@ export class DashboardController {
     showDrilldown(this.sb, {
       title: `${co.code} · ${co.name}`,
       subtitle: `Aufwandsbelege · ${sub}${ids.length > 1 ? ' · inkl. Innenaufträge' : ''}`,
-      costObjectIds: ids, accounts: R.accountMap(this.accounts), range: period,
+      costObjectIds: ids, accounts: R.accountMap(window.FinPrivacy?.filterAccounts ? window.FinPrivacy.filterAccounts(this.accounts || []) : (this.accounts || [])), range: period,
       onSelectDoc: (docId) => this.onNavigate('tx', { docId })
     });
   }

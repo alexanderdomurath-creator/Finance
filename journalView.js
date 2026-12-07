@@ -1,12 +1,12 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { confirmDialog } from './confirmDialog.js?v=20261207-215';
-import { makePicker } from './picker.js?v=20261207-215';
-import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch } from './journalDetailMatcher.js?v=20261207-215';
-import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261207-215';
-import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261207-215';
-import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261207-215';
-import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl } from './journalSplitModal.js?v=20261207-215';
-import { openDepositModal } from './depositModal.js?v=20261207-215';
+import { confirmDialog } from './confirmDialog.js?v=20261207-220';
+import { makePicker } from './picker.js?v=20261207-220';
+import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch } from './journalDetailMatcher.js?v=20261207-220';
+import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261207-220';
+import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261207-220';
+import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261207-220';
+import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl } from './journalSplitModal.js?v=20261207-220';
+import { openDepositModal } from './depositModal.js?v=20261207-220';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v2';
@@ -585,7 +585,9 @@ export class JournalController {
       .select('*')
       .order('id');
     if (error) throw error;
-    this.accounts = (data || []).filter(a => a.is_active !== false);
+    const activeAccs = (data || []).filter(a => a.is_active !== false);
+    window.FinPrivacy?.setAccounts?.(data || []);
+    this.accounts = window.FinPrivacy?.filterAccounts ? window.FinPrivacy.filterAccounts(activeAccs) : activeAccs;
   }
 
   hasActiveSearch() {
@@ -711,7 +713,7 @@ export class JournalController {
 
   applyFilters(updateDom = true) {
     this.renderLimit = RENDER_CHUNK_SIZE;
-    let docs = this.rawDocuments;
+    let docs = window.FinPrivacy?.filterDocs ? window.FinPrivacy.filterDocs(this.rawDocuments) : this.rawDocuments;
     if (window.FinParse?.filterDocumentsByCostObjects) {
       docs = window.FinParse.filterDocumentsByCostObjects(docs, this.filters, this.costObjects, (id) => this.isPaymentAccount(id));
     }
@@ -775,8 +777,9 @@ export class JournalController {
   }
 
   getYearOptions() {
+    const visibleRaw = window.FinPrivacy?.filterDocs ? window.FinPrivacy.filterDocs(this.rawDocuments) : this.rawDocuments;
     const years = new Set(
-      this.rawDocuments.map(d => String(this.getDisplayDate(d) || '').slice(0, 4)).filter(y => /^\d{4}$/.test(y))
+      visibleRaw.map(d => String(this.getDisplayDate(d) || '').slice(0, 4)).filter(y => /^\d{4}$/.test(y))
     );
     const cur = Array.isArray(this.filters.year) ? this.filters.year : (this.filters.year ? [this.filters.year] : []);
     for (const y of cur) if (y) years.add(String(y));

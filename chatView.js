@@ -1,6 +1,6 @@
 // chatView.js – Schwebender Stash-Chat mit Live-Zugriff auf public.timeline_visits & Hauptbuch
-import { getAiConfig, AI_DEFAULTS } from './aiSuggest.js?v=20261207-215';
-import { saveTimelineSyncKeyToProfile } from './profile.js?v=20261207-215';
+import { getAiConfig, AI_DEFAULTS } from './aiSuggest.js?v=20261207-220';
+import { saveTimelineSyncKeyToProfile } from './profile.js?v=20261207-220';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -637,6 +637,9 @@ export class ChatController {
     const maxRows = Math.max(1, Math.min(60, Number(limit) || 25));
     const needle = String(query || '').trim().toLowerCase();
     const accFilter = String(account_id || '').trim();
+    if (accFilter && window.FinPrivacy?.isVapeHidden() && window.FinPrivacy?.isVapeAccount(accFilter, accMap.get(accFilter) || '')) {
+      return { totalMatched: 0, truncated: false, documents: [] };
+    }
 
     const buildQuery = () => {
       let q = this.sb
@@ -668,7 +671,8 @@ export class ChatController {
       }
     }
 
-    const filtered = (data || []).filter(doc => {
+    const visibleData = window.FinPrivacy?.filterDocs ? window.FinPrivacy.filterDocs(data || []) : (data || []);
+    const filtered = visibleData.filter(doc => {
       const merchant = doc.fin_merchants?.name || '';
       const items = doc.fin_document_items || [];
       if (accFilter && !items.some(it => String(it.account_id) === accFilter)) return false;
@@ -726,7 +730,8 @@ export class ChatController {
     const byAcc = new Map();
     const byMerchant = new Map();
 
-    for (const doc of data || []) {
+    const visibleData = window.FinPrivacy?.filterDocs ? window.FinPrivacy.filterDocs(data || []) : (data || []);
+    for (const doc of visibleData) {
       const merchant = doc.fin_merchants?.name || '(ohne Händler)';
       for (const it of doc.fin_document_items || []) {
         const id = String(it.account_id || '');

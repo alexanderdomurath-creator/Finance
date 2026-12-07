@@ -191,7 +191,7 @@
     * { scrollbar-width: thin; scrollbar-color: #3f3f46 transparent; }
   </style>
   <link rel="preconnect" href="https://odaxtofsxgzptrmwmpge.supabase.co" crossorigin>
-  <link rel="stylesheet" href="styles.css?v=20261207-215">
+  <link rel="stylesheet" href="styles.css?v=20261207-220">
 </head>
 <body class="bg-zinc-950 text-zinc-200 min-h-screen">
   <header class="stash-header sticky top-0 z-40 border-b">
@@ -232,6 +232,13 @@
               <span>Version</span>
               <span id="appVersionBadge" class="font-mono text-zinc-400"></span>
             </div>
+            <div id="vape-privacy-row" class="hidden px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11px] text-zinc-500 opacity-65 hover:opacity-100 transition-opacity border-t border-zinc-800/50 mt-0.5">
+              <span class="select-none">VAPE ausblenden</span>
+              <button type="button" id="btn-vape-privacy" role="switch" aria-checked="false" aria-label="Kostenart VAPE und zugehörige Buchungen ausblenden" title="Buchungen und Kostenart VAPE in allen Ansichten ausblenden"
+                class="relative inline-flex items-center shrink-0 w-7 h-4 rounded-full bg-zinc-800 border border-zinc-700 transition-colors cursor-pointer">
+                <span data-vape-thumb class="inline-block w-2.5 h-2.5 rounded-full bg-zinc-400 transition-transform" style="transform:translateX(2px)"></span>
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -270,21 +277,21 @@
   </nav>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
-  <script src="parse.js?v=20261207-215"></script>
-  <script src="report.js?v=20261207-215"></script>
-  <script src="paypal.js?v=20261207-215"></script>
-  <script src="amazon.js?v=20261207-215"></script>
-  <script src="myprotein.js?v=20261207-215"></script>
-  <script src="bahn.js?v=20261207-215"></script>
-  <script src="booking.js?v=20261207-215"></script>
-  <script src="detailProviders.js?v=20261207-215"></script>
-  <script src="rules.js?v=20261207-215"></script>
-  <script src="suggest.js?v=20261207-215"></script>
-  <script src="assets.js?v=20261207-215"></script>
-  <script src="carbon.js?v=20261207-215"></script>
-  <script src="timeline.js?v=20261207-215"></script>
-  <script src="payslip.js?v=20261207-215"></script>
-  <script type="module" src="app.js?v=20261207-215"></script>
+  <script src="parse.js?v=20261207-220"></script>
+  <script src="report.js?v=20261207-220"></script>
+  <script src="paypal.js?v=20261207-220"></script>
+  <script src="amazon.js?v=20261207-220"></script>
+  <script src="myprotein.js?v=20261207-220"></script>
+  <script src="bahn.js?v=20261207-220"></script>
+  <script src="booking.js?v=20261207-220"></script>
+  <script src="detailProviders.js?v=20261207-220"></script>
+  <script src="rules.js?v=20261207-220"></script>
+  <script src="suggest.js?v=20261207-220"></script>
+  <script src="assets.js?v=20261207-220"></script>
+  <script src="carbon.js?v=20261207-220"></script>
+  <script src="timeline.js?v=20261207-220"></script>
+  <script src="payslip.js?v=20261207-220"></script>
+  <script type="module" src="app.js?v=20261207-220"></script>
   
 <!-- Split- & Kategorisierungs-Modal -->
 <div id="doc-modal" class="fixed inset-0 z-50 hidden bg-black/80 backdrop-blur-sm flex stash-modal-backdrop justify-center">

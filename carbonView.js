@@ -1,7 +1,7 @@
 // carbonView.js – Tab „CO₂e“: CO₂-Cockpit (Sektor, Kostenträger, Status, Quelle, Verlauf), Rechner & Ledger
-import { confirmDialog } from './confirmDialog.js?v=20261207-215';
-import { makePicker, closePicker } from './picker.js?v=20261207-215';
-import { carbonCardMixins, SOURCE_BADGES } from './carbonCards.js?v=20261207-215';
+import { confirmDialog } from './confirmDialog.js?v=20261207-220';
+import { makePicker, closePicker } from './picker.js?v=20261207-220';
+import { carbonCardMixins, SOURCE_BADGES } from './carbonCards.js?v=20261207-220';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const numFmt = (n, d = 1) => Number(n || 0).toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -142,7 +142,7 @@ export class CarbonController {
     this.entries = ledRes.data || [];
     this.factors = facRes.data || [];
     this.costObjects = coRes.data || [];
-    this.financeDocs = docRes.data || [];
+    this.financeDocs = window.FinPrivacy?.filterDocs ? window.FinPrivacy.filterDocs(docRes.data || []) : (docRes.data || []);
     this.loadedAt = new Date();
   }
 
