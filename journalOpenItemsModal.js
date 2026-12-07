@@ -390,8 +390,12 @@ async function fetchRelevantOpenItemDocs(ctx) {
   return [...byId.values()];
 }
 
-export async function openOpenItemsModal(ctx, { force = false } = {}) {
+export async function openOpenItemsModal(ctx, { force = false, state = null } = {}) {
   if (ctx._loadingOpenItems) return;
+
+  const prevCat = state?.category ?? ctx.openItems?.category ?? 'all';
+  const prevStatus = state?.statusFilter ?? ctx.openItems?.statusFilter ?? 'all';
+  const prevSearch = state?.search ?? ctx.openItems?.search ?? '';
 
   const hasFullLocal = !force
     && ctx.loadLimit === 'all'
@@ -407,9 +411,9 @@ export async function openOpenItemsModal(ctx, { force = false } = {}) {
     entries: localClassified.entries,
     docById: localClassified.docById,
     summary: summarizeCategories(localClassified.entries),
-    category: ctx.openItems?.category || 'all',
-    statusFilter: ctx.openItems?.statusFilter || 'all',
-    search: ctx.openItems?.search || ''
+    category: prevCat,
+    statusFilter: prevStatus,
+    search: prevSearch
   };
   renderOpenItemsModal(ctx);
 
@@ -546,6 +550,11 @@ function bindOpenItemsRowEvents(ctx, modal) {
     const openDoc = () => {
       const doc = ctx.openItems?.docById?.get(String(row.dataset.oiOpen));
       if (!doc) return;
+      ctx.returnToOpenItems = {
+        category: ctx.openItems.category || 'all',
+        statusFilter: ctx.openItems.statusFilter || 'all',
+        search: ctx.openItems.search || ''
+      };
       closeOpenItemsModal(ctx);
       ctx.openModal(doc);
     };
