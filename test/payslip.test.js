@@ -76,4 +76,12 @@ const diff = PS.diffWithPrevious(parsed, prev);
 assert.strictEqual(diff.dGross, 500);
 assert.strictEqual(diff.dNet, 350);
 
+// 7) Zeitraum-Aggregation für Dashboard
+const sum = PS.summarizePayslips([parsed, prev], { fromMonth: '2026-10', toMonth: '2026-11' });
+assert.strictEqual(sum.count, 2);
+assert.strictEqual(sum.grossTotal, 9500);
+assert.strictEqual(sum.netPayout, 5604);
+assert.strictEqual(sum.byMonth.length, 2);
+assert.strictEqual(sum.byMonth[0].period, '2026-10');
+
 console.log('payslip: alle Tests ok');

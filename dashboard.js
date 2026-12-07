@@ -31,6 +31,7 @@ export class DashboardController {
     this.docs = null;
     this.costObjects = [];
     this.realAssets = [];
+    this.payslips = [];
     try { this.includeRealAssets = localStorage.getItem('stash_dash_include_real_assets_v1') === '1'; }
     catch { this.includeRealAssets = false; }
     try { this.collapsed = new Set(JSON.parse(localStorage.getItem('stash_dash_collapsed_v1') || '[]')); }
@@ -60,6 +61,8 @@ export class DashboardController {
     this.hasCo = !coErr;
     const { data: assetRows, error: assetErr } = await this.sb.from('fin_assets').select('*');
     this.realAssets = assetErr ? (window.FinAssets?.readAssetsFromStorage() || []) : (assetRows || []);
+    const { data: psRows, error: psErr } = await this.sb.from('fin_payslips').select('*').order('period', { ascending: false });
+    this.payslips = psErr ? [] : (psRows || []);
     const coCols = this.hasCo ? ', cost_object_id, accrual_months' : '';
     for (let from = 0; ; from += 1000) {
       const { data, error } = await this.sb
@@ -146,6 +149,7 @@ export class DashboardController {
     const anchors = [
       ['sec:db', 'Deckungsbeitrag'],
       ['sec:chart', 'Monatschart'],
+      ['sec:payslip', 'Brutto & Gehalt'],
       ...(coCardHtml ? [['sec:co', 'Kontierung']] : []),
       ['sec:cat', 'Kostenarten'],
       ['sec:merchants', 'Top-Händler'],
@@ -214,6 +218,8 @@ export class DashboardController {
           }
         )}
 
+        ${this.payslipCard(range)}
+
         ${coCardHtml}
 
         <div class="grid lg:grid-cols-2 gap-4 items-start">
@@ -263,6 +269,7 @@ export class DashboardController {
       this.drillAcc(accId, coId);
     });
     this.el.querySelector('#dash-clearing')?.addEventListener('click', () => this.onNavigate('tx', 'unassigned'));
+    this.el.querySelector('#dash-goto-import-payslip')?.addEventListener('click', () => this.onNavigate('import'));
     this.el.querySelector('#dash-uncoded')?.addEventListener('click', () => this.drillUncoded(range));
     this.el.querySelector('#dash-reload').onclick = () => this.reload().catch(e => this.toast('Laden fehlgeschlagen: ' + (e.message || e)));
     this.el.querySelector('#dash-csv-matrix').onclick = () => {
@@ -1055,6 +1062,106 @@ export class DashboardController {
     if (!rows.length) return '<p class="text-sm text-zinc-500">Keine Kontostände vorhanden.</p>';
     return `<div class="grid sm:grid-cols-2 gap-x-6 divide-y sm:divide-y-0 divide-zinc-800/80">${rows.map(r => `<div class="flex justify-between gap-2 py-1.5 text-sm"><span class="truncate text-zinc-200"><span class="font-mono text-xs text-zinc-500">${esc(r.id)}</span> ${esc(r.name)}${r.id === R.EMBER_ACCOUNT ? ' <span class="text-xs text-zinc-500">(offene Bons)</span>' : ''}</span><span class="font-mono shrink-0 ${r.v < 0 ? 'text-amber-400' : 'text-zinc-100'}">${eur(r.v)}</span></div>`).join('')}</div>
       <p class="text-xs text-zinc-500 mt-2">Salden entstehen nur aus importierten Belegen – Anfangsbestände vor dem ersten Import fehlen, falls nicht gebucht.</p>`;
+  }
+
+  payslipCard(range) {
+    const PS = window.FinPayslip;
+    if (!PS || !this.payslips.length) {
+      return this.collapsibleCard(
+        'sec:payslip',
+        '<h3 class="font-medium text-zinc-100">Gehalt &amp; Brutto-Netto</h3>',
+        `<div class="flex flex-wrap items-center justify-between gap-3 text-xs text-zinc-400">
+          <span>Noch keine SAP-Gehaltsabrechnungen erfasst. Im Import-Tab kannst du PDFs lokal einlesen und mit Konto 3000 abgleichen.</span>
+          <button type="button" id="dash-goto-import-payslip" class="px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 shrink-0">SAP-PDF importieren →</button>
+        </div>`
+      );
+    }
+
+    const sum = PS.summarizePayslips(this.payslips, range);
+    const allSum = PS.summarizePayslips(this.payslips, null);
+    const trendMonths = allSum.byMonth.slice(-12);
+
+    const body = !sum.count
+      ? `<div class="space-y-3">
+          <p class="text-xs text-zinc-400">Keine Gehaltsabrechnung im Zeitraum <b class="text-zinc-200">${esc(range.label)}</b> (${this.payslips.length} Abrechnung${this.payslips.length === 1 ? '' : 'en'} insgesamt vorhanden).</p>
+          ${this.payslipChart(trendMonths)}
+        </div>`
+      : `<div class="space-y-4">
+          <div class="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+            ${this.tile('Gesamt-Brutto', eur(sum.grossTotal), 'text-zinc-100', sum.grossBonus > 0 ? `inkl. ${eur0(sum.grossBonus)} Bonus` : `${sum.count} Abrechnung${sum.count === 1 ? '' : 'en'}`)}
+            ${this.tile('Steuern', eur(sum.totalTaxes), 'text-amber-400', `${sum.effectiveTaxRate.toFixed(1).replace('.', ',')} % vom Brutto`)}
+            ${this.tile('Sozialabgaben', eur(sum.totalSv), 'text-sky-400', `${sum.effectiveSvRate.toFixed(1).replace('.', ',')} % vom Brutto`)}
+            ${this.tile('Auszahlung (Netto)', eur(sum.netPayout), 'text-emerald-400', `${sum.netRate.toFixed(1).replace('.', ',')} % Netto-Quote`)}
+          </div>
+
+          ${sum.grossTotal > 0 ? `
+          <div class="space-y-2">
+            <div class="h-3 w-full rounded-full overflow-hidden bg-zinc-950 border border-zinc-800 flex">
+              <div class="bg-emerald-500 h-full" style="width:${Math.max(0, (sum.netPayout / sum.grossTotal) * 100).toFixed(1)}%" title="Netto ${eur(sum.netPayout)}"></div>
+              <div class="bg-sky-400 h-full" style="width:${Math.max(0, (sum.totalSv / sum.grossTotal) * 100).toFixed(1)}%" title="SV ${eur(sum.totalSv)}"></div>
+              <div class="bg-amber-400 h-full" style="width:${Math.max(0, (sum.totalTaxes / sum.grossTotal) * 100).toFixed(1)}%" title="Steuern ${eur(sum.totalTaxes)}"></div>
+            </div>
+            <div class="grid sm:grid-cols-2 gap-x-6 gap-y-1 text-xs pt-1">
+              <div class="flex justify-between py-1 border-b border-zinc-800/70"><span class="text-zinc-400">Grundgehalt</span><span class="font-mono text-zinc-200">${eur(sum.grossBase)}</span></div>
+              <div class="flex justify-between py-1 border-b border-zinc-800/70"><span class="text-zinc-400">Lohnsteuer / Soli / KiSt</span><span class="font-mono text-amber-300">−${eur(sum.totalTaxes)}</span></div>
+              ${sum.grossBonus > 0 ? `<div class="flex justify-between py-1 border-b border-zinc-800/70"><span class="text-zinc-400">Bonus / Sonderzahlung</span><span class="font-mono text-zinc-200">${eur(sum.grossBonus)}</span></div>` : ''}
+              <div class="flex justify-between py-1 border-b border-zinc-800/70"><span class="text-zinc-400">KV / RV / AV / PV</span><span class="font-mono text-sky-300">−${eur(sum.totalSv)}</span></div>
+              ${sum.grossBenefit > 0 ? `<div class="flex justify-between py-1 border-b border-zinc-800/70"><span class="text-zinc-400">Geldwerter Vorteil</span><span class="font-mono text-zinc-200">${eur(sum.grossBenefit)}</span></div>` : ''}
+              ${sum.otherDeductions > 0 || sum.otherAdditions > 0 ? `<div class="flex justify-between py-1 border-b border-zinc-800/70"><span class="text-zinc-400">Sonstige Abzüge / Zuschüsse</span><span class="font-mono text-zinc-300">${eur(sum.otherAdditions - sum.otherDeductions)}</span></div>` : ''}
+            </div>
+          </div>` : ''}
+
+          ${trendMonths.length > 1 ? `<div><div class="text-xs text-zinc-400 mb-2">Brutto-Netto-Verlauf (${trendMonths.length} Monate)</div>${this.payslipChart(trendMonths)}</div>` : ''}
+        </div>`;
+
+    return this.collapsibleCard(
+      'sec:payslip',
+      '<h3 class="font-medium text-zinc-100">Gehalt &amp; Brutto-Netto</h3>',
+      body,
+      {
+        rightHtml: `<div class="flex items-center gap-3 text-xs text-zinc-400">
+          <span class="flex items-center gap-1"><i class="inline-block w-2.5 h-2.5 rounded-sm bg-emerald-500"></i>Netto</span>
+          <span class="flex items-center gap-1"><i class="inline-block w-2.5 h-2.5 rounded-sm bg-sky-400"></i>SV</span>
+          <span class="flex items-center gap-1"><i class="inline-block w-2.5 h-2.5 rounded-sm bg-amber-400"></i>Steuern</span>
+          <button type="button" id="dash-goto-import-payslip" class="text-emerald-400 hover:underline ml-1">+ PDF</button>
+        </div>`
+      }
+    );
+  }
+
+  payslipChart(byMonth) {
+    if (!byMonth || !byMonth.length) return '';
+    const max = Math.max(1, ...byMonth.map(m => m.grossTotal));
+    const W = 680, H = 140, padL = 46, padB = 22, padT = 8;
+    const plotW = W - padL - 8, plotH = H - padB - padT;
+    const step = plotW / byMonth.length;
+    const barW = Math.min(34, Math.max(10, step * 0.6));
+
+    const bars = byMonth.map((m, i) => {
+      const x = padL + i * step + (step - barW) / 2;
+      const hNet = (Math.max(0, m.netPayout) / max) * plotH;
+      const hSv = (Math.max(0, m.totalSv) / max) * plotH;
+      const hTax = (Math.max(0, m.totalTaxes) / max) * plotH;
+      const yNet = padT + plotH - hNet;
+      const ySv = yNet - hSv;
+      const yTax = ySv - hTax;
+      const tip = `${m.period}: Brutto ${eur(m.grossTotal)} · Netto ${eur(m.netPayout)} · Steuern ${eur(m.totalTaxes)} · SV ${eur(m.totalSv)}`;
+      return `<g>
+        <title>${esc(tip)}</title>
+        <rect x="${x.toFixed(1)}" y="${yNet.toFixed(1)}" width="${barW.toFixed(1)}" height="${hNet.toFixed(1)}" rx="1.5" fill="#10b981"/>
+        <rect x="${x.toFixed(1)}" y="${ySv.toFixed(1)}" width="${barW.toFixed(1)}" height="${hSv.toFixed(1)}" fill="#38bdf8"/>
+        <rect x="${x.toFixed(1)}" y="${yTax.toFixed(1)}" width="${barW.toFixed(1)}" height="${hTax.toFixed(1)}" rx="1.5" fill="#fbbf24"/>
+        <text x="${(x + barW / 2).toFixed(1)}" y="${H - 6}" text-anchor="middle" fill="#71717a" font-size="9">${esc(m.period.slice(2))}</text>
+      </g>`;
+    }).join('');
+
+    return `<svg viewBox="0 0 ${W} ${H}" class="w-full h-36 overflow-visible">
+      <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + plotH}" stroke="#27272a"/>
+      <line x1="${padL}" y1="${padT + plotH}" x2="${W - 8}" y2="${padT + plotH}" stroke="#27272a"/>
+      <text x="${padL - 5}" y="${padT + 8}" text-anchor="end" fill="#71717a" font-size="9">${esc(eur0(max))}</text>
+      <text x="${padL - 5}" y="${padT + plotH}" text-anchor="end" fill="#71717a" font-size="9">0 €</text>
+      ${bars}
+    </svg>`;
   }
 
   download(name, csv) {

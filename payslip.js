@@ -395,6 +395,92 @@
     };
   }
 
+  /**
+   * Aggregiert Gehaltsabrechnungen für einen Zeitraum (`range = { fromMonth, toMonth }`).
+   */
+  function summarizePayslips(payslips, range) {
+    const list = (Array.isArray(payslips) ? payslips : []).filter((p) => {
+      if (!p || !p.period) return false;
+      if (range?.fromMonth && p.period < range.fromMonth) return false;
+      if (range?.toMonth && p.period > range.toMonth) return false;
+      return true;
+    });
+
+    const acc = {
+      count: list.length,
+      grossBase: 0,
+      grossBonus: 0,
+      grossBenefit: 0,
+      grossTotal: 0,
+      taxIncome: 0,
+      taxSoli: 0,
+      taxChurch: 0,
+      totalTaxes: 0,
+      svKv: 0,
+      svRv: 0,
+      svAv: 0,
+      svPv: 0,
+      totalSv: 0,
+      otherDeductions: 0,
+      otherAdditions: 0,
+      netPayout: 0,
+      effectiveTaxRate: 0,
+      effectiveSvRate: 0,
+      effectiveTotalRate: 0,
+      netRate: 0,
+      byMonth: []
+    };
+
+    const sorted = [...list].sort((a, b) => String(a.period).localeCompare(String(b.period)));
+    for (const p of sorted) {
+      const gTotal = Number(p.gross_total) || 0;
+      const tInc = Number(p.tax_income) || 0;
+      const tSol = Number(p.tax_soli) || 0;
+      const tChu = Number(p.tax_church) || 0;
+      const sKv = Number(p.sv_kv) || 0;
+      const sRv = Number(p.sv_rv) || 0;
+      const sAv = Number(p.sv_av) || 0;
+      const sPv = Number(p.sv_pv) || 0;
+      const tSum = r2(tInc + tSol + tChu);
+      const sSum = r2(sKv + sRv + sAv + sPv);
+      const net = Number(p.net_payout) || 0;
+
+      acc.grossBase = r2(acc.grossBase + (Number(p.gross_base) || 0));
+      acc.grossBonus = r2(acc.grossBonus + (Number(p.gross_bonus) || 0));
+      acc.grossBenefit = r2(acc.grossBenefit + (Number(p.gross_benefit) || 0));
+      acc.grossTotal = r2(acc.grossTotal + gTotal);
+      acc.taxIncome = r2(acc.taxIncome + tInc);
+      acc.taxSoli = r2(acc.taxSoli + tSol);
+      acc.taxChurch = r2(acc.taxChurch + tChu);
+      acc.totalTaxes = r2(acc.totalTaxes + tSum);
+      acc.svKv = r2(acc.svKv + sKv);
+      acc.svRv = r2(acc.svRv + sRv);
+      acc.svAv = r2(acc.svAv + sAv);
+      acc.svPv = r2(acc.svPv + sPv);
+      acc.totalSv = r2(acc.totalSv + sSum);
+      acc.otherDeductions = r2(acc.otherDeductions + (Number(p.other_deductions) || 0));
+      acc.otherAdditions = r2(acc.otherAdditions + (Number(p.other_additions) || 0));
+      acc.netPayout = r2(acc.netPayout + net);
+
+      acc.byMonth.push({
+        period: p.period,
+        grossTotal: gTotal,
+        totalTaxes: tSum,
+        totalSv: sSum,
+        netPayout: net
+      });
+    }
+
+    if (acc.grossTotal > 0) {
+      acc.effectiveTaxRate = r2((acc.totalTaxes / acc.grossTotal) * 100);
+      acc.effectiveSvRate = r2((acc.totalSv / acc.grossTotal) * 100);
+      acc.effectiveTotalRate = r2(((acc.totalTaxes + acc.totalSv) / acc.grossTotal) * 100);
+      acc.netRate = r2((acc.netPayout / acc.grossTotal) * 100);
+    }
+
+    return acc;
+  }
+
   return {
     parseSapAmount,
     sanitizePayslipText,
@@ -402,6 +488,7 @@
     parseSapPayslip,
     checkConsistency,
     matchPayslipToDocuments,
-    diffWithPrevious
+    diffWithPrevious,
+    summarizePayslips
   };
 });
