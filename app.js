@@ -110,7 +110,7 @@ const statements = new StatementsController(sb, toast, handleReportNavigate);
 const chat = new ChatController(sb, toast, () => accounts);
 
 let accounts = [];
-const VALID_TABS = new Set(['dash', 'import', 'tx', 'depot', 'assets', 'statements', 'co', 'co2', 'accounts']);
+const VALID_TABS = new Set(['dash', 'import', 'tx', 'depot', 'assets', 'statements', 'co', 'co2', 'closing', 'accounts']);
 let currentTab = VALID_TABS.has(location.hash.slice(1)) ? location.hash.slice(1) : 'dash';
 try {
   if (!history.state?.tab) history.replaceState({ tab: currentTab }, '', `#${currentTab}`);
@@ -227,10 +227,11 @@ const NAV_ITEMS = [
   { id: 'statements', label: 'Bilanz & GuV', icon: '<path d="M3 3v18h18"/><path d="M7 14h3v4H7zM12 9h3v9h-3zM17 5h3v13h-3z"/>' },
   { id: 'co', label: 'Kontierung', icon: '<path d="M7 7h10M7 12h6M5 4h14a2 2 0 012 2v12a2 2 0 01-2 2H5a2 2 0 01-2-2V6a2 2 0 012-2z"/>' },
   { id: 'co2', label: 'CO₂e', icon: '<path d="M11 20A7 7 0 019.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10z"/><path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"/>' },
+  { id: 'closing', label: 'Abschluss', icon: '<path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11"/>' },
   { id: 'accounts', label: 'Konten', icon: '<path d="M4 19.5A2.5 2.5 0 016.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 014 19.5v-15A2.5 2.5 0 016.5 2z"/>' }
 ];
 const NAV_BY_ID = Object.fromEntries(NAV_ITEMS.map(x => [x.id, x]));
-const NAV_DEFAULT = { order: NAV_ITEMS.map(x => x.id), more: ['statements', 'co', 'co2', 'accounts'] };
+const NAV_DEFAULT = { order: NAV_ITEMS.map(x => x.id), more: ['statements', 'co', 'co2', 'closing', 'accounts'] };
 
 function loadNavConfig() {
   try {
@@ -476,18 +477,7 @@ function getPaymentAccounts() {
 
 // ---------- Rendering ----------
 function render() {
-  closeMoreMenu();
-  updateTabStates();
-  refreshOpenBadge();
-  // Dashboard-/Abschluss-Daten verwerfen, sobald man den Tab verlässt (Import/Umbuchen ändert das Hauptbuch) → beim Zurückkehren frisch laden
-  if (currentTab !== 'dash') dashboard.docs = null;
-  if (currentTab !== 'statements') statements.docs = null;
-  if (currentTab !== 'tx') journal.returnTo = null;
-  // Frischer Container je Render: ein noch ladender, vorheriger Tab schreibt danach nur in das abgehängte alte Element
-  const old = $('tab-content');
-  const fresh = old.cloneNode(false);
-  old.replaceWith(fresh);
-  ({ dash: renderDash, import: renderImport, tx: renderTx, depot: renderDepot, assets: renderAssets, statements: renderStatements, co: renderCo, co2: renderCo2, accounts: renderAccounts })[currentTab]();
+  ({ dash: renderDash, import: renderImport, tx: renderTx, depot: renderDepot, assets: renderAssets, statements: renderStatements, co: renderCo, co2: renderCo2, closing: renderClosing, accounts: renderAccounts })[currentTab]();
 }
 
 // ----- Bilanz & GuV -----
@@ -528,6 +518,22 @@ async function renderCo2() {
     await carbonView.init(root);
   } catch (e) {
     root.innerHTML = `<div class="${CARD} text-amber-400 text-sm">CO₂e-Modul laden fehlgeschlagen: ${esc(e.message || e)}</div>`;
+  }
+}
+
+// ----- Monatsabschluss-Wizard -----
+let closingWizard = null;
+async function renderClosing() {
+  const root = $('tab-content');
+  try {
+    if (!closingWizard) {
+      const { ClosingWizardController } = await import('./closingWizard.js?v=20261207-180');
+      closingWizard = new ClosingWizardController(sb, { toast, esc, eur });
+    }
+    await closingWizard.init(root);
+  } catch (e) {
+    console.error('Monatsabschluss laden fehlgeschlagen', e);
+    root.innerHTML = `<div class="${CARD} text-amber-400 text-sm">Monatsabschluss laden fehlgeschlagen: ${esc(e.message || e)}</div>`;
   }
 }
 
