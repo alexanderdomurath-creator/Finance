@@ -1,0 +1,407 @@
+// payslip.js – DOM-freier SAP-Gehaltsabrechnungs-Parser, Konsistenzcheck & Bank-Abgleich.
+// Im Browser global `window.FinPayslip`, in Node per `require('./payslip.js')`.
+(function (root, factory) {
+  const api = factory();
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else root.FinPayslip = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  'use strict';
+
+  const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+
+  const MONTHS_DE = {
+    januar: '01', jan: '01',
+    februar: '02', feb: '02',
+    märz: '03', maerz: '03', mär: '03', mrz: '03',
+    april: '04', apr: '04',
+    mai: '05',
+    juni: '06', jun: '06',
+    juli: '07', jul: '07',
+    august: '08', aug: '08',
+    september: '09', sep: '09', sept: '09',
+    oktober: '10', okt: '10',
+    november: '11', nov: '11',
+    dezember: '12', dez: '12'
+  };
+
+  /**
+   * Parst deutsche/englische Beträge inkl. nachgestelltem Minus (typisch für SAP: "1.234,56-").
+   */
+  function parseSapAmount(raw) {
+    if (typeof raw === 'number') return Number.isFinite(raw) ? r2(raw) : NaN;
+    let s = String(raw || '').trim();
+    if (!s) return NaN;
+    let neg = false;
+    if (s.endsWith('-')) { neg = true; s = s.slice(0, -1).trim(); }
+    else if (s.startsWith('-')) { neg = true; s = s.slice(1).trim(); }
+    else if (s.startsWith('+')) { s = s.slice(1).trim(); }
+    s = s.replace(/[€\s]/g, '');
+    if (s.includes(',') && s.includes('.')) {
+      if (s.lastIndexOf(',') > s.lastIndexOf('.')) s = s.replace(/\./g, '').replace(',', '.');
+      else s = s.replace(/,/g, '');
+    } else if (s.includes(',')) {
+      s = s.replace(',', '.');
+    }
+    const n = parseFloat(s);
+    if (!Number.isFinite(n)) return NaN;
+    return r2(neg ? -Math.abs(n) : n);
+  }
+
+  /**
+   * Extrahiert alle Beträge am/im Zeilenende (z. B. "1.234,56" oder "450,00-").
+   */
+  function extractAmountsFromLine(line) {
+    const matches = String(line || '').match(/-?(?:\d{1,3}(?:\.\d{3})+|\d+),\d{2}-?/g) || [];
+    return matches.map(parseSapAmount).filter(Number.isFinite);
+  }
+
+  /**
+   * Maskiert sensible persönliche Kennungen (IBAN, SV-Nr., Steuer-ID), bevor Text gespeichert oder an KI gesendet wird.
+   */
+  function sanitizePayslipText(text) {
+    return String(text || '')
+      .replace(/\b[A-Z]{2}\d{2}[\s\d]{10,30}\b/g, '[IBAN]')
+      .replace(/\b\d{2}\s?\d{6}\s?[A-Z]\s?\d{3}\b/g, '[SV-NR]')
+      .replace(/\b\d{2}\s?\d{3}\s?\d{3}\s?\d{3}\b/g, '[STEUER-ID]');
+  }
+
+  /**
+   * Extrahiert Text aus einem PDF-ArrayBuffer mittels pdf.js (sortiert nach Y-Zeile und X-Position).
+   */
+  async function extractPdfText(arrayBuffer, pdfjsLib) {
+    if (!pdfjsLib || typeof pdfjsLib.getDocument !== 'function') {
+      throw new Error('pdf.js ist nicht geladen.');
+    }
+    const doc = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+    const pages = [];
+    for (let p = 1; p <= doc.numPages; p++) {
+      const page = await doc.getPage(p);
+      const content = await page.getTextContent();
+      const rows = [];
+      for (const item of content.items || []) {
+        const str = String(item.str || '').trim();
+        if (!str) continue;
+        const x = item.transform ? item.transform[4] : 0;
+        const y = item.transform ? item.transform[5] : 0;
+        let row = rows.find((r) => Math.abs(r.y - y) <= 2.5);
+        if (!row) {
+          row = { y, items: [] };
+          rows.push(row);
+        }
+        row.items.push({ x, str });
+      }
+      rows.sort((a, b) => b.y - a.y);
+      const lines = rows.map((r) =>
+        r.items.sort((a, b) => a.x - b.x).map((it) => it.str).join(' ').replace(/\s+/g, ' ').trim()
+      ).filter(Boolean);
+      pages.push(lines.join('\n'));
+    }
+    return pages.join('\n');
+  }
+
+  function detectPeriod(lines) {
+    const full = lines.join('\n');
+    // 1) "01.11.2026 - 30.11.2026" oder "01.11.2026 bis 30.11.2026"
+    let m = full.match(/\b\d{2}\.(\d{2})\.(\d{4})\s*(?:-|–|bis)\s*\d{2}\.\1\.\2\b/i);
+    if (m) return `${m[2]}-${m[1]}`;
+
+    // 2) "Abrechnungszeitraum 11/2026" oder "für Monat 11.2026" oder "2026-11"
+    m = full.match(/(?:Abrechnungszeitraum|Abrechnungsmonat|Für Monat|Monat|Periode)\s*[:.]?\s*(?:(\d{2})[./](\d{4})|(\d{4})-(\d{2}))/i);
+    if (m) return m[1] ? `${m[2]}-${m[1]}` : `${m[3]}-${m[4]}`;
+
+    // 3) Deutscher Monatsname + Jahr: "November 2026"
+    const monthRegex = new RegExp(`\\b(${Object.keys(MONTHS_DE).join('|')})\\s+(20\\d{2})\\b`, 'i');
+    m = full.match(monthRegex);
+    if (m) return `${m[2]}-${MONTHS_DE[m[1].toLowerCase()]}`;
+
+    // 4) Fallback: einzelnes MM/YYYY oder MM.YYYY im Kopf
+    for (const line of lines.slice(0, 25)) {
+      const hm = line.match(/\b(0[1-9]|1[0-2])[./](20\d{2})\b/);
+      if (hm) return `${hm[2]}-${hm[1]}`;
+    }
+    return '';
+  }
+
+  function detectPayDate(lines) {
+    for (const line of lines) {
+      if (/(?:Zahltag|Auszahlungsdatum|Überweisungsdatum|Wertstellung|Auszahlung am)/i.test(line)) {
+        const m = line.match(/\b(\d{2})\.(\d{2})\.(20\d{2})\b/);
+        if (m) return `${m[3]}-${m[2]}-${m[1]}`;
+      }
+    }
+    return null;
+  }
+
+  function detectTaxClass(lines) {
+    const ROMAN = { I: '1', II: '2', III: '3', IV: '4', V: '5', VI: '6' };
+    for (const line of lines) {
+      const m = line.match(/(?:Steuerklasse|St\.?-?Kl\.?|StKl)\s*[:.]?\s*(VI|IV|III|II|I|V|[1-6])\b/i);
+      if (m) {
+        const val = m[1].toUpperCase();
+        return ROMAN[val] || val;
+      }
+    }
+    return '';
+  }
+
+  function detectEmployer(lines) {
+    for (const line of lines.slice(0, 15)) {
+      const m = line.match(/(?:Firma|Arbeitgeber)\s*[:]\s*(.+)$/i);
+      if (m && m[1].trim().length >= 2) return m[1].trim().slice(0, 80);
+    }
+    for (const line of lines.slice(0, 10)) {
+      if (/\b(?:GmbH|AG|SE|KG|OHG|e\.V\.|mbH|UG)\b/.test(line) && line.length <= 80) {
+        return line.trim();
+      }
+    }
+    return '';
+  }
+
+  /**
+   * Parst einen SAP-Entgeltnachweis-Text in ein strukturiertes Gehaltsabrechnungs-Objekt.
+   */
+  function parseSapPayslip(rawText) {
+    const text = sanitizePayslipText(rawText);
+    const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+
+    const result = {
+      period: detectPeriod(lines),
+      pay_date: detectPayDate(lines),
+      employer: detectEmployer(lines),
+      tax_class: detectTaxClass(lines),
+      gross_base: 0,
+      gross_bonus: 0,
+      gross_benefit: 0,
+      gross_total: 0,
+      tax_income: 0,
+      tax_soli: 0,
+      tax_church: 0,
+      sv_kv: 0,
+      sv_rv: 0,
+      sv_av: 0,
+      sv_pv: 0,
+      other_deductions: 0,
+      other_additions: 0,
+      net_statutory: 0,
+      net_payout: 0,
+      line_items: []
+    };
+
+    const pickLastPositive = (amts) => {
+      if (!amts.length) return NaN;
+      return Math.abs(amts[amts.length - 1]);
+    };
+
+    const pickSignedLast = (amts) => {
+      if (!amts.length) return NaN;
+      return amts[amts.length - 1];
+    };
+
+    for (const line of lines) {
+      const amts = extractAmountsFromLine(line);
+      if (!amts.length) continue;
+      const lower = line.toLowerCase();
+
+      // Arbeitgeber-Anteile und reine Bemessungsgrundlagen (Brutto-Werte für Steuer/SV) überspringen
+      const isAgPart = /\b(?:ag-?anteil|ag-?zuschuss|arbeitgeberanteil|arbeitgeberzuschuss|ag\s+zur)\b/i.test(lower);
+      const isBruttoBasis = /\b(?:steuer-?brutto|lst-?brutto|sv-?brutto|kv-?brutto|rv-?brutto|av-?brutto|pv-?brutto|gesamtbrutto\s+vorj)\b/i.test(lower);
+      if (isAgPart || isBruttoBasis) continue;
+
+      const val = pickLastPositive(amts);
+      const signed = pickSignedLast(amts);
+
+      if (/gesamt-?brutto|bruttoentgelt|bruttobezüge|summe\s+brutto/i.test(lower) && !/vorjahr|kumuliert|ytd/i.test(lower)) {
+        if (!result.gross_total) result.gross_total = val;
+        result.line_items.push({ label: line, amount: val, category: 'gross_total' });
+      } else if (/\b(?:gesetzliches\s+netto|gesetzl\.?\s*netto|nettoentgelt|netto-?verdienst)\b/i.test(lower)) {
+        if (!result.net_statutory) result.net_statutory = val;
+        result.line_items.push({ label: line, amount: val, category: 'net_statutory' });
+      } else if (/\b(?:auszahlungsbetrag|überweisungsbetrag|auszahlung|überweisung)\b/i.test(lower) && !/iban|konto|bank/i.test(lower)) {
+        if (!result.net_payout) result.net_payout = val;
+        result.line_items.push({ label: line, amount: val, category: 'net_payout' });
+      } else if (/lohnsteuer|\blst\b/i.test(lower) && !/brutto|basis|frei/i.test(lower)) {
+        result.tax_income = r2(result.tax_income + val);
+        result.line_items.push({ label: line, amount: -val, category: 'tax_income' });
+      } else if (/solidaritätszuschlag|\bsoli\b/i.test(lower)) {
+        result.tax_soli = r2(result.tax_soli + val);
+        result.line_items.push({ label: line, amount: -val, category: 'tax_soli' });
+      } else if (/kirchensteuer|\bkist\b/i.test(lower)) {
+        result.tax_church = r2(result.tax_church + val);
+        result.line_items.push({ label: line, amount: -val, category: 'tax_church' });
+      } else if (/\b(?:kv-?beitrag|krankenversicherung|krankenvers\.)\b/i.test(lower)) {
+        result.sv_kv = r2(result.sv_kv + val);
+        result.line_items.push({ label: line, amount: -val, category: 'sv_kv' });
+      } else if (/\b(?:rv-?beitrag|rentenversicherung|rentenvers\.)\b/i.test(lower)) {
+        result.sv_rv = r2(result.sv_rv + val);
+        result.line_items.push({ label: line, amount: -val, category: 'sv_rv' });
+      } else if (/\b(?:av-?beitrag|arbeitslosenversicherung|arbeitslosenvers\.)\b/i.test(lower)) {
+        result.sv_av = r2(result.sv_av + val);
+        result.line_items.push({ label: line, amount: -val, category: 'sv_av' });
+      } else if (/\b(?:pv-?beitrag|pflegeversicherung|pflegevers\.)\b/i.test(lower)) {
+        result.sv_pv = r2(result.sv_pv + val);
+        result.line_items.push({ label: line, amount: -val, category: 'sv_pv' });
+      } else if (/\b(?:geldwerter\s+vorteil|sachbezug|firmenwagen|dienstwagen|jobrad|fahrradleasing)\b/i.test(lower)) {
+        if (signed >= 0) {
+          result.gross_benefit = r2(result.gross_benefit + val);
+          result.line_items.push({ label: line, amount: val, category: 'gross_benefit' });
+        } else {
+          result.other_deductions = r2(result.other_deductions + val);
+          result.line_items.push({ label: line, amount: -val, category: 'other_deductions' });
+        }
+      } else if (/\b(?:bonus|prämie|weihnachtsgeld|urlaubsgeld|einmalzahlung|tantieme|sonderzahlung|13\.\s*gehalt|überstunden)\b/i.test(lower)) {
+        result.gross_bonus = r2(result.gross_bonus + val);
+        result.line_items.push({ label: line, amount: val, category: 'gross_bonus' });
+      } else if (/\b(?:bav|entgeltumwandlung|vermögenswirksam|vl-?sparen|abzug\s+sachbezug|kantinenabzug|kantine)\b/i.test(lower)) {
+        result.other_deductions = r2(result.other_deductions + val);
+        result.line_items.push({ label: line, amount: -val, category: 'other_deductions' });
+      } else if (/\b(?:zuschuss|erstattung|reisekosten|auslagen|spesen|fahrgeld)\b/i.test(lower) && signed > 0) {
+        result.other_additions = r2(result.other_additions + val);
+        result.line_items.push({ label: line, amount: val, category: 'other_additions' });
+      }
+    }
+
+    if (!result.net_payout && result.net_statutory) result.net_payout = result.net_statutory;
+    if (result.gross_total > 0) {
+      result.gross_base = r2(Math.max(0, result.gross_total - result.gross_bonus - result.gross_benefit));
+    }
+
+    // Falls gesetzliches Netto und Auszahlungsbetrag bekannt sind und die Differenz nicht über Einzelzeilen erfasst wurde:
+    if (result.net_statutory > 0 && result.net_payout > 0 && result.other_deductions === 0 && result.other_additions === 0) {
+      const netGap = r2(result.net_statutory - result.net_payout);
+      if (netGap > 0.01) result.other_deductions = netGap;
+      else if (netGap < -0.01) result.other_additions = Math.abs(netGap);
+    }
+
+    return result;
+  }
+
+  /**
+   * Prüft rechnerisch, ob Brutto - Steuern - SV - sonstige Abzüge + Zuschüsse == Auszahlungsbetrag.
+   */
+  function checkConsistency(p) {
+    const gross = Number(p?.gross_total) || 0;
+    const totalTaxes = r2((Number(p?.tax_income) || 0) + (Number(p?.tax_soli) || 0) + (Number(p?.tax_church) || 0));
+    const totalSv = r2((Number(p?.sv_kv) || 0) + (Number(p?.sv_rv) || 0) + (Number(p?.sv_av) || 0) + (Number(p?.sv_pv) || 0));
+    const otherDed = Number(p?.other_deductions) || 0;
+    const otherAdd = Number(p?.other_additions) || 0;
+    const payout = Number(p?.net_payout) || 0;
+
+    const expectedNet = r2(gross - totalTaxes - totalSv - otherDed + otherAdd);
+    const diff = r2(payout - expectedNet);
+    const ok = gross > 0 && payout > 0 && Math.abs(diff) <= 0.05;
+
+    const effectiveTaxRate = gross > 0 ? r2((totalTaxes / gross) * 100) : 0;
+    const effectiveSvRate = gross > 0 ? r2((totalSv / gross) * 100) : 0;
+    const effectiveTotalRate = gross > 0 ? r2(((totalTaxes + totalSv) / gross) * 100) : 0;
+
+    return {
+      expectedNet,
+      diff,
+      ok,
+      totalTaxes,
+      totalSv,
+      effectiveTaxRate,
+      effectiveSvRate,
+      effectiveTotalRate
+    };
+  }
+
+  function daysBetween(isoA, isoB) {
+    const a = Date.parse(isoA);
+    const b = Date.parse(isoB);
+    if (!Number.isFinite(a) || !Number.isFinite(b)) return Infinity;
+    return Math.abs(a - b) / 86400000;
+  }
+
+  /**
+   * Sucht den passenden Gehaltseingang in den Bankbelegen (`docs`: [{ id, posting_date, amount, text, account_id, category_account_id }]).
+   */
+  function matchPayslipToDocuments(payslip, docs) {
+    const payout = Number(payslip?.net_payout) || 0;
+    if (payout <= 0 || !Array.isArray(docs) || !docs.length) {
+      return { matched: null, candidates: [], status: 'unmatched' };
+    }
+
+    const refDate = payslip.pay_date || (payslip.period ? `${payslip.period}-28` : null);
+    const employerWords = String(payslip.employer || '')
+      .toLowerCase()
+      .split(/\s+/)
+      .filter((w) => w.length >= 4 && !/^(gmbh|ag|mbh|deutschland)$/i.test(w));
+
+    const scored = [];
+    for (const d of docs) {
+      const amt = Number(d.amount) || 0;
+      if (amt <= 0) continue;
+      const amtDiff = Math.abs(amt - payout);
+      const dayDiff = refDate ? daysBetween(d.posting_date, refDate) : 0;
+      const sameMonth = payslip.period && String(d.posting_date || '').startsWith(payslip.period);
+      if (amtDiff > 0.02 && !sameMonth) continue;
+      if (amtDiff > Math.max(50, payout * 0.1)) continue;
+      if (refDate && !sameMonth && dayDiff > 12) continue;
+
+      let score = 0;
+      if (amtDiff <= 0.01) score += 100;
+      else score += Math.max(0, 30 - amtDiff);
+
+      if (sameMonth) score += 20;
+      else if (dayDiff <= 5) score += 15;
+
+      const cat = String(d.category_account_id || '');
+      if (cat === '3000') score += 30;
+      else if (cat === '4990') score += 20;
+
+      const txt = String(d.text || '').toLowerCase();
+      if (/gehalt|lohn|entgelt|bezüge|salär|payroll/i.test(txt)) score += 25;
+      if (employerWords.some((w) => txt.includes(w))) score += 25;
+
+      scored.push({ doc: d, score, amtDiff: r2(amt - payout), dayDiff });
+    }
+
+    scored.sort((a, b) => b.score - a.score);
+    const best = scored[0] || null;
+    if (!best) return { matched: null, candidates: [], status: 'unmatched' };
+
+    if (Math.abs(best.amtDiff) > 0.01) {
+      return { matched: best.doc, amtDiff: best.amtDiff, candidates: scored.slice(0, 3), status: 'amount_mismatch' };
+    }
+    const cat = String(best.doc.category_account_id || '');
+    const status = cat === '3000' ? 'matched_3000' : (cat === '4990' ? 'matched_4990' : 'matched_other');
+    return { matched: best.doc, amtDiff: 0, candidates: scored.slice(0, 3), status };
+  }
+
+  /**
+   * Vergleicht die aktuelle Abrechnung mit dem Vormonat und liefert strukturierte Abweichungen.
+   */
+  function diffWithPrevious(current, previous) {
+    if (!current || !previous) return null;
+    const cCons = checkConsistency(current);
+    const pCons = checkConsistency(previous);
+    const dGross = r2((Number(current.gross_total) || 0) - (Number(previous.gross_total) || 0));
+    const dNet = r2((Number(current.net_payout) || 0) - (Number(previous.net_payout) || 0));
+    const dTax = r2(cCons.totalTaxes - pCons.totalTaxes);
+    const dSv = r2(cCons.totalSv - pCons.totalSv);
+    const notes = [];
+    if (Math.abs(dGross) >= 0.5) notes.push(`Brutto ${dGross >= 0 ? '+' : ''}${dGross.toFixed(2).replace('.', ',')} €`);
+    if (Math.abs(dTax) >= 0.5) notes.push(`Steuern ${dTax >= 0 ? '+' : ''}${dTax.toFixed(2).replace('.', ',')} €`);
+    if (Math.abs(dSv) >= 0.5) notes.push(`SV ${dSv >= 0 ? '+' : ''}${dSv.toFixed(2).replace('.', ',')} €`);
+    if (Math.abs(dNet) >= 0.5) notes.push(`Netto ${dNet >= 0 ? '+' : ''}${dNet.toFixed(2).replace('.', ',')} €`);
+    return {
+      previousPeriod: previous.period,
+      dGross,
+      dNet,
+      dTax,
+      dSv,
+      summary: notes.length ? notes.join(' · ') : 'Identisch zum Vormonat'
+    };
+  }
+
+  return {
+    parseSapAmount,
+    sanitizePayslipText,
+    extractPdfText,
+    parseSapPayslip,
+    checkConsistency,
+    matchPayslipToDocuments,
+    diffWithPrevious
+  };
+});

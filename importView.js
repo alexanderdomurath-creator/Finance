@@ -1,6 +1,9 @@
-// importView.js – CSV-Import-Tab & Live-Verbuchungsmonitor für Stash
+// importView.js – CSV-Import-Tab, SAP-PDF-Gehaltsimport & Live-Verbuchungsmonitor für Stash
+import { createPayslipView } from './payslipView.js?v=20261207-195';
+
 export function createImportView(ctx) {
   const { sb, $, esc, eur, CARD, INPUT, BTN, toast, fetchAll, getPaymentAccounts, refreshOpenBadge, importer, ledger, diag, BANK_PROFILES, onImportDoneTx } = ctx;
+  const payslipView = createPayslipView(ctx);
   let pendingImport = null;
   let coverageAccountFilter = 'all';
 
@@ -9,6 +12,12 @@ function isCsvFile(file) {
   if (!file) return false;
   const name = String(file.name || '').toLowerCase();
   return name.endsWith('.csv');
+}
+
+function isPdfFile(file) {
+  if (!file) return false;
+  const name = String(file.name || '').toLowerCase();
+  return name.endsWith('.pdf') || file.type === 'application/pdf';
 }
 
 function formatFileSize(bytes) {
@@ -38,12 +47,13 @@ function renderImport() {
           <span class="px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-300 border border-zinc-700">DKB Giro</span>
           <span class="px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-300 border border-zinc-700">DKB Visa</span>
           <span class="px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-300 border border-zinc-700">Trade Republic</span>
+          <span class="px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-300 border border-zinc-700">SAP Gehalt (PDF)</span>
         </div>
       </div>
 
-      <!-- CSV Dropzone -->
+      <!-- CSV / PDF Dropzone -->
       <div id="imp-dropzone" class="group relative border-2 border-dashed border-zinc-700 hover:border-emerald-500/70 bg-zinc-950/60 hover:bg-zinc-950 rounded-xl p-6 text-center cursor-pointer transition">
-        <input id="imp-file" type="file" accept=".csv,text/csv" class="hidden">
+        <input id="imp-file" type="file" accept=".csv,text/csv,.pdf,application/pdf" class="hidden">
         <div id="imp-drop-idle" class="flex flex-col items-center gap-2">
           <div class="w-11 h-11 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 flex items-center justify-center group-hover:scale-105 transition">
             <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24" aria-hidden="true">
@@ -51,10 +61,10 @@ function renderImport() {
             </svg>
           </div>
           <div class="text-sm font-medium text-zinc-200">
-            CSV-Datei hier ablegen oder <span class="text-emerald-400 underline">durchsuchen</span>
+            CSV- oder SAP-PDF-Datei hier ablegen oder <span class="text-emerald-400 underline">durchsuchen</span>
           </div>
           <div class="text-xs text-zinc-500">
-            Nur <code class="text-zinc-400">.csv</code>-Dateien · IBANs &amp; SEPA-Referenzen werden lokal vor dem Upload bereinigt
+            Kontoauszüge (<code class="text-zinc-400">.csv</code>) oder SAP-Gehaltsabrechnungen (<code class="text-zinc-400">.pdf</code>) · Sensible Daten werden lokal bereinigt
           </div>
         </div>
 
@@ -90,7 +100,8 @@ function renderImport() {
       </div>
     </div>
     <div id="imp-preview" class="mt-4"></div>
-    <div id="imp-coverage" class="mt-4"></div>`;
+    <div id="imp-coverage" class="mt-4"></div>
+    <div id="imp-payslips" class="mt-4"></div>`;
 
   let selectedFile = null;
 
@@ -112,10 +123,15 @@ function renderImport() {
 
   const acceptChosenFile = async (file) => {
     if (!file) return;
+    if (isPdfFile(file)) {
+      $('imp-file').value = '';
+      await payslipView.handlePdfFile(file, $('imp-payslips'));
+      return;
+    }
     if (!isCsvFile(file)) {
       $('imp-file').value = '';
-      toast('Bitte nur Dateien mit der Endung .csv auswählen.');
-      $('imp-preview').innerHTML = `<div class="${CARD} border-amber-500/40 text-amber-300 text-sm">„${esc(file.name)}“ ist keine CSV-Datei. Bitte wähle einen <code class="text-amber-200">.csv</code>-Kontoauszug aus.</div>`;
+      toast('Bitte eine .csv- oder .pdf-Datei auswählen.');
+      $('imp-preview').innerHTML = `<div class="${CARD} border-amber-500/40 text-amber-300 text-sm">„${esc(file.name)}“ wird nicht unterstützt. Bitte wähle einen <code class="text-amber-200">.csv</code>-Kontoauszug oder eine <code class="text-amber-200">.pdf</code>-Gehaltsabrechnung aus.</div>`;
       return;
     }
     setFileUi(file);
@@ -172,6 +188,7 @@ function renderImport() {
   };
 
   loadImportCoverage();
+  payslipView.renderPayslipSection($('imp-payslips'));
 }
 
 async function loadImportCoverage() {
