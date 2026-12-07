@@ -1,7 +1,7 @@
 // payslipView.js – SAP-PDF-Import, Vorschau-Modal, Bank-Abgleich & Gehalts-Übersicht.
-import { callWithRetry } from './ledger.js?v=20261207-207';
-import { getAiConfig } from './aiSuggest.js?v=20261207-207';
-import { confirmDialog } from './confirmDialog.js?v=20261207-207';
+import { callWithRetry } from './ledger.js?v=20261207-209';
+import { getAiConfig } from './aiSuggest.js?v=20261207-209';
+import { confirmDialog } from './confirmDialog.js?v=20261207-209';
 
 const PDFJS_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
 const PDFJS_WORKER_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
@@ -163,8 +163,11 @@ export function createPayslipView(ctx) {
     return inflows;
   }
 
-  function renderMatchBadge(match) {
+  function renderMatchBadge(match, payslip = null) {
     if (!match || match.status === 'unmatched') {
+      if (payslip?.matched_document_id) {
+        return '<span class="px-2 py-0.5 rounded-full text-[11px] bg-sky-500/15 text-sky-300 border border-sky-500/30">Beleg gebucht (1900)</span>';
+      }
       return '<span class="px-2 py-0.5 rounded-full text-[11px] bg-zinc-800 text-zinc-400 border border-zinc-700">Kein Bankeingang gefunden</span>';
     }
     if (match.status === 'matched_3000') {
@@ -237,7 +240,7 @@ export function createPayslipView(ctx) {
           <td class="py-2 pr-2 text-right font-mono font-semibold text-emerald-400 whitespace-nowrap">${eur(p.net_payout)}</td>
           <td class="py-2 pr-2 text-right font-mono whitespace-nowrap">${netDiffStr}</td>
           <td class="py-2 pr-2 text-xs whitespace-nowrap">${consBadge}</td>
-          <td class="py-2 pr-2 whitespace-nowrap">${renderMatchBadge(match)}</td>
+          <td class="py-2 pr-2 whitespace-nowrap">${renderMatchBadge(match, p)}</td>
           <td class="py-2 text-right whitespace-nowrap space-x-1">
             <button type="button" data-ps-edit="${esc(p.id)}" class="text-xs px-2 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700">Prüfen</button>
             <button type="button" data-ps-del="${esc(p.id)}" class="text-xs px-2 py-1 rounded-lg bg-zinc-900 hover:bg-red-950/60 text-zinc-400 hover:text-red-300 border border-zinc-800">✕</button>
@@ -246,6 +249,7 @@ export function createPayslipView(ctx) {
         ${diff ? `<tr class="text-[11px] text-zinc-500 bg-zinc-950/30"><td colspan="10" class="pb-1.5 pl-2">Vormonat (${esc(diff.previousPeriod)}): ${esc(diff.summary)}</td></tr>` : ''}`;
     }).join('');
 
+    const unlinkedPayslips = cachedPayslips.filter((p) => !p.matched_document_id && Number(p.net_payout) > 0);
     container.innerHTML = `
       <div class="${CARD} space-y-3">
         <div class="flex flex-wrap items-center justify-between gap-2">
@@ -253,9 +257,15 @@ export function createPayslipView(ctx) {
             <h3 class="font-medium text-zinc-100 text-sm">Gehaltsabrechnungen (SAP PDF)</h3>
             <p class="text-xs text-zinc-400">Brutto-Netto-Prüfung und Abgleich mit deinen Bankeingängen auf Konto 3000.</p>
           </div>
-          <button type="button" id="btn-ps-new-pdf" class="text-xs px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30">
-            + SAP-PDF einlesen
-          </button>
+          <div class="flex flex-wrap items-center gap-2">
+            ${unlinkedPayslips.length ? `
+              <button type="button" id="btn-ps-sync-docs" class="text-xs px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700">
+                Belege erstellen (${unlinkedPayslips.length})
+              </button>` : ''}
+            <button type="button" id="btn-ps-new-pdf" class="text-xs px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30">
+              + SAP-PDF einlesen
+            </button>
+          </div>
         </div>
         ${cachedPayslips.length ? `
           <div class="overflow-x-auto">
@@ -281,6 +291,29 @@ export function createPayslipView(ctx) {
       </div>`;
 
     $('btn-ps-new-pdf')?.addEventListener('click', () => $('imp-file')?.click());
+    $('btn-ps-sync-docs')?.addEventListener('click', async () => {
+      const btn = $('btn-ps-sync-docs');
+      if (btn) { btn.disabled = true; btn.textContent = 'Erstelle Belege…'; }
+      let okCount = 0;
+      try {
+        for (const p of unlinkedPayslips) {
+          const docId = await ensureDocumentForPayslip(p);
+          if (!docId) continue;
+          const { error } = await callWithRetry(
+            () => sb.from('fin_payslips').update({ matched_document_id: docId, updated_at: new Date().toISOString() }).eq('id', p.id),
+            { label: 'Gehaltsbeleg verknüpfen' }
+          );
+          if (error) throw error;
+          okCount += 1;
+        }
+        if (typeof refreshOpenBadge === 'function') refreshOpenBadge();
+        toast(`${okCount} Gehaltsbeleg${okCount === 1 ? '' : 'e'} erstellt/verknüpft.`);
+        await renderPayslipSection(container);
+      } catch (err) {
+        toast(`Belegerstellung fehlgeschlagen: ${err.message || err}`);
+        if (btn) { btn.disabled = false; btn.textContent = `Belege erstellen (${unlinkedPayslips.length})`; }
+      }
+    });
     container.querySelectorAll('[data-ps-edit]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const p = cachedPayslips.find((x) => x.id === btn.dataset.psEdit);
@@ -303,6 +336,42 @@ export function createPayslipView(ctx) {
         await renderPayslipSection(container);
       });
     });
+  }
+
+  async function ensureDocumentForPayslip(p) {
+    if (!p) return null;
+    if (p.matched_document_id) return p.matched_document_id;
+    const PS = window.FinPayslip;
+    if (PS && cachedInflows.length) {
+      const match = PS.matchPayslipToDocuments(p, cachedInflows);
+      if (match.matched && match.status !== 'unmatched' && match.status !== 'amount_mismatch') {
+        return match.matched.id;
+      }
+    }
+    const net = Math.round((Number(p.net_payout) || 0) * 100) / 100;
+    if (net <= 0) return null;
+    const docDate = p.pay_date || `${p.period}-28`;
+    const desc = `Gehaltsabrechnung ${p.period}${p.employer ? ' · ' + p.employer : ''}`;
+    const items = [
+      { account_id: '1900', amount: net, description: `${desc} (Verrechnung)` },
+      { account_id: '3000', amount: -net, description: desc }
+    ];
+    const { data: docId, error } = await callWithRetry(
+      () => sb.rpc('fin_post_document', {
+        p_doc_date: docDate,
+        p_posting_date: docDate,
+        p_merchant_id: null,
+        p_total_amount: Math.abs(net),
+        p_status: 'open',
+        p_source: 'manual',
+        p_raw_hash: null,
+        p_ember_receipt_id: null,
+        p_items: items
+      }),
+      { timeoutMs: 15000, retries: 1, label: 'Gehaltsbeleg buchen' }
+    );
+    if (error) throw error;
+    return docId || null;
   }
 
   function openPayslipModal(initialData, rawSanitizedText, listContainer) {
@@ -589,6 +658,14 @@ export function createPayslipView(ctx) {
       btn.disabled = true;
       btn.textContent = 'Speichere…';
       try {
+        if (!data.matched_document_id && Number(data.net_payout) > 0) {
+          try {
+            const docId = await ensureDocumentForPayslip(data);
+            if (docId) data.matched_document_id = docId;
+          } catch (docErr) {
+            toast(`Hinweis: Beleg konnte nicht gebucht werden (${docErr.message || docErr})`);
+          }
+        }
         const payload = {
           period: data.period,
           pay_date: data.pay_date || null,
@@ -627,6 +704,7 @@ export function createPayslipView(ctx) {
           );
           if (error) throw error;
         }
+        if (typeof refreshOpenBadge === 'function') refreshOpenBadge();
         toast(`Gehaltsabrechnung ${data.period} gespeichert.`);
         close();
         await renderPayslipSection(listContainer);

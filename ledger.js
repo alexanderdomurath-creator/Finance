@@ -510,6 +510,10 @@ export class LedgerService {
       const { error: lErr } = await this.sb.from('fin_receipt_lines').update({ document_id: data }).eq('document_id', origDocId);
       if (lErr) diag.add('Bon-Positionen nicht umgehängt: ' + (lErr.message || lErr));
     }
+    const { error: psErr } = await this.sb.from('fin_payslips').update({ matched_document_id: data }).eq('matched_document_id', origDocId);
+    if (psErr && !/fin_payslips|does not exist|42P01|PGRST205|schema cache/i.test(psErr.message || '')) {
+      diag.add('Gehaltsabrechnung nicht umgehängt: ' + (psErr.message || psErr));
+    }
     await this.applyCostObjects(data, newSplits);
     if (options.notes && String(options.notes).trim()) {
       await this.updateDocumentNotes(data, options.notes);

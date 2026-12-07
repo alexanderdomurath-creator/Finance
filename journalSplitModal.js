@@ -305,35 +305,76 @@ export async function loadReceiptLines(ctx, doc) {
   if (!el) return;
   el.classList.add('hidden');
   el.innerHTML = '';
-  if (doc.source !== 'ember_receipt' || ctx.hasReceiptLines === false) return;
-  el.innerHTML = '<p class="text-xs text-zinc-500">Lade Bon-Positionen …</p>';
-  el.classList.remove('hidden');
-  const { data, error } = await ctx.sb.from('fin_receipt_lines')
-    .select('line_no, raw_name, name, quantity, unit, total_price, category')
-    .eq('document_id', doc.id).order('line_no');
-  if (ctx.activeDoc !== doc) return;
-  if (error) {
-    if (/fin_receipt_lines|relation|schema cache/i.test(error.message || '')) ctx.hasReceiptLines = false;
-    el.classList.add('hidden');
-    return;
-  }
-  if (!data.length) {
-    el.innerHTML = '<p class="text-xs text-zinc-500">Keine Bon-Positionen vorhanden (in Amber unter „Ins Finance-Modul buchen“ nachtragen).</p>';
-    return;
-  }
+
   const num = v => Number(v).toFixed(2).replace('.', ',');
-  const sum = data.reduce((s, l) => s + (Number(l.total_price) || 0), 0);
+
+  if (doc.source === 'ember_receipt' && ctx.hasReceiptLines !== false) {
+    el.innerHTML = '<p class="text-xs text-zinc-500">Lade Bon-Positionen …</p>';
+    el.classList.remove('hidden');
+    const { data, error } = await ctx.sb.from('fin_receipt_lines')
+      .select('line_no, raw_name, name, quantity, unit, total_price, category')
+      .eq('document_id', doc.id).order('line_no');
+    if (ctx.activeDoc !== doc) return;
+    if (error) {
+      if (/fin_receipt_lines|relation|schema cache/i.test(error.message || '')) ctx.hasReceiptLines = false;
+      el.classList.add('hidden');
+      return;
+    }
+    if (!data.length) {
+      el.innerHTML = '<p class="text-xs text-zinc-500">Keine Bon-Positionen vorhanden (in Amber unter „Ins Finance-Modul buchen“ nachtragen).</p>';
+      return;
+    }
+    const sum = data.reduce((s, l) => s + (Number(l.total_price) || 0), 0);
+    el.innerHTML = `
+      <div class="mb-2 flex justify-between items-center">
+        <span class="text-xs font-medium uppercase tracking-wider text-zinc-400">Kassenbon (${data.length} Positionen)</span>
+        <span class="text-xs font-mono text-zinc-400">${num(sum)} €</span>
+      </div>
+      <div class="rounded-lg border border-zinc-800 divide-y divide-zinc-800 max-h-56 overflow-y-auto">
+        ${data.map(l => `
+          <div class="flex items-baseline justify-between gap-3 px-2 py-1.5 text-xs">
+            <span class="min-w-0 truncate text-zinc-200" title="${esc(l.raw_name || '')}">${esc(l.name || l.raw_name || '–')}${l.category ? ` <span class="text-zinc-500">· ${esc(l.category)}</span>` : ''}</span>
+            <span class="shrink-0 font-mono ${Number(l.total_price) < 0 ? 'text-emerald-400' : 'text-zinc-300'}">${l.quantity && Number(l.quantity) !== 1 ? `${esc(String(Number(l.quantity)))}${l.unit ? ' ' + esc(l.unit) : ''} · ` : ''}${num(l.total_price)} €</span>
+          </div>`).join('')}
+      </div>`;
+    return;
+  }
+
+  if (ctx.hasPayslips === false) return;
+  const { data: ps, error: psErr } = await ctx.sb.from('fin_payslips')
+    .select('period, employer, gross_total, net_statutory, net_payout, line_items')
+    .eq('matched_document_id', doc.id)
+    .maybeSingle();
+  if (ctx.activeDoc !== doc) return;
+  if (psErr) {
+    if (/fin_payslips|does not exist|42P01|PGRST205|relation|schema cache/i.test(psErr.message || '')) ctx.hasPayslips = false;
+    return;
+  }
+  if (!ps) return;
+
+  const items = Array.isArray(ps.line_items) && ps.line_items.length
+    ? ps.line_items
+    : [
+        { label: 'Gesamt-Brutto', amount: Number(ps.gross_total) || 0 },
+        ...(Number(ps.net_statutory) ? [{ label: 'Gesetzliches Netto', amount: Number(ps.net_statutory) }] : []),
+        { label: 'Auszahlungsbetrag', amount: Number(ps.net_payout) || 0 }
+      ];
+  el.classList.remove('hidden');
   el.innerHTML = `
-    <div class="mb-2 flex justify-between items-center">
-      <span class="text-xs font-medium uppercase tracking-wider text-zinc-400">Kassenbon (${data.length} Positionen)</span>
-      <span class="text-xs font-mono text-zinc-400">${num(sum)} €</span>
+    <div class="mb-2 flex flex-wrap justify-between items-center gap-2">
+      <span class="text-xs font-medium uppercase tracking-wider text-zinc-400">Gehaltsabrechnung ${esc(ps.period)}${ps.employer ? ` · ${esc(ps.employer)}` : ''} (${items.length} Positionen)</span>
+      <span class="text-xs font-mono text-zinc-400">Brutto ${num(ps.gross_total)} € → Netto ${num(ps.net_payout)} €</span>
     </div>
     <div class="rounded-lg border border-zinc-800 divide-y divide-zinc-800 max-h-56 overflow-y-auto">
-      ${data.map(l => `
-        <div class="flex items-baseline justify-between gap-3 px-2 py-1.5 text-xs">
-          <span class="min-w-0 truncate text-zinc-200" title="${esc(l.raw_name || '')}">${esc(l.name || l.raw_name || '–')}${l.category ? ` <span class="text-zinc-500">· ${esc(l.category)}</span>` : ''}</span>
-          <span class="shrink-0 font-mono ${Number(l.total_price) < 0 ? 'text-emerald-400' : 'text-zinc-300'}">${l.quantity && Number(l.quantity) !== 1 ? `${esc(String(Number(l.quantity)))}${l.unit ? ' ' + esc(l.unit) : ''} · ` : ''}${num(l.total_price)} €</span>
-        </div>`).join('')}
+      ${items.map(l => {
+        const amt = Number(l.amount) || 0;
+        const cleanLabel = String(l.label || 'Position').replace(/\s+-?(?:\d{1,3}(?:\.\d{3})+|\d+),\d{2}(?:\s*-)?\s*$/, '').trim() || l.label || 'Position';
+        return `
+          <div class="flex items-baseline justify-between gap-3 px-2 py-1.5 text-xs">
+            <span class="min-w-0 truncate text-zinc-200">${esc(cleanLabel)}${l.category ? ` <span class="text-zinc-500">· ${esc(l.category)}</span>` : ''}</span>
+            <span class="shrink-0 font-mono ${amt < 0 ? 'text-amber-300' : 'text-emerald-300'}">${amt >= 0 ? '+' : ''}${num(amt)} €</span>
+          </div>`;
+      }).join('')}
     </div>`;
 }
 
