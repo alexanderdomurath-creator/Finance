@@ -35,6 +35,44 @@ function daysAgoLabel(dateStr) {
   return `vor ${diff} T.`;
 }
 
+function markSettledAccountEntries(entries, category) {
+  const list = entries.filter(e => e.category === category);
+  if (!list.length) return;
+  const total = list.reduce((s, e) => s + (Number(e.amount) || 0), 0);
+  if (Math.abs(total) < 0.01) {
+    for (const e of list) e.isOpen = false;
+    return;
+  }
+  const used = new Set();
+  const pos = list.filter(e => e.amount > 0.005);
+  const neg = list.filter(e => e.amount < -0.005);
+
+  // 1. Gleicher Geschäftspartner + gegenläufiger Betrag bevorzugen
+  for (const p of pos) {
+    const match = neg.find(n =>
+      !used.has(n.id) &&
+      p.merchant === n.merchant &&
+      Math.abs(p.amount + n.amount) <= 0.01
+    );
+    if (match) {
+      used.add(p.id);
+      used.add(match.id);
+    }
+  }
+  // 2. Übrige gegenläufige Beträge auf demselben Konto abgleichen
+  for (const p of pos) {
+    if (used.has(p.id)) continue;
+    const match = neg.find(n => !used.has(n.id) && Math.abs(p.amount + n.amount) <= 0.01);
+    if (match) {
+      used.add(p.id);
+      used.add(match.id);
+    }
+  }
+  for (const e of list) {
+    e.isOpen = !used.has(e.id);
+  }
+}
+
 function classifyOpenItems(ctx, docs) {
   const entries = [];
   const docById = new Map();
@@ -61,14 +99,15 @@ function classifyOpenItems(ctx, docs) {
         notes: doc.notes || '',
         amount: displayAmt,
         rawAmount: amt4990,
+        isOpen: true,
         status: doc.status,
         source: doc.source || ''
       });
     }
 
     const items1900 = items.filter(i => String(i.account_id) === '1900');
-    const isEmberOpen = doc.status === 'open' && (doc.source === 'ember_receipt' || items1900.length > 0);
-    if (isEmberOpen) {
+    const isEmberDoc = doc.source === 'ember_receipt' || items1900.length > 0;
+    if (isEmberDoc) {
       const amt1900 = items1900.length
         ? items1900.reduce((s, i) => s + (Number(i.amount) || 0), 0)
         : (Number(doc.total_amount) || 0);
@@ -83,6 +122,7 @@ function classifyOpenItems(ctx, docs) {
         notes: doc.notes || '',
         amount: amt1900,
         rawAmount: amt1900,
+        isOpen: doc.status === 'open',
         status: doc.status,
         source: doc.source || ''
       });
@@ -102,6 +142,7 @@ function classifyOpenItems(ctx, docs) {
         notes: doc.notes || '',
         amount: amt1310,
         rawAmount: amt1310,
+        isOpen: true,
         status: doc.status,
         source: doc.source || ''
       });
@@ -121,12 +162,13 @@ function classifyOpenItems(ctx, docs) {
         notes: doc.notes || '',
         amount: amt1320,
         rawAmount: amt1320,
+        isOpen: true,
         status: doc.status,
         source: doc.source || ''
       });
     }
 
-    if (doc.status === 'open' && !items4990.length && !isEmberOpen) {
+    if (doc.status === 'open' && !items4990.length && !isEmberDoc) {
       entries.push({
         id: `${doc.id}:other`,
         docId: String(doc.id),
@@ -138,12 +180,15 @@ function classifyOpenItems(ctx, docs) {
         notes: doc.notes || '',
         amount: Number(bankItem?.amount ?? doc.total_amount) || 0,
         rawAmount: Number(doc.total_amount) || 0,
+        isOpen: true,
         status: doc.status,
         source: doc.source || ''
       });
     }
   }
 
+  markSettledAccountEntries(entries, '1310');
+  markSettledAccountEntries(entries, '1320');
   entries.sort((a, b) => (b.date || '').localeCompare(a.date || '') || String(b.docId).localeCompare(String(a.docId)));
   return { entries, docById };
 }
@@ -151,8 +196,9 @@ function classifyOpenItems(ctx, docs) {
 function summarizeCategories(entries) {
   const sumFor = (cat) => {
     const list = entries.filter(e => e.category === cat);
-    const total = list.reduce((s, e) => s + (Number(e.amount) || 0), 0);
-    return { count: list.length, total: Math.round(total * 100) / 100 };
+    const openList = list.filter(e => e.isOpen);
+    const total = openList.reduce((s, e) => s + (Number(e.amount) || 0), 0);
+    return { count: openList.length, closedCount: list.length - openList.length, total: Math.round(total * 100) / 100 };
   };
   return {
     '4990': sumFor('4990'),
@@ -167,6 +213,8 @@ function getFilteredEntries(state) {
   const q = (state.search || '').trim().toLowerCase();
   return state.entries.filter(e => {
     if (state.category !== 'all' && e.category !== state.category) return false;
+    if (state.statusFilter === 'open' && !e.isOpen) return false;
+    if (state.statusFilter === 'closed' && e.isOpen) return false;
     if (!q) return true;
     const hay = `${e.merchant} ${e.description} ${e.notes} ${e.accountId} ${e.date}`.toLowerCase();
     return hay.includes(q);
@@ -175,16 +223,16 @@ function getFilteredEntries(state) {
 
 function exportOpenItemsCsv(entries) {
   const rows = [
-    ['Datum', 'Kategorie', 'Konto', 'Geschäftspartner', 'Verwendungszweck', 'Notiz', 'Betrag', 'Status'],
+    ['Datum', 'Status', 'Kategorie', 'Konto', 'Geschäftspartner', 'Verwendungszweck', 'Notiz', 'Betrag'],
     ...entries.map(e => [
       e.date,
+      e.isOpen ? 'Offen' : 'Geschlossen',
       CATEGORIES.find(c => c.key === e.category)?.label || e.category,
       e.accountId,
       e.merchant,
       e.description,
       e.notes,
-      (Math.round((Number(e.amount) || 0) * 100) / 100).toFixed(2).replace('.', ','),
-      e.status
+      (Math.round((Number(e.amount) || 0) * 100) / 100).toFixed(2).replace('.', ',')
     ])
   ];
   const csv = window.FinReport?.toCsv
@@ -235,6 +283,7 @@ export async function openOpenItemsModal(ctx) {
       docById,
       summary: summarizeCategories(entries),
       category: ctx.openItems?.category || 'all',
+      statusFilter: ctx.openItems?.statusFilter || 'all',
       search: ctx.openItems?.search || ''
     };
     renderOpenItemsModal(ctx);
@@ -260,13 +309,17 @@ function renderRowsHtml(ctx, filtered) {
         const catLabel = CATEGORIES.find(c => c.key === e.category)?.label || e.category;
         const amtCls = e.amount > 0 ? 'text-emerald-400' : (e.amount < 0 ? 'text-rose-400' : 'text-zinc-300');
         const age = daysAgoLabel(e.date);
+        const stateBadge = e.isOpen
+          ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-medium shrink-0 bg-rose-500/15 text-rose-300 border-rose-500/30"><span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span>Offen</span>`
+          : `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-medium shrink-0 bg-emerald-500/15 text-emerald-300 border-emerald-500/30"><span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>Geschlossen</span>`;
         return `
-          <div class="px-3 sm:px-4 py-2.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 sm:gap-4 hover:bg-zinc-900/60 transition">
+          <div class="px-3 sm:px-4 py-2.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 sm:gap-4 hover:bg-zinc-900/60 transition ${e.isOpen ? 'border-l-2 border-l-rose-500/80' : 'border-l-2 border-l-emerald-500/70 opacity-80'}">
             <div class="flex items-center gap-2.5 min-w-0 flex-1">
               <div class="w-20 shrink-0">
                 <div class="text-xs font-mono text-zinc-300">${esc(e.date)}</div>
                 ${age ? `<div class="text-[10px] text-zinc-500">${esc(age)}</div>` : ''}
               </div>
+              ${stateBadge}
               <span class="px-2 py-0.5 rounded-md border text-[11px] font-medium shrink-0 ${badgeCls}">${esc(catLabel)}</span>
               <div class="min-w-0 flex-1">
                 <div class="text-sm font-medium text-zinc-100 truncate">${esc(e.merchant)}</div>
@@ -373,11 +426,12 @@ export function renderOpenItemsModal(ctx) {
 
   const kpiCard = (key, title, info, tone) => {
     const active = st.category === key;
+    const statusDot = info.count > 0 ? 'bg-rose-500' : 'bg-emerald-500';
     return `
       <button type="button" data-oi-cat="${key}" class="text-left p-2.5 sm:p-3 rounded-xl border transition ${active ? 'bg-zinc-800/90 border-emerald-500/60' : 'bg-zinc-950/70 border-zinc-800 hover:bg-zinc-900'}">
         <div class="flex items-center justify-between gap-2 text-[11px] text-zinc-400">
-          <span>${esc(title)}</span>
-          <span class="font-mono text-zinc-500">${info.count}</span>
+          <span class="inline-flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full ${statusDot}"></span>${esc(title)}</span>
+          <span class="font-mono text-zinc-500">${info.count} offen</span>
         </div>
         <div class="mt-1 font-mono text-sm sm:text-base font-semibold ${tone}">${formatEur(info.total)}</div>
       </button>
@@ -407,10 +461,17 @@ export function renderOpenItemsModal(ctx) {
         </div>
 
         <div class="flex flex-wrap items-center justify-between gap-2">
-          <div class="flex bg-zinc-950 p-1 rounded-lg border border-zinc-800 text-xs overflow-x-auto max-w-full">
-            ${CATEGORIES.filter(c => c.key !== 'other' || s.other.count > 0).map(c => `
-              <button type="button" data-oi-cat="${c.key}" class="px-2.5 py-1 rounded whitespace-nowrap transition ${st.category === c.key ? 'bg-emerald-600 text-white' : 'text-zinc-400 hover:text-white'}">${esc(c.label)}</button>
-            `).join('')}
+          <div class="flex flex-wrap items-center gap-2">
+            <div class="flex bg-zinc-950 p-1 rounded-lg border border-zinc-800 text-xs overflow-x-auto max-w-full">
+              ${CATEGORIES.filter(c => c.key !== 'other' || s.other.count > 0).map(c => `
+                <button type="button" data-oi-cat="${c.key}" class="px-2.5 py-1 rounded whitespace-nowrap transition ${st.category === c.key ? 'bg-emerald-600 text-white' : 'text-zinc-400 hover:text-white'}">${esc(c.label)}</button>
+              `).join('')}
+            </div>
+            <div class="flex bg-zinc-950 p-1 rounded-lg border border-zinc-800 text-xs">
+              <button type="button" data-oi-status="all" class="px-2 py-1 rounded whitespace-nowrap transition ${st.statusFilter === 'all' ? 'bg-zinc-700 text-white' : 'text-zinc-400 hover:text-white'}">Alle</button>
+              <button type="button" data-oi-status="open" class="inline-flex items-center gap-1.5 px-2 py-1 rounded whitespace-nowrap transition ${st.statusFilter === 'open' ? 'bg-rose-600 text-white' : 'text-zinc-400 hover:text-white'}"><span class="w-1.5 h-1.5 rounded-full ${st.statusFilter === 'open' ? 'bg-white' : 'bg-rose-500'}"></span>Offen</button>
+              <button type="button" data-oi-status="closed" class="inline-flex items-center gap-1.5 px-2 py-1 rounded whitespace-nowrap transition ${st.statusFilter === 'closed' ? 'bg-emerald-600 text-white' : 'text-zinc-400 hover:text-white'}"><span class="w-1.5 h-1.5 rounded-full ${st.statusFilter === 'closed' ? 'bg-white' : 'bg-emerald-500'}"></span>Geschlossen</button>
+            </div>
           </div>
           <div class="flex items-center gap-2 flex-1 sm:flex-initial sm:min-w-[260px]">
             <input id="oi-search" type="search" value="${esc(st.search)}" placeholder="Suche (Partner, Text, Datum…)" class="w-full h-8 bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-emerald-500">
@@ -439,6 +500,12 @@ export function renderOpenItemsModal(ctx) {
   modal.querySelectorAll('[data-oi-cat]').forEach(btn => {
     btn.addEventListener('click', () => {
       ctx.openItems.category = btn.dataset.oiCat;
+      renderOpenItemsModal(ctx);
+    });
+  });
+  modal.querySelectorAll('[data-oi-status]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      ctx.openItems.statusFilter = btn.dataset.oiStatus;
       renderOpenItemsModal(ctx);
     });
   });

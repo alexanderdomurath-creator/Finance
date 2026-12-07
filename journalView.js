@@ -1,13 +1,13 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { confirmDialog } from './confirmDialog.js?v=20261207-227';
-import { makePicker } from './picker.js?v=20261207-227';
-import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch } from './journalDetailMatcher.js?v=20261207-227';
-import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261207-227';
-import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261207-227';
-import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261207-227';
-import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl } from './journalSplitModal.js?v=20261207-227';
-import { openDepositModal } from './depositModal.js?v=20261207-227';
-import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261207-227';
+import { confirmDialog } from './confirmDialog.js?v=20261207-228';
+import { makePicker } from './picker.js?v=20261207-228';
+import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch } from './journalDetailMatcher.js?v=20261207-228';
+import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261207-228';
+import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261207-228';
+import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261207-228';
+import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl } from './journalSplitModal.js?v=20261207-228';
+import { openDepositModal } from './depositModal.js?v=20261207-228';
+import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261207-228';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v2';
@@ -44,6 +44,7 @@ export class JournalController {
     this.documents = [];
     this.activeDoc = null;
     this.filterMode = 'active'; // 'active' | 'unassigned' | 'all'
+    this.loadedWithReversed = false;
     this.loadLimit = this.loadLoadLimit(); // '300' | '1000' | '3000' | 'all'
     this.renderLimit = RENDER_CHUNK_SIZE;
     this.filters = this.emptyFilters();
@@ -650,6 +651,7 @@ export class JournalController {
       return false;
     };
 
+    const includeReversed = this.filterMode === 'all';
     const fetchAll = loadAll || this.loadLimit === 'all';
     const target = fetchAll ? Infinity : (Number(this.loadLimit) || 300);
     const out = [];
@@ -672,6 +674,7 @@ export class JournalController {
       }
     }
     this.hasMoreDocs = !fetchAll && mayHaveMore;
+    this.loadedWithReversed = includeReversed;
     return out;
   }
 
@@ -716,6 +719,9 @@ export class JournalController {
   applyFilters(updateDom = true) {
     this.renderLimit = RENDER_CHUNK_SIZE;
     let docs = window.FinPrivacy?.filterDocs ? window.FinPrivacy.filterDocs(this.rawDocuments) : this.rawDocuments;
+    if (this.filterMode !== 'all') {
+      docs = docs.filter(d => d.status !== 'reversed');
+    }
     if (window.FinParse?.filterDocumentsByCostObjects) {
       docs = window.FinParse.filterDocumentsByCostObjects(docs, this.filters, this.costObjects, (id) => this.isPaymentAccount(id));
     }
@@ -1009,8 +1015,11 @@ export class JournalController {
 
   countLabel() {
     if (this.loadingAll) return 'Lade alle Belege…';
+    const baseTotal = this.filterMode === 'all'
+      ? this.rawDocuments.length
+      : this.rawDocuments.filter(d => d.status !== 'reversed').length;
     if (this.hasActiveSearch() || this.filterMode === 'unassigned') {
-      return `${this.documents.length} von ${this.rawDocuments.length} Belegen`;
+      return `${this.documents.length} von ${baseTotal} Belegen`;
     }
     return this.hasMoreDocs ? `Letzte ${this.documents.length} Belege` : `${this.documents.length} Belege`;
   }
@@ -1879,6 +1888,16 @@ export class JournalController {
     }
   }
 
+  updateFilterButtonsUi() {
+    this.container?.querySelectorAll('.filter-btn').forEach(btn => {
+      const active = btn.dataset.filter === this.filterMode;
+      btn.classList.toggle('stash-brand-grad', active);
+      btn.classList.toggle('font-semibold', active);
+      btn.classList.toggle('text-zinc-400', !active);
+      btn.classList.toggle('hover:text-zinc-200', !active);
+    });
+  }
+
   renderList() {
     const activeFilterCount = this.activeFilterCount();
     const unassignedCount = this.rawDocuments.filter(d =>
@@ -1921,11 +1940,11 @@ export class JournalController {
               </div>
               <div class="flex items-center justify-between gap-1.5 w-full sm:w-auto">
                 <div class="flex bg-zinc-950 p-1 rounded-lg border border-zinc-800 text-xs h-8 items-center">
-                  <button data-filter="active" class="filter-btn px-2 sm:px-2.5 py-1 rounded ${this.filterMode === 'active' ? 'bg-emerald-600 text-white' : 'text-zinc-400 hover:text-white'}">Aktiv</button>
-                  <button data-filter="unassigned" class="filter-btn px-2 sm:px-2.5 py-1 rounded ${this.filterMode === 'unassigned' ? 'bg-amber-600 text-white' : 'text-zinc-400 hover:text-white'}">
+                  <button data-filter="active" class="filter-btn px-2 sm:px-2.5 py-1 rounded whitespace-nowrap transition-colors ${this.filterMode === 'active' ? 'stash-brand-grad font-semibold' : 'text-zinc-400 hover:text-zinc-200'}">Aktiv</button>
+                  <button data-filter="unassigned" class="filter-btn px-2 sm:px-2.5 py-1 rounded whitespace-nowrap transition-colors ${this.filterMode === 'unassigned' ? 'stash-brand-grad font-semibold' : 'text-zinc-400 hover:text-zinc-200'}">
                     <span class="sm:hidden">4990 (${unassignedCount})</span><span class="hidden sm:inline">Klärung 4990 (${unassignedCount})</span>
                   </button>
-                  <button data-filter="all" class="filter-btn px-2 sm:px-2.5 py-1 rounded ${this.filterMode === 'all' ? 'bg-zinc-700 text-white' : 'text-zinc-400 hover:text-white'}">
+                  <button data-filter="all" class="filter-btn px-2 sm:px-2.5 py-1 rounded whitespace-nowrap transition-colors ${this.filterMode === 'all' ? 'stash-brand-grad font-semibold' : 'text-zinc-400 hover:text-zinc-200'}">
                     <span class="sm:hidden">Alle</span><span class="hidden sm:inline">Inkl. Stornos</span>
                   </button>
                 </div>
@@ -2008,7 +2027,19 @@ export class JournalController {
 
     this.container.querySelectorAll('.filter-btn').forEach(btn => {
       btn.addEventListener('click', () => {
-        this.filterMode = btn.dataset.filter;
+        const nextMode = btn.dataset.filter;
+        if (!nextMode || nextMode === this.filterMode) return;
+        this.filterMode = nextMode;
+        this.updateFilterButtonsUi();
+        const canFilterLocally = nextMode === 'all'
+          ? this.loadedWithReversed
+          : (!this.loadedWithReversed || !this.hasMoreDocs);
+        if (canFilterLocally) {
+          this.applyFilters(true);
+          return;
+        }
+        const countEl = this.container?.querySelector('#doc-count');
+        if (countEl) countEl.textContent = 'Lade Belege…';
         this.refresh().catch(e => this.onNotify('Fehler beim Laden: ' + (e.message || e)));
       });
     });
