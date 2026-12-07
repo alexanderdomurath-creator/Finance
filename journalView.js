@@ -2102,8 +2102,11 @@ export class JournalController {
     bindSearch('#f-date-from', 'dateFrom', 'change');
     bindSearch('#f-date-to', 'dateTo', 'change');
 
+    const usedPrimaryAccIds = new Set(
+      this.rawDocuments.map(d => String(this.findBankItem(d)?.account_id || '')).filter(Boolean)
+    );
     const accOpts = this.accounts
-      .filter(a => this.isPaymentAccount(a.id))
+      .filter(a => this.isPaymentAccount(a.id) || String(a.id) === '1320' || usedPrimaryAccIds.has(String(a.id)))
       .map(a => ({ value: String(a.id), label: `${a.id} ${a.name}` }));
     this.mountMultiFilter(
       this.container.querySelector('#f-account-slot'),
