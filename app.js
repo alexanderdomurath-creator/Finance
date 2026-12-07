@@ -1,16 +1,16 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
-import { LedgerService, diag } from './ledger.js?v=20261207-190';
-import { BankImporter, BANK_PROFILES } from './importer.js?v=20261207-190';
-import { JournalController } from './journalView.js?v=20261207-190';
-import { DashboardController } from './dashboard.js?v=20261207-190';
-import { StatementsController } from './statements.js?v=20261207-190';
-import { CostObjectController } from './costObjects.js?v=20261207-190';
-import { AssetsController } from './assetsView.js?v=20261207-190';
-import { CarbonController } from './carbonView.js?v=20261207-190';
-import { ChatController } from './chatView.js?v=20261207-190';
-import { loadUserProfile, clearProfileLocalCache } from './profile.js?v=20261207-190';
-import { createImportView } from './importView.js?v=20261207-190';
-import { createAccountsView } from './accountsView.js?v=20261207-190';
+import { LedgerService, diag } from './ledger.js?v=20261207-191';
+import { BankImporter, BANK_PROFILES } from './importer.js?v=20261207-191';
+import { JournalController } from './journalView.js?v=20261207-191';
+import { DashboardController } from './dashboard.js?v=20261207-191';
+import { StatementsController } from './statements.js?v=20261207-191';
+import { CostObjectController } from './costObjects.js?v=20261207-191';
+import { AssetsController } from './assetsView.js?v=20261207-191';
+import { CarbonController } from './carbonView.js?v=20261207-191';
+import { ChatController } from './chatView.js?v=20261207-191';
+import { loadUserProfile, clearProfileLocalCache } from './profile.js?v=20261207-191';
+import { createImportView } from './importView.js?v=20261207-191';
+import { createAccountsView } from './accountsView.js?v=20261207-191';
 
 const APP_VERSION = 'v20261206-156';
 
@@ -526,7 +526,7 @@ async function renderClosing() {
   const root = $('tab-content');
   try {
     if (!closingWizard) {
-      const { ClosingWizardController } = await import('./closingWizard.js?v=20261207-190');
+      const { ClosingWizardController } = await import('./closingWizard.js?v=20261207-191');
       closingWizard = new ClosingWizardController(sb, { toast, esc, eur });
     }
     await closingWizard.init(root);

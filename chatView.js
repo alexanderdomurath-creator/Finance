@@ -76,6 +76,9 @@ const TOOL_SPECS = [
   }
 ];
 
+const MIC_ICON_SVG = `<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>`;
+const STOP_ICON_SVG = `<svg class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>`;
+
 export class ChatController {
   constructor(sb, toast, getAccounts) {
     this.sb = sb;
@@ -86,6 +89,15 @@ export class ChatController {
     this.settingsOpen = false;
     this.busy = false;
     this.statusText = '';
+    this.listening = false;
+    this.voiceMode = '';
+    this.voiceStatusText = '';
+    this.voiceAutoSend = false;
+    this.voiceCancelled = false;
+    this.speechRec = null;
+    this.mediaRecorder = null;
+    this.mediaStream = null;
+    this.audioChunks = [];
     this.messages = []; // [{ role: 'user'|'assistant', text: string }]
     this.mounted = false;
   }
@@ -97,12 +109,18 @@ export class ChatController {
     const wrap = document.createElement('div');
     wrap.id = 'stash-chat-root';
     wrap.innerHTML = `
-      <button type="button" id="stash-chat-fab" aria-label="Stash-Chat öffnen" title="Stash-Chat"
-        class="hidden fixed bottom-5 right-5 z-[60] w-14 h-14 rounded-2xl bg-gradient-to-br from-emerald-400 to-teal-500 hover:from-emerald-300 hover:to-teal-400 text-zinc-950 shadow-xl shadow-emerald-500/25 transition transform hover:scale-105 active:scale-95 flex items-center justify-center">
-        <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true">
-          <path d="M12 5v14M5 12h14"/>
-        </svg>
-      </button>
+      <div id="stash-chat-fab-group" class="hidden fixed bottom-5 right-5 z-[60] flex items-center gap-2.5">
+        <button type="button" id="stash-chat-mic-fab" aria-label="Stash-Chat per Spracheingabe öffnen" title="Spracheingabe starten"
+          class="w-12 h-12 rounded-2xl bg-zinc-900/95 hover:bg-zinc-800 border border-emerald-500/40 text-emerald-400 shadow-xl shadow-black/60 transition transform hover:scale-105 active:scale-95 flex items-center justify-center">
+          ${MIC_ICON_SVG}
+        </button>
+        <button type="button" id="stash-chat-fab" aria-label="Stash-Chat öffnen" title="Stash-Chat"
+          class="w-14 h-14 rounded-2xl bg-gradient-to-br from-emerald-400 to-teal-500 hover:from-emerald-300 hover:to-teal-400 text-zinc-950 shadow-xl shadow-emerald-500/25 transition transform hover:scale-105 active:scale-95 flex items-center justify-center">
+          <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true">
+            <path d="M12 5v14M5 12h14"/>
+          </svg>
+        </button>
+      </div>
 
       <section id="stash-chat-drawer" aria-label="Stash-Chat"
         class="hidden fixed bottom-20 right-3 sm:right-5 z-[60] w-[calc(100vw-1.5rem)] sm:w-[27rem] flex flex-col bg-zinc-900 border border-zinc-800 rounded-2xl shadow-2xl shadow-black/80 overflow-hidden"
@@ -144,6 +162,10 @@ export class ChatController {
         <form id="chat-form" class="p-3 bg-zinc-950/90 border-t border-zinc-800 flex items-end gap-2 shrink-0">
           <textarea id="chat-input" rows="1" placeholder="Frage stellen (z. B. Wo war ich gestern?)…"
             class="flex-1 min-w-0 resize-none bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-2 text-sm text-zinc-100 placeholder-zinc-500 max-h-28"></textarea>
+          <button type="button" id="chat-mic" aria-label="Spracheingabe starten" title="Spracheingabe"
+            class="p-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 hover:text-emerald-400 disabled:opacity-40 disabled:cursor-not-allowed transition shrink-0 flex items-center justify-center">
+            ${MIC_ICON_SVG}
+          </button>
           <button type="submit" id="chat-send"
             class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium disabled:opacity-40 disabled:cursor-not-allowed shrink-0">
             Senden
@@ -154,6 +176,15 @@ export class ChatController {
     document.body.appendChild(wrap);
 
     document.getElementById('stash-chat-fab').onclick = () => this.toggleOpen();
+    document.getElementById('stash-chat-mic-fab').onclick = () => {
+      if (this.listening) {
+        this.stopVoiceInput(false);
+        return;
+      }
+      if (!this.open) this.toggleOpen(true);
+      this.startVoiceInput({ autoSend: true });
+    };
+    document.getElementById('chat-mic').onclick = () => this.toggleVoiceInput({ autoSend: true });
     document.getElementById('chat-btn-close').onclick = () => this.toggleOpen(false);
     document.getElementById('chat-btn-settings').onclick = () => {
       this.settingsOpen = !this.settingsOpen;
@@ -200,15 +231,16 @@ export class ChatController {
   setVisible(visible) {
     this.visible = !!visible;
     this.mount();
-    const fab = document.getElementById('stash-chat-fab');
+    const fabGroup = document.getElementById('stash-chat-fab-group');
     const drawer = document.getElementById('stash-chat-drawer');
     if (!this.visible) {
+      this.stopVoiceInput(true);
       this.open = false;
-      fab?.classList.add('hidden');
+      fabGroup?.classList.add('hidden');
       drawer?.classList.add('hidden');
       return;
     }
-    fab?.classList.remove('hidden');
+    fabGroup?.classList.remove('hidden');
     drawer?.classList.toggle('hidden', !this.open);
     this.renderSettings();
     this.renderMessages();
@@ -218,11 +250,13 @@ export class ChatController {
     this.open = typeof force === 'boolean' ? force : !this.open;
     const drawer = document.getElementById('stash-chat-drawer');
     drawer?.classList.toggle('hidden', !this.open);
-    if (this.open) {
-      this.renderSettings();
-      this.renderMessages();
-      setTimeout(() => document.getElementById('chat-input')?.focus(), 30);
+    if (!this.open) {
+      this.stopVoiceInput(true);
+      return;
     }
+    this.renderSettings();
+    this.renderMessages();
+    setTimeout(() => document.getElementById('chat-input')?.focus(), 30);
   }
 
   renderSettings() {
@@ -296,16 +330,297 @@ export class ChatController {
     box.scrollTop = box.scrollHeight;
   }
 
+  updateStatusBar() {
+    const bar = document.getElementById('chat-status-bar');
+    if (!bar) return;
+    if (this.busy && this.statusText) {
+      bar.textContent = this.statusText;
+      bar.classList.remove('hidden');
+    } else if (this.listening && this.voiceStatusText) {
+      bar.textContent = this.voiceStatusText;
+      bar.classList.remove('hidden');
+    } else {
+      bar.textContent = '';
+      bar.classList.add('hidden');
+    }
+  }
+
   setBusy(busy, statusText = '') {
     this.busy = busy;
     this.statusText = statusText;
     const sendBtn = document.getElementById('chat-send');
-    const bar = document.getElementById('chat-status-bar');
+    const micBtn = document.getElementById('chat-mic');
     if (sendBtn) sendBtn.disabled = busy;
-    if (bar) {
-      bar.textContent = statusText;
-      bar.classList.toggle('hidden', !busy || !statusText);
+    if (micBtn) micBtn.disabled = busy;
+    this.updateStatusBar();
+  }
+
+  updateVoiceUi() {
+    const micBtn = document.getElementById('chat-mic');
+    const micFab = document.getElementById('stash-chat-mic-fab');
+    if (micBtn) {
+      micBtn.innerHTML = this.listening ? STOP_ICON_SVG : MIC_ICON_SVG;
+      micBtn.setAttribute('aria-label', this.listening ? 'Spracheingabe stoppen' : 'Spracheingabe starten');
+      micBtn.title = this.listening ? 'Aufnahme stoppen' : 'Spracheingabe';
+      micBtn.className = this.listening
+        ? 'p-2 rounded-xl bg-rose-600 hover:bg-rose-500 border border-rose-400 text-white animate-pulse transition shrink-0 flex items-center justify-center'
+        : 'p-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 hover:text-emerald-400 disabled:opacity-40 disabled:cursor-not-allowed transition shrink-0 flex items-center justify-center';
     }
+    if (micFab) {
+      micFab.innerHTML = this.listening ? STOP_ICON_SVG : MIC_ICON_SVG;
+      micFab.setAttribute('aria-label', this.listening ? 'Spracheingabe stoppen' : 'Stash-Chat per Spracheingabe öffnen');
+      micFab.title = this.listening ? 'Aufnahme stoppen' : 'Spracheingabe starten';
+      micFab.className = this.listening
+        ? 'w-12 h-12 rounded-2xl bg-rose-600 hover:bg-rose-500 border border-rose-400 text-white shadow-xl shadow-rose-500/30 animate-pulse transition transform hover:scale-105 active:scale-95 flex items-center justify-center'
+        : 'w-12 h-12 rounded-2xl bg-zinc-900/95 hover:bg-zinc-800 border border-emerald-500/40 text-emerald-400 shadow-xl shadow-black/60 transition transform hover:scale-105 active:scale-95 flex items-center justify-center';
+    }
+    this.updateStatusBar();
+  }
+
+  toggleVoiceInput(opts = {}) {
+    if (this.listening) {
+      this.stopVoiceInput(false);
+    } else {
+      this.startVoiceInput(opts);
+    }
+  }
+
+  startVoiceInput({ autoSend = true } = {}) {
+    if (this.busy || this.listening) return;
+    const input = document.getElementById('chat-input');
+    const baseText = input ? input.value.trim() : '';
+    this.voiceAutoSend = autoSend && !baseText;
+    this.voiceCancelled = false;
+
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (SpeechRec) {
+      this.startSpeechRecognition(SpeechRec, baseText);
+      return;
+    }
+    if (navigator.mediaDevices?.getUserMedia && window.MediaRecorder) {
+      this.startMediaRecorder(baseText);
+      return;
+    }
+    this.toast('Spracheingabe wird von diesem Browser nicht unterstützt.');
+  }
+
+  startSpeechRecognition(SpeechRec, baseText) {
+    const input = document.getElementById('chat-input');
+    const rec = new SpeechRec();
+    rec.lang = 'de-DE';
+    rec.interimResults = true;
+    rec.continuous = false;
+    rec.maxAlternatives = 1;
+
+    this.speechRec = rec;
+    this.voiceMode = 'speech';
+    this.listening = true;
+    this.voiceStatusText = '🎙️ Höre zu… (Tippen zum Stoppen)';
+    this.updateVoiceUi();
+
+    rec.onresult = (ev) => {
+      if (this.voiceCancelled || !input) return;
+      let transcript = '';
+      for (let i = 0; i < ev.results.length; i++) {
+        transcript += ev.results[i][0]?.transcript || '';
+      }
+      const clean = transcript.trim();
+      input.value = baseText ? (clean ? `${baseText} ${clean}` : baseText) : clean;
+    };
+
+    rec.onerror = (ev) => {
+      const code = ev?.error || '';
+      if (code === 'aborted' || this.voiceCancelled) return;
+      if (code === 'no-speech') {
+        this.toast('Keine Sprache erkannt.');
+      } else if (code === 'not-allowed' || code === 'service-not-allowed') {
+        this.toast('Mikrofon-Zugriff wurde verweigert.');
+      } else {
+        this.toast(`Spracherkennung fehlgeschlagen (${code || 'Fehler'}).`);
+      }
+    };
+
+    rec.onend = () => {
+      this.listening = false;
+      this.speechRec = null;
+      this.voiceStatusText = '';
+      this.updateVoiceUi();
+      if (this.voiceCancelled || !input) return;
+      const text = input.value.trim();
+      if (text && this.voiceAutoSend && !this.busy) {
+        input.value = '';
+        this.sendMessage(text);
+      } else if (text) {
+        input.focus();
+      }
+    };
+
+    try {
+      rec.start();
+    } catch (e) {
+      this.listening = false;
+      this.speechRec = null;
+      this.voiceStatusText = '';
+      this.updateVoiceUi();
+      this.toast('Spracherkennung konnte nicht gestartet werden: ' + (e?.message || e));
+    }
+  }
+
+  async startMediaRecorder(baseText) {
+    const cfg = getAiConfig();
+    if (!cfg.apiKey) {
+      this.toast('Bitte zuerst unter „Konten → KI-Vorschläge“ einen API-Key speichern.');
+      this.settingsOpen = true;
+      this.renderSettings();
+      return;
+    }
+
+    const input = document.getElementById('chat-input');
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mimeType = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg']
+        .find(t => window.MediaRecorder.isTypeSupported?.(t)) || '';
+      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+
+      this.mediaStream = stream;
+      this.mediaRecorder = recorder;
+      this.audioChunks = [];
+      this.voiceMode = 'recorder';
+      this.listening = true;
+      this.voiceStatusText = '🎙️ Aufnahme läuft… (Tippen zum Stoppen)';
+      this.updateVoiceUi();
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) this.audioChunks.push(ev.data);
+      };
+
+      recorder.onstop = async () => {
+        const chunks = this.audioChunks;
+        const type = recorder.mimeType || mimeType || 'audio/webm';
+        this.cleanupMediaStream();
+        this.listening = false;
+        this.mediaRecorder = null;
+        this.audioChunks = [];
+        this.voiceStatusText = '';
+        this.updateVoiceUi();
+
+        if (this.voiceCancelled || !chunks.length) return;
+        const blob = new Blob(chunks, { type });
+        this.setBusy(true, '🎙️ Sprache wird transkribiert…');
+        try {
+          const text = (await this.transcribeAudioBlob(blob, type)).trim();
+          this.setBusy(false, '');
+          if (!text) {
+            this.toast('Keine Sprache erkannt.');
+            return;
+          }
+          if (this.voiceAutoSend && !baseText) {
+            this.sendMessage(text);
+          } else if (input) {
+            input.value = baseText ? `${baseText} ${text}` : text;
+            input.focus();
+          }
+        } catch (err) {
+          this.setBusy(false, '');
+          this.toast('Transkription fehlgeschlagen: ' + (err?.message || err));
+        }
+      };
+
+      recorder.start();
+    } catch (e) {
+      this.cleanupMediaStream();
+      this.listening = false;
+      this.mediaRecorder = null;
+      this.voiceStatusText = '';
+      this.updateVoiceUi();
+      this.toast('Mikrofon-Zugriff fehlgeschlagen: ' + (e?.message || e));
+    }
+  }
+
+  cleanupMediaStream() {
+    if (this.mediaStream) {
+      this.mediaStream.getTracks().forEach(t => t.stop());
+      this.mediaStream = null;
+    }
+  }
+
+  stopVoiceInput(cancel = false) {
+    this.voiceCancelled = !!cancel;
+    if (this.speechRec) {
+      try {
+        if (cancel) this.speechRec.abort();
+        else this.speechRec.stop();
+      } catch { /* ignore */ }
+    }
+    if (this.mediaRecorder && this.mediaRecorder.state !== 'inactive') {
+      try {
+        this.mediaRecorder.stop();
+      } catch {
+        this.cleanupMediaStream();
+      }
+    } else if (cancel) {
+      this.cleanupMediaStream();
+    }
+    if (cancel) {
+      this.listening = false;
+      this.voiceStatusText = '';
+      this.updateVoiceUi();
+    }
+  }
+
+  async transcribeAudioBlob(blob, mimeType) {
+    const cfg = getAiConfig();
+    if (cfg.provider === 'openai') {
+      const form = new FormData();
+      const ext = mimeType.includes('mp4') ? 'm4a' : mimeType.includes('ogg') ? 'ogg' : 'webm';
+      form.append('file', blob, `voice.${ext}`);
+      form.append('model', 'whisper-1');
+      form.append('language', 'de');
+      const res = await fetch('https://api.openai.com/v1/audio/transcriptions', {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${cfg.apiKey}` },
+        body: form
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err?.error?.message || `OpenAI HTTP ${res.status}`);
+      }
+      const data = await res.json();
+      return String(data?.text || '');
+    }
+
+    const base64 = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const res = String(reader.result || '');
+        const idx = res.indexOf(',');
+        resolve(idx >= 0 ? res.slice(idx + 1) : res);
+      };
+      reader.onerror = () => reject(reader.error || new Error('Audio konnte nicht gelesen werden.'));
+      reader.readAsDataURL(blob);
+    });
+
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cfg.model)}:generateContent?key=${encodeURIComponent(cfg.apiKey)}`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{
+          role: 'user',
+          parts: [
+            { text: 'Transkribiere diese deutsche Sprachnachricht wortgetreu als reinen Text ohne Kommentare oder Anführungszeichen.' },
+            { inlineData: { mimeType: mimeType.split(';')[0] || 'audio/webm', data: base64 } }
+          ]
+        }],
+        generationConfig: { temperature: 0 }
+      })
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err?.error?.message || `Gemini HTTP ${res.status}`);
+    }
+    const data = await res.json();
+    return (data?.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('');
   }
 
   async runTool(name, args) {
