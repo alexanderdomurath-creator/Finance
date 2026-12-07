@@ -1,6 +1,6 @@
 // chatView.js – Schwebender Stash-Chat mit Live-Zugriff auf public.timeline_visits & Hauptbuch
-import { getAiConfig, AI_DEFAULTS } from './aiSuggest.js?v=20261207-233';
-import { saveTimelineSyncKeyToProfile } from './profile.js?v=20261207-233';
+import { getAiConfig, AI_DEFAULTS } from './aiSuggest.js?v=20261207-234';
+import { saveTimelineSyncKeyToProfile } from './profile.js?v=20261207-234';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -144,7 +144,7 @@ export class ChatController {
           <div class="flex gap-2">
             <input id="chat-sync-key" type="text" placeholder="sync_key aus Ember einfügen…" autocomplete="off"
               class="flex-1 min-w-0 bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-100 font-mono">
-            <button type="button" id="chat-sync-save" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-medium shrink-0">Speichern</button>
+            <button type="button" id="chat-sync-save" class="px-3 py-1.5 rounded-xl stash-brand-grad font-semibold transition hover:opacity-90 shrink-0">Speichern</button>
           </div>
           <p id="chat-ai-hint" class="text-[11px] text-zinc-500"></p>
         </div>
@@ -161,7 +161,7 @@ export class ChatController {
             ${MIC_ICON_SVG}
           </button>
           <button type="submit" id="chat-send"
-            class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium disabled:opacity-40 disabled:cursor-not-allowed shrink-0">
+            class="px-3.5 py-2 rounded-xl stash-brand-grad text-sm font-semibold transition hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed shrink-0">
             Senden
           </button>
         </form>

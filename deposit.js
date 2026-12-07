@@ -1,5 +1,5 @@
 // deposit.js – KI-gestützte Pfandflaschen-Erkennung & Buchungsvorbereitung (Soll 1320 / Haben 2000)
-import { getAiConfig } from './aiSuggest.js?v=20261207-233';
+import { getAiConfig } from './aiSuggest.js?v=20261207-234';
 
 export const DEPOSIT_DEBIT_ACCOUNT = '1320';   // Pfandguthaben (Aktiva)
 export const DEPOSIT_CONTRA_ACCOUNT = '2000';  // Eigenkapital / Eröffnungsbilanz (Passiva)

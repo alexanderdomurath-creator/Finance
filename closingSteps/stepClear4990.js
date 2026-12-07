@@ -73,7 +73,7 @@ export const stepClear4990 = {
                 <button type="button"
                   data-doc-id="${esc(it.document_id)}"
                   data-item-id="${esc(it.item_id)}"
-                  class="btn-reclass sm:col-span-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs font-medium rounded px-3 py-1.5">
+                  class="btn-reclass sm:col-span-2 stash-brand-grad font-semibold transition hover:opacity-90 disabled:opacity-40 text-xs rounded-lg px-3 py-1.5">
                   Umbuchen
                 </button>
               </div>

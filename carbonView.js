@@ -1,7 +1,7 @@
 // carbonView.js – Tab „CO₂e“: CO₂-Cockpit (Sektor, Kostenträger, Status, Quelle, Verlauf), Rechner & Ledger
-import { confirmDialog } from './confirmDialog.js?v=20261207-233';
-import { makePicker, closePicker } from './picker.js?v=20261207-233';
-import { carbonCardMixins, SOURCE_BADGES } from './carbonCards.js?v=20261207-233';
+import { confirmDialog } from './confirmDialog.js?v=20261207-234';
+import { makePicker, closePicker } from './picker.js?v=20261207-234';
+import { carbonCardMixins, SOURCE_BADGES } from './carbonCards.js?v=20261207-234';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const numFmt = (n, d = 1) => Number(n || 0).toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -11,8 +11,8 @@ const fmtCo2 = kg => Math.abs(Number(kg || 0)) >= 1000 ? `${numFmt(Number(kg) / 
 const CARD = 'bg-zinc-900 border border-zinc-800 rounded-xl p-4';
 const TILE = 'bg-zinc-950 border border-zinc-800 rounded-lg p-3';
 const INPUT = 'bg-zinc-950 border border-zinc-800 rounded px-3 py-2 text-sm text-white w-full';
-const BTN = 'bg-emerald-600 hover:bg-emerald-500 rounded px-3 py-2 text-sm text-white font-medium disabled:opacity-40 disabled:cursor-not-allowed';
-const SEG_ON = 'bg-emerald-600 text-white';
+const BTN = 'stash-brand-grad font-semibold rounded-xl px-3 py-2 text-sm transition hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed';
+const SEG_ON = 'stash-brand-grad font-semibold';
 const SEG_OFF = 'text-zinc-400 hover:text-white';
 
 const KINDS = [['month', 'Monat'], ['quarter', 'Quartal'], ['year', 'Jahr'], ['last12', '12 Monate'], ['all', 'Gesamt']];
@@ -389,7 +389,7 @@ export class CarbonController {
           {
             rightHtml: `<div class="flex flex-wrap gap-1.5" onclick="event.stopPropagation()">
               ${Object.entries(MODES).map(([k, label]) => `
-                <button type="button" data-c-mode="${k}" class="px-2.5 py-1 rounded-lg text-xs border ${this.mode === k ? 'bg-emerald-600 border-emerald-500 text-white' : 'bg-zinc-950 border-zinc-800 text-zinc-300 hover:bg-zinc-800'}">${label}</button>
+                <button type="button" data-c-mode="${k}" class="px-2.5 py-1 rounded-lg text-xs border transition ${this.mode === k ? 'stash-brand-grad font-semibold border-transparent' : 'bg-zinc-950 border-zinc-800 text-zinc-300 hover:bg-zinc-800'}">${label}</button>
               `).join('')}
             </div>`
           }
@@ -538,10 +538,10 @@ export class CarbonController {
                   </div>
                   <div class="flex flex-wrap items-center gap-1.5 shrink-0">
                     <span class="font-mono text-sm font-medium mr-1 ${isOff ? 'text-emerald-400' : 'text-zinc-100'}">${numFmt(e.co2e_kg, 2)} kg</span>
-                    <button type="button" data-c-detail="${esc(e.id)}" class="text-xs px-2 py-1 rounded border ${showDet ? 'border-emerald-600 bg-emerald-950/50 text-emerald-300' : 'border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-zinc-300'}">Details</button>
+                    <button type="button" data-c-detail="${esc(e.id)}" class="text-xs px-2 py-1 rounded-lg border transition ${showDet ? 'stash-brand-grad font-semibold border-transparent' : 'border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-zinc-300'}">Details</button>
                     <button type="button" data-c-edit="${esc(e.id)}" class="text-xs px-2 py-1 rounded border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-zinc-200">Bearbeiten</button>
                     ${isEst ? `<button type="button" data-c-reconcile="${esc(e.id)}" class="text-xs px-2 py-1 rounded border border-amber-700 bg-amber-950/40 hover:bg-amber-900/50 text-amber-300">Abgleichen</button>` : ''}
-                    ${isEst ? `<button type="button" data-c-verify="${esc(e.id)}" class="text-xs px-2 py-1 rounded border border-emerald-700 bg-emerald-950/50 hover:bg-emerald-900/60 text-emerald-300">Verifizieren</button>` : ''}
+                    ${isEst ? `<button type="button" data-c-verify="${esc(e.id)}" class="text-xs px-2 py-1 rounded-lg stash-brand-grad font-semibold transition hover:opacity-90">Verifizieren</button>` : ''}
                     ${!isOff ? `<button type="button" data-c-reverse="${esc(e.id)}" class="text-xs px-2 py-1 rounded border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-amber-300">Storno</button>` : ''}
                     <button type="button" data-c-del="${esc(e.id)}" class="text-xs px-2 py-1 rounded border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-red-300">Löschen</button>
                   </div>
@@ -551,7 +551,7 @@ export class CarbonController {
                   <div class="mt-2 p-2.5 rounded-lg bg-zinc-950 border border-zinc-800 flex flex-wrap items-center gap-2 text-xs">
                     <span class="text-zinc-400">Echte Menge (${esc(e.unit)}):</span>
                     <input id="c-rec-qty" inputmode="decimal" class="bg-zinc-900 border border-zinc-700 rounded px-2 py-1 text-white w-28" value="${esc(e.quantity)}">
-                    <button type="button" data-c-rec-save="${esc(e.id)}" class="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white">Übernehmen &amp; verifizieren</button>
+                    <button type="button" data-c-rec-save="${esc(e.id)}" class="px-2.5 py-1 rounded-lg stash-brand-grad font-semibold transition hover:opacity-90">Übernehmen &amp; verifizieren</button>
                     <button type="button" data-c-rec-cancel class="px-2 py-1 rounded bg-zinc-800 text-zinc-300">Abbrechen</button>
                   </div>` : ''}
               </div>`;

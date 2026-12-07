@@ -54,7 +54,7 @@ export const stepFinalize = {
                   Wieder öffnen
                 </button>
               ` : ''}
-              <button type="button" id="btn-close-period" class="px-4 py-2 text-sm font-medium rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white">
+              <button type="button" id="btn-close-period" class="px-4 py-2 text-sm font-semibold rounded-xl stash-brand-grad transition hover:opacity-90">
                 ${isClosed ? 'Snapshot aktualisieren' : 'Monat abschließen'}
               </button>
             </div>

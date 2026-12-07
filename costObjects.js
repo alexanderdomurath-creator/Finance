@@ -1,10 +1,10 @@
 // costObjects.js – Stammdatenpflege für Kostenstellen & Innenaufträge (Tab „Kontierung“)
-import { confirmDialog } from './confirmDialog.js?v=20261207-233';
+import { confirmDialog } from './confirmDialog.js?v=20261207-234';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
 const CARD = 'bg-zinc-900 border border-zinc-800 rounded-xl p-4';
 const INPUT = 'bg-zinc-950 border border-zinc-800 rounded px-3 py-2 text-sm text-white w-full';
-const BTN = 'bg-emerald-600 hover:bg-emerald-500 rounded px-3 py-2 text-sm text-white font-medium disabled:opacity-40 disabled:cursor-not-allowed';
+const BTN = 'stash-brand-grad font-semibold rounded-xl px-3 py-2 text-sm transition hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed';
 
 const TYPES = { COST_CENTER: 'Kostenstelle', INTERNAL_ORDER: 'Innenauftrag', PROFIT_CENTER: 'Profit Center' };
 const groupTitle = (type, label) => type === 'COST_CENTER' ? 'Kostenstellen' : type === 'INTERNAL_ORDER' ? 'Innenaufträge' : label;
@@ -88,7 +88,7 @@ export class CostObjectController {
           const count = this.objects.filter(o => o.type === type).length;
           return `<button type="button" data-co-jump="co-group-${type}" class="px-2.5 py-1 rounded-lg text-xs font-medium bg-zinc-800/80 hover:bg-zinc-700 text-zinc-200 border border-zinc-700/70 transition">${groupTitle(type, label)} <span class="text-zinc-400 font-mono">(${count})</span></button>`;
         }).join('')}
-        <button type="button" id="co-new" class="ml-auto px-3 py-1 rounded-lg text-xs font-medium bg-emerald-600 hover:bg-emerald-500 text-white transition">+ Neues Objekt</button>
+        <button type="button" id="co-new" class="ml-auto px-3 py-1.5 rounded-xl text-xs font-semibold stash-brand-grad transition hover:opacity-90">+ Neues Objekt</button>
       </nav>`;
 
     this.container.innerHTML = `
@@ -284,7 +284,7 @@ export class CostObjectController {
     const bulkBtn = isOrder
       ? `<div class="flex items-center gap-2">
           ${hasFilter ? '<button type="button" id="co-order-reset" class="text-xs text-zinc-400 hover:text-zinc-200 underline">Filter zurücksetzen</button>' : ''}
-          <button type="button" id="co-bulk-close-toggle" class="text-xs px-2.5 py-1 rounded-lg border ${this.bulkCloseOpen ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300' : 'border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-zinc-200'} flex items-center gap-1.5">Massenabschluss <span class="font-mono text-amber-300">(${openOrders.length})</span></button>
+          <button type="button" id="co-bulk-close-toggle" class="text-xs px-2.5 py-1 rounded-lg border transition ${this.bulkCloseOpen ? 'stash-brand-grad font-semibold border-transparent' : 'border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-zinc-200'} flex items-center gap-1.5">Massenabschluss <span class="font-mono ${this.bulkCloseOpen ? 'opacity-80' : 'text-amber-300'}">(${openOrders.length})</span></button>
         </div>`
       : '';
     const emptyMsg = allRows.length ? 'Keine passenden Innenaufträge gefunden.' : 'Noch keine angelegt.';
@@ -355,7 +355,7 @@ export class CostObjectController {
           <span class="text-xs text-zinc-400 mr-1">Vorschläge:</span>
           ${suggestions.map(s => {
             const active = this.bulkFilter.activeSuggestion === s.id;
-            return `<button type="button" data-co-bulk-sug="${esc(s.id)}" title="${esc(s.hint)}" class="text-xs px-2.5 py-1 rounded-full border transition ${active ? 'border-emerald-500 bg-emerald-500/20 text-emerald-200' : 'border-zinc-700 bg-zinc-800/80 hover:bg-zinc-700 text-zinc-200'}">${esc(s.label)} <span class="font-mono text-amber-300">(${s.count})</span></button>`;
+            return `<button type="button" data-co-bulk-sug="${esc(s.id)}" title="${esc(s.hint)}" class="text-xs px-2.5 py-1 rounded-full border transition ${active ? 'stash-brand-grad font-semibold border-transparent' : 'border-zinc-700 bg-zinc-800/80 hover:bg-zinc-700 text-zinc-200'}">${esc(s.label)} <span class="font-mono ${active ? 'opacity-80' : 'text-amber-300'}">(${s.count})</span></button>`;
           }).join('')}
         </div>`
       : '';

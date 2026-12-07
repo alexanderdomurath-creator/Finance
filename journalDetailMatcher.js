@@ -1,6 +1,6 @@
 // journalDetailMatcher.js – Detail-Export-Abgleich (PayPal, Amazon, Myprotein, DB, Booking.com) & Sammelbuchung
-import { decodeFileSmart } from './importer.js?v=20261207-233';
-import { makePicker } from './picker.js?v=20261207-233';
+import { decodeFileSmart } from './importer.js?v=20261207-234';
+import { makePicker } from './picker.js?v=20261207-234';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -81,7 +81,7 @@ export function renderDetailPanel(ctx) {
       </div>
       <div class="flex items-center gap-3 shrink-0">
         <span class="font-mono text-sm ${displayAmt >= 0 ? 'text-emerald-400' : 'text-zinc-100'}">${eur(displayAmt)}</span>
-        <button type="button" data-code="${esc(p.code)}" data-date="${esc(p.date)}" class="pp-split text-xs bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-1.5 rounded-lg">Aufteilen</button>
+        <button type="button" data-code="${esc(p.code)}" data-date="${esc(p.date)}" class="pp-split text-xs stash-brand-grad font-semibold px-3 py-1.5 rounded-lg transition hover:opacity-90">Aufteilen</button>
       </div>
     </div>`;
   }).join('');
@@ -102,7 +102,7 @@ export function renderDetailPanel(ctx) {
     ${withCo ? ctx.newCoFormHtml('pp-new-co') : ''}
     <div class="flex flex-wrap items-center justify-between gap-2">
       <span id="pp-batch-hint" class="text-[11px] text-zinc-400"></span>
-      <button type="button" id="pp-batch-apply" class="text-xs bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-medium px-3 py-1.5 rounded-lg" disabled>Ausgewählte buchen (0)</button>
+      <button type="button" id="pp-batch-apply" class="text-xs stash-brand-grad font-semibold disabled:opacity-40 disabled:cursor-not-allowed px-3 py-1.5 rounded-xl transition hover:opacity-90" disabled>Ausgewählte buchen (0)</button>
     </div>
     <div id="pp-progress" class="hidden space-y-1">
       <div class="flex justify-between text-[11px] text-zinc-400">

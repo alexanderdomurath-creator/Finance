@@ -1,5 +1,5 @@
 // dashboard.js – Dashboard & Reporting für Stash (liest nur, bucht nichts). Rechenlogik: report.js (window.FinReport).
-import { showDrilldown } from './drilldown.js?v=20261207-233';
+import { showDrilldown } from './drilldown.js?v=20261207-234';
 const R = window.FinReport;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
@@ -1105,7 +1105,7 @@ export class DashboardController {
         '<h3 class="font-medium text-zinc-100">Gehalt &amp; Brutto-Netto</h3>',
         `<div class="flex flex-wrap items-center justify-between gap-3 text-xs text-zinc-400">
           <span>Noch keine SAP-Gehaltsabrechnungen erfasst. Im Import-Tab kannst du PDFs lokal einlesen und mit Konto 3000 abgleichen.</span>
-          <button type="button" id="dash-goto-import-payslip" class="px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 shrink-0">SAP-PDF importieren →</button>
+          <button type="button" id="dash-goto-import-payslip" class="px-3 py-1.5 rounded-xl stash-brand-grad font-semibold transition hover:opacity-90 shrink-0">SAP-PDF importieren →</button>
         </div>`
       );
     }

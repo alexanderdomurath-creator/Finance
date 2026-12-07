@@ -1,7 +1,7 @@
 // accountsView.js – Depot- & Kontenrahmen-Tab für Stash
-import { showDrilldown } from './drilldown.js?v=20261207-233';
-import { AI_DEFAULTS, getAiConfig } from './aiSuggest.js?v=20261207-233';
-import { saveTimelineSyncKeyToProfile, saveAiConfigToProfile, isProfileSyncAvailable, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile, isAvatarSyncAvailable } from './profile.js?v=20261207-233';
+import { showDrilldown } from './drilldown.js?v=20261207-234';
+import { AI_DEFAULTS, getAiConfig } from './aiSuggest.js?v=20261207-234';
+import { saveTimelineSyncKeyToProfile, saveAiConfigToProfile, isProfileSyncAvailable, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile, isAvatarSyncAvailable } from './profile.js?v=20261207-234';
 
 export function createAccountsView(ctx) {
   const { sb, $, esc, eur, CARD, INPUT, BTN, toast, fetchAll, loadAccounts, openDocumentInJournal } = ctx;
@@ -269,7 +269,7 @@ async function renderAccounts() {
       </div>
       <div class="flex justify-end gap-2">
         ${aiCfg.apiKey ? '<button id="ai-clear" type="button" class="px-3 py-1.5 text-xs rounded border border-zinc-700 hover:bg-zinc-800 text-zinc-300">Key entfernen</button>' : ''}
-        <button id="ai-save" type="button" class="px-3 py-1.5 text-xs rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium">${profileSynced ? 'Im Profil speichern' : 'Lokal speichern'}</button>
+        <button id="ai-save" type="button" class="px-3 py-1.5 text-xs rounded-xl stash-brand-grad font-semibold transition hover:opacity-90">${profileSynced ? 'Im Profil speichern' : 'Lokal speichern'}</button>
       </div>
     </div>`);
 
@@ -326,7 +326,7 @@ async function renderAccounts() {
       <div class="flex flex-wrap gap-2 text-xs">
         <input id="acc-sync-key" type="text" value="${esc(syncKey)}" placeholder="sync_key aus Ember einfügen…" autocomplete="off" class="flex-1 min-w-[14rem] bg-zinc-950 border border-zinc-800 rounded px-2.5 py-2 text-zinc-200 font-mono">
         ${syncKey ? '<button id="acc-sync-clear" type="button" class="px-3 py-1.5 rounded border border-zinc-700 hover:bg-zinc-800 text-zinc-300">Entfernen</button>' : ''}
-        <button id="acc-sync-save" type="button" class="px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium">${profileSynced ? 'Im Profil speichern' : 'Lokal speichern'}</button>
+        <button id="acc-sync-save" type="button" class="px-3 py-1.5 rounded-xl stash-brand-grad font-semibold transition hover:opacity-90">${profileSynced ? 'Im Profil speichern' : 'Lokal speichern'}</button>
       </div>
     </div>`);
 
@@ -385,7 +385,7 @@ async function renderAccounts() {
         <div class="flex items-center gap-2 shrink-0 text-xs">
           <input id="acc-avatar-input" type="file" accept="image/*" class="hidden">
           ${avatarUrl ? '<button id="acc-avatar-clear" type="button" class="px-3 py-1.5 rounded border border-zinc-700 hover:bg-zinc-800 text-zinc-300">Entfernen</button>' : ''}
-          <button id="acc-avatar-pick" type="button" class="px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium">${avatarUrl ? 'Foto ändern' : 'Foto wählen'}</button>
+          <button id="acc-avatar-pick" type="button" class="px-3 py-1.5 rounded-xl stash-brand-grad font-semibold transition hover:opacity-90">${avatarUrl ? 'Foto ändern' : 'Foto wählen'}</button>
         </div>
       </div>
     </div>`);

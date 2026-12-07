@@ -1,7 +1,7 @@
 // payslipView.js – SAP-PDF-Import, Vorschau-Modal, Bank-Abgleich & Gehalts-Übersicht.
-import { callWithRetry } from './ledger.js?v=20261207-233';
-import { getAiConfig } from './aiSuggest.js?v=20261207-233';
-import { confirmDialog } from './confirmDialog.js?v=20261207-233';
+import { callWithRetry } from './ledger.js?v=20261207-234';
+import { getAiConfig } from './aiSuggest.js?v=20261207-234';
+import { confirmDialog } from './confirmDialog.js?v=20261207-234';
 
 const PDFJS_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
 const PDFJS_WORKER_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
@@ -262,7 +262,7 @@ export function createPayslipView(ctx) {
               <button type="button" id="btn-ps-sync-docs" class="text-xs px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700">
                 Belege erstellen (${unlinkedPayslips.length})
               </button>` : ''}
-            <button type="button" id="btn-ps-new-pdf" class="text-xs px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30">
+            <button type="button" id="btn-ps-new-pdf" class="text-xs px-3 py-1.5 rounded-xl stash-brand-grad font-semibold transition hover:opacity-90">
               + SAP-PDF einlesen
             </button>
           </div>
@@ -492,7 +492,7 @@ export function createPayslipView(ctx) {
           </div>
           <div class="flex gap-2">
             <button type="button" id="ps-cancel" class="px-4 py-2 text-sm rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300">Abbrechen</button>
-            <button type="button" id="ps-save" class="px-4 py-2 text-sm font-medium rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white disabled:opacity-40">
+            <button type="button" id="ps-save" class="px-4 py-2 text-sm font-semibold rounded-xl stash-brand-grad transition hover:opacity-90 disabled:opacity-40">
               ${tableMissing ? 'Schließen (Tabelle fehlt)' : 'Speichern'}
             </button>
           </div>

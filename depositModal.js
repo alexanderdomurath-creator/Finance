@@ -1,6 +1,6 @@
 // depositModal.js – Modal zur KI-gestützten Pfanderfassung per Foto (Soll 1320 / Haben 2000)
-import { callWithRetry } from './ledger.js?v=20261207-233';
-import { getAiConfig, AI_DEFAULTS } from './aiSuggest.js?v=20261207-233';
+import { callWithRetry } from './ledger.js?v=20261207-234';
+import { getAiConfig, AI_DEFAULTS } from './aiSuggest.js?v=20261207-234';
 import {
   DEPOSIT_DEBIT_ACCOUNT,
   DEPOSIT_CONTRA_ACCOUNT,
@@ -8,7 +8,7 @@ import {
   resizeImageFile,
   analyzeDepositImage,
   buildDepositDocumentPayload
-} from './deposit.js?v=20261207-233';
+} from './deposit.js?v=20261207-234';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
@@ -214,7 +214,7 @@ export function openDepositModal({ sb, accounts = [], onNotify = () => {}, onBoo
                   <div class="flex flex-wrap justify-center sm:justify-start gap-2">
                     <button type="button" id="pfand-camera-btn" class="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-medium" ${state.analyzing || state.saving ? 'disabled' : ''}>Kamera</button>
                     <button type="button" id="pfand-gallery-btn" class="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-medium" ${state.analyzing || state.saving ? 'disabled' : ''}>Galerie / Datei</button>
-                    <button type="button" id="pfand-reanalyze-btn" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium disabled:opacity-40" ${state.analyzing || state.saving || !cfg.apiKey ? 'disabled' : ''}>
+                    <button type="button" id="pfand-reanalyze-btn" class="px-3 py-1.5 rounded-xl stash-brand-grad text-xs font-semibold transition hover:opacity-90 disabled:opacity-40" ${state.analyzing || state.saving || !cfg.apiKey ? 'disabled' : ''}>
                       ${state.analyzing ? 'Analysiere Foto…' : 'Erneut analysieren'}
                     </button>
                   </div>
@@ -225,7 +225,7 @@ export function openDepositModal({ sb, accounts = [], onNotify = () => {}, onBoo
                 <div class="text-zinc-200 font-medium">Foto von Pfandflaschen aufnehmen oder aus Galerie wählen</div>
                 <div class="text-xs text-zinc-500">Kamera öffnen, Bild aus Galerie/Dateien wählen oder hierher ziehen</div>
                 <div class="flex flex-wrap items-center justify-center gap-2 pt-1">
-                  <button type="button" id="pfand-camera-btn" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium">
+                  <button type="button" id="pfand-camera-btn" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl stash-brand-grad text-xs font-semibold transition hover:opacity-90">
                     Kamera
                   </button>
                   <button type="button" id="pfand-gallery-btn" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-100 text-xs font-medium">
@@ -319,7 +319,7 @@ export function openDepositModal({ sb, accounts = [], onNotify = () => {}, onBoo
 
         <div class="flex items-center justify-end gap-2 px-4 py-3 border-t border-zinc-800 bg-zinc-950/70 shrink-0">
           <button type="button" id="pfand-cancel" class="px-3 py-2 rounded-lg border border-zinc-700 hover:bg-zinc-800 text-xs text-zinc-300" ${state.analyzing || state.saving ? 'disabled' : ''}>Abbrechen</button>
-          <button type="button" id="pfand-book" class="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium disabled:opacity-40 disabled:cursor-not-allowed" ${total <= 0 || state.analyzing || state.saving ? 'disabled' : ''}>
+          <button type="button" id="pfand-book" class="px-4 py-2 rounded-xl stash-brand-grad text-xs font-semibold transition hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed" ${total <= 0 || state.analyzing || state.saving ? 'disabled' : ''}>
             ${state.saving ? 'Buche Beleg…' : `Beleg buchen (${eur(total)})`}
           </button>
         </div>

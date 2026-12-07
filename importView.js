@@ -1,5 +1,5 @@
 // importView.js – CSV-Import-Tab, SAP-PDF-Gehaltsimport & Live-Verbuchungsmonitor für Stash
-import { createPayslipView } from './payslipView.js?v=20261207-233';
+import { createPayslipView } from './payslipView.js?v=20261207-234';
 
 export function createImportView(ctx) {
   const { sb, $, esc, eur, CARD, INPUT, BTN, toast, fetchAll, getPaymentAccounts, refreshOpenBadge, importer, ledger, diag, BANK_PROFILES, onImportDoneTx } = ctx;
@@ -239,13 +239,13 @@ function renderImportCoverage(box, cov, payAccounts) {
 
   const filterPills = importAccounts.length > 1 ? `
     <div class="flex flex-wrap gap-1.5">
-      <button type="button" data-cov-acc="all" class="px-2.5 py-1 rounded-lg text-xs border transition ${coverageAccountFilter === 'all' ? 'bg-emerald-600 border-emerald-500 text-white font-medium' : 'bg-zinc-950 border-zinc-800 text-zinc-300 hover:bg-zinc-800'}">
+      <button type="button" data-cov-acc="all" class="px-2.5 py-1 rounded-lg text-xs border transition ${coverageAccountFilter === 'all' ? 'stash-brand-grad font-semibold border-transparent' : 'bg-zinc-950 border-zinc-800 text-zinc-300 hover:bg-zinc-800'}">
         Alle Konten <span class="opacity-75">(${cov.totalDocs.toLocaleString('de-DE')})</span>
       </button>
       ${importAccounts.map(a => {
         const cnt = cov.accountTotals[String(a.id)] || 0;
         const on = coverageAccountFilter === String(a.id);
-        return `<button type="button" data-cov-acc="${esc(a.id)}" class="px-2.5 py-1 rounded-lg text-xs border transition ${on ? 'bg-emerald-600 border-emerald-500 text-white font-medium' : 'bg-zinc-950 border-zinc-800 text-zinc-300 hover:bg-zinc-800'}">
+        return `<button type="button" data-cov-acc="${esc(a.id)}" class="px-2.5 py-1 rounded-lg text-xs border transition ${on ? 'stash-brand-grad font-semibold border-transparent' : 'bg-zinc-950 border-zinc-800 text-zinc-300 hover:bg-zinc-800'}">
           ${esc(a.id)} · ${esc(a.name)} <span class="opacity-75">(${cnt.toLocaleString('de-DE')})</span>
         </button>`;
       }).join('')}

@@ -1,13 +1,13 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { confirmDialog } from './confirmDialog.js?v=20261207-233';
-import { makePicker } from './picker.js?v=20261207-233';
-import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch } from './journalDetailMatcher.js?v=20261207-233';
-import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261207-233';
-import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261207-233';
-import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261207-233';
-import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl } from './journalSplitModal.js?v=20261207-233';
-import { openDepositModal } from './depositModal.js?v=20261207-233';
-import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261207-233';
+import { confirmDialog } from './confirmDialog.js?v=20261207-235';
+import { makePicker } from './picker.js?v=20261207-235';
+import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch } from './journalDetailMatcher.js?v=20261207-235';
+import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261207-235';
+import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261207-235';
+import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261207-235';
+import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl } from './journalSplitModal.js?v=20261207-235';
+import { openDepositModal } from './depositModal.js?v=20261207-235';
+import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261207-235';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v2';
@@ -511,7 +511,7 @@ export class JournalController {
       <input type="number" min="2000" max="2100" class="nc-year ${cls} col-span-3 sm:col-span-1 font-mono" placeholder="Jahr">
       <div class="col-span-6 flex justify-end gap-1.5">
         <button type="button" class="nc-cancel px-2.5 py-1.5 text-xs rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300">Abbrechen</button>
-        <button type="button" class="nc-save px-2.5 py-1.5 text-xs rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium">Anlegen &amp; wählen</button>
+        <button type="button" class="nc-save px-2.5 py-1.5 text-xs rounded-lg stash-brand-grad font-semibold transition hover:opacity-90">Anlegen &amp; wählen</button>
       </div>
     </div>`;
   }
@@ -1406,7 +1406,7 @@ export class JournalController {
         <div class="pt-2 border-t border-zinc-800 flex flex-col sm:flex-row sm:items-center gap-2">
           <span class="text-xs text-zinc-400 shrink-0">Konto zuordnen:</span>
           <div id="bulk-acc-slot" class="flex-1 min-w-0"></div>
-          <button id="btn-bulk-assign-acc" type="button" ${busy || !this.bulkAccountId || count === 0 ? 'disabled' : ''} class="px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium text-white bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed transition shrink-0">
+          <button id="btn-bulk-assign-acc" type="button" ${busy || !this.bulkAccountId || count === 0 ? 'disabled' : ''} class="px-3 py-1.5 rounded-xl text-xs sm:text-sm font-semibold stash-brand-grad hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed transition shrink-0">
             ${this._bulkAssigning ? 'Wird zugeordnet…' : `Auf Konto zuordnen (${count})`}
           </button>
         </div>
@@ -1956,7 +1956,7 @@ export class JournalController {
             </div>
             <div class="hidden sm:flex items-center gap-2 shrink-0">
               <button data-action="undo" id="btn-undo" type="button" ${this._undoing || !this.undoStack.length ? 'disabled' : ''} title="${esc(this.undoStack.length ? `Rückgängig: ${this.undoStack[this.undoStack.length - 1].label} (Strg+Z)` : 'Nichts zum Rückgängigmachen')}" class="${toolIdle} disabled:opacity-40 disabled:cursor-not-allowed">${this._undoing ? 'Rückgängig…' : (this.undoStack.length ? `↩ Rückgängig (${this.undoStack.length})` : '↩ Rückgängig')}</button>
-              <button data-action="reconcile" id="btn-reconcile-transfers" type="button" class="journal-action-btn px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium transition whitespace-nowrap inline-flex items-center">
+              <button data-action="reconcile" id="btn-reconcile-transfers" type="button" class="journal-action-btn px-3 py-1.5 rounded-xl stash-brand-grad text-xs font-semibold transition hover:opacity-90 whitespace-nowrap inline-flex items-center">
                 Umbuchungen abgleichen
               </button>
             </div>

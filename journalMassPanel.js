@@ -1,6 +1,6 @@
 // journalMassPanel.js – Massenzuordnung im Buchungsjournal nach Händler, Quellkonto, Zeitraum und Verwendungszweck
-import { confirmDialog } from './confirmDialog.js?v=20261207-233';
-import { makePicker } from './picker.js?v=20261207-233';
+import { confirmDialog } from './confirmDialog.js?v=20261207-234';
+import { makePicker } from './picker.js?v=20261207-234';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -165,7 +165,7 @@ export function mountMassPanel(ctx) {
         <div id="mass-progress-bar" class="h-full bg-emerald-500 transition-all duration-150" style="width: 0%"></div>
       </div>
     </div>
-    <div class="flex justify-end"><button type="button" id="mass-apply" class="px-3 py-1.5 text-xs rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium disabled:opacity-40 disabled:cursor-not-allowed" disabled>Zuordnen</button></div>`;
+    <div class="flex justify-end"><button type="button" id="mass-apply" class="px-3 py-1.5 text-xs rounded-xl stash-brand-grad font-semibold transition hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed" disabled>Zuordnen</button></div>`;
   const q = sel => host.querySelector(sel);
 
   const R = window.FinReport;

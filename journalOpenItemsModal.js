@@ -419,8 +419,8 @@ function renderRowsHtml(ctx, filtered) {
               </div>
             </div>
             <div class="flex items-center gap-2 shrink-0 ml-auto">
-              ${(e.category === '1900' || e.category === 'clearing1900') && e.status === 'open' ? `
-                <button type="button" data-oi-clear="${esc(e.docId)}" class="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs text-sky-300 transition whitespace-nowrap">Geklärt</button>
+              ${(e.category === '1900' || e.category === 'clearing1900') && (e.status === 'open' || e.status === 'cleared') ? `
+                <button type="button" data-oi-toggle="${esc(e.docId)}" data-next-status="${e.status === 'open' ? 'cleared' : 'open'}" class="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs ${e.status === 'open' ? 'text-sky-300' : 'text-amber-300'} transition whitespace-nowrap">${e.status === 'open' ? 'Geklärt' : 'Wieder öffnen'}</button>
               ` : ''}
               <span class="font-mono text-sm font-medium w-24 text-right ${amtCls}">${formatEur(e.amount)}</span>
             </div>
@@ -447,15 +447,16 @@ function bindOpenItemsRowEvents(ctx, modal) {
       }
     });
   });
-  modal.querySelectorAll('[data-oi-clear]').forEach(btn => {
+  modal.querySelectorAll('[data-oi-toggle]').forEach(btn => {
     btn.addEventListener('click', async (e) => {
       e.stopPropagation();
-      const docId = btn.dataset.oiClear;
+      const docId = btn.dataset.oiToggle;
+      const nextStatus = btn.dataset.nextStatus === 'open' ? 'open' : 'cleared';
       btn.disabled = true;
       try {
-        const { error } = await ctx.sb.from('fin_documents').update({ status: 'cleared' }).eq('id', docId);
+        const { error } = await ctx.sb.from('fin_documents').update({ status: nextStatus }).eq('id', docId);
         if (error) throw error;
-        ctx.onNotify('Beleg als geklärt markiert.');
+        ctx.onNotify(nextStatus === 'open' ? 'Beleg wieder geöffnet.' : 'Beleg als geklärt markiert.');
         await openOpenItemsModal(ctx, { force: true });
         ctx.refresh().catch(() => {});
       } catch (err) {
@@ -563,13 +564,13 @@ export function renderOpenItemsModal(ctx) {
           <div class="flex flex-wrap items-center gap-2">
             <div class="flex bg-zinc-950 p-1 rounded-lg border border-zinc-800 text-xs overflow-x-auto max-w-full">
               ${CATEGORIES.filter(c => (c.key !== 'other' || s.other.count > 0) && (c.key !== 'clearing1900' || s.clearing1900.count + s.clearing1900.closedCount > 0)).map(c => `
-                <button type="button" data-oi-cat="${c.key}" class="px-2.5 py-1 rounded whitespace-nowrap transition ${st.category === c.key ? 'bg-emerald-600 text-white' : 'text-zinc-400 hover:text-white'}">${esc(c.label)}</button>
+                <button type="button" data-oi-cat="${c.key}" class="px-2.5 py-1 rounded whitespace-nowrap transition ${st.category === c.key ? 'stash-brand-grad font-semibold' : 'text-zinc-400 hover:text-zinc-200'}">${esc(c.label)}</button>
               `).join('')}
             </div>
             <div class="flex bg-zinc-950 p-1 rounded-lg border border-zinc-800 text-xs">
               <button type="button" data-oi-status="all" class="px-2 py-1 rounded whitespace-nowrap transition ${st.statusFilter === 'all' ? 'bg-zinc-700 text-white' : 'text-zinc-400 hover:text-white'}">Alle</button>
               <button type="button" data-oi-status="open" style="${st.statusFilter === 'open' ? 'background:#e11d48;color:#fff;' : ''}" class="inline-flex items-center gap-1.5 px-2 py-1 rounded whitespace-nowrap transition ${st.statusFilter === 'open' ? '' : 'text-zinc-400 hover:text-white'}"><span class="rounded-full" style="width:6px;height:6px;background:${st.statusFilter === 'open' ? '#fff' : '#f43f5e'};display:inline-block"></span>Offen</button>
-              <button type="button" data-oi-status="closed" class="inline-flex items-center gap-1.5 px-2 py-1 rounded whitespace-nowrap transition ${st.statusFilter === 'closed' ? 'bg-emerald-600 text-white' : 'text-zinc-400 hover:text-white'}"><span class="rounded-full" style="width:6px;height:6px;background:${st.statusFilter === 'closed' ? '#fff' : '#10b981'};display:inline-block"></span>Geschlossen</button>
+              <button type="button" data-oi-status="closed" class="inline-flex items-center gap-1.5 px-2 py-1 rounded whitespace-nowrap transition ${st.statusFilter === 'closed' ? 'stash-brand-grad font-semibold' : 'text-zinc-400 hover:text-zinc-200'}"><span class="rounded-full" style="width:6px;height:6px;background:${st.statusFilter === 'closed' ? '#09090B' : '#10b981'};display:inline-block"></span>Geschlossen</button>
             </div>
           </div>
           <div class="flex items-center gap-2 flex-1 sm:flex-initial sm:min-w-[260px]">

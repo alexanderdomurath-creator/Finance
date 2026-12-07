@@ -159,7 +159,7 @@ export class ClosingWizardController {
             ← Zurück
           </button>
           <span class="text-xs text-zinc-500">Schritt ${this.activeStepIndex + 1} von ${CLOSING_STEPS.length}</span>
-          <button type="button" id="btn-step-next" ${this.activeStepIndex >= CLOSING_STEPS.length - 1 ? 'disabled' : ''} class="px-4 py-2 text-sm rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-medium">
+          <button type="button" id="btn-step-next" ${this.activeStepIndex >= CLOSING_STEPS.length - 1 ? 'disabled' : ''} class="px-4 py-2 text-sm rounded-xl stash-brand-grad font-semibold transition hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed">
             Weiter →
           </button>
         </div>

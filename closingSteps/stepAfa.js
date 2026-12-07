@@ -105,7 +105,7 @@ export const stepAfa = {
               type="button"
               id="btn-post-afa"
               ${!has4800 || isLocked ? 'disabled' : ''}
-              class="px-4 py-2 text-sm font-medium rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white"
+              class="px-4 py-2 text-sm font-semibold rounded-xl stash-brand-grad transition hover:opacity-90 disabled:opacity-40"
             >
               AfA-Lauf buchen (${eur(afa.total)})
             </button>

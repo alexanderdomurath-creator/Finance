@@ -1,6 +1,6 @@
 // assetsView.js – Sachwerte-Übersicht, Anlagen-Nebenbuch & Create/Edit-Modal (Tab „Sachwerte“)
-import { confirmDialog } from './confirmDialog.js?v=20261207-233';
-import { callWithRetry } from './ledger.js?v=20261207-233';
+import { confirmDialog } from './confirmDialog.js?v=20261207-234';
+import { callWithRetry } from './ledger.js?v=20261207-234';
 
 const FA = window.FinAssets;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -8,8 +8,8 @@ const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', cur
 const CARD = 'bg-zinc-900 border border-zinc-800 rounded-xl p-4';
 const TILE = 'bg-zinc-950 border border-zinc-800 rounded-lg p-3';
 const INPUT = 'bg-zinc-950 border border-zinc-800 rounded px-3 py-2 text-sm text-white w-full';
-const BTN = 'bg-emerald-600 hover:bg-emerald-500 rounded px-3 py-2 text-sm text-white font-medium disabled:opacity-40';
-const SEG_ON = 'bg-emerald-600 text-white';
+const BTN = 'stash-brand-grad font-semibold rounded-xl px-3 py-2 text-sm transition hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed';
+const SEG_ON = 'stash-brand-grad font-semibold';
 const SEG_OFF = 'text-zinc-400 hover:text-white';
 
 const LIFE_OPTIONS = [3, 5, 10, 15];

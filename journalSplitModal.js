@@ -1,7 +1,7 @@
 // journalSplitModal.js – Split- & Kategorisierungs-Modal inkl. KI-/Historien-Vorschläge, Bon-Positionen und Storno
-import { confirmDialog } from './confirmDialog.js?v=20261207-233';
-import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261207-233';
-import { makePicker, closePicker } from './picker.js?v=20261207-233';
+import { confirmDialog } from './confirmDialog.js?v=20261207-234';
+import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261207-234';
+import { makePicker, closePicker } from './picker.js?v=20261207-234';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -220,7 +220,7 @@ export async function showModalSuggestion(ctx, doc, counterItems) {
         </div>
         <div class="flex items-center gap-1.5 shrink-0">
           ${hasAiKey && sg.source !== 'ai' ? '<button type="button" id="btn-ask-ai" class="px-2 py-1 rounded border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-sky-300">KI fragen</button>' : ''}
-          <button type="button" id="btn-apply-suggestion" class="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium">Übernehmen</button>
+          <button type="button" id="btn-apply-suggestion" class="px-2.5 py-1 rounded-lg stash-brand-grad font-semibold transition hover:opacity-90">Übernehmen</button>
         </div>`;
       host.querySelector('#btn-apply-suggestion').addEventListener('click', () => {
         const rowsEl = document.getElementById('split-rows');
@@ -409,7 +409,7 @@ export function appendSplitRow(ctx, selectedAccountId = '4100', absAmount = 0, n
       <input type="number" min="2000" max="2100" class="nc-year ${newCoCls} col-span-3 sm:col-span-1 font-mono" placeholder="Jahr" value="${refYm ? esc(refYm[1]) : ''}">
       <div class="col-span-6 flex justify-end gap-1.5">
         <button type="button" class="nc-cancel px-2.5 py-1.5 text-xs rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300">Abbrechen</button>
-        <button type="button" class="nc-save px-2.5 py-1.5 text-xs rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium">Anlegen &amp; wählen</button>
+        <button type="button" class="nc-save px-2.5 py-1.5 text-xs rounded-lg stash-brand-grad font-semibold transition hover:opacity-90">Anlegen &amp; wählen</button>
       </div>
     </div>` : ''}
   `;

@@ -33,7 +33,7 @@ export function confirmDialog({ title = 'Bitte bestätigen', message = '', confi
     cancel.textContent = cancelLabel;
     const ok = document.createElement('button');
     ok.type = 'button';
-    ok.className = `${BTN} text-white ${danger ? 'bg-red-600 hover:bg-red-500 focus:ring-red-500' : 'bg-emerald-600 hover:bg-emerald-500 focus:ring-emerald-500'}`;
+    ok.className = `${BTN} ${danger ? 'bg-red-600 hover:bg-red-500 text-white focus:ring-red-500' : 'stash-brand-grad font-semibold hover:opacity-90 focus:ring-teal-500'}`;
     ok.textContent = confirmLabel;
     row.append(cancel, ok);
     card.append(h, p, row);

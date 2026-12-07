@@ -1,11 +1,11 @@
 // statements.js – Vollständige Bilanz & GuV für Stash (liest nur, bucht nichts). Rechenlogik: report.js (window.FinReport).
-import { showDrilldown } from './drilldown.js?v=20261207-233';
+import { showDrilldown } from './drilldown.js?v=20261207-234';
 const R = window.FinReport;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
 const dateDe = d => String(d || '').split('-').reverse().join('.');
 const CARD = 'bg-zinc-900 border border-zinc-800 rounded-xl p-4';
-const SEG_ON = 'bg-emerald-600 text-white', SEG_OFF = 'text-zinc-400 hover:text-white';
+const SEG_ON = 'stash-brand-grad font-semibold', SEG_OFF = 'text-zinc-400 hover:text-zinc-200';
 const KINDS = [['month', 'Monat'], ['quarter', 'Quartal'], ['year', 'Jahr'], ['all', 'Gesamt']];
 const VIEWS = [['both', 'Bilanz & GuV'], ['balance', 'Nur Bilanz'], ['pnl', 'Nur GuV']];
 
