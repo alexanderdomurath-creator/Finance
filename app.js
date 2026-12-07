@@ -1,16 +1,16 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
-import { LedgerService, diag } from './ledger.js?v=20261207-193';
-import { BankImporter, BANK_PROFILES } from './importer.js?v=20261207-193';
-import { JournalController } from './journalView.js?v=20261207-193';
-import { DashboardController } from './dashboard.js?v=20261207-193';
-import { StatementsController } from './statements.js?v=20261207-193';
-import { CostObjectController } from './costObjects.js?v=20261207-193';
-import { AssetsController } from './assetsView.js?v=20261207-193';
-import { CarbonController } from './carbonView.js?v=20261207-193';
-import { ChatController } from './chatView.js?v=20261207-193';
-import { loadUserProfile, clearProfileLocalCache } from './profile.js?v=20261207-193';
-import { createImportView } from './importView.js?v=20261207-193';
-import { createAccountsView } from './accountsView.js?v=20261207-193';
+import { LedgerService, diag } from './ledger.js?v=20261207-194';
+import { BankImporter, BANK_PROFILES } from './importer.js?v=20261207-194';
+import { JournalController } from './journalView.js?v=20261207-194';
+import { DashboardController } from './dashboard.js?v=20261207-194';
+import { StatementsController } from './statements.js?v=20261207-194';
+import { CostObjectController } from './costObjects.js?v=20261207-194';
+import { AssetsController } from './assetsView.js?v=20261207-194';
+import { CarbonController } from './carbonView.js?v=20261207-194';
+import { ChatController } from './chatView.js?v=20261207-194';
+import { loadUserProfile, clearProfileLocalCache } from './profile.js?v=20261207-194';
+import { createImportView } from './importView.js?v=20261207-194';
+import { createAccountsView } from './accountsView.js?v=20261207-194';
 
 const APP_VERSION = 'v20261206-156';
 
@@ -474,8 +474,22 @@ function getPaymentAccounts() {
 }
 
 // ---------- Rendering ----------
+function updateBackToTop() {
+  const btn = $('btn-back-to-top');
+  if (!btn) return;
+  const scrollY = window.scrollY || document.documentElement?.scrollTop || 0;
+  btn.classList.toggle('hidden', scrollY <= 400);
+}
+
+$('btn-back-to-top')?.addEventListener('click', () => {
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+});
+window.addEventListener('scroll', updateBackToTop, { passive: true });
+updateBackToTop();
+
 function render() {
   updateTabStates();
+  updateBackToTop();
   ({ dash: renderDash, import: renderImport, tx: renderTx, depot: renderDepot, assets: renderAssets, statements: renderStatements, co: renderCo, co2: renderCo2, closing: renderClosing, accounts: renderAccounts })[currentTab]();
 }
 
@@ -526,7 +540,7 @@ async function renderClosing() {
   const root = $('tab-content');
   try {
     if (!closingWizard) {
-      const { ClosingWizardController } = await import('./closingWizard.js?v=20261207-193');
+      const { ClosingWizardController } = await import('./closingWizard.js?v=20261207-194');
       closingWizard = new ClosingWizardController(sb, { toast, esc, eur });
     }
     await closingWizard.init(root);

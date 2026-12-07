@@ -116,16 +116,6 @@ export class JournalController {
         }
       });
     }
-    if (typeof window !== 'undefined') {
-      window.addEventListener('scroll', () => this.updateBackToTop(), { passive: true });
-    }
-  }
-
-  updateBackToTop() {
-    const btn = this.container?.querySelector('#btn-back-to-top');
-    if (!btn) return;
-    const scrollY = window.scrollY || document.documentElement?.scrollTop || 0;
-    btn.classList.toggle('hidden', scrollY <= 400);
   }
 
   loadVisibleFilters() {
@@ -1981,16 +1971,7 @@ export class JournalController {
           ${this.renderDocListHtml()}
         </div>
       </div>
-      <button id="btn-back-to-top" type="button" aria-label="Nach oben scrollen" title="Nach oben"
-        class="hidden fixed bottom-24 right-5 z-30 w-11 h-11 rounded-full bg-zinc-900/90 hover:bg-zinc-800 border border-zinc-700 hover:border-emerald-500/60 text-zinc-200 hover:text-emerald-300 shadow-lg shadow-black/50 backdrop-blur-sm flex items-center justify-center transition-all duration-200">
-        <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 15l-6-6-6 6"/></svg>
-      </button>
     `;
-
-    this.container.querySelector('#btn-back-to-top')?.addEventListener('click', () => {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    });
-    this.updateBackToTop();
 
     this.container.querySelector('#doc-load-limit')?.addEventListener('change', (e) => {
       this.setLoadLimit(e.target.value);
