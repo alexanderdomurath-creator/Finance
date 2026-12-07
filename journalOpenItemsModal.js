@@ -5,6 +5,7 @@ const CATEGORIES = [
   { key: 'all', label: 'Alle' },
   { key: '4990', label: 'Klärung 4990', accountIds: ['4990'] },
   { key: '1900', label: 'Ember 1900', accountIds: ['1900'] },
+  { key: 'clearing1900', label: 'Verrechnung 1900', accountIds: ['1900'] },
   { key: '1310', label: 'Forderungen 1310', accountIds: ['1310', '1300'] },
   { key: '1320', label: 'Pfand 1320', accountIds: ['1320'] },
   { key: 'other', label: 'Sonstige' }
@@ -13,6 +14,7 @@ const CATEGORIES = [
 const BADGE_STYLE = {
   '4990': 'background:rgba(234,179,8,0.14);color:#fde047;border-color:rgba(234,179,8,0.32);',
   '1900': 'background:linear-gradient(135deg,rgba(249,115,22,0.20),rgba(245,158,11,0.16));color:#fdba74;border-color:rgba(249,115,22,0.40);',
+  clearing1900: 'background:rgba(56,189,248,0.14);color:#7dd3fc;border-color:rgba(56,189,248,0.32);',
   '1310': 'background:rgba(16,185,129,0.14);color:#6ee7b7;border-color:rgba(16,185,129,0.32);',
   '1320': 'background:rgba(20,184,166,0.14);color:#5eead4;border-color:rgba(20,184,166,0.32);',
   other: 'background:rgba(63,63,70,0.4);color:#d4d4d8;border-color:rgba(82,82,91,0.45);'
@@ -104,19 +106,21 @@ function classifyOpenItems(ctx, docs) {
     }
 
     const items1900 = items.filter(i => String(i.account_id) === '1900');
-    const isEmberDoc = doc.source === 'ember_receipt' || items1900.length > 0;
-    if (isEmberDoc) {
+    const isEmberDoc = doc.source === 'ember_receipt';
+    const isClearing1900 = !isEmberDoc && items1900.length > 0;
+    if (isEmberDoc || isClearing1900) {
       const amt1900 = items1900.length
         ? items1900.reduce((s, i) => s + (Number(i.amount) || 0), 0)
         : (Number(doc.total_amount) || 0);
+      const cat1900 = isEmberDoc ? '1900' : 'clearing1900';
       entries.push({
-        id: `${doc.id}:1900`,
+        id: `${doc.id}:${cat1900}`,
         docId: String(doc.id),
-        category: '1900',
+        category: cat1900,
         accountId: '1900',
         date: doc.posting_date || doc.doc_date || '',
         merchant,
-        description: items1900[0]?.description || baseDesc || 'Ember-Kassenbon',
+        description: items1900[0]?.description || baseDesc || (isEmberDoc ? 'Ember-Kassenbon' : 'Verrechnung 1900'),
         notes: doc.notes || '',
         amount: amt1900,
         rawAmount: amt1900,
@@ -166,7 +170,7 @@ function classifyOpenItems(ctx, docs) {
       });
     }
 
-    if (doc.status === 'open' && !items4990.length && !isEmberDoc) {
+    if (doc.status === 'open' && !items4990.length && !isEmberDoc && !isClearing1900) {
       entries.push({
         id: `${doc.id}:other`,
         docId: String(doc.id),
@@ -201,6 +205,7 @@ function summarizeCategories(entries) {
   return {
     '4990': sumFor('4990'),
     '1900': sumFor('1900'),
+    clearing1900: sumFor('clearing1900'),
     '1310': sumFor('1310'),
     '1320': sumFor('1320'),
     other: sumFor('other')
@@ -414,7 +419,7 @@ function renderRowsHtml(ctx, filtered) {
               </div>
             </div>
             <div class="flex items-center gap-2 shrink-0 ml-auto">
-              ${e.category === '1900' && e.status === 'open' ? `
+              ${(e.category === '1900' || e.category === 'clearing1900') && e.status === 'open' ? `
                 <button type="button" data-oi-clear="${esc(e.docId)}" class="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs text-sky-300 transition whitespace-nowrap">Geklärt</button>
               ` : ''}
               <span class="font-mono text-sm font-medium w-24 text-right ${amtCls}">${formatEur(e.amount)}</span>
@@ -557,7 +562,7 @@ export function renderOpenItemsModal(ctx) {
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="flex flex-wrap items-center gap-2">
             <div class="flex bg-zinc-950 p-1 rounded-lg border border-zinc-800 text-xs overflow-x-auto max-w-full">
-              ${CATEGORIES.filter(c => c.key !== 'other' || s.other.count > 0).map(c => `
+              ${CATEGORIES.filter(c => (c.key !== 'other' || s.other.count > 0) && (c.key !== 'clearing1900' || s.clearing1900.count + s.clearing1900.closedCount > 0)).map(c => `
                 <button type="button" data-oi-cat="${c.key}" class="px-2.5 py-1 rounded whitespace-nowrap transition ${st.category === c.key ? 'bg-emerald-600 text-white' : 'text-zinc-400 hover:text-white'}">${esc(c.label)}</button>
               `).join('')}
             </div>
