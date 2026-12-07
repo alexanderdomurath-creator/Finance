@@ -8,6 +8,7 @@ create table if not exists user_profiles (
   ai_provider       text not null default 'gemini' check (ai_provider in ('gemini', 'openai')),
   ai_model          text,
   ai_api_key        text,
+  avatar_url        text,
   created_at        timestamptz not null default now(),
   updated_at        timestamptz not null default now()
 );

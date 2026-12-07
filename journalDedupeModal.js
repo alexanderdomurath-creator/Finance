@@ -1,5 +1,5 @@
 // journalDedupeModal.js – Dublettenprüfung im Bestand & Storno-Modal
-import { confirmDialog } from './confirmDialog.js?v=20261207-221';
+import { confirmDialog } from './confirmDialog.js?v=20261207-225';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 

@@ -1,7 +1,7 @@
 // accountsView.js – Depot- & Kontenrahmen-Tab für Stash
-import { showDrilldown } from './drilldown.js?v=20261207-221';
-import { AI_DEFAULTS, getAiConfig } from './aiSuggest.js?v=20261207-221';
-import { saveTimelineSyncKeyToProfile, saveAiConfigToProfile, isProfileSyncAvailable } from './profile.js?v=20261207-221';
+import { showDrilldown } from './drilldown.js?v=20261207-225';
+import { AI_DEFAULTS, getAiConfig } from './aiSuggest.js?v=20261207-225';
+import { saveTimelineSyncKeyToProfile, saveAiConfigToProfile, isProfileSyncAvailable, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile, isAvatarSyncAvailable } from './profile.js?v=20261207-225';
 
 export function createAccountsView(ctx) {
   const { sb, $, esc, eur, CARD, INPUT, BTN, toast, fetchAll, loadAccounts, chat, openDocumentInJournal } = ctx;
@@ -338,6 +338,7 @@ async function renderAccounts() {
     try {
       const res = await saveTimelineSyncKeyToProfile(sb, $('acc-sync-key').value);
       chat.renderSettings();
+      window.FinProfileUI?.refreshAvatar?.();
       const where = res.synced ? 'im Profil' : 'lokal';
       toast(res.value ? `Timeline sync_key ${where} gespeichert` : `Timeline sync_key ${res.synced ? 'aus dem Profil' : 'lokal'} entfernt`);
       renderAccounts();
@@ -353,11 +354,74 @@ async function renderAccounts() {
       try {
         const res = await saveTimelineSyncKeyToProfile(sb, '');
         chat.renderSettings();
+        window.FinProfileUI?.refreshAvatar?.();
         toast(res.synced ? 'Timeline sync_key aus dem Profil entfernt' : 'Timeline sync_key aus diesem Browser entfernt');
         renderAccounts();
       } catch (e) {
         toast('Timeline sync_key entfernen fehlgeschlagen: ' + (e.message || e));
         btn.disabled = false;
+      }
+    };
+  }
+
+  const avatarUrl = getProfileAvatar(syncKey);
+  const avatarSynced = isAvatarSyncAvailable();
+  const avatarSyncHint = avatarSynced
+    ? 'Wird im Supabase-Profil (<code class="text-zinc-300">user_profiles.avatar_url</code>) gespeichert.'
+    : 'Spalte <code class="text-zinc-300">avatar_url</code> noch nicht in <code class="text-zinc-300">user_profiles</code> – aktuell lokal (<code class="text-zinc-300">localStorage</code>) gespeichert.';
+  const syncBadge = syncKey
+    ? `Gekoppelt an Sync-ID <code class="text-zinc-300 font-mono">${esc(syncKey.length > 10 ? syncKey.slice(0, 6) + '…' + syncKey.slice(-4) : syncKey)}</code>`
+    : 'Noch keine Sync-ID gesetzt – wird zunächst lokal gespeichert';
+  root.insertAdjacentHTML('beforeend', `
+    <div class="mt-4 bg-zinc-900 border border-zinc-800 rounded-xl p-4 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-3 min-w-0">
+          <div class="w-12 h-12 rounded-full bg-zinc-950 border border-zinc-800 flex items-center justify-center shrink-0 overflow-hidden text-zinc-500">
+            ${avatarUrl
+              ? `<img src="${esc(avatarUrl)}" alt="Profilfoto" class="w-full h-full object-cover">`
+              : '<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>'}
+          </div>
+          <div class="min-w-0">
+            <h3 class="text-sm font-medium text-white">Profilfoto</h3>
+            <p class="text-xs text-zinc-400">${syncBadge}. ${avatarSyncHint}</p>
+          </div>
+        </div>
+        <div class="flex items-center gap-2 shrink-0 text-xs">
+          <input id="acc-avatar-input" type="file" accept="image/*" class="hidden">
+          ${avatarUrl ? '<button id="acc-avatar-clear" type="button" class="px-3 py-1.5 rounded border border-zinc-700 hover:bg-zinc-800 text-zinc-300">Entfernen</button>' : ''}
+          <button id="acc-avatar-pick" type="button" class="px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium">${avatarUrl ? 'Foto ändern' : 'Foto wählen'}</button>
+        </div>
+      </div>
+    </div>`);
+
+  $('acc-avatar-pick').onclick = () => $('acc-avatar-input').click();
+  $('acc-avatar-input').onchange = async (e) => {
+    const file = e.target?.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    $('acc-avatar-pick').disabled = true;
+    try {
+      const dataUrl = await resizeAvatarFile(file, 160, 0.82);
+      const res = await saveProfileAvatarToProfile(sb, dataUrl, syncKey);
+      window.FinProfileUI?.refreshAvatar?.();
+      toast(res.synced ? 'Profilfoto im Profil gespeichert' : 'Profilfoto lokal gespeichert');
+      renderAccounts();
+    } catch (err) {
+      toast('Profilfoto speichern fehlgeschlagen: ' + (err.message || err));
+      $('acc-avatar-pick').disabled = false;
+    }
+  };
+  if ($('acc-avatar-clear')) {
+    $('acc-avatar-clear').onclick = async () => {
+      $('acc-avatar-clear').disabled = true;
+      try {
+        const res = await saveProfileAvatarToProfile(sb, '', syncKey);
+        window.FinProfileUI?.refreshAvatar?.();
+        toast(res.synced ? 'Profilfoto aus dem Profil entfernt' : 'Profilfoto lokal entfernt');
+        renderAccounts();
+      } catch (err) {
+        toast('Profilfoto entfernen fehlgeschlagen: ' + (err.message || err));
+        $('acc-avatar-clear').disabled = false;
       }
     };
   }

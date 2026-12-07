@@ -1,16 +1,16 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
-import { LedgerService, diag } from './ledger.js?v=20261207-221';
-import { BankImporter, BANK_PROFILES } from './importer.js?v=20261207-221';
-import { JournalController } from './journalView.js?v=20261207-221';
-import { DashboardController } from './dashboard.js?v=20261207-221';
-import { StatementsController } from './statements.js?v=20261207-221';
-import { CostObjectController } from './costObjects.js?v=20261207-221';
-import { AssetsController } from './assetsView.js?v=20261207-221';
-import { CarbonController } from './carbonView.js?v=20261207-221';
-import { ChatController } from './chatView.js?v=20261207-221';
-import { loadUserProfile, clearProfileLocalCache } from './profile.js?v=20261207-221';
-import { createImportView } from './importView.js?v=20261207-221';
-import { createAccountsView } from './accountsView.js?v=20261207-221';
+import { LedgerService, diag } from './ledger.js?v=20261207-225';
+import { BankImporter, BANK_PROFILES } from './importer.js?v=20261207-225';
+import { JournalController } from './journalView.js?v=20261207-225';
+import { DashboardController } from './dashboard.js?v=20261207-225';
+import { StatementsController } from './statements.js?v=20261207-225';
+import { CostObjectController } from './costObjects.js?v=20261207-225';
+import { AssetsController } from './assetsView.js?v=20261207-225';
+import { CarbonController } from './carbonView.js?v=20261207-225';
+import { ChatController } from './chatView.js?v=20261207-225';
+import { loadUserProfile, clearProfileLocalCache, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile } from './profile.js?v=20261207-225';
+import { createImportView } from './importView.js?v=20261207-225';
+import { createAccountsView } from './accountsView.js?v=20261207-225';
 
 const APP_VERSION = 'v20261206-156';
 
@@ -197,17 +197,9 @@ updateSalaryPrivacyBtn();
 function updateVapePrivacyBtn() {
   const btn = $('btn-vape-privacy');
   if (!btn) return;
-  btn.setAttribute('aria-checked', String(hideVape));
-  btn.classList.toggle('bg-emerald-600/80', hideVape);
-  btn.classList.toggle('border-emerald-500/60', hideVape);
-  btn.classList.toggle('bg-zinc-800', !hideVape);
-  btn.classList.toggle('border-zinc-700', !hideVape);
-  const thumb = btn.querySelector('[data-vape-thumb]');
-  if (thumb) {
-    thumb.style.transform = hideVape ? 'translateX(14px)' : 'translateX(2px)';
-    thumb.classList.toggle('bg-white', hideVape);
-    thumb.classList.toggle('bg-zinc-400', !hideVape);
-  }
+  btn.setAttribute('aria-pressed', String(hideVape));
+  btn.classList.toggle('bg-emerald-500/45', hideVape);
+  btn.classList.toggle('bg-zinc-700/35', !hideVape);
 }
 
 $('btn-vape-privacy')?.addEventListener('click', () => {
@@ -217,6 +209,56 @@ $('btn-vape-privacy')?.addEventListener('click', () => {
   if (!$('view-main')?.classList.contains('hidden')) render();
 });
 updateVapePrivacyBtn();
+
+const USER_SVG = '<svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>';
+
+function updateProfileAvatarUI() {
+  const url = getProfileAvatar();
+  const btn = $('btn-header-menu');
+  if (btn) {
+    btn.innerHTML = url
+      ? `<img src="${esc(url)}" alt="Profilfoto" class="w-full h-full object-cover">`
+      : USER_SVG;
+  }
+  const preview = $('header-menu-avatar');
+  if (preview) {
+    preview.innerHTML = url
+      ? `<img src="${esc(url)}" alt="Profilfoto" class="w-full h-full object-cover">`
+      : USER_SVG;
+  }
+  $('btn-header-avatar-remove')?.classList.toggle('hidden', !url);
+}
+window.FinProfileUI = { refreshAvatar: updateProfileAvatarUI };
+
+$('btn-header-avatar')?.addEventListener('click', () => {
+  $('header-avatar-input')?.click();
+});
+
+$('header-avatar-input')?.addEventListener('change', async (e) => {
+  const file = e.target?.files?.[0];
+  e.target.value = '';
+  if (!file) return;
+  try {
+    const dataUrl = await resizeAvatarFile(file, 160, 0.82);
+    const res = await saveProfileAvatarToProfile(sb, dataUrl);
+    updateProfileAvatarUI();
+    if (currentTab === 'accounts') renderAccounts();
+    toast(res.synced ? 'Profilfoto im Profil gespeichert' : 'Profilfoto lokal gespeichert');
+  } catch (err) {
+    toast('Profilfoto speichern fehlgeschlagen: ' + (err.message || err));
+  }
+});
+
+$('btn-header-avatar-remove')?.addEventListener('click', async () => {
+  try {
+    const res = await saveProfileAvatarToProfile(sb, '');
+    updateProfileAvatarUI();
+    if (currentTab === 'accounts') renderAccounts();
+    toast(res.synced ? 'Profilfoto aus dem Profil entfernt' : 'Profilfoto lokal entfernt');
+  } catch (err) {
+    toast('Profilfoto entfernen fehlgeschlagen: ' + (err.message || err));
+  }
+});
 
 const THEME_STORAGE_KEY = 'stash.theme.v1';
 const SUN_SVG = '<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>';
@@ -303,7 +345,7 @@ async function showSession(session) {
   $('bottom-nav')?.classList.toggle('hidden', !session);
   $('userbox').textContent = session ? session.user.email : 'Menü';
   $('btn-salary-privacy')?.classList.toggle('hidden', !session);
-  $('vape-privacy-row')?.classList.toggle('hidden', !session);
+  $('btn-vape-privacy')?.classList.toggle('hidden', !session);
   $('header-menu-auth')?.classList.toggle('hidden', !session);
   if ($('header-menu-email')) $('header-menu-email').textContent = session ? session.user.email : '';
   closeHeaderMenu();
@@ -312,12 +354,15 @@ async function showSession(session) {
     $('btn-logout').onclick = () => {
       closeHeaderMenu();
       clearProfileLocalCache();
+      updateProfileAvatarUI();
       sb.auth.signOut();
     };
     await Promise.all([loadAccounts(), loadUserProfile(sb, session.user.id)]);
+    updateProfileAvatarUI();
     chat.setVisible(true);
     render();
   } else {
+    updateProfileAvatarUI();
     chat.setVisible(false);
   }
 }
@@ -791,7 +836,7 @@ async function renderClosing() {
   const root = $('tab-content');
   try {
     if (!closingWizard) {
-      const { ClosingWizardController } = await import('./closingWizard.js?v=20261207-221');
+      const { ClosingWizardController } = await import('./closingWizard.js?v=20261207-225');
       closingWizard = new ClosingWizardController(sb, { toast, esc, eur });
     }
     await closingWizard.init(root);

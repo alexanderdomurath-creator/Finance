@@ -1,6 +1,6 @@
 // chatView.js – Schwebender Stash-Chat mit Live-Zugriff auf public.timeline_visits & Hauptbuch
-import { getAiConfig, AI_DEFAULTS } from './aiSuggest.js?v=20261207-221';
-import { saveTimelineSyncKeyToProfile } from './profile.js?v=20261207-221';
+import { getAiConfig, AI_DEFAULTS } from './aiSuggest.js?v=20261207-225';
+import { saveTimelineSyncKeyToProfile } from './profile.js?v=20261207-225';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -190,6 +190,7 @@ export class ChatController {
         const where = res.synced ? 'im Profil' : 'lokal';
         this.toast(res.value ? `Timeline sync_key ${where} gespeichert` : `Timeline sync_key ${res.synced ? 'aus dem Profil' : 'lokal'} entfernt`);
         this.renderSettings();
+        window.FinProfileUI?.refreshAvatar?.();
         this.renderMessages();
       } catch (e) {
         this.toast('Timeline sync_key speichern fehlgeschlagen: ' + (e?.message || e));

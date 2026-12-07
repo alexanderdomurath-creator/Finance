@@ -191,7 +191,7 @@
     * { scrollbar-width: thin; scrollbar-color: #3f3f46 transparent; }
   </style>
   <link rel="preconnect" href="https://odaxtofsxgzptrmwmpge.supabase.co" crossorigin>
-  <link rel="stylesheet" href="styles.css?v=20261207-221">
+  <link rel="stylesheet" href="styles.css?v=20261207-225">
 </head>
 <body class="bg-zinc-950 text-zinc-200 min-h-screen">
   <header class="stash-header sticky top-0 z-40 border-b">
@@ -217,27 +217,35 @@
           <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
         </button>
         <div id="header-menu-wrap" class="relative text-sm text-zinc-400">
-          <button type="button" id="btn-header-menu" aria-expanded="false" aria-haspopup="menu" title="Konto & Menü" aria-label="Konto & Menü" class="stash-utility-btn">
+          <button type="button" id="btn-header-menu" aria-expanded="false" aria-haspopup="menu" title="Konto & Menü" aria-label="Konto & Menü" class="stash-utility-btn overflow-hidden">
             <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
           </button>
           <div id="headerMenu" role="menu" class="hidden absolute right-0 mt-2 w-60 rounded-2xl bg-zinc-900 border border-zinc-800 shadow-2xl p-1.5 z-50">
             <div id="header-menu-auth" class="hidden">
-              <div class="px-2.5 pt-1.5 pb-0.5 text-[11px] uppercase tracking-wider text-zinc-500">Angemeldet als</div>
-              <div id="header-menu-email" class="px-2.5 pb-1.5 text-xs text-zinc-200 font-medium truncate"></div>
+              <div class="px-2.5 pt-1.5 pb-1.5 flex items-center gap-2.5">
+                <div id="header-menu-avatar" class="w-9 h-9 rounded-full bg-zinc-800 border border-zinc-700 flex items-center justify-center shrink-0 overflow-hidden text-zinc-400">
+                  <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+                </div>
+                <div class="min-w-0">
+                  <div class="text-[11px] uppercase tracking-wider text-zinc-500">Angemeldet als</div>
+                  <div id="header-menu-email" class="text-xs text-zinc-200 font-medium truncate"></div>
+                </div>
+              </div>
+              <div class="px-2.5 pb-1.5 flex items-center gap-1.5">
+                <button type="button" id="btn-header-avatar" class="flex-1 text-left px-2 py-1 rounded-lg text-xs text-zinc-300 bg-zinc-800/70 hover:bg-zinc-800 transition">Profilfoto ändern</button>
+                <button type="button" id="btn-header-avatar-remove" class="hidden px-2 py-1 rounded-lg text-xs text-zinc-400 hover:text-red-300 hover:bg-zinc-800 transition" title="Profilfoto entfernen">✕</button>
+                <input type="file" id="header-avatar-input" accept="image/*" class="hidden">
+              </div>
               <span id="userbox" class="hidden">Menü</span>
               <button type="button" id="btn-logout" role="menuitem" class="w-full text-left px-2.5 py-2 rounded-xl text-zinc-200 hover:bg-zinc-800 transition">Abmelden</button>
               <div class="my-1 border-t border-zinc-800/80"></div>
             </div>
             <div class="px-2.5 py-1.5 flex items-center justify-between text-xs text-zinc-500">
               <span>Version</span>
-              <span id="appVersionBadge" class="font-mono text-zinc-400"></span>
-            </div>
-            <div id="vape-privacy-row" class="hidden px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11px] text-zinc-500 opacity-65 hover:opacity-100 transition-opacity border-t border-zinc-800/50 mt-0.5">
-              <span class="select-none">VAPE ausblenden</span>
-              <button type="button" id="btn-vape-privacy" role="switch" aria-checked="false" aria-label="Kostenart VAPE und zugehörige Buchungen ausblenden" title="Buchungen und Kostenart VAPE in allen Ansichten ausblenden"
-                class="relative inline-flex items-center shrink-0 w-7 h-4 rounded-full bg-zinc-800 border border-zinc-700 transition-colors cursor-pointer">
-                <span data-vape-thumb class="inline-block w-2.5 h-2.5 rounded-full bg-zinc-400 transition-transform" style="transform:translateX(2px)"></span>
-              </button>
+              <span class="flex items-center gap-1.5">
+                <button type="button" id="btn-vape-privacy" aria-pressed="false" class="hidden w-2 h-2 rounded-full bg-zinc-700/35 hover:bg-zinc-600/60 transition-colors cursor-default focus:outline-none"></button>
+                <span id="appVersionBadge" class="font-mono text-zinc-400"></span>
+              </span>
             </div>
           </div>
         </div>
@@ -277,21 +285,21 @@
   </nav>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
-  <script src="parse.js?v=20261207-221"></script>
-  <script src="report.js?v=20261207-221"></script>
-  <script src="paypal.js?v=20261207-221"></script>
-  <script src="amazon.js?v=20261207-221"></script>
-  <script src="myprotein.js?v=20261207-221"></script>
-  <script src="bahn.js?v=20261207-221"></script>
-  <script src="booking.js?v=20261207-221"></script>
-  <script src="detailProviders.js?v=20261207-221"></script>
-  <script src="rules.js?v=20261207-221"></script>
-  <script src="suggest.js?v=20261207-221"></script>
-  <script src="assets.js?v=20261207-221"></script>
-  <script src="carbon.js?v=20261207-221"></script>
-  <script src="timeline.js?v=20261207-221"></script>
-  <script src="payslip.js?v=20261207-221"></script>
-  <script type="module" src="app.js?v=20261207-221"></script>
+  <script src="parse.js?v=20261207-225"></script>
+  <script src="report.js?v=20261207-225"></script>
+  <script src="paypal.js?v=20261207-225"></script>
+  <script src="amazon.js?v=20261207-225"></script>
+  <script src="myprotein.js?v=20261207-225"></script>
+  <script src="bahn.js?v=20261207-225"></script>
+  <script src="booking.js?v=20261207-225"></script>
+  <script src="detailProviders.js?v=20261207-225"></script>
+  <script src="rules.js?v=20261207-225"></script>
+  <script src="suggest.js?v=20261207-225"></script>
+  <script src="assets.js?v=20261207-225"></script>
+  <script src="carbon.js?v=20261207-225"></script>
+  <script src="timeline.js?v=20261207-225"></script>
+  <script src="payslip.js?v=20261207-225"></script>
+  <script type="module" src="app.js?v=20261207-225"></script>
   
 <!-- Split- & Kategorisierungs-Modal -->
 <div id="doc-modal" class="fixed inset-0 z-50 hidden bg-black/80 backdrop-blur-sm flex stash-modal-backdrop justify-center">
