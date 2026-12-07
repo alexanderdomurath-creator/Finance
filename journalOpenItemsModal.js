@@ -37,17 +37,30 @@ function daysAgoLabel(dateStr) {
   return `vor ${diff} T.`;
 }
 
+function linkPair(a, b, pairId, pairKind) {
+  a.pairId = pairId;
+  b.pairId = pairId;
+  a.pairKind = pairKind;
+  b.pairKind = pairKind;
+  a.partner = { docId: b.docId, date: b.date, merchant: b.merchant, amount: b.amount, category: b.category, isOpen: b.isOpen };
+  b.partner = { docId: a.docId, date: a.date, merchant: a.merchant, amount: a.amount, category: a.category, isOpen: a.isOpen };
+}
+
+function dateDiffDays(d1, d2) {
+  const t1 = Date.parse(String(d1 || '') + 'T00:00:00Z');
+  const t2 = Date.parse(String(d2 || '') + 'T00:00:00Z');
+  if (!Number.isFinite(t1) || !Number.isFinite(t2)) return Infinity;
+  return Math.abs(t1 - t2) / 86400000;
+}
+
 function markSettledAccountEntries(entries, category) {
   const list = entries.filter(e => e.category === category);
   if (!list.length) return;
   const total = list.reduce((s, e) => s + (Number(e.amount) || 0), 0);
-  if (Math.abs(total) < 0.01) {
-    for (const e of list) e.isOpen = false;
-    return;
-  }
   const used = new Set();
   const pos = list.filter(e => e.amount > 0.005);
   const neg = list.filter(e => e.amount < -0.005);
+  let seq = 1;
 
   for (const p of pos) {
     const match = neg.find(n =>
@@ -58,6 +71,7 @@ function markSettledAccountEntries(entries, category) {
     if (match) {
       used.add(p.id);
       used.add(match.id);
+      linkPair(p, match, `${category}#${seq++}`, 'settled');
     }
   }
   for (const p of pos) {
@@ -66,11 +80,53 @@ function markSettledAccountEntries(entries, category) {
     if (match) {
       used.add(p.id);
       used.add(match.id);
+      linkPair(p, match, `${category}#${seq++}`, 'settled');
     }
   }
-  for (const e of list) {
-    e.isOpen = !used.has(e.id);
+
+  if (Math.abs(total) < 0.01) {
+    for (const e of list) e.isOpen = false;
+  } else {
+    for (const e of list) e.isOpen = !used.has(e.id);
   }
+}
+
+function pairEmber1900Entries(entries) {
+  const list = entries.filter(e => e.category === '1900' || e.category === 'clearing1900');
+  if (!list.length) return;
+  const used = new Set();
+  const emberList = list.filter(e => e.category === '1900');
+  const otherList = list.filter(e => e.category === 'clearing1900');
+  let seq = 1;
+
+  const tryMatch = (sources, targets, { sameMerchant = false, maxDays = Infinity } = {}) => {
+    for (const a of sources) {
+      if (used.has(a.id)) continue;
+      let best = null;
+      let bestDiff = Infinity;
+      for (const b of targets) {
+        if (used.has(b.id) || b.id === a.id) continue;
+        if (sameMerchant && a.merchant !== b.merchant) continue;
+        if (Math.abs(a.amount + b.amount) > 0.05) continue;
+        const diff = dateDiffDays(a.date, b.date);
+        if (diff > maxDays) continue;
+        if (diff < bestDiff) {
+          best = b;
+          bestDiff = diff;
+        }
+      }
+      if (best) {
+        used.add(a.id);
+        used.add(best.id);
+        const kind = (!a.isOpen && !best.isOpen) ? 'settled' : 'candidate';
+        linkPair(a, best, `1900#${seq++}`, kind);
+      }
+    }
+  };
+
+  tryMatch(emberList, otherList, { sameMerchant: true, maxDays: 7 });
+  tryMatch(emberList, otherList, { sameMerchant: false, maxDays: 7 });
+  tryMatch(emberList, otherList, { sameMerchant: false, maxDays: Infinity });
 }
 
 function classifyOpenItems(ctx, docs) {
@@ -191,6 +247,7 @@ function classifyOpenItems(ctx, docs) {
 
   markSettledAccountEntries(entries, '1310');
   markSettledAccountEntries(entries, '1320');
+  pairEmber1900Entries(entries);
   entries.sort((a, b) => (b.date || '').localeCompare(a.date || '') || String(b.docId).localeCompare(String(a.docId)));
   return { entries, docById };
 }
@@ -387,6 +444,66 @@ export function closeOpenItemsModal(ctx) {
   renderOpenItemsModal(ctx);
 }
 
+function renderSingleRowHtml(e, { inGroup = false } = {}) {
+  const badgeStyle = BADGE_STYLE[e.category] || BADGE_STYLE.other;
+  const catLabel = CATEGORIES.find(c => c.key === e.category)?.label || e.category;
+  const amtCls = e.amount > 0 ? 'text-emerald-400' : (e.amount < 0 ? 'text-red-400' : 'text-zinc-300');
+  const age = daysAgoLabel(e.date);
+  const stateBadge = e.isOpen
+    ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-medium shrink-0" style="background:rgba(244,63,94,0.14);color:#fda4af;border-color:rgba(244,63,94,0.35)"><span class="rounded-full" style="width:6px;height:6px;background:#f43f5e;display:inline-block"></span>Offen</span>`
+    : `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-medium shrink-0" style="background:rgba(16,185,129,0.14);color:#6ee7b7;border-color:rgba(16,185,129,0.35)"><span class="rounded-full" style="width:6px;height:6px;background:#10b981;display:inline-block"></span>Geschlossen</span>`;
+  const partnerChip = !inGroup && e.partner
+    ? (() => {
+        const pCat = CATEGORIES.find(c => c.key === e.partner.category)?.label || e.partner.category;
+        return `<button type="button" data-oi-show-pair="${esc(e.pairId)}" class="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-sky-500/30 bg-sky-500/10 hover:bg-sky-500/20 text-[11px] text-sky-300 transition">↔ ${esc(pCat)} · ${esc(e.partner.date)} (${esc(formatEur(e.partner.amount))})</button>`;
+      })()
+    : '';
+  return `
+    <div role="button" tabindex="0" data-oi-open="${esc(e.docId)}" style="border-left:3px solid ${e.isOpen ? '#f43f5e' : '#10b981'};${e.isOpen ? '' : 'opacity:0.86;'}" class="px-3 sm:px-4 py-2.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 sm:gap-4 hover:bg-zinc-900/70 transition cursor-pointer">
+      <div class="flex items-center gap-2.5 min-w-0 flex-1">
+        <div class="w-20 shrink-0">
+          <div class="text-xs font-mono text-zinc-300">${esc(e.date)}</div>
+          ${age ? `<div class="text-[10px] text-zinc-500">${esc(age)}</div>` : ''}
+        </div>
+        ${stateBadge}
+        <span class="px-2 py-0.5 rounded-md border text-[11px] font-medium shrink-0" style="${badgeStyle}">${esc(catLabel)}</span>
+        <div class="min-w-0 flex-1">
+          <div class="text-sm font-medium text-zinc-100 truncate">${esc(e.merchant)}</div>
+          <div class="text-xs text-zinc-400 truncate">${esc(e.description || '—')}${e.notes ? ` · <span class="text-zinc-500">${esc(e.notes)}</span>` : ''}</div>
+          ${partnerChip}
+        </div>
+      </div>
+      <div class="flex items-center gap-2 shrink-0 ml-auto">
+        ${(e.category === '1900' || e.category === 'clearing1900') && (e.status === 'open' || e.status === 'cleared') ? `
+          <button type="button" data-oi-toggle="${esc(e.docId)}" data-next-status="${e.status === 'open' ? 'cleared' : 'open'}" class="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs ${e.status === 'open' ? 'text-sky-300' : 'text-amber-300'} transition whitespace-nowrap">${e.status === 'open' ? 'Geklärt' : 'Wieder öffnen'}</button>
+        ` : ''}
+        <span class="font-mono text-sm font-medium w-24 text-right ${amtCls}">${formatEur(e.amount)}</span>
+      </div>
+    </div>
+  `;
+}
+
+function groupVisiblePairs(filtered) {
+  const byPair = new Map();
+  for (const e of filtered) {
+    if (!e.pairId) continue;
+    if (!byPair.has(e.pairId)) byPair.set(e.pairId, []);
+    byPair.get(e.pairId).push(e);
+  }
+  const renderedPairs = new Set();
+  const blocks = [];
+  for (const e of filtered) {
+    if (e.pairId && byPair.get(e.pairId).length > 1) {
+      if (renderedPairs.has(e.pairId)) continue;
+      renderedPairs.add(e.pairId);
+      blocks.push({ type: 'pair', pairId: e.pairId, items: byPair.get(e.pairId) });
+    } else {
+      blocks.push({ type: 'single', item: e });
+    }
+  }
+  return blocks;
+}
+
 function renderRowsHtml(ctx, filtered) {
   if (ctx.openItems?.loading && !filtered.length) {
     return `<div class="max-w-5xl mx-auto py-12 text-center text-sm text-zinc-400">Lade offene Posten…</div>`;
@@ -394,35 +511,28 @@ function renderRowsHtml(ctx, filtered) {
   if (!filtered.length) {
     return `<div class="max-w-5xl mx-auto py-12 text-center text-sm text-zinc-500">Keine offenen Posten in dieser Auswahl.</div>`;
   }
+  const blocks = groupVisiblePairs(filtered);
   return `
-    <div class="max-w-5xl mx-auto divide-y divide-zinc-800/80 bg-zinc-950/60 border border-zinc-800 rounded-xl overflow-hidden">
-      ${filtered.map(e => {
-        const badgeStyle = BADGE_STYLE[e.category] || BADGE_STYLE.other;
-        const catLabel = CATEGORIES.find(c => c.key === e.category)?.label || e.category;
-        const amtCls = e.amount > 0 ? 'text-emerald-400' : (e.amount < 0 ? 'text-red-400' : 'text-zinc-300');
-        const age = daysAgoLabel(e.date);
-        const stateBadge = e.isOpen
-          ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-medium shrink-0" style="background:rgba(244,63,94,0.14);color:#fda4af;border-color:rgba(244,63,94,0.35)"><span class="rounded-full" style="width:6px;height:6px;background:#f43f5e;display:inline-block"></span>Offen</span>`
-          : `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-medium shrink-0" style="background:rgba(16,185,129,0.14);color:#6ee7b7;border-color:rgba(16,185,129,0.35)"><span class="rounded-full" style="width:6px;height:6px;background:#10b981;display:inline-block"></span>Geschlossen</span>`;
+    <div class="max-w-5xl mx-auto space-y-2">
+      ${blocks.map(b => {
+        if (b.type === 'single') {
+          return `<div class="bg-zinc-950/60 border border-zinc-800 rounded-xl overflow-hidden">${renderSingleRowHtml(b.item)}</div>`;
+        }
+        const pairSum = b.items.reduce((s, x) => s + (Number(x.amount) || 0), 0);
+        const allClosed = b.items.every(x => !x.isOpen);
+        const accent = allClosed ? 'border-emerald-500/35 bg-emerald-950/10' : 'border-sky-500/35 bg-sky-950/10';
+        const pillCls = allClosed
+          ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+          : 'bg-sky-500/15 text-sky-300 border-sky-500/30';
+        const pillText = allClosed ? 'Verbunden · Ausgeglichen' : 'Verbunden · Offener Abgleich';
         return `
-          <div role="button" tabindex="0" data-oi-open="${esc(e.docId)}" style="border-left:3px solid ${e.isOpen ? '#f43f5e' : '#10b981'};${e.isOpen ? '' : 'opacity:0.82;'}" class="px-3 sm:px-4 py-2.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 sm:gap-4 hover:bg-zinc-900/70 transition cursor-pointer">
-            <div class="flex items-center gap-2.5 min-w-0 flex-1">
-              <div class="w-20 shrink-0">
-                <div class="text-xs font-mono text-zinc-300">${esc(e.date)}</div>
-                ${age ? `<div class="text-[10px] text-zinc-500">${esc(age)}</div>` : ''}
-              </div>
-              ${stateBadge}
-              <span class="px-2 py-0.5 rounded-md border text-[11px] font-medium shrink-0" style="${badgeStyle}">${esc(catLabel)}</span>
-              <div class="min-w-0 flex-1">
-                <div class="text-sm font-medium text-zinc-100 truncate">${esc(e.merchant)}</div>
-                <div class="text-xs text-zinc-400 truncate">${esc(e.description || '—')}${e.notes ? ` · <span class="text-zinc-500">${esc(e.notes)}</span>` : ''}</div>
-              </div>
+          <div data-oi-pair="${esc(b.pairId)}" class="rounded-xl border ${accent} overflow-hidden">
+            <div class="px-3 sm:px-4 py-1.5 bg-zinc-950/80 border-b border-zinc-800/80 flex items-center justify-between gap-2 text-[11px]">
+              <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border font-medium ${pillCls}">↔ ${esc(pillText)}</span>
+              <span class="font-mono text-zinc-400">Saldo ${esc(formatEur(pairSum))}</span>
             </div>
-            <div class="flex items-center gap-2 shrink-0 ml-auto">
-              ${(e.category === '1900' || e.category === 'clearing1900') && (e.status === 'open' || e.status === 'cleared') ? `
-                <button type="button" data-oi-toggle="${esc(e.docId)}" data-next-status="${e.status === 'open' ? 'cleared' : 'open'}" class="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs ${e.status === 'open' ? 'text-sky-300' : 'text-amber-300'} transition whitespace-nowrap">${e.status === 'open' ? 'Geklärt' : 'Wieder öffnen'}</button>
-              ` : ''}
-              <span class="font-mono text-sm font-medium w-24 text-right ${amtCls}">${formatEur(e.amount)}</span>
+            <div class="divide-y divide-zinc-800/70 bg-zinc-950/50">
+              ${b.items.map(it => renderSingleRowHtml(it, { inGroup: true })).join('')}
             </div>
           </div>
         `;
@@ -445,6 +555,17 @@ function bindOpenItemsRowEvents(ctx, modal) {
         e.preventDefault();
         openDoc();
       }
+    });
+  });
+  modal.querySelectorAll('[data-oi-show-pair]').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const pairId = btn.dataset.oiShowPair;
+      ctx.openItems.category = 'all';
+      ctx.openItems.statusFilter = 'all';
+      renderOpenItemsModal(ctx);
+      const target = document.getElementById('open-items-modal')?.querySelector(`[data-oi-pair="${CSS.escape(pairId)}"]`);
+      target?.scrollIntoView({ block: 'center', behavior: 'smooth' });
     });
   });
   modal.querySelectorAll('[data-oi-toggle]').forEach(btn => {
