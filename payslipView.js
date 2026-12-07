@@ -1,7 +1,7 @@
 // payslipView.js – SAP-PDF-Import, Vorschau-Modal, Bank-Abgleich & Gehalts-Übersicht.
-import { callWithRetry } from './ledger.js?v=20261207-202';
-import { getAiConfig } from './aiSuggest.js?v=20261207-202';
-import { confirmDialog } from './confirmDialog.js?v=20261207-202';
+import { callWithRetry } from './ledger.js?v=20261207-203';
+import { getAiConfig } from './aiSuggest.js?v=20261207-203';
+import { confirmDialog } from './confirmDialog.js?v=20261207-203';
 
 const PDFJS_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
 const PDFJS_WORKER_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';

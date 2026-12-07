@@ -114,4 +114,26 @@ assert.strictEqual(compactParsed.sv_pv, 76);
 assert.strictEqual(compactParsed.other_deductions, 49);
 assert(compactParsed.line_items.some(i => i.category === 'unclassified' && i.amount === 15), 'Unbekannte Lohnart muss in line_items landen');
 
+// 9) Post-Netto-Abzüge & Überweisungszeile mit IBAN
+const postNetSap = `
+Entgeltabrechnung 12/2026
+Gesamt-Brutto 4.000,00
+Lohnsteuer 600,00-
+KV-Beitrag 320,00-
+RV-Beitrag 372,00-
+AV-Beitrag 52,00-
+PV-Beitrag 76,00-
+Gesetzliches Netto 2.580,00
+Firmenfitness Urban Sports 29,90 -
+Mitarbeiterbeteiligung Parkplatz 45,00-
+Überweisung DE89 3704 0044 0532 0130 00 2.505,10
+`;
+const postNetParsed = PS.parseSapPayslip(postNetSap);
+assert.strictEqual(postNetParsed.net_statutory, 2580);
+assert.strictEqual(postNetParsed.other_deductions, 74.9);
+assert.strictEqual(postNetParsed.net_payout, 2505.1);
+const postNetCons = PS.checkConsistency(postNetParsed);
+assert.strictEqual(postNetCons.ok, true);
+assert.strictEqual(postNetCons.netToPayoutOk, true);
+
 console.log('payslip: alle Tests ok');

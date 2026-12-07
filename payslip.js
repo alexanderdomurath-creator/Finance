@@ -51,7 +51,7 @@
    * Extrahiert alle Beträge am/im Zeilenende (z. B. "1.234,56" oder "450,00-").
    */
   function extractAmountsFromLine(line) {
-    const matches = String(line || '').match(/-?(?:\d{1,3}(?:\.\d{3})+|\d+),\d{2}-?/g) || [];
+    const matches = String(line || '').match(/-?(?:\d{1,3}(?:\.\d{3})+|\d+),\d{2}(?:\s*-)?/g) || [];
     return matches.map(parseSapAmount).filter(Number.isFinite);
   }
 
@@ -60,7 +60,7 @@
    */
   function sanitizePayslipText(text) {
     return String(text || '')
-      .replace(/\b[A-Z]{2}\d{2}[\s\d]{10,30}\b/g, '[IBAN]')
+      .replace(/\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,3}(?![.,]\d))?\b/g, '[IBAN]')
       .replace(/\b\d{2}\s?\d{6}\s?[A-Z]\s?\d{3}\b/g, '[SV-NR]')
       .replace(/\b\d{2}\s?\d{3}\s?\d{3}\s?\d{3}\b/g, '[STEUER-ID]');
   }
@@ -197,15 +197,18 @@
       return amts[amts.length - 1];
     };
 
+    let inPostNetSection = false;
+
     for (const line of lines) {
       const amts = extractAmountsFromLine(line);
       if (!amts.length) continue;
       const lower = line.toLowerCase();
 
+      const isPayoutLine = /(?:^|\s)(?:auszahlungsbetrag|überweisungsbetrag|auszahlung|überweisung)\b/i.test(lower);
       // Arbeitgeber-Anteile, Jahres-/Kumulationswerte und reine Bemessungsgrundlagen überspringen
       const isAgPart = /\b(?:ag-?anteil|ag-?zuschuss|arbeitgeberanteil|arbeitgeberzuschuss|ag\s+zur)\b/i.test(lower);
       const isBruttoBasis = /\b(?:steuer-?brutto|lst-?brutto|sv-?brutto|kv-?brutto|rv-?brutto|av-?brutto|pv-?brutto|gesamtbrutto\s+vorj|kumuliert|vorjahr|\bytd\b)\b/i.test(lower);
-      const isMetaLine = /\b(?:steuerklasse|steuer-?id|iban|bic|personalnummer|pers\.?-?nr|kostenstelle|urlaub|eintritt|austritt|geburtsdatum|krankenkasse|bankverbindung|seite\s+\d)\b/i.test(lower);
+      const isMetaLine = !isPayoutLine && /\b(?:steuerklasse|steuer-?id|iban|bic|personalnummer|pers\.?-?nr|kostenstelle|urlaub|eintritt|austritt|geburtsdatum|krankenkasse|bankverbindung|seite\s+\d)\b/i.test(lower);
       if (isAgPart || isBruttoBasis || isMetaLine) continue;
 
       const val = pickLastPositive(amts);
@@ -216,9 +219,11 @@
         result.line_items.push({ label: line, amount: val, category: 'gross_total' });
       } else if (/\b(?:gesetzliches\s+netto|gesetzl\.?\s*netto|nettoentgelt|netto-?verdienst)\b/i.test(lower)) {
         if (!result.net_statutory) result.net_statutory = val;
+        inPostNetSection = true;
         result.line_items.push({ label: line, amount: val, category: 'net_statutory' });
-      } else if (/\b(?:auszahlungsbetrag|überweisungsbetrag|auszahlung|überweisung)\b/i.test(lower) && !/iban|konto|bank/i.test(lower)) {
+      } else if (isPayoutLine) {
         if (!result.net_payout) result.net_payout = val;
+        inPostNetSection = false;
         result.line_items.push({ label: line, amount: val, category: 'net_payout' });
       } else if (/lohnsteuer|\blst\.?\b/i.test(lower) && !/brutto|basis|frei/i.test(lower)) {
         result.tax_income = r2(result.tax_income + val);
@@ -249,7 +254,7 @@
           result.other_deductions = r2(result.other_deductions + val);
           result.line_items.push({ label: line, amount: -val, category: 'other_deductions' });
         }
-      } else if (/\b(?:bonus|prämie|weihnachtsgeld|urlaubsgeld|einmalzahlung|tantieme|sonderzahlung|13\.\s*gehalt|überstunden|zulage|rufbereitschaft)\b/i.test(lower)) {
+      } else if (/(?:^|\s)(?:bonus|prämie|weihnachtsgeld|urlaubsgeld|einmalzahlung|tantieme|sonderzahlung|13\.\s*gehalt|überstunden|zulage|rufbereitschaft)\b/i.test(lower)) {
         result.gross_bonus = r2(result.gross_bonus + val);
         result.line_items.push({ label: line, amount: val, category: 'gross_bonus' });
       } else if (/\b(?:bav|entgeltumwandlung|vermögenswirksam|vl-?sparen|abzug\s+sachbezug|kantinenabzug|kantine|netto-?abzug|deutschlandticket|jobticket|vorschuss|pfändung)\b/i.test(lower)) {
@@ -258,6 +263,14 @@
       } else if (/\b(?:zuschuss|erstattung|reisekosten|auslagen|spesen|fahrgeld|aufwandsentschädigung)\b/i.test(lower) && signed > 0) {
         result.other_additions = r2(result.other_additions + val);
         result.line_items.push({ label: line, amount: val, category: 'other_additions' });
+      } else if (inPostNetSection && !/\b(?:summe\s+netto|netto-?bezüge|netto-?abzüge)\b/i.test(lower)) {
+        if (signed < 0) {
+          result.other_deductions = r2(result.other_deductions + val);
+          result.line_items.push({ label: line, amount: -val, category: 'other_deductions' });
+        } else if (signed > 0) {
+          result.other_additions = r2(result.other_additions + val);
+          result.line_items.push({ label: line, amount: val, category: 'other_additions' });
+        }
       } else {
         result.line_items.push({ label: line, amount: signed, category: 'unclassified' });
       }
