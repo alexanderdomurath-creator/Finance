@@ -53,17 +53,9 @@ export class DashboardController {
     this.render();
   }
 
-  async load() {
-    this.el.innerHTML = `<div class="${CARD} text-sm text-zinc-400">Lade Hauptbuch…</div>`;
+  async loadDocs(withCo) {
     const out = [];
-    const { data: cos, error: coErr } = await this.sb.from('fin_cost_objects').select('*').order('code');
-    this.costObjects = coErr ? [] : (cos || []);
-    this.hasCo = !coErr;
-    const { data: assetRows, error: assetErr } = await this.sb.from('fin_assets').select('*');
-    this.realAssets = assetErr ? (window.FinAssets?.readAssetsFromStorage() || []) : (assetRows || []);
-    const { data: psRows, error: psErr } = await this.sb.from('fin_payslips').select('*').order('period', { ascending: false });
-    this.payslips = psErr ? [] : (psRows || []);
-    const coCols = this.hasCo ? ', cost_object_id, accrual_months' : '';
+    const coCols = withCo ? ', cost_object_id, accrual_months' : '';
     for (let from = 0; ; from += 1000) {
       const { data, error } = await this.sb
         .from('fin_documents')
@@ -72,15 +64,30 @@ export class DashboardController {
         .order('posting_date', { ascending: false })
         .order('id')
         .range(from, from + 999);
-      if (error && this.hasCo && /cost_object_id|accrual_months/.test(error.message || '')) {
+      if (error && withCo && /cost_object_id|accrual_months/.test(error.message || '')) {
         this.hasCo = false; // Spalten fehlen: ohne CO-Daten neu laden
-        return this.load();
+        return this.loadDocs(false);
       }
       if (error) throw error;
       out.push(...data);
-      if (data.length < 1000) break;
+      if (data.length < 1000) return out;
     }
-    this.docs = out;
+  }
+
+  async load() {
+    this.el.innerHTML = `<div class="${CARD} text-sm text-zinc-400">Lade Hauptbuch…</div>`;
+    this.hasCo = true;
+    const [coRes, assetRes, psRes, docs] = await Promise.all([
+      this.sb.from('fin_cost_objects').select('*').order('code'),
+      this.sb.from('fin_assets').select('*'),
+      this.sb.from('fin_payslips').select('*').order('period', { ascending: false }),
+      this.loadDocs(true)
+    ]);
+    this.costObjects = coRes.error ? [] : (coRes.data || []);
+    if (coRes.error) this.hasCo = false;
+    this.realAssets = assetRes.error ? (window.FinAssets?.readAssetsFromStorage() || []) : (assetRes.data || []);
+    this.payslips = psRes.error ? [] : (psRes.data || []);
+    this.docs = docs;
     this.loadedAt = new Date();
   }
 

@@ -1,57 +1,9 @@
-// Network-First Service Worker mit Offline-Fallback für die App-Shell.
+// Versionierte Assets (?v=...) & gepinnte CDNs: Cache-First; HTML/Shell: Network-First mit Offline-Fallback.
 // Bei Änderungen an app.js/parse.js/index.html: SHELL_CACHE hochzählen UND ?v= in index.html.
-const SHELL_CACHE = 'finance-shell-v20261207-207';
+const SHELL_CACHE = 'finance-shell-v20261207-208';
 const SHELL_ASSETS = [
   './',
   './index.html',
-  './styles.css',
-  './app.js',
-  './importView.js',
-  './payslip.js',
-  './payslipView.js',
-  './accountsView.js',
-  './parse.js',
-  './paypal.js',
-  './amazon.js',
-  './myprotein.js',
-  './bahn.js',
-  './booking.js',
-  './detailProviders.js',
-  './rules.js',
-  './suggest.js',
-  './aiSuggest.js',
-  './chatView.js',
-  './timeline.js',
-  './profile.js',
-  './assets.js',
-  './assetsView.js',
-  './carbon.js',
-  './carbonView.js',
-  './carbonCards.js',
-  './ledger.js',
-  './importer.js',
-  './journalView.js',
-  './journalDetailMatcher.js',
-  './journalRulesPanel.js',
-  './journalDedupeModal.js',
-  './journalMassPanel.js',
-  './journalSplitModal.js',
-  './dashboard.js',
-  './statements.js',
-  './drilldown.js',
-  './costObjects.js',
-  './closingWizard.js',
-  './closingSteps/stepOpenDocs.js',
-  './closingSteps/stepClear4990.js',
-  './closingSteps/stepInventory1400.js',
-  './closingSteps/stepAfa.js',
-  './closingSteps/stepPeriodChecks.js',
-  './closingSteps/stepFinalize.js',
-  './confirmDialog.js',
-  './picker.js',
-  './report.js',
-  './deposit.js',
-  './depositModal.js',
   './manifest.webmanifest',
   './icon-192.png',
   './icon-512.png'
@@ -92,10 +44,27 @@ self.addEventListener('fetch', (event) => {
   // Nur App-Shell und CDN-Bibliotheken – Supabase-Aufrufe (Bankdaten!) werden nie gecacht.
   if (!isCdn && url.origin !== self.location.origin) return;
 
+  // Versionierte lokale Assets (?v=...) und gepinnte CDN-Bibliotheken sind unveränderlich -> Cache-First.
+  if (isCdn || url.searchParams.has('v')) {
+    event.respondWith(
+      caches.match(req).then((cached) => {
+        if (cached) return cached;
+        return fetch(req).then((res) => {
+          if (isCdn ? cacheable(res) : (res && res.ok && res.type === 'basic')) {
+            const clone = res.clone();
+            caches.open(SHELL_CACHE).then((c) => c.put(req, clone)).catch(() => {});
+          }
+          return res;
+        });
+      })
+    );
+    return;
+  }
+
   event.respondWith(
     fetch(req, { cache: 'no-cache' })
       .then((res) => {
-        if (isCdn ? cacheable(res) : (res && res.ok && res.type === 'basic')) {
+        if (res && res.ok && res.type === 'basic') {
           const clone = res.clone();
           caches.open(SHELL_CACHE).then((c) => c.put(req, clone)).catch(() => {});
         }

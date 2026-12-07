@@ -1,16 +1,16 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
-import { LedgerService, diag } from './ledger.js?v=20261207-207';
-import { BankImporter, BANK_PROFILES } from './importer.js?v=20261207-207';
-import { JournalController } from './journalView.js?v=20261207-207';
-import { DashboardController } from './dashboard.js?v=20261207-207';
-import { StatementsController } from './statements.js?v=20261207-207';
-import { CostObjectController } from './costObjects.js?v=20261207-207';
-import { AssetsController } from './assetsView.js?v=20261207-207';
-import { CarbonController } from './carbonView.js?v=20261207-207';
-import { ChatController } from './chatView.js?v=20261207-207';
-import { loadUserProfile, clearProfileLocalCache } from './profile.js?v=20261207-207';
-import { createImportView } from './importView.js?v=20261207-207';
-import { createAccountsView } from './accountsView.js?v=20261207-207';
+import { LedgerService, diag } from './ledger.js?v=20261207-208';
+import { BankImporter, BANK_PROFILES } from './importer.js?v=20261207-208';
+import { JournalController } from './journalView.js?v=20261207-208';
+import { DashboardController } from './dashboard.js?v=20261207-208';
+import { StatementsController } from './statements.js?v=20261207-208';
+import { CostObjectController } from './costObjects.js?v=20261207-208';
+import { AssetsController } from './assetsView.js?v=20261207-208';
+import { CarbonController } from './carbonView.js?v=20261207-208';
+import { ChatController } from './chatView.js?v=20261207-208';
+import { loadUserProfile, clearProfileLocalCache } from './profile.js?v=20261207-208';
+import { createImportView } from './importView.js?v=20261207-208';
+import { createAccountsView } from './accountsView.js?v=20261207-208';
 
 const APP_VERSION = 'v20261206-156';
 
@@ -238,7 +238,7 @@ async function auth(kind) {
     : await sb.auth.signInWithPassword({ email, password });
   $('login-msg').textContent = error ? error.message : (kind === 'signup' ? 'Bestätigungs-Mail prüfen, dann anmelden.' : '');
 }
-$('btn-login').onclick = () => auth('login');
+$('login-form').onsubmit = (e) => { e.preventDefault(); auth('login'); };
 $('btn-signup').onclick = () => auth('signup');
 const TAB_BASE = 'tab flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-medium transition border ';
 const TAB_ON = TAB_BASE + 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30 shadow-sm';
@@ -572,7 +572,7 @@ async function renderClosing() {
   const root = $('tab-content');
   try {
     if (!closingWizard) {
-      const { ClosingWizardController } = await import('./closingWizard.js?v=20261207-207');
+      const { ClosingWizardController } = await import('./closingWizard.js?v=20261207-208');
       closingWizard = new ClosingWizardController(sb, { toast, esc, eur });
     }
     await closingWizard.init(root);
