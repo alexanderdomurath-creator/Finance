@@ -10,12 +10,12 @@ const CATEGORIES = [
   { key: 'other', label: 'Sonstige' }
 ];
 
-const BADGE_CLS = {
-  '4990': 'bg-amber-500/15 text-amber-300 border-amber-500/30',
-  '1900': 'bg-sky-500/15 text-sky-300 border-sky-500/30',
-  '1310': 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
-  '1320': 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
-  other: 'bg-zinc-700/40 text-zinc-300 border-zinc-600/40'
+const BADGE_STYLE = {
+  '4990': 'background:rgba(234,179,8,0.14);color:#fde047;border-color:rgba(234,179,8,0.32);',
+  '1900': 'background:linear-gradient(135deg,rgba(249,115,22,0.20),rgba(245,158,11,0.16));color:#fdba74;border-color:rgba(249,115,22,0.40);',
+  '1310': 'background:rgba(16,185,129,0.14);color:#6ee7b7;border-color:rgba(16,185,129,0.32);',
+  '1320': 'background:rgba(20,184,166,0.14);color:#5eead4;border-color:rgba(20,184,166,0.32);',
+  other: 'background:rgba(63,63,70,0.4);color:#d4d4d8;border-color:rgba(82,82,91,0.45);'
 };
 
 function formatEur(val) {
@@ -354,7 +354,7 @@ function renderRowsHtml(ctx, filtered) {
   return `
     <div class="max-w-5xl mx-auto divide-y divide-zinc-800/80 bg-zinc-950/60 border border-zinc-800 rounded-xl overflow-hidden">
       ${filtered.map(e => {
-        const badgeCls = BADGE_CLS[e.category] || BADGE_CLS.other;
+        const badgeStyle = BADGE_STYLE[e.category] || BADGE_STYLE.other;
         const catLabel = CATEGORIES.find(c => c.key === e.category)?.label || e.category;
         const amtCls = e.amount > 0 ? 'text-emerald-400' : (e.amount < 0 ? 'text-red-400' : 'text-zinc-300');
         const age = daysAgoLabel(e.date);
@@ -369,7 +369,7 @@ function renderRowsHtml(ctx, filtered) {
                 ${age ? `<div class="text-[10px] text-zinc-500">${esc(age)}</div>` : ''}
               </div>
               ${stateBadge}
-              <span class="px-2 py-0.5 rounded-md border text-[11px] font-medium shrink-0 ${badgeCls}">${esc(catLabel)}</span>
+              <span class="px-2 py-0.5 rounded-md border text-[11px] font-medium shrink-0" style="${badgeStyle}">${esc(catLabel)}</span>
               <div class="min-w-0 flex-1">
                 <div class="text-sm font-medium text-zinc-100 truncate">${esc(e.merchant)}</div>
                 <div class="text-xs text-zinc-400 truncate">${esc(e.description || '—')}${e.notes ? ` · <span class="text-zinc-500">${esc(e.notes)}</span>` : ''}</div>
@@ -489,7 +489,7 @@ export function renderOpenItemsModal(ctx) {
           <span class="inline-flex items-center gap-1.5"><span class="rounded-full" style="width:6px;height:6px;background:${dotColor};display:inline-block"></span>${esc(title)}</span>
           <span class="font-mono text-zinc-500">${st.loading ? '…' : `${info.count} offen`}</span>
         </div>
-        <div class="mt-1 font-mono text-sm sm:text-base font-semibold ${tone}">${st.loading ? '—' : formatEur(info.total)}</div>
+        <div class="mt-1 font-mono text-sm sm:text-base font-semibold" style="${tone}">${st.loading ? '—' : formatEur(info.total)}</div>
       </button>
     `;
   };
@@ -510,10 +510,10 @@ export function renderOpenItemsModal(ctx) {
 
       <div class="shrink-0 px-4 sm:px-5 py-3 border-b border-zinc-800 space-y-2.5 bg-zinc-900/80" style="flex-shrink:0;">
         <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
-          ${kpiCard('4990', 'Klärung 4990', s['4990'], 'text-amber-300')}
-          ${kpiCard('1900', 'Ember-Bons 1900', s['1900'], 'text-sky-300')}
-          ${kpiCard('1310', 'Forderungen 1310', s['1310'], 'text-emerald-300')}
-          ${kpiCard('1320', 'Pfandguthaben 1320', s['1320'], 'text-emerald-300')}
+          ${kpiCard('4990', 'Klärung 4990', s['4990'], 'color:#fde047;')}
+          ${kpiCard('1900', 'Ember-Bons 1900', s['1900'], 'color:#fb923c;')}
+          ${kpiCard('1310', 'Forderungen 1310', s['1310'], 'color:#6ee7b7;')}
+          ${kpiCard('1320', 'Pfandguthaben 1320', s['1320'], 'color:#5eead4;')}
         </div>
 
         <div class="flex flex-wrap items-center justify-between gap-2">
