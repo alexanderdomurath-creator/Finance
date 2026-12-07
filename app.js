@@ -1,16 +1,16 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
-import { LedgerService, diag } from './ledger.js?v=20261207-201';
-import { BankImporter, BANK_PROFILES } from './importer.js?v=20261207-201';
-import { JournalController } from './journalView.js?v=20261207-201';
-import { DashboardController } from './dashboard.js?v=20261207-201';
-import { StatementsController } from './statements.js?v=20261207-201';
-import { CostObjectController } from './costObjects.js?v=20261207-201';
-import { AssetsController } from './assetsView.js?v=20261207-201';
-import { CarbonController } from './carbonView.js?v=20261207-201';
-import { ChatController } from './chatView.js?v=20261207-201';
-import { loadUserProfile, clearProfileLocalCache } from './profile.js?v=20261207-201';
-import { createImportView } from './importView.js?v=20261207-201';
-import { createAccountsView } from './accountsView.js?v=20261207-201';
+import { LedgerService, diag } from './ledger.js?v=20261207-202';
+import { BankImporter, BANK_PROFILES } from './importer.js?v=20261207-202';
+import { JournalController } from './journalView.js?v=20261207-202';
+import { DashboardController } from './dashboard.js?v=20261207-202';
+import { StatementsController } from './statements.js?v=20261207-202';
+import { CostObjectController } from './costObjects.js?v=20261207-202';
+import { AssetsController } from './assetsView.js?v=20261207-202';
+import { CarbonController } from './carbonView.js?v=20261207-202';
+import { ChatController } from './chatView.js?v=20261207-202';
+import { loadUserProfile, clearProfileLocalCache } from './profile.js?v=20261207-202';
+import { createImportView } from './importView.js?v=20261207-202';
+import { createAccountsView } from './accountsView.js?v=20261207-202';
 
 const APP_VERSION = 'v20261206-156';
 
@@ -28,6 +28,16 @@ const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', cur
 const CARD = 'bg-zinc-900 border border-zinc-800 rounded-xl p-4';
 const INPUT = 'bg-zinc-950 border border-zinc-800 rounded px-3 py-2';
 const BTN = 'bg-emerald-600 hover:bg-emerald-500 rounded px-3 py-2 text-sm text-white font-medium disabled:opacity-40 disabled:cursor-not-allowed';
+
+const SALARY_PRIVACY_KEY = 'stash.hideSalary.v1';
+let hideSalary = false;
+try { hideSalary = localStorage.getItem(SALARY_PRIVACY_KEY) === '1'; } catch {}
+window.FinPrivacy = {
+  MASK: '•••• €',
+  isSalaryHidden: () => hideSalary,
+  isSalaryAccount: (id, name = '') => String(id || '') === '3000' || /\b(?:lohn|gehalt)\b/i.test(String(name || '')),
+  isSalaryDoc: (doc) => Array.isArray(doc?.fin_document_items) && doc.fin_document_items.some(it => String(it?.account_id || '') === '3000')
+};
 
 function toast(msg) {
   const t = $('toast');
@@ -145,6 +155,27 @@ function closeHeaderMenu() {
   if (btn) btn.setAttribute('aria-expanded', 'false');
 }
 
+const EYE_ON_SVG = '<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>';
+const EYE_OFF_SVG = '<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c6.5 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3.5 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" y1="2" x2="22" y2="22"/></svg>';
+
+function updateSalaryPrivacyBtn() {
+  const btn = $('btn-salary-privacy');
+  if (!btn) return;
+  btn.setAttribute('aria-pressed', String(hideSalary));
+  btn.title = hideSalary ? 'Gehaltsinformationen einblenden' : 'Gehaltsinformationen ausblenden';
+  btn.innerHTML = hideSalary ? EYE_OFF_SVG : EYE_ON_SVG;
+  btn.classList.toggle('text-zinc-500', hideSalary);
+  btn.classList.toggle('text-zinc-600', !hideSalary);
+}
+
+$('btn-salary-privacy')?.addEventListener('click', () => {
+  hideSalary = !hideSalary;
+  try { localStorage.setItem(SALARY_PRIVACY_KEY, hideSalary ? '1' : '0'); } catch {}
+  updateSalaryPrivacyBtn();
+  if (!$('view-main')?.classList.contains('hidden')) render();
+});
+updateSalaryPrivacyBtn();
+
 $('btn-header-menu')?.addEventListener('click', () => {
   const menu = $('headerMenu');
   const btn = $('btn-header-menu');
@@ -182,6 +213,7 @@ async function showSession(session) {
   $('view-login').classList.toggle('hidden', !!session);
   $('view-main').classList.toggle('hidden', !session);
   $('userbox').textContent = session ? session.user.email : 'Menü';
+  $('btn-salary-privacy')?.classList.toggle('hidden', !session);
   $('header-menu-auth')?.classList.toggle('hidden', !session);
   if ($('header-menu-email')) $('header-menu-email').textContent = session ? session.user.email : '';
   closeHeaderMenu();
@@ -540,7 +572,7 @@ async function renderClosing() {
   const root = $('tab-content');
   try {
     if (!closingWizard) {
-      const { ClosingWizardController } = await import('./closingWizard.js?v=20261207-201');
+      const { ClosingWizardController } = await import('./closingWizard.js?v=20261207-202');
       closingWizard = new ClosingWizardController(sb, { toast, esc, eur });
     }
     await closingWizard.init(root);

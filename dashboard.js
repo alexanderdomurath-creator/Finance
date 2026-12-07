@@ -146,10 +146,12 @@ export class DashboardController {
     const coCardHtml = this.costObjectCard(docs, map, range);
     this._curRange = range;
     const costElements = this.hasCo && this.costObjects.length ? R.costElementReport(docs, map, this.costObjects, range) : null;
+    const hideSal = !!window.FinPrivacy?.isSalaryHidden();
+    const mask = window.FinPrivacy?.MASK || '•••• €';
     const anchors = [
       ['sec:db', 'Deckungsbeitrag'],
       ['sec:chart', 'Monatschart'],
-      ['sec:payslip', 'Brutto & Gehalt'],
+      ...(!hideSal ? [['sec:payslip', 'Brutto & Gehalt']] : []),
       ...(coCardHtml ? [['sec:co', 'Kontierung']] : []),
       ['sec:cat', 'Kostenarten'],
       ['sec:merchants', 'Top-Händler'],
@@ -198,9 +200,9 @@ export class DashboardController {
         </button>` : ''}
 
         <div class="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
-          ${this.tile('Einnahmen', eur(cur.income), 'text-emerald-400', this.delta(cur.income, old?.income, true))}
+          ${this.tile('Einnahmen', hideSal ? mask : eur(cur.income), 'text-emerald-400', hideSal ? 'ausgeblendet' : this.delta(cur.income, old?.income, true))}
           ${this.tile('Ausgaben', eur(cur.expense), 'text-zinc-100', this.delta(cur.expense, old?.expense, false))}
-          ${this.tile('Saldo', (cur.net > 0 ? '+' : '') + eur(cur.net), cur.net >= 0 ? 'text-emerald-400' : 'text-amber-400', cur.savingsRate == null ? 'keine Einnahmen' : `Sparquote ${pct(cur.savingsRate)}`)}
+          ${this.tile('Saldo', hideSal ? mask : (cur.net > 0 ? '+' : '') + eur(cur.net), cur.net >= 0 ? 'text-emerald-400' : 'text-amber-400', hideSal ? 'ausgeblendet' : (cur.savingsRate == null ? 'keine Einnahmen' : `Sparquote ${pct(cur.savingsRate)}`))}
           ${this.tile(showTotalNw ? 'Gesamtvermögen' : 'Nettovermögen', eur(nwDisplay), nwDisplay >= 0 ? 'text-zinc-100' : 'text-amber-400', nwSub)}
         </div>
 
@@ -208,17 +210,17 @@ export class DashboardController {
 
         ${this.collapsibleCard(
           'sec:chart',
-          '<h3 class="font-medium text-zinc-100">Einnahmen &amp; Ausgaben je Monat</h3>',
+          `<h3 class="font-medium text-zinc-100">${hideSal ? 'Ausgaben je Monat' : 'Einnahmen &amp; Ausgaben je Monat'}</h3>`,
           this.chart(series, range),
           {
             rightHtml: `<div class="flex gap-3 text-xs text-zinc-400">
-              <span class="flex items-center gap-1"><i class="inline-block w-2.5 h-2.5 rounded-sm bg-emerald-500"></i>Einnahmen</span>
+              ${hideSal ? '' : '<span class="flex items-center gap-1"><i class="inline-block w-2.5 h-2.5 rounded-sm bg-emerald-500"></i>Einnahmen</span>'}
               <span class="flex items-center gap-1"><i class="inline-block w-2.5 h-2.5 rounded-sm bg-zinc-400"></i>Ausgaben</span>
             </div>`
           }
         )}
 
-        ${this.payslipCard(range)}
+        ${hideSal ? '' : this.payslipCard(range)}
 
         ${coCardHtml}
 
@@ -444,23 +446,28 @@ export class DashboardController {
   }
 
   chart(series, range) {
-    const max = Math.max(1, ...series.map(s => Math.max(s.income, s.expense)));
+    const hideSal = !!window.FinPrivacy?.isSalaryHidden();
+    const max = Math.max(1, ...series.map(s => hideSal ? s.expense : Math.max(s.income, s.expense)));
     const W = 640, H = 190, pl = 8, pr = 8, pt = 8, pb = 24;
     const bw = (W - pl - pr) / series.length;
     const y = v => pt + (H - pt - pb) * (1 - Math.max(0, v) / max);
     const inRange = m => m >= range.fromMonth && m <= range.toMonth;
     const bars = series.map((s, i) => {
-      const x = pl + i * bw, w = Math.max(2, bw * 0.34), o = inRange(s.month) ? 1 : 0.35;
-      const tipLines = `Einnahmen: ${eur(s.income)}||Ausgaben: ${eur(s.expense)}||Saldo: ${(s.net > 0 ? '+' : '') + eur(s.net)}`;
+      const x = pl + i * bw, w = Math.max(2, bw * (hideSal ? 0.56 : 0.34)), o = inRange(s.month) ? 1 : 0.35;
+      const tipLines = hideSal
+        ? `Ausgaben: ${eur(s.expense)}`
+        : `Einnahmen: ${eur(s.income)}||Ausgaben: ${eur(s.expense)}||Saldo: ${(s.net > 0 ? '+' : '') + eur(s.net)}`;
+      const incBar = hideSal ? '' : `<rect x="${(x + bw / 2 - w - 1).toFixed(1)}" y="${y(s.income).toFixed(1)}" width="${w.toFixed(1)}" height="${(H - pb - y(s.income)).toFixed(1)}" rx="2" fill="#10b981"/>`;
+      const expX = hideSal ? (x + (bw - w) / 2) : (x + bw / 2 + 1);
       return `<g opacity="${o}" class="group/bar cursor-pointer" data-tip-title="${esc(R.monthLabel(s.month))}" data-tip-lines="${esc(tipLines)}" ${tipJournalAttr(monthBounds(s.month))}>
         <rect x="${x.toFixed(1)}" y="${pt}" width="${bw.toFixed(1)}" height="${H - pt - pb}" rx="3" fill="#27272a" class="opacity-0 group-hover/bar:opacity-40 transition-opacity"/>
-        <rect x="${(x + bw / 2 - w - 1).toFixed(1)}" y="${y(s.income).toFixed(1)}" width="${w.toFixed(1)}" height="${(H - pb - y(s.income)).toFixed(1)}" rx="2" fill="#10b981"/>
-        <rect x="${(x + bw / 2 + 1).toFixed(1)}" y="${y(s.expense).toFixed(1)}" width="${w.toFixed(1)}" height="${(H - pb - y(s.expense)).toFixed(1)}" rx="2" fill="#a1a1aa"/>
+        ${incBar}
+        <rect x="${expX.toFixed(1)}" y="${y(s.expense).toFixed(1)}" width="${w.toFixed(1)}" height="${(H - pb - y(s.expense)).toFixed(1)}" rx="2" fill="#a1a1aa"/>
         <text x="${(x + bw / 2).toFixed(1)}" y="${H - 8}" text-anchor="middle" font-size="${series.length > 18 ? 8 : 10}" fill="#71717a">${R.monthShort(s.month)}${s.month.endsWith('-01') || i === 0 ? ' ' + s.month.slice(2, 4) : ''}</text></g>`;
     }).join('');
     const gridV = [0.5, 1].map(f => `<line x1="${pl}" x2="${W - pr}" y1="${y(max * f).toFixed(1)}" y2="${y(max * f).toFixed(1)}" stroke="#27272a" stroke-dasharray="3 3"/>
       <text x="${W - pr}" y="${(y(max * f) - 3).toFixed(1)}" text-anchor="end" font-size="9" fill="#52525b">${eur0(max * f)}</text>`).join('');
-    const total = series.reduce((a, s) => a + s.expense, 0) + series.reduce((a, s) => a + s.income, 0);
+    const total = series.reduce((a, s) => a + s.expense + (hideSal ? 0 : s.income), 0);
     return total === 0
       ? '<p class="text-sm text-zinc-500 py-6 text-center">Noch keine Buchungen im Zeitraum.</p>'
       : `<svg viewBox="0 0 ${W} ${H}" class="w-full h-auto" role="img" aria-label="Balkendiagramm Einnahmen und Ausgaben je Monat">${gridV}<line x1="${pl}" x2="${W - pr}" y1="${H - pb}" y2="${H - pb}" stroke="#3f3f46"/>${bars}</svg>`;
@@ -469,30 +476,32 @@ export class DashboardController {
   /** Kaskade Einnahmen → DB I → DB II → Rest; Beträge mit Anteil an den Einnahmen, Vorperiode und aufklappbaren Kostenarten. */
   dbCascade(cur, old) {
     const N = R.DB_NAMES;
-    const share = v => (cur.income > 0 ? pct(v / cur.income) : '–');
-    const prevOf = v => (old == null || v == null ? '' : eur0(v));
+    const hideSal = !!window.FinPrivacy?.isSalaryHidden();
+    const mask = window.FinPrivacy?.MASK || '•••• €';
+    const share = v => (!hideSal && cur.income > 0 ? pct(v / cur.income) : '–');
+    const prevOf = (v, masked = false) => (masked ? '–' : (old == null || v == null ? '' : eur0(v)));
     const tone = v => (v < 0 ? 'text-amber-400' : 'text-emerald-400');
 
     const oldExpById = new Map((old?.byCategory || []).map(c => [c.id, c.amount]));
     const oldIncById = new Map((old?.incomeByCategory || []).map(c => [c.id, c.amount]));
     const expByLevel = lvl => (cur.byCategory || []).filter(c => c.db === lvl);
 
-    const previewText = items => {
+    const previewText = (items, masked = false) => {
       if (!items.length) return '';
       const countLbl = `${items.length} ${items.length === 1 ? 'Kostenart' : 'Kostenarten'}`;
-      const top = items.slice(0, 3).map(c => `${esc(c.name)} ${eur0(c.amount)}`).join(', ');
+      const top = items.slice(0, 3).map(c => masked ? esc(c.name) : `${esc(c.name)} ${eur0(c.amount)}`).join(', ');
       const more = items.length > 3 ? `, +${items.length - 3} weitere` : '';
       return `${countLbl} · ${top}${more}`;
     };
 
-    const row = (label, v, o, { sub = false, bold = false, tone = '' } = {}) => `<tr class="border-t border-zinc-800/80 ${bold ? 'font-semibold' : ''}">
+    const row = (label, v, o, { sub = false, bold = false, tone = '', masked = false } = {}) => `<tr class="border-t border-zinc-800/80 ${bold ? 'font-semibold' : ''}">
       <td class="py-1.5 pr-2 ${sub ? 'text-zinc-400 pl-3' : 'text-zinc-100'}">${label}</td>
-      <td class="py-1.5 px-2 text-right font-mono ${tone}">${eur(v)}</td>
+      <td class="py-1.5 px-2 text-right font-mono ${tone}">${masked ? mask : eur(v)}</td>
       <td class="py-1.5 px-2 text-right text-xs text-zinc-500 w-14">${share(v)}</td>
-      <td class="py-1.5 pl-2 text-right text-xs text-zinc-500 font-mono hidden sm:table-cell">${prevOf(o)}</td></tr>`;
+      <td class="py-1.5 pl-2 text-right text-xs text-zinc-500 font-mono hidden sm:table-cell">${prevOf(o, masked)}</td></tr>`;
 
-    const blockRows = (key, label, v, o, items, oldMap, { sub = true, bold = false, toneCls = '' } = {}) => {
-      if (!items.length) return row(label, v, o, { sub, bold, tone: toneCls });
+    const blockRows = (key, label, v, o, items, oldMap, { sub = true, bold = false, toneCls = '', masked = false } = {}) => {
+      if (!items.length) return row(label, v, o, { sub, bold, tone: toneCls, masked });
       const open = this.openDbBlocks.has(key);
       const blockTotal = items.reduce((s, c) => s + c.amount, 0);
       const head = `<tr data-db-toggle="${esc(key)}" class="border-t border-zinc-800/80 cursor-pointer hover:bg-zinc-800/40 transition-colors ${bold ? 'font-semibold' : ''}">
@@ -501,17 +510,18 @@ export class DashboardController {
             <span class="text-zinc-500 text-xs mt-0.5 inline-block transition-transform ${open ? 'rotate-90' : ''}">›</span>
             <span class="min-w-0">
               <span class="block">${label}</span>
-              <span class="block text-[11px] font-normal text-zinc-500 truncate max-w-[36rem]">${previewText(items)}</span>
+              <span class="block text-[11px] font-normal text-zinc-500 truncate max-w-[36rem]">${previewText(items, masked)}</span>
             </span>
           </button>
         </td>
-        <td class="py-1.5 px-2 text-right font-mono align-top ${toneCls}">${eur(v)}</td>
+        <td class="py-1.5 px-2 text-right font-mono align-top ${toneCls}">${masked ? mask : eur(v)}</td>
         <td class="py-1.5 px-2 text-right text-xs text-zinc-500 w-14 align-top">${share(v)}</td>
-        <td class="py-1.5 pl-2 text-right text-xs text-zinc-500 font-mono hidden sm:table-cell align-top">${prevOf(o)}</td>
+        <td class="py-1.5 pl-2 text-right text-xs text-zinc-500 font-mono hidden sm:table-cell align-top">${prevOf(o, masked)}</td>
       </tr>`;
       if (!open) return head;
       const details = items.map(c => {
-        const blockShare = Math.abs(blockTotal) >= 0.005 ? pct(c.amount / blockTotal) : '–';
+        const itemMasked = masked || (hideSal && window.FinPrivacy?.isSalaryAccount(c.id, c.name));
+        const blockShare = !itemMasked && Math.abs(blockTotal) >= 0.005 ? pct(c.amount / blockTotal) : '–';
         return `<tr class="border-t border-zinc-800/40 bg-zinc-950/50 text-xs">
           <td class="py-1 pr-2 pl-8 text-zinc-300">
             <span class="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
@@ -521,9 +531,9 @@ export class DashboardController {
               <button type="button" data-drill-acc="${esc(c.id)}" class="px-1.5 py-0 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[10px] text-zinc-400 hover:text-zinc-100">Belege</button>
             </span>
           </td>
-          <td class="py-1 px-2 text-right font-mono text-zinc-300">${eur(c.amount)}</td>
+          <td class="py-1 px-2 text-right font-mono text-zinc-300">${itemMasked ? mask : eur(c.amount)}</td>
           <td class="py-1 px-2 text-right text-zinc-500">${share(c.amount)}</td>
-          <td class="py-1 pl-2 text-right text-zinc-500 font-mono hidden sm:table-cell">${prevOf(oldMap.get(c.id))}</td>
+          <td class="py-1 pl-2 text-right text-zinc-500 font-mono hidden sm:table-cell">${prevOf(oldMap.get(c.id), itemMasked)}</td>
         </tr>`;
       }).join('');
       return head + details;
@@ -533,14 +543,14 @@ export class DashboardController {
     return `<div class="overflow-auto"><table class="w-full text-sm">
       <thead><tr class="text-left text-xs text-zinc-500"><th class="pb-1 font-normal"></th><th class="pb-1 px-2 font-normal text-right">Betrag</th><th class="pb-1 px-2 font-normal text-right">% Einn.</th><th class="pb-1 pl-2 font-normal text-right hidden sm:table-cell">Vorperiode</th></tr></thead>
       <tbody>
-      ${blockRows('inc', 'Einnahmen', cur.income, old?.income, cur.incomeByCategory || [], oldIncById, { sub: false, bold: true, toneCls: 'text-emerald-400' })}
+      ${blockRows('inc', 'Einnahmen', cur.income, old?.income, cur.incomeByCategory || [], oldIncById, { sub: false, bold: true, toneCls: 'text-emerald-400', masked: hideSal })}
       ${blockRows('1', '– ' + N[1], cur.db[1], od?.[1], expByLevel(1), oldExpById)}
-      ${row('= DB I', c.db1, oc?.db1, { bold: true, tone: tone(c.db1) })}
+      ${row('= DB I', c.db1, oc?.db1, { bold: true, tone: tone(c.db1), masked: hideSal })}
       ${blockRows('2', '– ' + N[2], cur.db[2], od?.[2], expByLevel(2), oldExpById)}
-      ${row('= DB II', c.db2, oc?.db2, { bold: true, tone: tone(c.db2) })}
+      ${row('= DB II', c.db2, oc?.db2, { bold: true, tone: tone(c.db2), masked: hideSal })}
       ${blockRows('3', '– ' + N[3], cur.db[3], od?.[3], expByLevel(3), oldExpById)}
       ${cur.db[0] ? blockRows('0', '– ' + N[0] + ' (z. B. ungeklärt 4990)', cur.db[0], od?.[0], expByLevel(0), oldExpById) : ''}
-      ${row('= Rest (Saldo)', c.rest, oc?.rest, { bold: true, tone: tone(c.rest) })}
+      ${row('= Rest (Saldo)', c.rest, oc?.rest, { bold: true, tone: tone(c.rest), masked: hideSal })}
       </tbody></table></div>
       <p class="text-xs text-zinc-500 mt-2">Klick auf einen Block zeigt alle enthaltenen Kostenarten. Die Stufe einer Kostenart ist je Konto hinterlegt (je Konto in report.js; sonst DB II). Einnahmen nur aus Ertragskonten, Umbuchungen zählen nicht.</p>`;
   }
@@ -1053,7 +1063,12 @@ export class DashboardController {
 
   simpleList(rows, empty) {
     if (!rows.length) return `<p class="text-sm text-zinc-500">${empty}</p>`;
-    return `<div class="divide-y divide-zinc-800/80">${rows.map(c => `<div class="flex justify-between gap-2 py-1.5 text-sm"><span class="truncate text-zinc-200"><span class="font-mono text-xs text-zinc-500">${esc(c.id)}</span> ${esc(c.name)}</span><span class="font-mono shrink-0 text-emerald-400">${eur(c.amount)}</span></div>`).join('')}</div>`;
+    const hideSal = !!window.FinPrivacy?.isSalaryHidden();
+    const mask = window.FinPrivacy?.MASK || '•••• €';
+    return `<div class="divide-y divide-zinc-800/80">${rows.map(c => {
+      const masked = hideSal && window.FinPrivacy?.isSalaryAccount(c.id, c.name);
+      return `<div class="flex justify-between gap-2 py-1.5 text-sm"><span class="truncate text-zinc-200"><span class="font-mono text-xs text-zinc-500">${esc(c.id)}</span> ${esc(c.name)}</span><span class="font-mono shrink-0 text-emerald-400">${masked ? mask : eur(c.amount)}</span></div>`;
+    }).join('')}</div>`;
   }
 
   accountList(map, bal) {

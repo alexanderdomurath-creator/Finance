@@ -1,7 +1,7 @@
 // payslipView.js – SAP-PDF-Import, Vorschau-Modal, Bank-Abgleich & Gehalts-Übersicht.
-import { callWithRetry } from './ledger.js?v=20261207-201';
-import { getAiConfig } from './aiSuggest.js?v=20261207-201';
-import { confirmDialog } from './confirmDialog.js?v=20261207-201';
+import { callWithRetry } from './ledger.js?v=20261207-202';
+import { getAiConfig } from './aiSuggest.js?v=20261207-202';
+import { confirmDialog } from './confirmDialog.js?v=20261207-202';
 
 const PDFJS_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
 const PDFJS_WORKER_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
@@ -182,6 +182,10 @@ export function createPayslipView(ctx) {
 
   async function renderPayslipSection(container) {
     if (!container) return;
+    if (window.FinPrivacy?.isSalaryHidden()) {
+      container.innerHTML = '';
+      return;
+    }
     const PS = window.FinPayslip;
     if (!PS) return;
 

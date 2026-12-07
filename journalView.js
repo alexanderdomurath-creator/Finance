@@ -1142,14 +1142,16 @@ export class JournalController {
   renderSummaryBar() {
     if (!this.documents.length) return '';
     const s = this.computeSummary(this.documents);
+    const hideSal = !!window.FinPrivacy?.isSalaryHidden();
+    const mask = window.FinPrivacy?.MASK || '•••• €';
     const saldoCls = s.sum >= 0 ? 'text-emerald-400' : 'text-rose-400';
     return `
       <div class="mb-2.5 px-3 py-2 rounded-lg bg-zinc-950/70 border border-zinc-800 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs">
         <span class="text-zinc-400 font-medium">Gesamtsumme <span class="text-zinc-500">(${s.activeCount} ${s.activeCount === 1 ? 'Beleg' : 'Belege'})</span></span>
         <div class="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono tabular-nums">
-          <span class="text-zinc-400">Einnahmen <span class="text-emerald-400 font-medium">${this.formatSignedEur(s.inflow)}</span></span>
+          <span class="text-zinc-400">Einnahmen <span class="text-emerald-400 font-medium">${hideSal ? mask : this.formatSignedEur(s.inflow)}</span></span>
           <span class="text-zinc-400">Ausgaben <span class="text-zinc-200 font-medium">${this.formatSignedEur(s.outflow)}</span></span>
-          <span class="text-zinc-300 font-semibold">Saldo <span class="${saldoCls}">${this.formatSignedEur(s.sum)}</span></span>
+          <span class="text-zinc-300 font-semibold">Saldo <span class="${saldoCls}">${hideSal ? mask : this.formatSignedEur(s.sum)}</span></span>
         </div>
       </div>
     `;
@@ -1157,9 +1159,11 @@ export class JournalController {
 
   renderGrandTotalRow() {
     const s = this.computeSummary(this.documents);
+    const hideSal = !!window.FinPrivacy?.isSalaryHidden();
+    const mask = window.FinPrivacy?.MASK || '•••• €';
     const saldoCls = s.sum >= 0 ? 'text-emerald-400' : 'text-rose-400';
     const splitInfo = s.inflow > 0 && s.outflow < 0
-      ? `<span class="hidden sm:inline text-[11px] font-normal text-zinc-400 font-mono tabular-nums">${this.formatSignedEur(s.inflow)} / ${this.formatSignedEur(s.outflow)}</span>`
+      ? `<span class="hidden sm:inline text-[11px] font-normal text-zinc-400 font-mono tabular-nums">${hideSal ? mask : this.formatSignedEur(s.inflow)} / ${this.formatSignedEur(s.outflow)}</span>`
       : '';
     return `
       <div class="px-2.5 py-2.5 bg-zinc-950/90 border-t-2 border-zinc-700 flex items-center justify-between gap-2 text-xs sm:text-sm">
@@ -1169,7 +1173,7 @@ export class JournalController {
         </div>
         <div class="flex items-center gap-3 shrink-0">
           ${splitInfo}
-          <span class="font-mono font-semibold tabular-nums ${saldoCls}">${this.formatSignedEur(s.sum)}</span>
+          <span class="font-mono font-semibold tabular-nums ${saldoCls}">${hideSal ? mask : this.formatSignedEur(s.sum)}</span>
         </div>
       </div>
     `;
@@ -1196,13 +1200,20 @@ export class JournalController {
       `;
       return rowsHtml + loadMoreHtml + this.renderGrandTotalRow();
     }
+    const hideSal = !!window.FinPrivacy?.isSalaryHidden();
+    const mask = window.FinPrivacy?.MASK || '•••• €';
+    const nodeHasSalary = (n) => {
+      if (n.docs?.some(d => window.FinPrivacy?.isSalaryDoc(d))) return true;
+      return Array.isArray(n.children) && n.children.some(nodeHasSalary);
+    };
     const renderNodes = (nodes) => nodes.map(node => {
       const isCollapsed = this.collapsedGroups.has(node.path);
       const indentPx = node.level * 16;
-      const sumText = this.formatSignedEur(node.sum);
+      const maskNode = hideSal && nodeHasSalary(node);
+      const sumText = maskNode ? mask : this.formatSignedEur(node.sum);
       const sumColor = node.sum >= 0 ? 'text-emerald-400' : 'text-zinc-200';
       const splitInfo = node.inflow > 0 && node.outflow < 0
-        ? `<span class="hidden sm:inline text-[11px] font-normal text-zinc-400 font-mono tabular-nums">${this.formatSignedEur(node.inflow)} / ${this.formatSignedEur(node.outflow)}</span>`
+        ? `<span class="hidden sm:inline text-[11px] font-normal text-zinc-400 font-mono tabular-nums">${maskNode ? mask : this.formatSignedEur(node.inflow)} / ${this.formatSignedEur(node.outflow)}</span>`
         : '';
       const bgCls = node.level === 0
         ? 'bg-zinc-950/90 border-y border-zinc-800/90'
@@ -2313,13 +2324,15 @@ export class JournalController {
       ? 'text-zinc-500 line-through'
       : displayAmount >= 0 ? 'text-emerald-400' : 'text-zinc-100';
 
+    const isSalary = !!window.FinPrivacy?.isSalaryHidden() && !!window.FinPrivacy?.isSalaryDoc(doc);
+    const mask = window.FinPrivacy?.MASK || '•••• €';
     const counterDetails = [];
     const categoryBadges = counterItems.map(ci => {
       const badgeStyle = ci.account_id === '4990'
         ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
         : 'bg-zinc-800 text-zinc-300 border-zinc-700';
       const accName = this.getAccountName(ci.account_id);
-      const amtStr = Math.abs(Number(ci.amount)).toFixed(2).replace('.', ',') + ' €';
+      const amtStr = isSalary ? mask : Math.abs(Number(ci.amount)).toFixed(2).replace('.', ',') + ' €';
       const amtLabel = counterItems.length > 1 ? ` (${amtStr})` : '';
       const co = ci.cost_object_id ? this.costObjectLabel(ci.cost_object_id) : '';
       const detailParts = [
@@ -2366,14 +2379,14 @@ export class JournalController {
       ? `<a href="${esc(amznUrl)}" target="_blank" rel="noopener noreferrer" class="amzn-link inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs border bg-amber-500/10 text-amber-300 border-amber-500/30 hover:bg-amber-500/20 transition whitespace-nowrap shrink-0" title="Amazon-Bestellung ${esc(amznOrder)} öffnen">Amazon ↗</a>`
       : '';
     const roundedDisplayAmt = Math.round(displayAmount * 100) / 100 || 0;
-    const amountText = `${roundedDisplayAmt >= 0 ? '+' : '-'}${Math.abs(roundedDisplayAmt).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
+    const amountText = isSalary ? mask : `${roundedDisplayAmt >= 0 ? '+' : '-'}${Math.abs(roundedDisplayAmt).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
     const mobileBadges = counterItems.map(ci => {
       const badgeStyle = ci.account_id === '4990'
         ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
         : 'bg-zinc-800 text-zinc-300 border-zinc-700';
       const co = ci.cost_object_id ? this.costObjectLabel(ci.cost_object_id) : '';
       return `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] leading-tight border ${badgeStyle}">
-        ${esc(this.getAccountName(ci.account_id))}${counterItems.length > 1 ? ` (${Math.abs(Number(ci.amount)).toFixed(2)} €)` : ''}
+        ${esc(this.getAccountName(ci.account_id))}${counterItems.length > 1 ? ` (${isSalary ? mask : `${Math.abs(Number(ci.amount)).toFixed(2)} €`})` : ''}
       </span>${co ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] leading-tight border bg-sky-500/10 text-sky-300 border-sky-500/30">${esc(co)}</span>` : ''}`;
     }).join('');
 

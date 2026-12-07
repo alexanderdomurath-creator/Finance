@@ -85,18 +85,21 @@ export class StatementsController {
         ${hasPrev ? '<span class="text-right w-24 hidden sm:block">Vorperiode</span><span class="text-right w-24 hidden md:block">Δ</span>' : ''}
       </div>` : '';
 
+    const hideSal = !!window.FinPrivacy?.isSalaryHidden();
+    const mask = window.FinPrivacy?.MASK || '•••• €';
     const rowsHtml = groups.map(g => {
       const prevSum = hasPrev ? g.children.reduce((s, c) => s + (prevMap.get(c.id) || 0), 0) : null;
       const multi = g.children.length > 1 || g.children[0]?.id !== g.id;
       if (!multi) {
         const c = g.children[0];
         const prev = hasPrev ? (prevMap.get(c.id) || 0) : null;
+        const isSal = hideSal && window.FinPrivacy?.isSalaryAccount(c.id, c.name);
         return `
           <button type="button" data-acc-id="${esc(c.id)}" data-credit="${creditNature ? '1' : '0'}"
             class="w-full text-left grid ${hasPrev ? 'grid-cols-[1fr_auto_auto_auto]' : 'grid-cols-[1fr_auto]'} gap-3 items-center py-1.5 px-1.5 -mx-1.5 rounded hover:bg-zinc-800/50 transition text-sm">
             <span class="truncate text-zinc-200"><span class="font-mono text-xs text-zinc-500 mr-1.5">${esc(c.id)}</span>${esc(c.name)}</span>
-            <span class="font-mono tabular-nums text-right w-24 text-zinc-100">${esc(eur(c.amount))}</span>
-            ${hasPrev ? `<span class="font-mono tabular-nums text-right w-24 text-zinc-400 hidden sm:block">${esc(eur(prev))}</span><span class="font-mono tabular-nums text-right w-24 hidden md:block">${deltaHtml(c.amount, prev, opts.invertDelta)}</span>` : ''}
+            <span class="font-mono tabular-nums text-right w-24 text-zinc-100">${esc(isSal ? mask : eur(c.amount))}</span>
+            ${hasPrev ? `<span class="font-mono tabular-nums text-right w-24 text-zinc-400 hidden sm:block">${esc(isSal ? mask : eur(prev))}</span><span class="font-mono tabular-nums text-right w-24 hidden md:block">${isSal ? '–' : deltaHtml(c.amount, prev, opts.invertDelta)}</span>` : ''}
           </button>`;
       }
       const childrenHtml = g.children.map(c => {
@@ -286,8 +289,8 @@ export class StatementsController {
             <div class="flex items-center justify-between border-b border-zinc-800 pb-1.5">
               <h3 class="text-sm font-semibold text-emerald-300">Erträge</h3>
               <div class="flex items-center gap-4 text-sm font-mono tabular-nums">
-                <span class="font-semibold text-emerald-300">${esc(eur(pnl.incomeTotal))}</span>
-                ${prevPnl ? `<span class="text-xs text-zinc-400 hidden sm:inline">Vorperiode: ${esc(eur(prevPnl.incomeTotal))} (${deltaHtml(pnl.incomeTotal, prevPnl.incomeTotal)})</span>` : ''}
+                <span class="font-semibold text-emerald-300">${esc(window.FinPrivacy?.isSalaryHidden() ? (window.FinPrivacy?.MASK || '•••• €') : eur(pnl.incomeTotal))}</span>
+                ${prevPnl ? `<span class="text-xs text-zinc-400 hidden sm:inline">Vorperiode: ${esc(window.FinPrivacy?.isSalaryHidden() ? (window.FinPrivacy?.MASK || '•••• €') : eur(prevPnl.incomeTotal))}${window.FinPrivacy?.isSalaryHidden() ? '' : ` (${deltaHtml(pnl.incomeTotal, prevPnl.incomeTotal)})`}</span>` : ''}
               </div>
             </div>
             ${this.renderGroupList(pnl.incomeGroups, prevIncMap, { creditNature: true, range, emptyText: 'Keine Erträge im Zeitraum.' })}
@@ -307,8 +310,8 @@ export class StatementsController {
           <div class="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-zinc-700 text-sm font-semibold">
             <span>Periodenergebnis (Überschuss / Fehlbetrag)</span>
             <div class="flex items-center gap-4 font-mono tabular-nums">
-              <span class="${pnl.netResult >= 0 ? 'text-emerald-300' : 'text-rose-300'}">${esc(eur(pnl.netResult))}</span>
-              ${prevPnl ? `<span class="text-xs font-normal text-zinc-400 hidden sm:inline">Vorperiode: ${esc(eur(prevPnl.netResult))} (${deltaHtml(pnl.netResult, prevPnl.netResult)})</span>` : ''}
+              <span class="${pnl.netResult >= 0 ? 'text-emerald-300' : 'text-rose-300'}">${esc(window.FinPrivacy?.isSalaryHidden() ? (window.FinPrivacy?.MASK || '•••• €') : eur(pnl.netResult))}</span>
+              ${prevPnl ? `<span class="text-xs font-normal text-zinc-400 hidden sm:inline">Vorperiode: ${esc(window.FinPrivacy?.isSalaryHidden() ? (window.FinPrivacy?.MASK || '•••• €') : eur(prevPnl.netResult))}${window.FinPrivacy?.isSalaryHidden() ? '' : ` (${deltaHtml(pnl.netResult, prevPnl.netResult)})`}</span>` : ''}
             </div>
           </div>
         </div>
