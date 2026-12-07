@@ -7,12 +7,10 @@ import { StatementsController } from './statements.js?v=20261207-182';
 import { CostObjectController } from './costObjects.js?v=20261206-179';
 import { AssetsController } from './assetsView.js?v=20261207-182';
 import { CarbonController } from './carbonView.js?v=20261206-179';
-import { showDrilldown } from './drilldown.js?v=20261206-179';
-import { AI_DEFAULTS, getAiConfig } from './aiSuggest.js?v=20261206-179';
 import { ChatController } from './chatView.js?v=20261206-179';
-import { loadUserProfile, saveTimelineSyncKeyToProfile, saveAiConfigToProfile, clearProfileLocalCache, isProfileSyncAvailable } from './profile.js?v=20261206-179';
+import { loadUserProfile, clearProfileLocalCache } from './profile.js?v=20261206-179';
 import { createImportView } from './importView.js?v=20261206-179';
-import { createAccountsView } from './accountsView.js?v=20261207-182';
+import { createAccountsView } from './accountsView.js?v=20261207-183';
 
 const APP_VERSION = 'v20261206-156';
 
@@ -477,6 +475,7 @@ function getPaymentAccounts() {
 
 // ---------- Rendering ----------
 function render() {
+  updateTabStates();
   ({ dash: renderDash, import: renderImport, tx: renderTx, depot: renderDepot, assets: renderAssets, statements: renderStatements, co: renderCo, co2: renderCo2, closing: renderClosing, accounts: renderAccounts })[currentTab]();
 }
 
@@ -571,7 +570,7 @@ async function renderTx() {
 
 
 const accountsView = createAccountsView({
-  sb, $, esc, eur, CARD, INPUT, BTN, toast, fetchAll, loadAccounts,
+  sb, $, esc, eur, CARD, INPUT, BTN, toast, fetchAll, loadAccounts, chat, openDocumentInJournal,
   get accounts() { return accounts; }
 });
 const { renderDepot, renderAccounts } = accountsView;
