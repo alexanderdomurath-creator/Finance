@@ -1,6 +1,6 @@
 // depositModal.js – Modal zur KI-gestützten Pfanderfassung per Foto (Soll 1320 / Haben 2000)
-import { callWithRetry } from './ledger.js?v=20261207-186';
-import { getAiConfig, AI_DEFAULTS } from './aiSuggest.js?v=20261207-186';
+import { callWithRetry } from './ledger.js?v=20261207-187';
+import { getAiConfig, AI_DEFAULTS } from './aiSuggest.js?v=20261207-187';
 import {
   DEPOSIT_DEBIT_ACCOUNT,
   DEPOSIT_CONTRA_ACCOUNT,
@@ -8,7 +8,7 @@ import {
   resizeImageFile,
   analyzeDepositImage,
   buildDepositDocumentPayload
-} from './deposit.js?v=20261207-186';
+} from './deposit.js?v=20261207-187';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
@@ -50,7 +50,8 @@ export function openDepositModal({ sb, accounts = [], onNotify = () => {}, onBoo
 
   const backdrop = document.createElement('div');
   backdrop.id = 'deposit-modal';
-  backdrop.className = 'fixed inset-0 z-[70] bg-black/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4';
+  backdrop.className = 'fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4';
+  backdrop.style.zIndex = '70';
   document.body.appendChild(backdrop);
 
   const close = () => {
@@ -164,7 +165,7 @@ export function openDepositModal({ sb, accounts = [], onNotify = () => {}, onBoo
     const count = totalCount();
 
     backdrop.innerHTML = `
-      <div class="bg-zinc-900 border border-zinc-800 rounded-2xl w-full max-w-2xl max-h-[calc(100dvh-1.5rem)] sm:max-h-[90dvh] flex flex-col shadow-2xl overflow-hidden">
+      <div class="bg-zinc-900 border border-zinc-800 rounded-2xl w-full max-w-2xl flex flex-col shadow-2xl overflow-hidden" style="max-height: 88vh; max-height: 88dvh;">
         <div class="flex items-center justify-between gap-3 px-4 py-3 border-b border-zinc-800 bg-zinc-950/70 shrink-0">
           <div>
             <h2 class="text-base font-semibold text-white">Pfand-Foto erfassen</h2>
@@ -173,7 +174,7 @@ export function openDepositModal({ sb, accounts = [], onNotify = () => {}, onBoo
           <button type="button" id="pfand-close" class="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 transition" ${state.analyzing || state.saving ? 'disabled' : ''}>✕</button>
         </div>
 
-        <div class="p-4 overflow-y-auto space-y-4 text-sm">
+        <div class="p-4 flex-1 min-h-0 overflow-y-auto space-y-4 text-sm">
           ${!cfg.apiKey ? `
             <div class="px-3 py-2 rounded-lg bg-amber-950/50 border border-amber-500/40 text-amber-200 text-xs">
               Kein KI-API-Key hinterlegt. Für die automatische Foto-Erkennung bitte unter <b>Konten → KI-Einstellungen</b> einen Gemini- oder OpenAI-Key speichern. Manuelle Erfassung funktioniert auch ohne Key.

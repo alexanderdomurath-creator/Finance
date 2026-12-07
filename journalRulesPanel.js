@@ -1,5 +1,5 @@
 // journalRulesPanel.js – Verwaltung der Stichwortregeln (fin_category_rules) im Buchungsjournal
-import { makePicker } from './picker.js?v=20261207-186';
+import { makePicker } from './picker.js?v=20261207-187';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
