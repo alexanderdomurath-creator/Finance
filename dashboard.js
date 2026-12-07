@@ -1209,8 +1209,9 @@ export class DashboardController {
       '<h3 class="font-medium text-zinc-100">Gehalt &amp; Brutto-Netto</h3>',
       body,
       {
-        rightHtml: `<div class="flex items-center gap-3 text-xs text-zinc-400">
-          <span class="flex items-center gap-1"><i class="inline-block w-2.5 h-2.5 rounded-sm bg-emerald-500"></i>Netto</span>
+        rightHtml: `<div class="flex flex-wrap items-center gap-3 text-xs text-zinc-400">
+          <span class="flex items-center gap-1"><i class="inline-block w-2.5 h-2.5 rounded-sm bg-emerald-600"></i>Ges. Netto</span>
+          <span class="flex items-center gap-1"><i class="inline-block w-2.5 h-2.5 rounded-sm bg-emerald-400"></i>Auszahlung</span>
           <span class="flex items-center gap-1"><i class="inline-block w-2.5 h-2.5 rounded-sm bg-sky-400"></i>SV</span>
           <span class="flex items-center gap-1"><i class="inline-block w-2.5 h-2.5 rounded-sm bg-amber-400"></i>Steuern</span>
           <button type="button" id="dash-goto-import-payslip" class="text-emerald-400 hover:underline ml-1">+ PDF</button>
@@ -1221,34 +1222,42 @@ export class DashboardController {
 
   payslipChart(byMonth) {
     if (!byMonth || !byMonth.length) return '';
-    const max = Math.max(1, ...byMonth.map(m => m.grossTotal));
+    const max = Math.max(1, ...byMonth.map(m => Math.max(m.grossTotal, m.netPayout)));
     const W = 680, H = 140, padL = 46, padB = 22, padT = 8;
     const plotW = W - padL - 8, plotH = H - padB - padT;
     const step = plotW / byMonth.length;
-    const barW = Math.min(34, Math.max(10, step * 0.6));
+    const gap = Math.min(4, step * 0.08);
+    const barW = Math.min(20, Math.max(6, (step * 0.68 - gap) / 2));
 
     const bars = byMonth.map((m, i) => {
-      const x = padL + i * step + (step - barW) / 2;
-      const hNet = (Math.max(0, m.netPayout) / max) * plotH;
+      const groupW = barW * 2 + gap;
+      const x1 = padL + i * step + (step - groupW) / 2;
+      const x2 = x1 + barW + gap;
+      const statNet = m.netStatutory > 0 ? m.netStatutory : m.netPayout;
+      const hNet = (Math.max(0, statNet) / max) * plotH;
       const hSv = (Math.max(0, m.totalSv) / max) * plotH;
       const hTax = (Math.max(0, m.totalTaxes) / max) * plotH;
+      const hPayout = (Math.max(0, m.netPayout) / max) * plotH;
       const yNet = padT + plotH - hNet;
       const ySv = yNet - hSv;
       const yTax = ySv - hTax;
+      const yPayout = padT + plotH - hPayout;
       const tipLines = [
-        `Brutto:  ${eur(m.grossTotal)}`,
-        `Netto:   ${eur(m.netPayout)}`,
-        `SV:      ${eur(m.totalSv)}`,
-        `Steuern: ${eur(m.totalTaxes)}`
+        `Brutto:     ${eur(m.grossTotal)}`,
+        ...(m.netStatutory > 0 ? [`Ges. Netto: ${eur(m.netStatutory)}`] : []),
+        `Auszahlung: ${eur(m.netPayout)}`,
+        `SV:         ${eur(m.totalSv)}`,
+        `Steuern:    ${eur(m.totalTaxes)}`
       ].join('||');
       const docAttr = m.docId ? ` data-tip-doc-id="${esc(m.docId)}"` : '';
-      const cls = m.docId ? 'group/bar cursor-pointer' : 'cursor-default';
+      const cls = m.docId ? 'group/bar cursor-pointer' : 'cursor-pointer';
       return `<g class="${cls}" data-tip-title="${esc(m.period)}" data-tip-lines="${esc(tipLines)}"${docAttr}>
         <rect x="${(padL + i * step).toFixed(1)}" y="${padT}" width="${step.toFixed(1)}" height="${plotH}" fill="transparent"/>
-        <rect x="${x.toFixed(1)}" y="${yNet.toFixed(1)}" width="${barW.toFixed(1)}" height="${hNet.toFixed(1)}" rx="1.5" fill="#10b981"/>
-        <rect x="${x.toFixed(1)}" y="${ySv.toFixed(1)}" width="${barW.toFixed(1)}" height="${hSv.toFixed(1)}" fill="#38bdf8"/>
-        <rect x="${x.toFixed(1)}" y="${yTax.toFixed(1)}" width="${barW.toFixed(1)}" height="${hTax.toFixed(1)}" rx="1.5" fill="#fbbf24"/>
-        <text x="${(x + barW / 2).toFixed(1)}" y="${H - 6}" text-anchor="middle" fill="#71717a" font-size="9">${esc(m.period.slice(2))}</text>
+        <rect x="${x1.toFixed(1)}" y="${yNet.toFixed(1)}" width="${barW.toFixed(1)}" height="${hNet.toFixed(1)}" rx="1.5" fill="#059669"/>
+        <rect x="${x1.toFixed(1)}" y="${ySv.toFixed(1)}" width="${barW.toFixed(1)}" height="${hSv.toFixed(1)}" fill="#38bdf8"/>
+        <rect x="${x1.toFixed(1)}" y="${yTax.toFixed(1)}" width="${barW.toFixed(1)}" height="${hTax.toFixed(1)}" rx="1.5" fill="#fbbf24"/>
+        <rect x="${x2.toFixed(1)}" y="${yPayout.toFixed(1)}" width="${barW.toFixed(1)}" height="${hPayout.toFixed(1)}" rx="1.5" fill="#34d399"/>
+        <text x="${(x1 + groupW / 2).toFixed(1)}" y="${H - 6}" text-anchor="middle" fill="#71717a" font-size="9">${esc(m.period.slice(2))}</text>
       </g>`;
     }).join('');
 

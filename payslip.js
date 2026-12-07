@@ -498,6 +498,7 @@
         grossTotal: gTotal,
         totalTaxes: tSum,
         totalSv: sSum,
+        netStatutory: Number(p.net_statutory) || 0,
         netPayout: net
       });
     }
