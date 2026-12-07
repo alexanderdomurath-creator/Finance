@@ -3,13 +3,13 @@ import { LedgerService, diag } from './ledger.js?v=20261207-238';
 import { BankImporter, BANK_PROFILES } from './importer.js?v=20261207-238';
 import { JournalController } from './journalView.js?v=20261207-238';
 import { DashboardController } from './dashboard.js?v=20261207-238';
-import { StatementsController } from './statements.js?v=20261207-237';
-import { CostObjectController } from './costObjects.js?v=20261207-237';
-import { AssetsController } from './assetsView.js?v=20261207-237';
-import { CarbonController } from './carbonView.js?v=20261207-237';
-import { loadUserProfile, clearProfileLocalCache, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile } from './profile.js?v=20261207-237';
-import { createImportView } from './importView.js?v=20261207-237';
-import { createAccountsView } from './accountsView.js?v=20261207-237';
+import { StatementsController } from './statements.js?v=20261207-238';
+import { CostObjectController } from './costObjects.js?v=20261207-238';
+import { AssetsController } from './assetsView.js?v=20261207-238';
+import { CarbonController } from './carbonView.js?v=20261207-238';
+import { loadUserProfile, clearProfileLocalCache, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile } from './profile.js?v=20261207-238';
+import { createImportView } from './importView.js?v=20261207-238';
+import { createAccountsView } from './accountsView.js?v=20261207-238';
 
 const APP_VERSION = 'v20261206-156';
 
@@ -832,7 +832,7 @@ async function renderClosing() {
   const root = $('tab-content');
   try {
     if (!closingWizard) {
-      const { ClosingWizardController } = await import('./closingWizard.js?v=20261207-237');
+      const { ClosingWizardController } = await import('./closingWizard.js?v=20261207-238');
       closingWizard = new ClosingWizardController(sb, { toast, esc, eur });
     }
     await closingWizard.init(root);
