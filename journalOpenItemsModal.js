@@ -14,7 +14,7 @@ const BADGE_CLS = {
   '4990': 'bg-amber-500/15 text-amber-300 border-amber-500/30',
   '1900': 'bg-sky-500/15 text-sky-300 border-sky-500/30',
   '1310': 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
-  '1320': 'bg-teal-500/15 text-teal-300 border-teal-500/30',
+  '1320': 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
   other: 'bg-zinc-700/40 text-zinc-300 border-zinc-600/40'
 };
 
@@ -47,7 +47,6 @@ function markSettledAccountEntries(entries, category) {
   const pos = list.filter(e => e.amount > 0.005);
   const neg = list.filter(e => e.amount < -0.005);
 
-  // 1. Gleicher Geschäftspartner + gegenläufiger Betrag bevorzugen
   for (const p of pos) {
     const match = neg.find(n =>
       !used.has(n.id) &&
@@ -59,7 +58,6 @@ function markSettledAccountEntries(entries, category) {
       used.add(match.id);
     }
   }
-  // 2. Übrige gegenläufige Beträge auf demselben Konto abgleichen
   for (const p of pos) {
     if (used.has(p.id)) continue;
     const match = neg.find(n => !used.has(n.id) && Math.abs(p.amount + n.amount) <= 0.01);
@@ -249,42 +247,90 @@ function exportOpenItemsCsv(entries) {
   URL.revokeObjectURL(url);
 }
 
+async function fetchRelevantOpenItemDocs(ctx) {
+  const coCol = ctx.hasCoColumn && ctx.coAvailable ? ', cost_object_id, accrual_months' : '';
+  const notesCol = ctx.hasNotesColumn ? ', notes' : '';
+  const selectStr = `id, created_at, doc_date, posting_date, total_amount, status, source, ember_receipt_id, merchant_id${notesCol}, fin_merchants(name), fin_document_items(id, line_no, account_id, amount, description${coCol})`;
+
+  const byId = new Map();
+
+  const loadOpenDocs = async () => {
+    for (let from = 0; ; from += 1000) {
+      const { data, error } = await ctx.sb
+        .from('fin_documents')
+        .select(selectStr)
+        .eq('status', 'open')
+        .order('posting_date', { ascending: false })
+        .order('id', { ascending: true })
+        .range(from, from + 999);
+      if (error) throw error;
+      for (const doc of data || []) byId.set(String(doc.id), doc);
+      if (!data || data.length < 1000) break;
+    }
+  };
+
+  const loadSpecialAccountDocIds = async () => {
+    const ids = new Set();
+    for (let from = 0; ; from += 1000) {
+      const { data, error } = await ctx.sb
+        .from('fin_document_items')
+        .select('document_id')
+        .in('account_id', ['4990', '1900', '1300', '1310', '1320'])
+        .range(from, from + 999);
+      if (error) throw error;
+      for (const row of data || []) if (row.document_id) ids.add(String(row.document_id));
+      if (!data || data.length < 1000) break;
+    }
+    return [...ids];
+  };
+
+  const [, specialIds] = await Promise.all([loadOpenDocs(), loadSpecialAccountDocIds()]);
+  const missingIds = specialIds.filter(id => !byId.has(id));
+
+  for (let i = 0; i < missingIds.length; i += 200) {
+    const chunk = missingIds.slice(i, i + 200);
+    const { data, error } = await ctx.sb
+      .from('fin_documents')
+      .select(selectStr)
+      .in('id', chunk)
+      .neq('status', 'reversed');
+    if (error) throw error;
+    for (const doc of data || []) byId.set(String(doc.id), doc);
+  }
+
+  return [...byId.values()];
+}
+
 export async function openOpenItemsModal(ctx) {
   if (ctx._loadingOpenItems) return;
   ctx._loadingOpenItems = true;
   const btn = ctx.container?.querySelector('#btn-open-items');
   if (btn) btn.disabled = true;
-  try {
-    const allActive = [];
-    const seenIds = new Set();
-    const coCol = ctx.hasCoColumn && ctx.coAvailable ? ', cost_object_id, accrual_months' : '';
-    const notesCol = ctx.hasNotesColumn ? ', notes' : '';
-    for (let from = 0; ; from += 1000) {
-      const { data, error } = await ctx.sb
-        .from('fin_documents')
-        .select(`id, created_at, doc_date, posting_date, total_amount, status, source, ember_receipt_id, merchant_id${notesCol}, fin_merchants(name), fin_document_items(id, line_no, account_id, amount, description${coCol})`)
-        .neq('status', 'reversed')
-        .order('posting_date', { ascending: false })
-        .order('id', { ascending: true })
-        .range(from, from + 999);
-      if (error) throw error;
-      for (const doc of data || []) {
-        const key = String(doc.id);
-        if (seenIds.has(key)) continue;
-        seenIds.add(key);
-        allActive.push(doc);
-      }
-      if (!data || data.length < 1000) break;
-    }
 
-    const { entries, docById } = classifyOpenItems(ctx, allActive);
+  const prev = ctx.openItems;
+  ctx.openItems = {
+    loading: true,
+    entries: prev?.entries || [],
+    docById: prev?.docById || new Map(),
+    summary: prev?.summary || summarizeCategories([]),
+    category: prev?.category || 'all',
+    statusFilter: prev?.statusFilter || 'all',
+    search: prev?.search || ''
+  };
+  renderOpenItemsModal(ctx);
+
+  try {
+    const relevantDocs = await fetchRelevantOpenItemDocs(ctx);
+    if (!ctx.openItems) return; // Falls Nutzer das Modal während des Ladens geschlossen hat
+    const { entries, docById } = classifyOpenItems(ctx, relevantDocs);
     ctx.openItems = {
+      loading: false,
       entries,
       docById,
       summary: summarizeCategories(entries),
-      category: ctx.openItems?.category || 'all',
-      statusFilter: ctx.openItems?.statusFilter || 'all',
-      search: ctx.openItems?.search || ''
+      category: ctx.openItems.category || 'all',
+      statusFilter: ctx.openItems.statusFilter || 'all',
+      search: ctx.openItems.search || ''
     };
     renderOpenItemsModal(ctx);
   } finally {
@@ -299,6 +345,9 @@ export function closeOpenItemsModal(ctx) {
 }
 
 function renderRowsHtml(ctx, filtered) {
+  if (ctx.openItems?.loading && !filtered.length) {
+    return `<div class="max-w-5xl mx-auto py-12 text-center text-sm text-zinc-400">Lade offene Posten…</div>`;
+  }
   if (!filtered.length) {
     return `<div class="max-w-5xl mx-auto py-12 text-center text-sm text-zinc-500">Keine offenen Posten in dieser Auswahl.</div>`;
   }
@@ -307,13 +356,13 @@ function renderRowsHtml(ctx, filtered) {
       ${filtered.map(e => {
         const badgeCls = BADGE_CLS[e.category] || BADGE_CLS.other;
         const catLabel = CATEGORIES.find(c => c.key === e.category)?.label || e.category;
-        const amtCls = e.amount > 0 ? 'text-emerald-400' : (e.amount < 0 ? 'text-rose-400' : 'text-zinc-300');
+        const amtCls = e.amount > 0 ? 'text-emerald-400' : (e.amount < 0 ? 'text-red-400' : 'text-zinc-300');
         const age = daysAgoLabel(e.date);
         const stateBadge = e.isOpen
-          ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-medium shrink-0 bg-rose-500/15 text-rose-300 border-rose-500/30"><span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span>Offen</span>`
-          : `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-medium shrink-0 bg-emerald-500/15 text-emerald-300 border-emerald-500/30"><span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>Geschlossen</span>`;
+          ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-medium shrink-0" style="background:rgba(244,63,94,0.14);color:#fda4af;border-color:rgba(244,63,94,0.35)"><span class="rounded-full" style="width:6px;height:6px;background:#f43f5e;display:inline-block"></span>Offen</span>`
+          : `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-medium shrink-0" style="background:rgba(16,185,129,0.14);color:#6ee7b7;border-color:rgba(16,185,129,0.35)"><span class="rounded-full" style="width:6px;height:6px;background:#10b981;display:inline-block"></span>Geschlossen</span>`;
         return `
-          <div role="button" tabindex="0" data-oi-open="${esc(e.docId)}" class="px-3 sm:px-4 py-2.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 sm:gap-4 hover:bg-zinc-900/70 transition cursor-pointer ${e.isOpen ? 'border-l-2 border-l-rose-500/80' : 'border-l-2 border-l-emerald-500/70 opacity-80'}">
+          <div role="button" tabindex="0" data-oi-open="${esc(e.docId)}" style="border-left:3px solid ${e.isOpen ? '#f43f5e' : '#10b981'};${e.isOpen ? '' : 'opacity:0.82;'}" class="px-3 sm:px-4 py-2.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 sm:gap-4 hover:bg-zinc-900/70 transition cursor-pointer">
             <div class="flex items-center gap-2.5 min-w-0 flex-1">
               <div class="w-20 shrink-0">
                 <div class="text-xs font-mono text-zinc-300">${esc(e.date)}</div>
@@ -387,7 +436,7 @@ function refreshOpenItemsBody(ctx) {
   const countEl = modal.querySelector('#oi-filtered-count');
   if (countEl) {
     const sum = filtered.reduce((s, e) => s + (Number(e.amount) || 0), 0);
-    countEl.textContent = `${filtered.length} Posten · Summe ${formatEur(sum)}`;
+    countEl.textContent = st.loading ? 'Lade offene Posten…' : `${filtered.length} Posten · Summe ${formatEur(sum)}`;
   }
   const filterJournalBtn = modal.querySelector('#oi-filter-journal');
   if (filterJournalBtn) {
@@ -433,38 +482,38 @@ export function renderOpenItemsModal(ctx) {
 
   const kpiCard = (key, title, info, tone) => {
     const active = st.category === key;
-    const statusDot = info.count > 0 ? 'bg-rose-500' : 'bg-emerald-500';
+    const dotColor = info.count > 0 ? '#f43f5e' : '#10b981';
     return `
       <button type="button" data-oi-cat="${key}" class="text-left p-2.5 sm:p-3 rounded-xl border transition ${active ? 'bg-zinc-800/90 border-emerald-500/60' : 'bg-zinc-950/70 border-zinc-800 hover:bg-zinc-900'}">
         <div class="flex items-center justify-between gap-2 text-[11px] text-zinc-400">
-          <span class="inline-flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full ${statusDot}"></span>${esc(title)}</span>
-          <span class="font-mono text-zinc-500">${info.count} offen</span>
+          <span class="inline-flex items-center gap-1.5"><span class="rounded-full" style="width:6px;height:6px;background:${dotColor};display:inline-block"></span>${esc(title)}</span>
+          <span class="font-mono text-zinc-500">${st.loading ? '…' : `${info.count} offen`}</span>
         </div>
-        <div class="mt-1 font-mono text-sm sm:text-base font-semibold ${tone}">${formatEur(info.total)}</div>
+        <div class="mt-1 font-mono text-sm sm:text-base font-semibold ${tone}">${st.loading ? '—' : formatEur(info.total)}</div>
       </button>
     `;
   };
 
   modal.innerHTML = `
-    <div class="bg-zinc-900 border border-zinc-800 rounded-2xl w-full max-w-5xl h-[90vh] max-h-[90dvh] flex flex-col shadow-2xl overflow-hidden text-zinc-100">
-      <div class="shrink-0 px-4 sm:px-5 py-3.5 border-b border-zinc-800 flex flex-wrap items-center justify-between gap-3 bg-zinc-950/60">
+    <div class="bg-zinc-900 border border-zinc-800 rounded-2xl w-full max-w-5xl flex flex-col shadow-2xl overflow-hidden text-zinc-100" style="height:90vh;height:90dvh;max-height:90vh;max-height:90dvh;">
+      <div class="shrink-0 px-4 sm:px-5 py-3.5 border-b border-zinc-800 flex flex-wrap items-center justify-between gap-3 bg-zinc-950/60" style="flex-shrink:0;">
         <div>
           <h3 class="text-base font-semibold text-white">Offene Postenliste</h3>
-          <p class="text-xs text-zinc-400">Klärungsfälle, offene Ember-Kassenbons sowie Forderungs- und Pfandkonten im gesamten Bestand.</p>
+          <p class="text-xs text-zinc-400">Klärungsfälle, offene Ember-Kassenbons sowie Forderungs- und Pfandkonten. Klick auf eine Zeile öffnet den Beleg.</p>
         </div>
         <div class="flex items-center gap-2">
-          <button type="button" id="oi-refresh" class="h-8 px-2.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs text-zinc-200 transition">Aktualisieren</button>
-          <button type="button" id="oi-export" class="h-8 px-2.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs text-zinc-200 transition">CSV-Export</button>
-          <button type="button" id="oi-close" aria-label="Schließen" class="h-8 w-8 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-300 text-sm transition inline-flex items-center justify-center">✕</button>
+          <button type="button" id="oi-refresh" class="px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs text-zinc-200 transition">Aktualisieren</button>
+          <button type="button" id="oi-export" class="px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs text-zinc-200 transition">CSV-Export</button>
+          <button type="button" id="oi-close" aria-label="Schließen" class="px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-300 text-xs transition inline-flex items-center justify-center">✕</button>
         </div>
       </div>
 
-      <div class="shrink-0 px-4 sm:px-5 py-3 border-b border-zinc-800 space-y-2.5 bg-zinc-900/80">
+      <div class="shrink-0 px-4 sm:px-5 py-3 border-b border-zinc-800 space-y-2.5 bg-zinc-900/80" style="flex-shrink:0;">
         <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
           ${kpiCard('4990', 'Klärung 4990', s['4990'], 'text-amber-300')}
           ${kpiCard('1900', 'Ember-Bons 1900', s['1900'], 'text-sky-300')}
           ${kpiCard('1310', 'Forderungen 1310', s['1310'], 'text-emerald-300')}
-          ${kpiCard('1320', 'Pfandguthaben 1320', s['1320'], 'text-teal-300')}
+          ${kpiCard('1320', 'Pfandguthaben 1320', s['1320'], 'text-emerald-300')}
         </div>
 
         <div class="flex flex-wrap items-center justify-between gap-2">
@@ -476,19 +525,19 @@ export function renderOpenItemsModal(ctx) {
             </div>
             <div class="flex bg-zinc-950 p-1 rounded-lg border border-zinc-800 text-xs">
               <button type="button" data-oi-status="all" class="px-2 py-1 rounded whitespace-nowrap transition ${st.statusFilter === 'all' ? 'bg-zinc-700 text-white' : 'text-zinc-400 hover:text-white'}">Alle</button>
-              <button type="button" data-oi-status="open" class="inline-flex items-center gap-1.5 px-2 py-1 rounded whitespace-nowrap transition ${st.statusFilter === 'open' ? 'bg-rose-600 text-white' : 'text-zinc-400 hover:text-white'}"><span class="w-1.5 h-1.5 rounded-full ${st.statusFilter === 'open' ? 'bg-white' : 'bg-rose-500'}"></span>Offen</button>
-              <button type="button" data-oi-status="closed" class="inline-flex items-center gap-1.5 px-2 py-1 rounded whitespace-nowrap transition ${st.statusFilter === 'closed' ? 'bg-emerald-600 text-white' : 'text-zinc-400 hover:text-white'}"><span class="w-1.5 h-1.5 rounded-full ${st.statusFilter === 'closed' ? 'bg-white' : 'bg-emerald-500'}"></span>Geschlossen</button>
+              <button type="button" data-oi-status="open" style="${st.statusFilter === 'open' ? 'background:#e11d48;color:#fff;' : ''}" class="inline-flex items-center gap-1.5 px-2 py-1 rounded whitespace-nowrap transition ${st.statusFilter === 'open' ? '' : 'text-zinc-400 hover:text-white'}"><span class="rounded-full" style="width:6px;height:6px;background:${st.statusFilter === 'open' ? '#fff' : '#f43f5e'};display:inline-block"></span>Offen</button>
+              <button type="button" data-oi-status="closed" class="inline-flex items-center gap-1.5 px-2 py-1 rounded whitespace-nowrap transition ${st.statusFilter === 'closed' ? 'bg-emerald-600 text-white' : 'text-zinc-400 hover:text-white'}"><span class="rounded-full" style="width:6px;height:6px;background:${st.statusFilter === 'closed' ? '#fff' : '#10b981'};display:inline-block"></span>Geschlossen</button>
             </div>
           </div>
           <div class="flex items-center gap-2 flex-1 sm:flex-initial sm:min-w-[260px]">
-            <input id="oi-search" type="search" value="${esc(st.search)}" placeholder="Suche (Partner, Text, Datum…)" class="w-full h-8 bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-emerald-500">
-            <button type="button" id="oi-filter-journal" class="${activeCat?.accountIds ? '' : 'hidden '}h-8 px-2.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs text-emerald-300 whitespace-nowrap transition">Im Journal zeigen</button>
+            <input id="oi-search" type="search" value="${esc(st.search)}" placeholder="Suche (Partner, Text, Datum…)" class="w-full py-1.5 bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-emerald-500">
+            <button type="button" id="oi-filter-journal" class="${activeCat?.accountIds ? '' : 'hidden '}px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs text-emerald-300 whitespace-nowrap transition">Im Journal zeigen</button>
           </div>
         </div>
-        <div id="oi-filtered-count" class="text-[11px] text-zinc-400 font-mono">${filtered.length} Posten · Summe ${formatEur(filteredSum)}</div>
+        <div id="oi-filtered-count" class="text-[11px] text-zinc-400 font-mono">${st.loading ? 'Lade offene Posten…' : `${filtered.length} Posten · Summe ${formatEur(filteredSum)}`}</div>
       </div>
 
-      <div id="oi-list-wrap" class="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-5">
+      <div id="oi-list-wrap" class="flex-1 overflow-y-auto p-3 sm:p-5" style="min-height:0;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;">
         ${renderRowsHtml(ctx, filtered)}
       </div>
     </div>

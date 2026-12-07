@@ -1,16 +1,15 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
-import { LedgerService, diag } from './ledger.js?v=20261207-229';
-import { BankImporter, BANK_PROFILES } from './importer.js?v=20261207-229';
-import { JournalController } from './journalView.js?v=20261207-229';
-import { DashboardController } from './dashboard.js?v=20261207-229';
-import { StatementsController } from './statements.js?v=20261207-229';
-import { CostObjectController } from './costObjects.js?v=20261207-229';
-import { AssetsController } from './assetsView.js?v=20261207-229';
-import { CarbonController } from './carbonView.js?v=20261207-229';
-import { ChatController } from './chatView.js?v=20261207-229';
-import { loadUserProfile, clearProfileLocalCache, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile } from './profile.js?v=20261207-229';
-import { createImportView } from './importView.js?v=20261207-229';
-import { createAccountsView } from './accountsView.js?v=20261207-229';
+import { LedgerService, diag } from './ledger.js?v=20261207-230';
+import { BankImporter, BANK_PROFILES } from './importer.js?v=20261207-230';
+import { JournalController } from './journalView.js?v=20261207-230';
+import { DashboardController } from './dashboard.js?v=20261207-230';
+import { StatementsController } from './statements.js?v=20261207-230';
+import { CostObjectController } from './costObjects.js?v=20261207-230';
+import { AssetsController } from './assetsView.js?v=20261207-230';
+import { CarbonController } from './carbonView.js?v=20261207-230';
+import { loadUserProfile, clearProfileLocalCache, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile } from './profile.js?v=20261207-230';
+import { createImportView } from './importView.js?v=20261207-230';
+import { createAccountsView } from './accountsView.js?v=20261207-230';
 
 const APP_VERSION = 'v20261206-156';
 
@@ -133,7 +132,6 @@ function handleReportNavigate(tab, navOpts) {
 
 const dashboard = new DashboardController(sb, toast, handleReportNavigate);
 const statements = new StatementsController(sb, toast, handleReportNavigate);
-const chat = new ChatController(sb, toast, () => window.FinPrivacy.filterAccounts(accounts));
 
 let accounts = [];
 const VALID_TABS = new Set(['dash', 'import', 'tx', 'depot', 'assets', 'statements', 'co', 'co2', 'closing', 'accounts']);
@@ -358,11 +356,9 @@ async function showSession(session) {
     };
     await Promise.all([loadAccounts(), loadUserProfile(sb, session.user.id)]);
     updateProfileAvatarUI();
-    chat.setVisible(true);
     render();
   } else {
     updateProfileAvatarUI();
-    chat.setVisible(false);
   }
 }
 
@@ -835,7 +831,7 @@ async function renderClosing() {
   const root = $('tab-content');
   try {
     if (!closingWizard) {
-      const { ClosingWizardController } = await import('./closingWizard.js?v=20261207-229');
+      const { ClosingWizardController } = await import('./closingWizard.js?v=20261207-230');
       closingWizard = new ClosingWizardController(sb, { toast, esc, eur });
     }
     await closingWizard.init(root);
@@ -879,7 +875,7 @@ async function renderTx() {
 
 
 const accountsView = createAccountsView({
-  sb, $, esc, eur, CARD, INPUT, BTN, toast, fetchAll, loadAccounts, chat, openDocumentInJournal,
+  sb, $, esc, eur, CARD, INPUT, BTN, toast, fetchAll, loadAccounts, openDocumentInJournal,
   get accounts() { return accounts; }
 });
 const { renderDepot, renderAccounts } = accountsView;

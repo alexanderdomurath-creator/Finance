@@ -1,13 +1,13 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { confirmDialog } from './confirmDialog.js?v=20261207-229';
-import { makePicker } from './picker.js?v=20261207-229';
-import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch } from './journalDetailMatcher.js?v=20261207-229';
-import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261207-229';
-import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261207-229';
-import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261207-229';
-import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl } from './journalSplitModal.js?v=20261207-229';
-import { openDepositModal } from './depositModal.js?v=20261207-229';
-import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261207-229';
+import { confirmDialog } from './confirmDialog.js?v=20261207-230';
+import { makePicker } from './picker.js?v=20261207-230';
+import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch } from './journalDetailMatcher.js?v=20261207-230';
+import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261207-230';
+import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261207-230';
+import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261207-230';
+import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl } from './journalSplitModal.js?v=20261207-230';
+import { openDepositModal } from './depositModal.js?v=20261207-230';
+import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261207-230';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v2';
@@ -1904,7 +1904,7 @@ export class JournalController {
       d.status !== 'reversed' && (d.fin_document_items || []).some(i => i.account_id === '4990')
     ).length;
 
-    const toolBtn = 'journal-action-btn h-8 px-2.5 rounded-lg text-xs font-medium border transition inline-flex items-center gap-1.5 whitespace-nowrap';
+    const toolBtn = 'journal-action-btn px-2.5 py-1.5 rounded-lg text-xs font-medium border transition inline-flex items-center gap-1.5 whitespace-nowrap';
     const toolIdle = `${toolBtn} bg-zinc-950/70 hover:bg-zinc-800 border-zinc-800 text-zinc-300 hover:text-zinc-100`;
     const toolActive = `${toolBtn} bg-zinc-800 border-emerald-500/60 text-emerald-300`;
 
@@ -1917,7 +1917,7 @@ export class JournalController {
               <div class="flex items-center justify-between gap-2 w-full sm:w-auto">
                 <div class="flex items-center gap-2 min-w-0">
                   <span id="doc-count" class="text-xs sm:text-sm text-zinc-300 font-medium truncate">${this.countLabel()}</span>
-                  <select id="doc-load-limit" aria-label="Anzahl zu ladender Belege" class="h-8 bg-zinc-950 border border-zinc-800 rounded-lg px-2 text-xs text-zinc-300 focus:outline-none focus:border-emerald-500 shrink-0">
+                  <select id="doc-load-limit" aria-label="Anzahl zu ladender Belege" class="py-1.5 bg-zinc-950 border border-zinc-800 rounded-lg px-2 text-xs text-zinc-300 focus:outline-none focus:border-emerald-500 shrink-0">
                     <option value="300" ${this.loadLimit === '300' ? 'selected' : ''}>Letzte 300</option>
                     <option value="1000" ${this.loadLimit === '1000' ? 'selected' : ''}>Letzte 1.000</option>
                     <option value="3000" ${this.loadLimit === '3000' ? 'selected' : ''}>Letzte 3.000</option>
@@ -1939,7 +1939,7 @@ export class JournalController {
                 </div>
               </div>
               <div class="flex items-center justify-between gap-1.5 w-full sm:w-auto">
-                <div class="flex bg-zinc-950 p-1 rounded-lg border border-zinc-800 text-xs h-8 items-center">
+                <div class="flex bg-zinc-950 p-1 rounded-lg border border-zinc-800 text-xs items-center">
                   <button data-filter="active" class="filter-btn px-2 sm:px-2.5 py-1 rounded whitespace-nowrap transition-colors ${this.filterMode === 'active' ? 'stash-brand-grad font-semibold' : 'text-zinc-400 hover:text-zinc-200'}">Aktiv</button>
                   <button data-filter="unassigned" class="filter-btn px-2 sm:px-2.5 py-1 rounded whitespace-nowrap transition-colors ${this.filterMode === 'unassigned' ? 'stash-brand-grad font-semibold' : 'text-zinc-400 hover:text-zinc-200'}">
                     <span class="sm:hidden">4990 (${unassignedCount})</span><span class="hidden sm:inline">Klärung 4990 (${unassignedCount})</span>
@@ -1956,7 +1956,7 @@ export class JournalController {
             </div>
             <div class="hidden sm:flex items-center gap-2 shrink-0">
               <button data-action="undo" id="btn-undo" type="button" ${this._undoing || !this.undoStack.length ? 'disabled' : ''} title="${esc(this.undoStack.length ? `Rückgängig: ${this.undoStack[this.undoStack.length - 1].label} (Strg+Z)` : 'Nichts zum Rückgängigmachen')}" class="${toolIdle} disabled:opacity-40 disabled:cursor-not-allowed">${this._undoing ? 'Rückgängig…' : (this.undoStack.length ? `↩ Rückgängig (${this.undoStack.length})` : '↩ Rückgängig')}</button>
-              <button data-action="reconcile" id="btn-reconcile-transfers" type="button" class="journal-action-btn h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium transition whitespace-nowrap inline-flex items-center">
+              <button data-action="reconcile" id="btn-reconcile-transfers" type="button" class="journal-action-btn px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium transition whitespace-nowrap inline-flex items-center">
                 Umbuchungen abgleichen
               </button>
             </div>
@@ -1964,7 +1964,7 @@ export class JournalController {
 
           <div class="hidden sm:flex flex-wrap items-center gap-1.5 pt-2.5 mt-2.5 border-t border-zinc-800/80">
             <button data-action="open-items" id="btn-open-items" type="button" class="${this.openItems ? toolActive : toolIdle}">
-              <span class="w-1.5 h-1.5 rounded-full ${unassignedCount > 0 ? 'bg-amber-400' : 'bg-emerald-400/70'}"></span>
+              <span class="rounded-full" style="width:6px;height:6px;background:${unassignedCount > 0 ? '#fbbf24' : '#34d399'};display:inline-block"></span>
               <span>Offene Posten</span>
             </button>
             <button data-action="paypal" id="btn-paypal" type="button" class="${toolIdle}">

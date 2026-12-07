@@ -1,10 +1,10 @@
 // accountsView.js – Depot- & Kontenrahmen-Tab für Stash
-import { showDrilldown } from './drilldown.js?v=20261207-229';
-import { AI_DEFAULTS, getAiConfig } from './aiSuggest.js?v=20261207-229';
-import { saveTimelineSyncKeyToProfile, saveAiConfigToProfile, isProfileSyncAvailable, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile, isAvatarSyncAvailable } from './profile.js?v=20261207-229';
+import { showDrilldown } from './drilldown.js?v=20261207-230';
+import { AI_DEFAULTS, getAiConfig } from './aiSuggest.js?v=20261207-230';
+import { saveTimelineSyncKeyToProfile, saveAiConfigToProfile, isProfileSyncAvailable, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile, isAvatarSyncAvailable } from './profile.js?v=20261207-230';
 
 export function createAccountsView(ctx) {
-  const { sb, $, esc, eur, CARD, INPUT, BTN, toast, fetchAll, loadAccounts, chat, openDocumentInJournal } = ctx;
+  const { sb, $, esc, eur, CARD, INPUT, BTN, toast, fetchAll, loadAccounts, openDocumentInJournal } = ctx;
 
 // ----- Depot -----
 async function renderDepot() {
@@ -286,7 +286,6 @@ async function renderAccounts() {
         model: $('ai-model').value,
         apiKey: $('ai-key').value
       });
-      chat.renderSettings();
       const where = res.synced ? 'im Profil' : 'lokal';
       toast(res.config.apiKey ? `KI-Key ${where} gespeichert (${AI_DEFAULTS[res.config.provider].label})` : `KI-Key ${res.synced ? 'aus dem Profil' : 'lokal'} entfernt`);
       renderAccounts();
@@ -305,7 +304,6 @@ async function renderAccounts() {
           model: $('ai-model').value,
           apiKey: ''
         });
-        chat.renderSettings();
         toast(res.synced ? 'KI-Key aus dem Profil entfernt' : 'KI-Key aus diesem Browser entfernt');
         renderAccounts();
       } catch (e) {
@@ -337,7 +335,6 @@ async function renderAccounts() {
     btn.disabled = true;
     try {
       const res = await saveTimelineSyncKeyToProfile(sb, $('acc-sync-key').value);
-      chat.renderSettings();
       window.FinProfileUI?.refreshAvatar?.();
       const where = res.synced ? 'im Profil' : 'lokal';
       toast(res.value ? `Timeline sync_key ${where} gespeichert` : `Timeline sync_key ${res.synced ? 'aus dem Profil' : 'lokal'} entfernt`);
@@ -353,7 +350,6 @@ async function renderAccounts() {
       btn.disabled = true;
       try {
         const res = await saveTimelineSyncKeyToProfile(sb, '');
-        chat.renderSettings();
         window.FinProfileUI?.refreshAvatar?.();
         toast(res.synced ? 'Timeline sync_key aus dem Profil entfernt' : 'Timeline sync_key aus diesem Browser entfernt');
         renderAccounts();
