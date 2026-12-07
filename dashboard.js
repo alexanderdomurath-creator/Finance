@@ -1091,7 +1091,7 @@ export class DashboardController {
             ${this.tile('Gesamt-Brutto', eur(sum.grossTotal), 'text-zinc-100', sum.grossBonus > 0 ? `inkl. ${eur0(sum.grossBonus)} Bonus` : `${sum.count} Abrechnung${sum.count === 1 ? '' : 'en'}`)}
             ${this.tile('Steuern', eur(sum.totalTaxes), 'text-amber-400', `${sum.effectiveTaxRate.toFixed(1).replace('.', ',')} % vom Brutto`)}
             ${this.tile('Sozialabgaben', eur(sum.totalSv), 'text-sky-400', `${sum.effectiveSvRate.toFixed(1).replace('.', ',')} % vom Brutto`)}
-            ${this.tile('Auszahlung (Netto)', eur(sum.netPayout), 'text-emerald-400', `${sum.netRate.toFixed(1).replace('.', ',')} % Netto-Quote`)}
+            ${this.tile('Auszahlung (Netto)', eur(sum.netPayout), 'text-emerald-400', sum.netStatutory > 0 && Math.abs(sum.netToPayoutDiff) >= 0.01 ? `Ges. Netto ${eur0(sum.netStatutory)} (${sum.netToPayoutDiff >= 0 ? '+' : ''}${eur0(sum.netToPayoutDiff)})` : `${sum.netRate.toFixed(1).replace('.', ',')} % Netto-Quote`)}
           </div>
 
           ${sum.grossTotal > 0 ? `
@@ -1107,7 +1107,9 @@ export class DashboardController {
               ${sum.grossBonus > 0 ? `<div class="flex justify-between py-1 border-b border-zinc-800/70"><span class="text-zinc-400">Bonus / Sonderzahlung</span><span class="font-mono text-zinc-200">${eur(sum.grossBonus)}</span></div>` : ''}
               <div class="flex justify-between py-1 border-b border-zinc-800/70"><span class="text-zinc-400">KV / RV / AV / PV</span><span class="font-mono text-sky-300">−${eur(sum.totalSv)}</span></div>
               ${sum.grossBenefit > 0 ? `<div class="flex justify-between py-1 border-b border-zinc-800/70"><span class="text-zinc-400">Geldwerter Vorteil</span><span class="font-mono text-zinc-200">${eur(sum.grossBenefit)}</span></div>` : ''}
+              ${sum.netStatutory > 0 ? `<div class="flex justify-between py-1 border-b border-zinc-800/70"><span class="text-zinc-400">Gesetzliches Netto</span><span class="font-mono text-zinc-200">${eur(sum.netStatutory)}</span></div>` : ''}
               ${sum.otherDeductions > 0 || sum.otherAdditions > 0 ? `<div class="flex justify-between py-1 border-b border-zinc-800/70"><span class="text-zinc-400">Sonstige Abzüge / Zuschüsse</span><span class="font-mono text-zinc-300">${eur(sum.otherAdditions - sum.otherDeductions)}</span></div>` : ''}
+              ${sum.netStatutory > 0 ? `<div class="flex justify-between py-1 border-b border-zinc-800/70"><span class="text-zinc-400">Diff. Netto → Auszahlung</span><span class="font-mono ${Math.abs(sum.netToPayoutDiff) < 0.01 ? 'text-zinc-400' : 'text-amber-300'}">${sum.netToPayoutDiff >= 0 ? '+' : ''}${eur(sum.netToPayoutDiff)}</span></div>` : ''}
             </div>
           </div>` : ''}
 

@@ -1,7 +1,7 @@
 // payslipView.js – SAP-PDF-Import, Vorschau-Modal, Bank-Abgleich & Gehalts-Übersicht.
-import { callWithRetry } from './ledger.js?v=20261207-199';
-import { getAiConfig } from './aiSuggest.js?v=20261207-199';
-import { confirmDialog } from './confirmDialog.js?v=20261207-199';
+import { callWithRetry } from './ledger.js?v=20261207-200';
+import { getAiConfig } from './aiSuggest.js?v=20261207-200';
+import { confirmDialog } from './confirmDialog.js?v=20261207-200';
 
 const PDFJS_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
 const PDFJS_WORKER_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
@@ -215,13 +215,21 @@ export function createPayslipView(ctx) {
         ? `<span class="text-emerald-400" title="Brutto − Abzüge = Auszahlung">✓ ${cons.effectiveTotalRate.toFixed(1).replace('.', ',')} % Abzüge</span>`
         : `<span class="text-amber-400" title="Rechnerische Differenz ${eur(cons.diff)}">⚠ Diff ${eur(cons.diff)}</span>`;
 
+      const netDiffStr = p.net_statutory > 0
+        ? (Math.abs(cons.netToPayoutDiff) < 0.01
+          ? '<span class="text-zinc-500">0,00 €</span>'
+          : `<span class="${cons.netToPayoutOk ? 'text-zinc-300' : 'text-amber-400'}">${cons.netToPayoutDiff >= 0 ? '+' : ''}${eur(cons.netToPayoutDiff)}</span>`)
+        : '<span class="text-zinc-600">—</span>';
+
       return `
         <tr class="border-t border-zinc-800/80 hover:bg-zinc-900/60">
           <td class="py-2 pr-2 font-mono text-zinc-200 whitespace-nowrap">${esc(p.period)}</td>
           <td class="py-2 pr-2 text-zinc-300 max-w-[11rem] truncate">${esc(p.employer || '—')}</td>
           <td class="py-2 pr-2 text-right font-mono text-zinc-200 whitespace-nowrap">${eur(p.gross_total)}</td>
           <td class="py-2 pr-2 text-right font-mono text-zinc-400 whitespace-nowrap">${eur(cons.totalTaxes + cons.totalSv)}</td>
+          <td class="py-2 pr-2 text-right font-mono text-zinc-300 whitespace-nowrap">${p.net_statutory > 0 ? eur(p.net_statutory) : '—'}</td>
           <td class="py-2 pr-2 text-right font-mono font-semibold text-emerald-400 whitespace-nowrap">${eur(p.net_payout)}</td>
+          <td class="py-2 pr-2 text-right font-mono whitespace-nowrap">${netDiffStr}</td>
           <td class="py-2 pr-2 text-xs whitespace-nowrap">${consBadge}</td>
           <td class="py-2 pr-2 whitespace-nowrap">${renderMatchBadge(match)}</td>
           <td class="py-2 text-right whitespace-nowrap space-x-1">
@@ -229,7 +237,7 @@ export function createPayslipView(ctx) {
             <button type="button" data-ps-del="${esc(p.id)}" class="text-xs px-2 py-1 rounded-lg bg-zinc-900 hover:bg-red-950/60 text-zinc-400 hover:text-red-300 border border-zinc-800">✕</button>
           </td>
         </tr>
-        ${diff ? `<tr class="text-[11px] text-zinc-500 bg-zinc-950/30"><td colspan="8" class="pb-1.5 pl-2">Vormonat (${esc(diff.previousPeriod)}): ${esc(diff.summary)}</td></tr>` : ''}`;
+        ${diff ? `<tr class="text-[11px] text-zinc-500 bg-zinc-950/30"><td colspan="10" class="pb-1.5 pl-2">Vormonat (${esc(diff.previousPeriod)}): ${esc(diff.summary)}</td></tr>` : ''}`;
     }).join('');
 
     container.innerHTML = `
@@ -252,7 +260,9 @@ export function createPayslipView(ctx) {
                   <th class="py-1.5 pr-2">Arbeitgeber</th>
                   <th class="py-1.5 pr-2 text-right">Brutto</th>
                   <th class="py-1.5 pr-2 text-right">Steuern+SV</th>
+                  <th class="py-1.5 pr-2 text-right">Ges. Netto</th>
                   <th class="py-1.5 pr-2 text-right">Auszahlung</th>
+                  <th class="py-1.5 pr-2 text-right">Diff</th>
                   <th class="py-1.5 pr-2">Check</th>
                   <th class="py-1.5 pr-2">Bankabgleich</th>
                   <th class="py-1.5 text-right">Aktion</th>
@@ -446,6 +456,21 @@ export function createPayslipView(ctx) {
             <span class="text-zinc-500">(Steuern ${cons.effectiveTaxRate.toFixed(1).replace('.', ',')} % · SV ${cons.effectiveSvRate.toFixed(1).replace('.', ',')} %)</span>
           </div>
         </div>
+        ${data.net_statutory > 0 ? `
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-zinc-800/80">
+          <div>
+            <span class="text-zinc-400">Netto → Auszahlung:</span>
+            <span class="font-mono text-zinc-200 ml-1">${eur(data.net_statutory)}</span>
+            <span class="text-zinc-500 mx-1">→</span>
+            <b class="font-mono text-emerald-400">${eur(data.net_payout)}</b>
+            <span class="ml-2 font-mono text-zinc-300">(${cons.netToPayoutDiff >= 0 ? '+' : ''}${eur(cons.netToPayoutDiff)})</span>
+          </div>
+          <div class="${cons.netToPayoutOk ? 'text-emerald-400' : 'text-amber-400'}">
+            ${cons.netToPayoutOk
+              ? (Math.abs(cons.netToPayoutDiff) < 0.01 ? '✓ Netto entspricht Auszahlung' : '✓ Differenz durch Abzüge/Zuschüsse erklärt')
+              : `⚠ Unerklärte Differenz: ${eur(cons.netToPayoutGap)}`}
+          </div>
+        </div>` : ''}
         <div class="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-zinc-800/80">
           <div class="flex items-center gap-2 flex-wrap">
             <span class="text-zinc-400">Bankeingang:</span>

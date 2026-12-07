@@ -284,11 +284,17 @@
     const totalSv = r2((Number(p?.sv_kv) || 0) + (Number(p?.sv_rv) || 0) + (Number(p?.sv_av) || 0) + (Number(p?.sv_pv) || 0));
     const otherDed = Number(p?.other_deductions) || 0;
     const otherAdd = Number(p?.other_additions) || 0;
+    const netStatutory = Number(p?.net_statutory) || 0;
     const payout = Number(p?.net_payout) || 0;
 
     const expectedNet = r2(gross - totalTaxes - totalSv - otherDed + otherAdd);
     const diff = r2(payout - expectedNet);
     const ok = gross > 0 && payout > 0 && Math.abs(diff) <= 0.05;
+
+    const netToPayoutDiff = r2(payout - netStatutory);
+    const netToPayoutExpected = r2(netStatutory - otherDed + otherAdd);
+    const netToPayoutGap = netStatutory > 0 && payout > 0 ? r2(payout - netToPayoutExpected) : 0;
+    const netToPayoutOk = netStatutory <= 0 || payout <= 0 || Math.abs(netToPayoutGap) <= 0.05;
 
     const effectiveTaxRate = gross > 0 ? r2((totalTaxes / gross) * 100) : 0;
     const effectiveSvRate = gross > 0 ? r2((totalSv / gross) * 100) : 0;
@@ -298,6 +304,10 @@
       expectedNet,
       diff,
       ok,
+      netStatutory,
+      netToPayoutDiff,
+      netToPayoutGap,
+      netToPayoutOk,
       totalTaxes,
       totalSv,
       effectiveTaxRate,
@@ -423,7 +433,9 @@
       totalSv: 0,
       otherDeductions: 0,
       otherAdditions: 0,
+      netStatutory: 0,
       netPayout: 0,
+      netToPayoutDiff: 0,
       effectiveTaxRate: 0,
       effectiveSvRate: 0,
       effectiveTotalRate: 0,
@@ -460,6 +472,7 @@
       acc.totalSv = r2(acc.totalSv + sSum);
       acc.otherDeductions = r2(acc.otherDeductions + (Number(p.other_deductions) || 0));
       acc.otherAdditions = r2(acc.otherAdditions + (Number(p.other_additions) || 0));
+      acc.netStatutory = r2(acc.netStatutory + (Number(p.net_statutory) || 0));
       acc.netPayout = r2(acc.netPayout + net);
 
       acc.byMonth.push({
@@ -470,6 +483,8 @@
         netPayout: net
       });
     }
+
+    acc.netToPayoutDiff = acc.netStatutory > 0 ? r2(acc.netPayout - acc.netStatutory) : 0;
 
     if (acc.grossTotal > 0) {
       acc.effectiveTaxRate = r2((acc.totalTaxes / acc.grossTotal) * 100);

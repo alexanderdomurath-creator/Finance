@@ -54,12 +54,15 @@ assert.strictEqual(parsed.other_deductions, 100);
 assert.strictEqual(parsed.net_statutory, 3077);
 assert.strictEqual(parsed.net_payout, 2977);
 
-// 4) Konsistenzprüfung
+// 4) Konsistenzprüfung inkl. Netto -> Auszahlung
 const cons = PS.checkConsistency(parsed);
 assert.strictEqual(cons.ok, true);
 assert.strictEqual(cons.diff, 0);
 assert.strictEqual(cons.totalTaxes, 918);
 assert.strictEqual(cons.totalSv, 1005);
+assert.strictEqual(cons.netToPayoutDiff, -100);
+assert.strictEqual(cons.netToPayoutGap, 0);
+assert.strictEqual(cons.netToPayoutOk, true);
 
 // 5) Bank-Matching
 const docs = [
@@ -80,7 +83,9 @@ assert.strictEqual(diff.dNet, 350);
 const sum = PS.summarizePayslips([parsed, prev], { fromMonth: '2026-10', toMonth: '2026-11' });
 assert.strictEqual(sum.count, 2);
 assert.strictEqual(sum.grossTotal, 9500);
+assert.strictEqual(sum.netStatutory, 6154);
 assert.strictEqual(sum.netPayout, 5604);
+assert.strictEqual(sum.netToPayoutDiff, -550);
 assert.strictEqual(sum.byMonth.length, 2);
 assert.strictEqual(sum.byMonth[0].period, '2026-10');
 
