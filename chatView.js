@@ -661,20 +661,35 @@ export class ChatController {
     const needle = String(query || '').trim().toLowerCase();
     const accFilter = String(account_id || '').trim();
 
-    let q = this.sb
-      .from('fin_documents')
-      .select('id, posting_date, total_amount, status, source, fin_merchants ( name ), fin_document_items ( account_id, amount, description )')
-      .neq('status', 'reversed')
-      .order('posting_date', { ascending: false })
-      .order('id');
+    const buildQuery = () => {
+      let q = this.sb
+        .from('fin_documents')
+        .select('id, posting_date, total_amount, status, source, fin_merchants ( name ), fin_document_items ( account_id, amount, description )')
+        .neq('status', 'reversed')
+        .order('posting_date', { ascending: false })
+        .order('id');
 
-    if (/^\d{4}-\d{2}-\d{2}$/.test(from_date)) q = q.gte('posting_date', from_date);
-    if (/^\d{4}-\d{2}-\d{2}$/.test(to_date)) q = q.lte('posting_date', to_date);
-    if (status === 'open' || status === 'cleared') q = q.eq('status', status);
-    q = q.limit(needle || accFilter ? 300 : maxRows);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(from_date)) q = q.gte('posting_date', from_date);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(to_date)) q = q.lte('posting_date', to_date);
+      if (status === 'open' || status === 'cleared') q = q.eq('status', status);
+      return q;
+    };
 
-    const { data, error } = await q;
-    if (error) throw error;
+    let data;
+    if (!needle && !accFilter) {
+      const res = await buildQuery().limit(maxRows);
+      if (res.error) throw res.error;
+      data = res.data || [];
+    } else {
+      data = [];
+      for (let from = 0; from < 10000; from += 1000) {
+        const res = await buildQuery().range(from, from + 999);
+        if (res.error) throw res.error;
+        const page = res.data || [];
+        data.push(...page);
+        if (page.length < 1000) break;
+      }
+    }
 
     const filtered = (data || []).filter(doc => {
       const merchant = doc.fin_merchants?.name || '';
@@ -708,17 +723,26 @@ export class ChatController {
   async queryLedgerSummary({ from_date, to_date }) {
     const accounts = this.getAccounts() || [];
     const accMap = new Map(accounts.map(a => [String(a.id), a]));
-    let q = this.sb
-      .from('fin_documents')
-      .select('id, posting_date, status, fin_merchants ( name ), fin_document_items ( account_id, amount )')
-      .neq('status', 'reversed')
-      .order('posting_date', { ascending: false })
-      .limit(1000);
-    if (/^\d{4}-\d{2}-\d{2}$/.test(from_date)) q = q.gte('posting_date', from_date);
-    if (/^\d{4}-\d{2}-\d{2}$/.test(to_date)) q = q.lte('posting_date', to_date);
+    const buildQuery = () => {
+      let q = this.sb
+        .from('fin_documents')
+        .select('id, posting_date, status, fin_merchants ( name ), fin_document_items ( account_id, amount )')
+        .neq('status', 'reversed')
+        .order('posting_date', { ascending: false })
+        .order('id');
+      if (/^\d{4}-\d{2}-\d{2}$/.test(from_date)) q = q.gte('posting_date', from_date);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(to_date)) q = q.lte('posting_date', to_date);
+      return q;
+    };
 
-    const { data, error } = await q;
-    if (error) throw error;
+    const data = [];
+    for (let from = 0; from < 10000; from += 1000) {
+      const res = await buildQuery().range(from, from + 999);
+      if (res.error) throw res.error;
+      const page = res.data || [];
+      data.push(...page);
+      if (page.length < 1000) break;
+    }
 
     let income = 0;
     let expense = 0;
@@ -777,6 +801,7 @@ export class ChatController {
       '- Rufe bei Fragen nach Orten, Besuchen, Daten oder Ausgaben immer zuerst die passenden Live-Tools auf und erfinde niemals Orte, Uhrzeiten oder Beträge.',
       '- Timeline-Einträge enthalten oft ein automatisch aufgelöstes Feld `address` (Straße/Ort). Nenne immer diese Adresse/den Ortsnamen statt roher Koordinaten (Koordinaten nur falls `address` leer ist).',
       '- Kombiniere bei Bedarf beide Quellen (z. B. erst Belegdatum per `ledger_search_documents` finden, dann `timeline_by_date` für dieses Datum abrufen).',
+      '- Bei Häufigkeits- oder Besuchsfragen zu Geschäften/Restaurants (z. B. „Wie oft war ich bei …?“) prüfe sowohl `ledger_search_documents` (Anzahl über `totalMatched`) als auch – falls ein `sync_key` vorhanden ist – `timeline_search_place` und nenne beide Zahlen transparent, falls sie voneinander abweichen.',
       '- Antworte kurz, klar und auf Deutsch mit konkreten Daten, Uhrzeiten (HH:MM–HH:MM), Dauer und Euro-Beträgen.'
     ].join('\n');
   }
