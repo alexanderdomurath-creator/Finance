@@ -1,16 +1,16 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
-import { LedgerService, diag } from './ledger.js?v=20261207-225';
-import { BankImporter, BANK_PROFILES } from './importer.js?v=20261207-225';
-import { JournalController } from './journalView.js?v=20261207-225';
-import { DashboardController } from './dashboard.js?v=20261207-225';
-import { StatementsController } from './statements.js?v=20261207-225';
-import { CostObjectController } from './costObjects.js?v=20261207-225';
-import { AssetsController } from './assetsView.js?v=20261207-225';
-import { CarbonController } from './carbonView.js?v=20261207-225';
-import { ChatController } from './chatView.js?v=20261207-225';
-import { loadUserProfile, clearProfileLocalCache, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile } from './profile.js?v=20261207-225';
-import { createImportView } from './importView.js?v=20261207-225';
-import { createAccountsView } from './accountsView.js?v=20261207-225';
+import { LedgerService, diag } from './ledger.js?v=20261207-226';
+import { BankImporter, BANK_PROFILES } from './importer.js?v=20261207-226';
+import { JournalController } from './journalView.js?v=20261207-226';
+import { DashboardController } from './dashboard.js?v=20261207-226';
+import { StatementsController } from './statements.js?v=20261207-226';
+import { CostObjectController } from './costObjects.js?v=20261207-226';
+import { AssetsController } from './assetsView.js?v=20261207-226';
+import { CarbonController } from './carbonView.js?v=20261207-226';
+import { ChatController } from './chatView.js?v=20261207-226';
+import { loadUserProfile, clearProfileLocalCache, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile } from './profile.js?v=20261207-226';
+import { createImportView } from './importView.js?v=20261207-226';
+import { createAccountsView } from './accountsView.js?v=20261207-226';
 
 const APP_VERSION = 'v20261206-156';
 
@@ -198,8 +198,7 @@ function updateVapePrivacyBtn() {
   const btn = $('btn-vape-privacy');
   if (!btn) return;
   btn.setAttribute('aria-pressed', String(hideVape));
-  btn.classList.toggle('bg-emerald-500/45', hideVape);
-  btn.classList.toggle('bg-zinc-700/35', !hideVape);
+  btn.style.backgroundColor = hideVape ? 'rgba(16, 185, 129, 0.75)' : 'rgba(113, 113, 122, 0.45)';
 }
 
 $('btn-vape-privacy')?.addEventListener('click', () => {
@@ -836,7 +835,7 @@ async function renderClosing() {
   const root = $('tab-content');
   try {
     if (!closingWizard) {
-      const { ClosingWizardController } = await import('./closingWizard.js?v=20261207-225');
+      const { ClosingWizardController } = await import('./closingWizard.js?v=20261207-226');
       closingWizard = new ClosingWizardController(sb, { toast, esc, eur });
     }
     await closingWizard.init(root);
