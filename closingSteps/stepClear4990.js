@@ -1,6 +1,6 @@
 // closingSteps/stepClear4990.js – Schritt 2: Klärungskonto 4990 auf Zielkonto + Kostenstelle/Innenauftrag nullen
 
-const SUMMARY_ACCOUNTS = new Set(['1000', '1100', '4300', '4400', '4500', '4600', '4700', '4990']);
+const SUMMARY_ACCOUNTS = new Set(['1000', '1100', '1300', '1500', '4300', '4400', '4500', '4600', '4700', '4990']);
 
 export const stepClear4990 = {
   id: 'clear_4990',

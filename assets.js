@@ -12,18 +12,18 @@
     OTHER:           { id: 'OTHER',           label: 'Sonstiges',             icon: '📦' }
   };
 
-  /** Standard-Abstimmkonto (14xx) im Hauptbuch je Sachwert-Kategorie. */
+  /** Standard-Abstimmkonto (15xx) im Hauptbuch je Sachwert-Kategorie. */
   const CATEGORY_TO_ACCOUNT = {
-    MOBILITY:        '1410', // Fahrräder & Fahrzeuge
-    ELECTRONICS:     '1420', // Elektronik & Geräte
-    HOME_KITCHEN:    '1430', // Möbel & Einrichtung
-    MUSIC_ART:       '1490', // Sonstige Sachanlagen
-    JEWELRY_WATCHES: '1490',
-    OTHER:           '1490'
+    MOBILITY:        '1510', // Fahrräder & Fahrzeuge
+    ELECTRONICS:     '1520', // Elektronik & Geräte
+    HOME_KITCHEN:    '1530', // Möbel & Einrichtung
+    MUSIC_ART:       '1590', // Sonstige Sachanlagen
+    JEWELRY_WATCHES: '1590',
+    OTHER:           '1590'
   };
 
   function defaultAccountForCategory(category) {
-    return CATEGORY_TO_ACCOUNT[category] || '1490';
+    return CATEGORY_TO_ACCOUNT[category] || '1590';
   }
 
   const VALUATION_MODELS = {
@@ -201,19 +201,19 @@
   }
 
   /**
-   * Gleiche das Anlagen-Nebenbuch (`assets`) mit den Hauptbuch-Abstimmkonten (`14xx`) ab.
+   * Gleiche das Anlagen-Nebenbuch (`assets`) mit den Hauptbuch-Abstimmkonten (`15xx`) ab.
    * `ledgerInput`: Map<accountId, balance> oder Array von { account_id, amount }.
    */
   function reconcileSubledger(assets, ledgerInput, targetDate = new Date()) {
     const ledgerByAcc = new Map();
     if (ledgerInput instanceof Map) {
       for (const [id, v] of ledgerInput.entries()) {
-        if (/^14\d{2}$/.test(String(id))) ledgerByAcc.set(String(id), round2((ledgerByAcc.get(String(id)) || 0) + (Number(v) || 0)));
+        if (/^15\d{2}$/.test(String(id))) ledgerByAcc.set(String(id), round2((ledgerByAcc.get(String(id)) || 0) + (Number(v) || 0)));
       }
     } else if (Array.isArray(ledgerInput)) {
       for (const row of ledgerInput) {
         const id = String(row?.account_id || '');
-        if (/^14\d{2}$/.test(id)) ledgerByAcc.set(id, round2((ledgerByAcc.get(id) || 0) + (Number(row.amount) || 0)));
+        if (/^15\d{2}$/.test(id)) ledgerByAcc.set(id, round2((ledgerByAcc.get(id) || 0) + (Number(row.amount) || 0)));
       }
     }
 

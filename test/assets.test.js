@@ -124,27 +124,27 @@ assert.deepStrictEqual(migrated.assets[0].attachments, []);
 assert.strictEqual(A.warrantyDaysRemaining({ warrantyEndDate: '2026-12-20' }, new Date('2026-12-05T12:00:00Z')), 15);
 assert.strictEqual(A.warrantyDaysRemaining({ warrantyEndDate: null }), null);
 
-// 9. Anlagen-Nebenbuch: Kategorie-Konto & Abstimmung mit Hauptbuch (14xx)
-assert.strictEqual(A.defaultAccountForCategory('MOBILITY'), '1410');
-assert.strictEqual(A.defaultAccountForCategory('ELECTRONICS'), '1420');
-assert.strictEqual(A.defaultAccountForCategory('HOME_KITCHEN'), '1430');
-assert.strictEqual(A.defaultAccountForCategory('OTHER'), '1490');
+// 9. Anlagen-Nebenbuch: Kategorie-Konto & Abstimmung mit Hauptbuch (15xx)
+assert.strictEqual(A.defaultAccountForCategory('MOBILITY'), '1510');
+assert.strictEqual(A.defaultAccountForCategory('ELECTRONICS'), '1520');
+assert.strictEqual(A.defaultAccountForCategory('HOME_KITCHEN'), '1530');
+assert.strictEqual(A.defaultAccountForCategory('OTHER'), '1590');
 
 const bikeMob = { ...bike, category: 'MOBILITY' };
 const reconDue = A.reconcileSubledger(
   [bikeMob],
-  [{ account_id: '1410', amount: 4000 }, { account_id: '1010', amount: 5000 }],
+  [{ account_id: '1510', amount: 4000 }, { account_id: '1010', amount: 5000 }],
   new Date('2025-01-15T12:00:00Z')
 );
 assert.strictEqual(reconDue.ledgerTotal, 4000);
 assert.strictEqual(reconDue.subledgerTotal, 3200);
 assert.strictEqual(reconDue.diff, 800);
 assert.strictEqual(reconDue.status, 'depreciation_due');
-assert.deepStrictEqual(reconDue.byAccount, [{ accountId: '1410', ledgerBalance: 4000, subledgerValue: 3200, diff: 800 }]);
+assert.deepStrictEqual(reconDue.byAccount, [{ accountId: '1510', ledgerBalance: 4000, subledgerValue: 3200, diff: 800 }]);
 
 const reconOk = A.reconcileSubledger(
   [bikeMob],
-  new Map([['1410', 3200]]),
+  new Map([['1510', 3200]]),
   new Date('2025-01-15T12:00:00Z')
 );
 assert.strictEqual(reconOk.diff, 0);

@@ -54,11 +54,15 @@ async function renderDepot() {
 // Lebensmittel = vorhandenes 4100, Lohn = vorhandenes 3000, Sparen = Umbuchung (kein Aufwand).
 // Urlaub kommt später als Innenauftrag, nicht als Konto.
 const KOSTENARTEN = [
-  { id: '1400', name: 'Sachanlagen', parent: null, cls: 'asset' },
-  { id: '1410', name: 'Fahrräder & Fahrzeuge', parent: '1400', cls: 'asset' },
-  { id: '1420', name: 'Elektronik & Geräte', parent: '1400', cls: 'asset' },
-  { id: '1430', name: 'Möbel & Einrichtung', parent: '1400', cls: 'asset' },
-  { id: '1490', name: 'Sonstige Sachanlagen', parent: '1400', cls: 'asset' },
+  { id: '1300', name: 'Forderungen & Pfandguthaben', parent: null, cls: 'asset' },
+  { id: '1310', name: 'Forderungen (Auslagen / Splitwise)', parent: '1300', cls: 'asset' },
+  { id: '1320', name: 'Pfandguthaben', parent: '1300', cls: 'asset' },
+  { id: '1400', name: 'Vorräte (Amber Lagerbestand)', parent: null, cls: 'asset' },
+  { id: '1500', name: 'Sachanlagen (Anlagevermögen)', parent: null, cls: 'asset' },
+  { id: '1510', name: 'Fahrräder & Fahrzeuge', parent: '1500', cls: 'asset' },
+  { id: '1520', name: 'Elektronik & Geräte', parent: '1500', cls: 'asset' },
+  { id: '1530', name: 'Möbel & Einrichtung', parent: '1500', cls: 'asset' },
+  { id: '1590', name: 'Sonstige Sachanlagen', parent: '1500', cls: 'asset' },
   { id: '4600', name: 'Persönliches & Familie', parent: null },
   { id: '4700', name: 'Versicherungen', parent: null },
   { id: '4800', name: 'Abschreibungen', parent: null },
@@ -90,7 +94,7 @@ async function seedKostenarten() {
   const rows = KOSTENARTEN.filter(k => !have.has(k.id))
     .map(k => ({ id: k.id, name: k.name, account_class: k.cls || 'expense', parent_id: k.parent, is_active: true }));
   if (!rows.length) return toast('Alle Standardkonten sind bereits angelegt.');
-  // Eltern vor Kindern (1400 und 4600/4700 stehen vorn)
+  // Eltern vor Kindern (1300, 1500 und 4600/4700 stehen vorn)
   const { error } = await sb.from('fin_accounts').insert(rows);
   if (error) throw error;
   await loadAccounts();

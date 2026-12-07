@@ -198,13 +198,13 @@
     return b;
   }
 
-  const FIXED_ASSET_ID = /^14\d{2}$/;
+  const FIXED_ASSET_ID = /^15\d{2}$/;
 
   /**
    * Nettovermögen aus dem Hauptbuch: Summe der Aktiv- und Passivkonten (Kartenschuld ist negativ).
    * Offene, noch nicht von der Bank abgebuchte Kassenbons (1900, negativ) zählen als Verbindlichkeit mit.
    * Optional: `realAssets` (Array aus fin_assets oder vorab berechneter Gesamtwert) für totalNet.
-   * Sachanlagen-Konten (14xx) werden bei `realAssets != null` als Abstimmkonten vom liquiden Vermögen getrennt
+   * Sachanlagen-Konten (15xx) werden bei `realAssets != null` als Abstimmkonten vom liquiden Vermögen getrennt
    * und nicht doppelt zum Nebenbuch-Zeitwert addiert.
    */
   function netWorth(docs, accounts, realAssets = null) {
@@ -839,7 +839,7 @@
       if (realTotal > 0) {
         revaluationReserve = r2(realTotal - fixedBook);
         for (const id of [...bal.keys()]) if (bal.get(id).cls === 'asset' && FIXED_ASSET_ID.test(id)) bal.delete(id);
-        bal.set('1499', { id: '1499', name: 'Sachwerte (Zeitwert Nebenbuch)', cls: 'asset', parent: null, amount: realTotal, count: 1 });
+        bal.set('1599', { id: '1599', name: 'Sachwerte (Zeitwert Nebenbuch)', cls: 'asset', parent: null, amount: realTotal, count: 1 });
       }
     }
 

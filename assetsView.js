@@ -68,17 +68,17 @@ export class AssetsController {
       .limit(40);
     this.recentExpenses = docs || [];
 
-    // Hauptbuch-Abstimmkonten (14xx) & Abschreibungskonto (4800) für Nebenbuch-Abgleich laden
+    // Hauptbuch-Abstimmkonten (15xx) & Abschreibungskonto (4800) für Nebenbuch-Abgleich laden
     const [{ data: fixedItems }, { data: accRows }] = await Promise.all([
       this.sb
         .from('fin_document_items')
         .select('account_id, amount, fin_documents!inner(status)')
-        .like('account_id', '14%')
+        .like('account_id', '15%')
         .neq('fin_documents.status', 'reversed'),
       this.sb
         .from('fin_accounts')
         .select('id, name, account_class')
-        .or('id.like.14%,id.eq.4800')
+        .or('id.like.15%,id.eq.4800')
     ]);
     this.ledgerFixedItems = fixedItems || [];
     this.assetAccounts = new Map((accRows || []).map(a => [String(a.id), a]));
@@ -211,7 +211,7 @@ export class AssetsController {
       <div class="${CARD} flex flex-wrap items-center justify-between gap-3">
         <div class="space-y-1">
           <div class="flex items-center gap-2">
-            <span class="text-xs font-medium uppercase tracking-wider text-zinc-400">Abstimmkonto Hauptbuch (1400) ↔ Nebenbuch</span>
+            <span class="text-xs font-medium uppercase tracking-wider text-zinc-400">Abstimmkonto Hauptbuch (1500) ↔ Nebenbuch</span>
             ${badge}
           </div>
           <div class="text-xs text-zinc-400 flex flex-wrap gap-x-4 gap-y-1">
@@ -219,7 +219,7 @@ export class AssetsController {
             <span>Nebenbuch <span class="font-mono text-emerald-400">${eur(recon.subledgerTotal)}</span></span>
             <span>Differenz <span class="font-mono ${Math.abs(recon.diff) < 0.01 ? 'text-emerald-400' : 'text-amber-300'}">${recon.diff > 0 ? '+' : ''}${eur(recon.diff)}</span></span>
           </div>
-          ${recon.status === 'underbooked' ? '<p class="text-[11px] text-zinc-500">Hinweis: Im Nebenbuch steht mehr Wert als auf 14xx im Hauptbuch. Prüfe im Journal, ob die Anschaffung auf 1410–1490 gebucht ist.</p>' : ''}
+          ${recon.status === 'underbooked' ? '<p class="text-[11px] text-zinc-500">Hinweis: Im Nebenbuch steht mehr Wert als auf 15xx im Hauptbuch. Prüfe im Journal, ob die Anschaffung auf 1510–1590 gebucht ist.</p>' : ''}
         </div>
         ${recon.status === 'depreciation_due' ? `
           <div id="asset-dep-info-wrap" class="relative flex items-center gap-1.5">
@@ -239,10 +239,10 @@ export class AssetsController {
                 <button type="button" id="asset-dep-info-close" aria-label="Schließen" class="text-zinc-400 hover:text-white leading-none px-1">✕</button>
               </div>
               <p class="text-zinc-400 leading-relaxed">
-                Gleicht den Buchwert deiner Sachanlagen im Hauptbuch (<span class="font-mono text-zinc-200">14xx</span>) an den aktuellen Zeitwert im Nebenbuch an.
+                Gleicht den Buchwert deiner Sachanlagen im Hauptbuch (<span class="font-mono text-zinc-200">15xx</span>) an den aktuellen Zeitwert im Nebenbuch an.
               </p>
               <ul class="space-y-1 text-zinc-400 list-disc pl-4 leading-relaxed">
-                <li><span class="text-zinc-200">Buchungssatz:</span> Soll <span class="font-mono text-zinc-200">4800</span> (Abschreibungen) an Haben <span class="font-mono text-zinc-200">14xx</span> über <span class="font-mono text-amber-300">${eur(recon.diff)}</span>.</li>
+                <li><span class="text-zinc-200">Buchungssatz:</span> Soll <span class="font-mono text-zinc-200">4800</span> (Abschreibungen) an Haben <span class="font-mono text-zinc-200">15xx</span> über <span class="font-mono text-amber-300">${eur(recon.diff)}</span>.</li>
                 <li><span class="text-zinc-200">Wirkung:</span> Der Wertverlust erscheint als Aufwand in GuV &amp; Übersicht; der Bilanzwert sinkt auf den Nebenbuch-Stand.</li>
                 <li><span class="text-zinc-200">Bestätigung:</span> Vor dem Buchen öffnet sich ein Dialog mit Datum und exakten Konten.</li>
               </ul>
@@ -259,7 +259,7 @@ export class AssetsController {
       return this.toast('Konto 4800 (Abschreibungen) fehlt – bitte zuerst im Tab „Konten“ auf „Standardkonten anlegen“ klicken.');
     }
 
-    // Haben-Zeilen auf die 14xx-Konten mit positivem Überschuss verteilen (Summe exakt = recon.diff)
+    // Haben-Zeilen auf die 15xx-Konten mit positivem Überschuss verteilen (Summe exakt = recon.diff)
     let remaining = recon.diff;
     const credits = [];
     const positives = recon.byAccount.filter(r => r.diff > 0.005);
@@ -274,7 +274,7 @@ export class AssetsController {
       }
     }
     if (remaining > 0.005) {
-      const fallback = recon.byAccount.find(r => r.ledgerBalance > 0)?.accountId || '1490';
+      const fallback = recon.byAccount.find(r => r.ledgerBalance > 0)?.accountId || '1590';
       credits.push({ account_id: fallback, amount: -remaining, description: `Abschreibung Sachanlagen (${fallback})` });
     }
 

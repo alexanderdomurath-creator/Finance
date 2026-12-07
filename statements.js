@@ -246,7 +246,7 @@ export class StatementsController {
                 </div>
                 ${bs.revaluationReserve ? `
                   <div class="flex items-center justify-between py-1 text-zinc-400 text-xs">
-                    <span>Sachwert-Bewertungsdifferenz (Nebenbuch vs. 14xx)</span>
+                    <span>Sachwert-Bewertungsdifferenz (Nebenbuch vs. 15xx)</span>
                     <span class="font-mono tabular-nums">${esc(eur(bs.revaluationReserve))}</span>
                   </div>` : ''}
               </div>
