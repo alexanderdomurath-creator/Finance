@@ -1,7 +1,7 @@
 // payslipView.js – SAP-PDF-Import, Vorschau-Modal, Bank-Abgleich & Gehalts-Übersicht.
-import { callWithRetry } from './ledger.js?v=20261207-220';
-import { getAiConfig } from './aiSuggest.js?v=20261207-220';
-import { confirmDialog } from './confirmDialog.js?v=20261207-220';
+import { callWithRetry } from './ledger.js?v=20261207-221';
+import { getAiConfig } from './aiSuggest.js?v=20261207-221';
+import { confirmDialog } from './confirmDialog.js?v=20261207-221';
 
 const PDFJS_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
 const PDFJS_WORKER_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
@@ -414,9 +414,9 @@ export function createPayslipView(ctx) {
 
     const modal = document.createElement('div');
     modal.id = 'payslip-modal';
-    modal.className = 'fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3';
+    modal.className = 'fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex stash-modal-backdrop justify-center';
     modal.innerHTML = `
-      <div class="bg-zinc-900 border border-zinc-800 rounded-xl w-full max-w-2xl overflow-y-auto overscroll-contain p-4 sm:p-5 text-zinc-100 shadow-2xl space-y-4" style="max-height:92vh;max-height:92dvh">
+      <div class="bg-zinc-900 border border-zinc-800 stash-sheet w-full max-w-2xl overflow-y-auto overscroll-contain p-4 sm:p-5 text-zinc-100 shadow-2xl space-y-4" style="max-height:92vh;max-height:92dvh">
         <div class="flex items-start justify-between gap-3">
           <div>
             <h3 class="text-base font-semibold text-white">Gehaltsabrechnung prüfen (SAP)</h3>

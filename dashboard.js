@@ -1,5 +1,5 @@
 // dashboard.js – Dashboard & Reporting für Stash (liest nur, bucht nichts). Rechenlogik: report.js (window.FinReport).
-import { showDrilldown } from './drilldown.js?v=20261207-220';
+import { showDrilldown } from './drilldown.js?v=20261207-221';
 const R = window.FinReport;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
@@ -1189,7 +1189,7 @@ export class DashboardController {
             return `
           <div class="space-y-2">
             <div class="h-3 w-full rounded-full overflow-hidden bg-zinc-950 border border-zinc-800 flex">
-              <div class="bg-emerald-500 h-full" style="width:${Math.max(0, (statNet / barTotal) * 100).toFixed(1)}%" title="${netLbl} ${eur(statNet)} / Brutto ${eur(sum.grossTotal)}"></div>
+              <div class="stash-brand-grad h-full" style="width:${Math.max(0, (statNet / barTotal) * 100).toFixed(1)}%" title="${netLbl} ${eur(statNet)} / Brutto ${eur(sum.grossTotal)}"></div>
               <div class="bg-sky-400 h-full" style="width:${Math.max(0, (sum.totalSv / barTotal) * 100).toFixed(1)}%" title="SV ${eur(sum.totalSv)} / Brutto ${eur(sum.grossTotal)}"></div>
               <div class="bg-amber-400 h-full" style="width:${Math.max(0, (sum.totalTaxes / barTotal) * 100).toFixed(1)}%" title="Steuern ${eur(sum.totalTaxes)} / Brutto ${eur(sum.grossTotal)}"></div>
             </div>
@@ -1227,10 +1227,10 @@ export class DashboardController {
       body,
       {
         rightHtml: `<div class="flex flex-wrap items-center gap-3 text-xs text-zinc-400">
-          <span class="flex items-center gap-1"><i class="inline-block w-2.5 h-2.5 rounded-sm bg-emerald-500"></i>Ges. Netto</span>
-          <span class="flex items-center gap-1"><i class="inline-block w-2.5 h-2.5 rounded-sm bg-violet-400"></i>Auszahlung</span>
-          <span class="flex items-center gap-1"><i class="inline-block w-2.5 h-2.5 rounded-sm bg-sky-400"></i>SV</span>
-          <span class="flex items-center gap-1"><i class="inline-block w-2.5 h-2.5 rounded-sm bg-amber-400"></i>Steuern</span>
+          <span class="flex items-center gap-1.5"><i class="inline-block w-2.5 h-2.5 rounded-sm stash-brand-grad"></i>Ges. Netto</span>
+          <span class="flex items-center gap-1.5"><i class="inline-block w-2.5 h-2.5 rounded-sm bg-violet-400"></i>Auszahlung</span>
+          <span class="flex items-center gap-1.5"><i class="inline-block w-2.5 h-2.5 rounded-sm bg-sky-400"></i>SV</span>
+          <span class="flex items-center gap-1.5"><i class="inline-block w-2.5 h-2.5 rounded-sm bg-amber-400"></i>Steuern</span>
           <button type="button" id="dash-goto-import-payslip" class="text-emerald-400 hover:underline ml-1">+ PDF</button>
         </div>`
       }
@@ -1273,19 +1273,21 @@ export class DashboardController {
         return `class="${cls}" data-tip-title="${esc(`${m.period} · ${titleLabel}`)}" data-tip-lines="${esc(lines)}"${docAttr}`;
       };
       return `<g>
-        <rect x="${x1.toFixed(1)}" y="${yNet.toFixed(1)}" width="${barW.toFixed(1)}" height="${hNet.toFixed(1)}" rx="1.5" fill="#10b981" ${segAttrs(m.netStatutory > 0 ? 'Ges. Netto' : 'Netto', statNet, payslipId, 'Gehaltsabrechnungsbeleg →')}/>
+        <rect x="${x1.toFixed(1)}" y="${yNet.toFixed(1)}" width="${barW.toFixed(1)}" height="${hNet.toFixed(1)}" rx="2" fill="url(#stash-ps-net)" ${segAttrs(m.netStatutory > 0 ? 'Ges. Netto' : 'Netto', statNet, payslipId, 'Gehaltsabrechnungsbeleg →')}/>
         <rect x="${x1.toFixed(1)}" y="${ySv.toFixed(1)}" width="${barW.toFixed(1)}" height="${hSv.toFixed(1)}" fill="#38bdf8" ${segAttrs('Sozialabgaben', m.totalSv, payslipId, 'Gehaltsabrechnungsbeleg →')}/>
-        <rect x="${x1.toFixed(1)}" y="${yTax.toFixed(1)}" width="${barW.toFixed(1)}" height="${hTax.toFixed(1)}" rx="1.5" fill="#fbbf24" ${segAttrs('Steuern', m.totalTaxes, payslipId, 'Gehaltsabrechnungsbeleg →')}/>
-        <rect x="${x2.toFixed(1)}" y="${yPayout.toFixed(1)}" width="${barW.toFixed(1)}" height="${hPayout.toFixed(1)}" rx="1.5" fill="#a78bfa" ${segAttrs('Auszahlung', m.netPayout, payoutId, 'Auszahlungsbeleg →')}/>
-        <text x="${(x1 + groupW / 2).toFixed(1)}" y="${H - 6}" text-anchor="middle" fill="#71717a" font-size="9" class="pointer-events-none">${esc(m.period.slice(2))}</text>
+        <rect x="${x1.toFixed(1)}" y="${yTax.toFixed(1)}" width="${barW.toFixed(1)}" height="${hTax.toFixed(1)}" rx="2" fill="#fbbf24" ${segAttrs('Steuern', m.totalTaxes, payslipId, 'Gehaltsabrechnungsbeleg →')}/>
+        <rect x="${x2.toFixed(1)}" y="${yPayout.toFixed(1)}" width="${barW.toFixed(1)}" height="${hPayout.toFixed(1)}" rx="2" fill="#a78bfa" ${segAttrs('Auszahlung', m.netPayout, payoutId, 'Auszahlungsbeleg →')}/>
+        <text x="${(x1 + groupW / 2).toFixed(1)}" y="${H - 6}" text-anchor="middle" fill="var(--text-dim)" font-size="9" class="pointer-events-none">${esc(m.period.slice(2))}</text>
       </g>`;
     }).join('');
 
+    const defs = `<defs><linearGradient id="stash-ps-net" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#34D399"/><stop offset="50%" stop-color="#2DD4BF"/><stop offset="100%" stop-color="#22D3EE"/></linearGradient></defs>`;
     return `<svg viewBox="0 0 ${W} ${H}" class="w-full h-36 overflow-visible">
-      <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + plotH}" stroke="#27272a"/>
-      <line x1="${padL}" y1="${padT + plotH}" x2="${W - 8}" y2="${padT + plotH}" stroke="#27272a"/>
-      <text x="${padL - 5}" y="${padT + 8}" text-anchor="end" fill="#71717a" font-size="9">${esc(eur0(max))}</text>
-      <text x="${padL - 5}" y="${padT + plotH}" text-anchor="end" fill="#71717a" font-size="9">0 €</text>
+      ${defs}
+      <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + plotH}" stroke="var(--border)"/>
+      <line x1="${padL}" y1="${padT + plotH}" x2="${W - 8}" y2="${padT + plotH}" stroke="var(--border-strong)"/>
+      <text x="${padL - 5}" y="${padT + 8}" text-anchor="end" fill="var(--text-dim)" font-size="9">${esc(eur0(max))}</text>
+      <text x="${padL - 5}" y="${padT + plotH}" text-anchor="end" fill="var(--text-dim)" font-size="9">0 €</text>
       ${bars}
     </svg>`;
   }
