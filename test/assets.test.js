@@ -150,4 +150,71 @@ const reconOk = A.reconcileSubledger(
 assert.strictEqual(reconOk.diff, 0);
 assert.strictEqual(reconOk.status, 'balanced');
 
+// Monatliche AfA-Berechnung (FI-AA)
+assert.strictEqual(A.periodEndDate('2026-02'), '2026-02-28');
+assert.strictEqual(A.periodEndDate('2024-02'), '2024-02-29');
+
+const afaAssets = [
+  {
+    id: 'a1',
+    name: 'E-Bike',
+    asset_account: '1510',
+    depreciation_account: '4800',
+    purchase_date: '2026-01-15',
+    purchase_price: 1000,
+    residual_value: 100,
+    useful_life_months: 10,
+    status: 'ACTIVE'
+  },
+  {
+    id: 'a2',
+    name: 'Schreibtisch (Rundung)',
+    asset_account: '1530',
+    depreciation_account: '4800',
+    purchase_date: '2026-01-01',
+    purchase_price: 100,
+    residual_value: 0,
+    useful_life_months: 3,
+    status: 'ACTIVE'
+  },
+  {
+    id: 'a3',
+    name: 'Abgang',
+    asset_account: '1520',
+    purchase_date: '2026-01-01',
+    purchase_price: 500,
+    residual_value: 0,
+    useful_life_months: 10,
+    status: 'RETIRED'
+  },
+  {
+    id: 'a4',
+    name: 'Zukunftskauf',
+    asset_account: '1520',
+    purchase_date: '2026-12-01',
+    purchase_price: 600,
+    residual_value: 0,
+    useful_life_months: 12,
+    status: 'ACTIVE'
+  }
+];
+
+const afaJan = A.calculateMonthlyAfaForPeriod(afaAssets, '2026-01');
+assert.strictEqual(afaJan.monthEnd, '2026-01-31');
+assert.strictEqual(afaJan.rows.length, 2);
+assert.strictEqual(afaJan.rows[0].amount, 90);
+assert.strictEqual(afaJan.rows[1].amount, 33.33);
+assert.strictEqual(afaJan.total, 123.33);
+
+// Im 3. Monat (2026-03) schließt Schreibtisch exakt auf Restwert 0 ab (33.34 statt 33.33)
+const afaMar = A.calculateMonthlyAfaForPeriod(afaAssets, '2026-03');
+assert.strictEqual(afaMar.rows[1].amount, 33.34);
+assert.strictEqual(afaMar.rows[1].remainingAfter, 0);
+
+// Im 4. Monat (2026-04) ist Schreibtisch abgelaufen, nur E-Bike bleibt aktiv
+const afaApr = A.calculateMonthlyAfaForPeriod(afaAssets, '2026-04');
+assert.strictEqual(afaApr.rows.length, 1);
+assert.strictEqual(afaApr.rows[0].assetId, 'a1');
+assert.strictEqual(afaApr.total, 90);
+
 console.log('assets.test.js: alle Tests bestanden');

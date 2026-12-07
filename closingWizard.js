@@ -3,6 +3,7 @@ import { LedgerService } from './ledger.js';
 import { stepOpenDocs } from './closingSteps/stepOpenDocs.js';
 import { stepClear4990 } from './closingSteps/stepClear4990.js';
 import { stepInventory1400 } from './closingSteps/stepInventory1400.js';
+import { stepAfa } from './closingSteps/stepAfa.js';
 import { stepPeriodChecks } from './closingSteps/stepPeriodChecks.js';
 import { stepFinalize } from './closingSteps/stepFinalize.js';
 
@@ -11,6 +12,7 @@ export const CLOSING_STEPS = [
   stepOpenDocs,
   stepClear4990,
   stepInventory1400,
+  stepAfa,
   stepPeriodChecks,
   stepFinalize
 ];
@@ -29,6 +31,7 @@ export class ClosingWizardController {
     this.costObjects = [];
     this.history = [];
     this.preview = null;
+    this.afa = null;
     this.checklist = {};
     this.container = null;
   }
@@ -60,10 +63,30 @@ export class ClosingWizardController {
   }
 
   async loadPeriodData() {
-    const { data, error } = await this.sb.rpc('fin_period_preview', { p_period: this.period });
-    if (error) throw error;
-    this.preview = data;
-    this.checklist = structuredClone(data?.closing?.checklist_state || {});
+    const rawHash = `afa:${this.period}`;
+    const [prevRes, assetsRes, existingRes] = await Promise.all([
+      this.sb.rpc('fin_period_preview', { p_period: this.period }),
+      this.sb.from('fin_assets').select('*').order('purchase_date'),
+      this.sb
+        .from('fin_documents')
+        .select('id, posting_date, total_amount, status, raw_hash')
+        .eq('raw_hash', rawHash)
+        .neq('status', 'reversed')
+        .maybeSingle()
+    ]);
+
+    if (prevRes.error) throw prevRes.error;
+    this.preview = prevRes.data;
+    this.checklist = structuredClone(prevRes.data?.closing?.checklist_state || {});
+
+    const calc = globalThis.FinAssets?.calculateMonthlyAfaForPeriod
+      ? globalThis.FinAssets.calculateMonthlyAfaForPeriod(assetsRes.error ? [] : (assetsRes.data || []), this.period)
+      : { period: this.period, monthEnd: null, rows: [], total: 0 };
+
+    this.afa = {
+      ...calc,
+      existingDoc: existingRes.error ? null : (existingRes.data || null)
+    };
   }
 
   async refresh() {
@@ -85,6 +108,7 @@ export class ClosingWizardController {
       costObjects: this.costObjects,
       history: this.history,
       preview: this.preview,
+      afa: this.afa,
       checklist: this.checklist,
       toast: this.toast,
       esc: this.esc,
@@ -122,7 +146,7 @@ export class ClosingWizardController {
         ` : ''}
 
         <!-- Stepper-Leiste -->
-        <div id="closing-stepper" class="grid grid-cols-2 sm:grid-cols-5 gap-2"></div>
+        <div id="closing-stepper" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2"></div>
 
         <!-- Aktiver Schritt -->
         <div id="closing-step-body" class="bg-zinc-900 border border-zinc-800 rounded-xl p-5"></div>
