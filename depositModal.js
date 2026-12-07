@@ -1,6 +1,6 @@
 // depositModal.js – Modal zur KI-gestützten Pfanderfassung per Foto (Soll 1320 / Haben 2000)
-import { callWithRetry } from './ledger.js?v=20261207-184';
-import { getAiConfig, AI_DEFAULTS } from './aiSuggest.js?v=20261207-184';
+import { callWithRetry } from './ledger.js?v=20261207-185';
+import { getAiConfig, AI_DEFAULTS } from './aiSuggest.js?v=20261207-185';
 import {
   DEPOSIT_DEBIT_ACCOUNT,
   DEPOSIT_CONTRA_ACCOUNT,
@@ -8,7 +8,7 @@ import {
   resizeImageFile,
   analyzeDepositImage,
   buildDepositDocumentPayload
-} from './deposit.js?v=20261207-184';
+} from './deposit.js?v=20261207-185';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
@@ -50,7 +50,7 @@ export function openDepositModal({ sb, accounts = [], onNotify = () => {}, onBoo
 
   const backdrop = document.createElement('div');
   backdrop.id = 'deposit-modal';
-  backdrop.className = 'fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4';
+  backdrop.className = 'fixed inset-0 z-[70] bg-black/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4';
   document.body.appendChild(backdrop);
 
   const close = () => {
@@ -186,14 +186,16 @@ export function openDepositModal({ sb, accounts = [], onNotify = () => {}, onBoo
           `}
 
           <div id="pfand-dropzone" class="border-2 border-dashed border-zinc-700 hover:border-emerald-500/60 rounded-xl p-3 bg-zinc-950/60 transition">
-            <input id="pfand-file" type="file" accept="image/*" capture="environment" class="hidden">
+            <input id="pfand-file-camera" type="file" accept="image/*" capture="environment" class="hidden">
+            <input id="pfand-file-gallery" type="file" accept="image/*" class="hidden">
             ${state.image ? `
               <div class="flex flex-col sm:flex-row items-center gap-3">
                 <img src="${state.image.dataUrl}" alt="Pfand-Vorschau" class="w-full sm:w-40 h-32 object-cover rounded-lg border border-zinc-800 bg-zinc-900">
                 <div class="flex-1 space-y-2 text-center sm:text-left">
                   <div class="text-xs text-zinc-400">Foto geladen (${state.image.width}×${state.image.height} px)</div>
                   <div class="flex flex-wrap justify-center sm:justify-start gap-2">
-                    <button type="button" id="pfand-pick-btn" class="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-medium" ${state.analyzing || state.saving ? 'disabled' : ''}>Neues Foto</button>
+                    <button type="button" id="pfand-camera-btn" class="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-medium" ${state.analyzing || state.saving ? 'disabled' : ''}>Kamera</button>
+                    <button type="button" id="pfand-gallery-btn" class="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-medium" ${state.analyzing || state.saving ? 'disabled' : ''}>Galerie / Datei</button>
                     <button type="button" id="pfand-reanalyze-btn" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium disabled:opacity-40" ${state.analyzing || state.saving || !cfg.apiKey ? 'disabled' : ''}>
                       ${state.analyzing ? 'Analysiere Foto…' : 'Erneut analysieren'}
                     </button>
@@ -201,12 +203,17 @@ export function openDepositModal({ sb, accounts = [], onNotify = () => {}, onBoo
                 </div>
               </div>
             ` : `
-              <div class="py-4 text-center space-y-2">
-                <div class="text-zinc-200 font-medium">Foto von Pfandflaschen aufnehmen oder hochladen</div>
-                <div class="text-xs text-zinc-500">Tippen für Kamera/Datei, Bild hierher ziehen oder mit Strg+V einfügen</div>
-                <button type="button" id="pfand-pick-btn" class="mt-1 inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium">
-                  Foto auswählen / Kamera
-                </button>
+              <div class="py-4 text-center space-y-2.5">
+                <div class="text-zinc-200 font-medium">Foto von Pfandflaschen aufnehmen oder aus Galerie wählen</div>
+                <div class="text-xs text-zinc-500">Kamera öffnen, Bild aus Galerie/Dateien wählen oder hierher ziehen</div>
+                <div class="flex flex-wrap items-center justify-center gap-2 pt-1">
+                  <button type="button" id="pfand-camera-btn" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium">
+                    Kamera
+                  </button>
+                  <button type="button" id="pfand-gallery-btn" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-100 text-xs font-medium">
+                    Galerie / Datei
+                  </button>
+                </div>
               </div>
             `}
           </div>
@@ -297,10 +304,13 @@ export function openDepositModal({ sb, accounts = [], onNotify = () => {}, onBoo
     backdrop.querySelector('#pfand-cancel').onclick = () => { if (!state.analyzing && !state.saving) close(); };
     backdrop.onclick = (e) => { if (e.target === backdrop && !state.analyzing && !state.saving) close(); };
 
-    const fileInput = backdrop.querySelector('#pfand-file');
-    backdrop.querySelector('#pfand-pick-btn')?.addEventListener('click', () => fileInput?.click());
+    const cameraInput = backdrop.querySelector('#pfand-file-camera');
+    const galleryInput = backdrop.querySelector('#pfand-file-gallery');
+    backdrop.querySelector('#pfand-camera-btn')?.addEventListener('click', () => cameraInput?.click());
+    backdrop.querySelector('#pfand-gallery-btn')?.addEventListener('click', () => galleryInput?.click());
     backdrop.querySelector('#pfand-reanalyze-btn')?.addEventListener('click', () => runAnalysis());
-    fileInput?.addEventListener('change', (e) => handleFile(e.target.files?.[0]));
+    cameraInput?.addEventListener('change', (e) => handleFile(e.target.files?.[0]));
+    galleryInput?.addEventListener('change', (e) => handleFile(e.target.files?.[0]));
 
     const dropzone = backdrop.querySelector('#pfand-dropzone');
     dropzone?.addEventListener('dragover', (e) => { e.preventDefault(); dropzone.classList.add('border-emerald-500'); });

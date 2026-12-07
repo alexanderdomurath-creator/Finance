@@ -1,5 +1,5 @@
 // deposit.js – KI-gestützte Pfandflaschen-Erkennung & Buchungsvorbereitung (Soll 1320 / Haben 2000)
-import { getAiConfig } from './aiSuggest.js?v=20261207-184';
+import { getAiConfig } from './aiSuggest.js?v=20261207-185';
 
 export const DEPOSIT_DEBIT_ACCOUNT = '1320';   // Pfandguthaben (Aktiva)
 export const DEPOSIT_CONTRA_ACCOUNT = '2000';  // Eigenkapital / Eröffnungsbilanz (Passiva)
@@ -172,67 +172,86 @@ export async function analyzeDepositImage({ base64Data, mimeType = 'image/jpeg',
   if (!base64Data) throw new Error('Kein Bild zum Analysieren vorhanden.');
 
   const prompt = buildDepositPrompt();
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 30000);
+  const maxAttempts = 3;
   let rawText = '';
 
-  try {
-    if (cfg.provider === 'gemini') {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cfg.model)}:generateContent?key=${encodeURIComponent(cfg.apiKey)}`;
-      const res = await fetch(url, {
-        method: 'POST',
-        signal: ctrl.signal,
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{
-            parts: [
-              { text: prompt },
-              { inlineData: { mimeType, data: base64Data } }
-            ]
-          }],
-          generationConfig: { responseMimeType: 'application/json', temperature: 0.1 }
-        })
-      });
-      if (!res.ok) {
-        const errBody = await res.json().catch(() => ({}));
-        throw new Error(errBody?.error?.message || `Gemini HTTP ${res.status}`);
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 30000);
+    try {
+      if (cfg.provider === 'gemini') {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cfg.model)}:generateContent?key=${encodeURIComponent(cfg.apiKey)}`;
+        const res = await fetch(url, {
+          method: 'POST',
+          signal: ctrl.signal,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{
+              parts: [
+                { text: prompt },
+                { inlineData: { mimeType, data: base64Data } }
+              ]
+            }],
+            generationConfig: { responseMimeType: 'application/json', temperature: 0.1 }
+          })
+        });
+        if (!res.ok) {
+          const errBody = await res.json().catch(() => ({}));
+          const msg = errBody?.error?.message || `Gemini HTTP ${res.status}`;
+          const transient = res.status === 429 || res.status === 503 || res.status === 500 || /high demand|overloaded|resource exhausted|unavailable/i.test(msg);
+          if (transient && attempt < maxAttempts) {
+            await new Promise(r => setTimeout(r, 1500 * attempt));
+            continue;
+          }
+          if (transient) throw new Error('KI-Modell aktuell stark ausgelastet. Bitte kurz warten oder Positionen manuell erfassen.');
+          throw new Error(msg);
+        }
+        const data = await res.json();
+        rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+        break;
+      } else {
+        const dataUrl = `data:${mimeType};base64,${base64Data}`;
+        const res = await fetch('https://api.openai.com/v1/chat/completions', {
+          method: 'POST',
+          signal: ctrl.signal,
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${cfg.apiKey}`
+          },
+          body: JSON.stringify({
+            model: cfg.model,
+            temperature: 0.1,
+            response_format: { type: 'json_object' },
+            messages: [{
+              role: 'user',
+              content: [
+                { type: 'text', text: prompt },
+                { type: 'image_url', image_url: { url: dataUrl } }
+              ]
+            }]
+          })
+        });
+        if (!res.ok) {
+          const errBody = await res.json().catch(() => ({}));
+          const msg = errBody?.error?.message || `OpenAI HTTP ${res.status}`;
+          const transient = res.status === 429 || res.status === 503 || res.status === 500 || /overloaded|rate limit|server_error/i.test(msg);
+          if (transient && attempt < maxAttempts) {
+            await new Promise(r => setTimeout(r, 1500 * attempt));
+            continue;
+          }
+          if (transient) throw new Error('KI-Modell aktuell stark ausgelastet. Bitte kurz warten oder Positionen manuell erfassen.');
+          throw new Error(msg);
+        }
+        const data = await res.json();
+        rawText = data?.choices?.[0]?.message?.content || '';
+        break;
       }
-      const data = await res.json();
-      rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-    } else {
-      const dataUrl = `data:${mimeType};base64,${base64Data}`;
-      const res = await fetch('https://api.openai.com/v1/chat/completions', {
-        method: 'POST',
-        signal: ctrl.signal,
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${cfg.apiKey}`
-        },
-        body: JSON.stringify({
-          model: cfg.model,
-          temperature: 0.1,
-          response_format: { type: 'json_object' },
-          messages: [{
-            role: 'user',
-            content: [
-              { type: 'text', text: prompt },
-              { type: 'image_url', image_url: { url: dataUrl } }
-            ]
-          }]
-        })
-      });
-      if (!res.ok) {
-        const errBody = await res.json().catch(() => ({}));
-        throw new Error(errBody?.error?.message || `OpenAI HTTP ${res.status}`);
-      }
-      const data = await res.json();
-      rawText = data?.choices?.[0]?.message?.content || '';
+    } catch (e) {
+      if (e.name === 'AbortError') throw new Error('KI-Bildanalyse Zeitüberschreitung (30 s).');
+      throw e;
+    } finally {
+      clearTimeout(timer);
     }
-  } catch (e) {
-    if (e.name === 'AbortError') throw new Error('KI-Bildanalyse Zeitüberschreitung (30 s).');
-    throw e;
-  } finally {
-    clearTimeout(timer);
   }
 
   const parsed = parseJsonResponse(rawText);
