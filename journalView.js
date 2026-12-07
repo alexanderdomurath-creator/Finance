@@ -1,12 +1,12 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { confirmDialog } from './confirmDialog.js?v=20261207-187';
-import { makePicker } from './picker.js?v=20261207-187';
-import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch } from './journalDetailMatcher.js?v=20261207-187';
-import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261207-187';
-import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261207-187';
-import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261207-187';
-import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl } from './journalSplitModal.js?v=20261207-187';
-import { openDepositModal } from './depositModal.js?v=20261207-187';
+import { confirmDialog } from './confirmDialog.js?v=20261207-189';
+import { makePicker } from './picker.js?v=20261207-189';
+import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch } from './journalDetailMatcher.js?v=20261207-189';
+import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261207-189';
+import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261207-189';
+import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261207-189';
+import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl } from './journalSplitModal.js?v=20261207-189';
+import { openDepositModal } from './depositModal.js?v=20261207-189';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v2';
@@ -632,7 +632,7 @@ export class JournalController {
       let q = this.sb
         .from('fin_documents')
         .select(`
-          id, doc_date, posting_date, total_amount, status, source, ember_receipt_id${notesCol},
+          id, created_at, doc_date, posting_date, total_amount, status, source, ember_receipt_id${notesCol},
           fin_merchants ( id, name, default_account_id ),
           fin_document_items ( id, line_no, account_id, amount, description${coCol} )
         `)
@@ -757,7 +757,7 @@ export class JournalController {
     docs = [...docs].sort((a, b) => {
       const da = this.getDisplayDate(a);
       const db = this.getDisplayDate(b);
-      return db.localeCompare(da) || String(b.posting_date || '').localeCompare(String(a.posting_date || ''));
+      return db.localeCompare(da) || String(b.posting_date || '').localeCompare(String(a.posting_date || '')) || String(b.created_at || '').localeCompare(String(a.created_at || ''));
     });
     this.documents = docs;
     if (updateDom) this.renderRowsOnly();
@@ -768,6 +768,20 @@ export class JournalController {
       return window.FinParse.effectiveDocDate(doc, bankItem || this.findBankItem(doc)) || doc.posting_date || '';
     }
     return doc.posting_date || '';
+  }
+
+  formatCreatedTime(doc) {
+    if (!doc?.created_at) return '';
+    const d = new Date(doc.created_at);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+  }
+
+  formatCreatedTooltip(doc) {
+    if (!doc?.created_at) return '';
+    const d = new Date(doc.created_at);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
   }
 
   getYearOptions() {
@@ -2395,8 +2409,13 @@ export class JournalController {
           <div class="flex flex-wrap items-center gap-1.5 mt-1.5">
             ${(() => {
               const displayDate = this.getDisplayDate(doc, bankItem);
-              const dateTitle = displayDate && doc.posting_date && displayDate !== doc.posting_date ? ` title="Buchungsdatum: ${esc(doc.posting_date)}"` : '';
-              return `<span class="text-[11px] font-mono text-zinc-500"${dateTitle}>${esc(displayDate)}</span>`;
+              const createdTime = this.formatCreatedTime(doc);
+              const createdFull = this.formatCreatedTooltip(doc);
+              const tipParts = [];
+              if (displayDate && doc.posting_date && displayDate !== doc.posting_date) tipParts.push(`Buchungsdatum: ${doc.posting_date}`);
+              if (createdFull) tipParts.push(`Erfasst: ${createdFull}`);
+              const dateTitle = tipParts.length ? ` title="${esc(tipParts.join(' · '))}"` : '';
+              return `<span class="text-[11px] font-mono text-zinc-500"${dateTitle}>${esc(displayDate)}${createdTime ? ` · ${esc(createdTime)}` : ''}</span>`;
             })()}
             ${bankShort ? `<span class="text-[11px] text-zinc-500">· ${esc(bankShort)}</span>` : ''}
             ${isReversed ? '<span class="text-[10px] uppercase bg-red-950 text-red-400 px-1.5 py-0.5 rounded">Storniert</span>' : ''}
@@ -2410,8 +2429,16 @@ export class JournalController {
           <div class="flex items-center gap-4 min-w-0 flex-1 overflow-hidden">
             ${(() => {
               const displayDate = this.getDisplayDate(doc, bankItem);
-              const dateTitle = displayDate && doc.posting_date && displayDate !== doc.posting_date ? ` title="Buchungsdatum: ${esc(doc.posting_date)}"` : '';
-              return `<span class="text-xs font-mono text-zinc-400 shrink-0 w-[5.5rem]"${dateTitle}>${esc(displayDate)}</span>`;
+              const createdTime = this.formatCreatedTime(doc);
+              const createdFull = this.formatCreatedTooltip(doc);
+              const tipParts = [];
+              if (displayDate && doc.posting_date && displayDate !== doc.posting_date) tipParts.push(`Buchungsdatum: ${doc.posting_date}`);
+              if (createdFull) tipParts.push(`Erfasst: ${createdFull}`);
+              const dateTitle = tipParts.length ? ` title="${esc(tipParts.join(' · '))}"` : '';
+              return `<div class="shrink-0 w-[5.5rem] flex flex-col leading-tight"${dateTitle}>
+                <span class="text-xs font-mono text-zinc-400">${esc(displayDate)}</span>
+                ${createdTime ? `<span class="text-[10px] font-mono text-zinc-500">${esc(createdTime)} Uhr</span>` : ''}
+              </div>`;
             })()}
             <span class="text-xs text-zinc-400 w-24 truncate shrink-0">${esc(bankShort)}</span>
             <div class="w-48 shrink-0 min-w-0" title="${esc(creditor)}">${creditorHtml}</div>

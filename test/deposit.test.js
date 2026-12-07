@@ -62,6 +62,14 @@ assert.equal(payload.p_items[1].amount, -4.5);
 const sum = Math.round((payload.p_items[0].amount + payload.p_items[1].amount) * 100) / 100;
 assert.equal(sum, 0, 'Beleg muss ausgeglichen sein (Soll + Haben = 0)');
 
+const payloadWithHash = buildDepositDocumentPayload({
+  items: normalized.items,
+  postingDate: '2026-12-07',
+  notes: 'Küche',
+  rawHash: 'deposit:test-key-1'
+});
+assert.equal(payloadWithHash.p_raw_hash, 'deposit:test-key-1');
+
 // 5. Betrag <= 0 wird abgelehnt
 assert.throws(
   () => buildDepositDocumentPayload({ items: [], totalAmount: 0, postingDate: '2026-12-07' }),

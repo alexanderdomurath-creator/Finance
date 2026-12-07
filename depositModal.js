@@ -1,6 +1,6 @@
 // depositModal.js – Modal zur KI-gestützten Pfanderfassung per Foto (Soll 1320 / Haben 2000)
-import { callWithRetry } from './ledger.js?v=20261207-187';
-import { getAiConfig, AI_DEFAULTS } from './aiSuggest.js?v=20261207-187';
+import { callWithRetry } from './ledger.js?v=20261207-189';
+import { getAiConfig, AI_DEFAULTS } from './aiSuggest.js?v=20261207-189';
 import {
   DEPOSIT_DEBIT_ACCOUNT,
   DEPOSIT_CONTRA_ACCOUNT,
@@ -8,7 +8,7 @@ import {
   resizeImageFile,
   analyzeDepositImage,
   buildDepositDocumentPayload
-} from './deposit.js?v=20261207-187';
+} from './deposit.js?v=20261207-189';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
@@ -16,6 +16,18 @@ const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', cur
 function localTodayIso() {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function createBookingKey() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `deposit:${crypto.randomUUID()}`;
+  }
+  return `deposit:${Date.now()}:${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function isDuplicateDocError(err) {
+  const msg = String(err?.message || err || '').toLowerCase();
+  return err?.code === '23505' || msg.includes('duplicate') || msg.includes('unique') || msg.includes('raw_hash');
 }
 
 async function ensureDepositAccounts(sb, accounts) {
@@ -42,6 +54,8 @@ export function openDepositModal({ sb, accounts = [], onNotify = () => {}, onBoo
     image: null, // { base64Data, mimeType, dataUrl }
     analyzing: false,
     saving: false,
+    booked: false,
+    bookingKey: createBookingKey(),
     error: '',
     notes: '',
     postingDate: localTodayIso(),
@@ -107,6 +121,7 @@ export function openDepositModal({ sb, accounts = [], onNotify = () => {}, onBoo
       return;
     }
     state.error = '';
+    state.bookingKey = createBookingKey();
     try {
       state.image = await resizeImageFile(file);
       render();
@@ -129,7 +144,7 @@ export function openDepositModal({ sb, accounts = [], onNotify = () => {}, onBoo
 
   const bookDocument = async () => {
     const total = totalAmount();
-    if (total <= 0 || state.saving || state.analyzing) return;
+    if (total <= 0 || state.saving || state.analyzing || state.booked) return;
     state.saving = true;
     state.error = '';
     render();
@@ -141,13 +156,15 @@ export function openDepositModal({ sb, accounts = [], onNotify = () => {}, onBoo
         postingDate: state.postingDate,
         notes: state.notes,
         debitAccountId: DEPOSIT_DEBIT_ACCOUNT,
-        contraAccountId: DEPOSIT_CONTRA_ACCOUNT
+        contraAccountId: DEPOSIT_CONTRA_ACCOUNT,
+        rawHash: state.bookingKey
       });
       const { error } = await callWithRetry(
         () => sb.rpc('fin_post_document', payload),
         { timeoutMs: 20000, retries: 0, label: 'Pfandbeleg buchen' }
       );
-      if (error) throw error;
+      if (error && !isDuplicateDocError(error)) throw error;
+      state.booked = true;
       onNotify(`Pfandbeleg über ${eur(total)} gebucht (Soll 1320 / Haben 2000).`);
       close();
       await onBooked();

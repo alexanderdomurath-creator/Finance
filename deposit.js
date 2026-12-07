@@ -1,5 +1,5 @@
 // deposit.js – KI-gestützte Pfandflaschen-Erkennung & Buchungsvorbereitung (Soll 1320 / Haben 2000)
-import { getAiConfig } from './aiSuggest.js?v=20261207-187';
+import { getAiConfig } from './aiSuggest.js?v=20261207-189';
 
 export const DEPOSIT_DEBIT_ACCOUNT = '1320';   // Pfandguthaben (Aktiva)
 export const DEPOSIT_CONTRA_ACCOUNT = '2000';  // Eigenkapital / Eröffnungsbilanz (Passiva)
@@ -93,7 +93,8 @@ export function buildDepositDocumentPayload({
   postingDate = '',
   notes = '',
   debitAccountId = DEPOSIT_DEBIT_ACCOUNT,
-  contraAccountId = DEPOSIT_CONTRA_ACCOUNT
+  contraAccountId = DEPOSIT_CONTRA_ACCOUNT,
+  rawHash = null
 } = {}) {
   const computed = items.length
     ? round2(items.reduce((s, it) => s + round2((Number(it.count) || 0) * (Number(it.unit_deposit) || 0)), 0))
@@ -110,7 +111,7 @@ export function buildDepositDocumentPayload({
     p_total_amount: computed,
     p_status: 'cleared',
     p_source: 'manual',
-    p_raw_hash: null,
+    p_raw_hash: rawHash || null,
     p_ember_receipt_id: null,
     p_items: [
       {

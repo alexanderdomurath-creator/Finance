@@ -27,8 +27,9 @@ export function openModal(ctx, doc, paypalPayment = null) {
   const dateMeta = displayDate && doc.posting_date && displayDate !== doc.posting_date
     ? `${displayDate} (gebucht ${doc.posting_date})`
     : (displayDate || doc.posting_date);
+  const createdTime = ctx.formatCreatedTime ? ctx.formatCreatedTime(doc) : '';
   document.getElementById('modal-merchant').textContent = doc.fin_merchants?.name || 'Beleg aufteilen / kategorisieren';
-  document.getElementById('modal-meta').textContent = `${dateMeta} · ${ctx.getAccountName(bankItem.account_id)} · Quelle: ${doc.source}`;
+  document.getElementById('modal-meta').textContent = `${dateMeta}${createdTime ? ` · ${createdTime} Uhr` : ''} · ${ctx.getAccountName(bankItem.account_id)} · Quelle: ${doc.source}`;
   document.getElementById('modal-total').textContent = `${bankAmt >= 0 ? '+' : ''}${bankAmt.toFixed(2).replace('.', ',')} €`;
   const dbLookupEl = document.getElementById('modal-db-lookup');
   if (dbLookupEl) {
