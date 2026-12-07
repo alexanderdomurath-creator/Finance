@@ -1210,8 +1210,8 @@ export class DashboardController {
       body,
       {
         rightHtml: `<div class="flex flex-wrap items-center gap-3 text-xs text-zinc-400">
-          <span class="flex items-center gap-1"><i class="inline-block w-2.5 h-2.5 rounded-sm bg-emerald-600"></i>Ges. Netto</span>
-          <span class="flex items-center gap-1"><i class="inline-block w-2.5 h-2.5 rounded-sm bg-emerald-400"></i>Auszahlung</span>
+          <span class="flex items-center gap-1"><i class="inline-block w-2.5 h-2.5 rounded-sm bg-emerald-500"></i>Ges. Netto</span>
+          <span class="flex items-center gap-1"><i class="inline-block w-2.5 h-2.5 rounded-sm bg-violet-400"></i>Auszahlung</span>
           <span class="flex items-center gap-1"><i class="inline-block w-2.5 h-2.5 rounded-sm bg-sky-400"></i>SV</span>
           <span class="flex items-center gap-1"><i class="inline-block w-2.5 h-2.5 rounded-sm bg-amber-400"></i>Steuern</span>
           <button type="button" id="dash-goto-import-payslip" class="text-emerald-400 hover:underline ml-1">+ PDF</button>
@@ -1253,10 +1253,10 @@ export class DashboardController {
       const cls = m.docId ? 'group/bar cursor-pointer' : 'cursor-pointer';
       return `<g class="${cls}" data-tip-title="${esc(m.period)}" data-tip-lines="${esc(tipLines)}"${docAttr}>
         <rect x="${(padL + i * step).toFixed(1)}" y="${padT}" width="${step.toFixed(1)}" height="${plotH}" fill="transparent"/>
-        <rect x="${x1.toFixed(1)}" y="${yNet.toFixed(1)}" width="${barW.toFixed(1)}" height="${hNet.toFixed(1)}" rx="1.5" fill="#059669"/>
+        <rect x="${x1.toFixed(1)}" y="${yNet.toFixed(1)}" width="${barW.toFixed(1)}" height="${hNet.toFixed(1)}" rx="1.5" fill="#10b981"/>
         <rect x="${x1.toFixed(1)}" y="${ySv.toFixed(1)}" width="${barW.toFixed(1)}" height="${hSv.toFixed(1)}" fill="#38bdf8"/>
         <rect x="${x1.toFixed(1)}" y="${yTax.toFixed(1)}" width="${barW.toFixed(1)}" height="${hTax.toFixed(1)}" rx="1.5" fill="#fbbf24"/>
-        <rect x="${x2.toFixed(1)}" y="${yPayout.toFixed(1)}" width="${barW.toFixed(1)}" height="${hPayout.toFixed(1)}" rx="1.5" fill="#34d399"/>
+        <rect x="${x2.toFixed(1)}" y="${yPayout.toFixed(1)}" width="${barW.toFixed(1)}" height="${hPayout.toFixed(1)}" rx="1.5" fill="#a78bfa"/>
         <text x="${(x1 + groupW / 2).toFixed(1)}" y="${H - 6}" text-anchor="middle" fill="#71717a" font-size="9">${esc(m.period.slice(2))}</text>
       </g>`;
     }).join('');
