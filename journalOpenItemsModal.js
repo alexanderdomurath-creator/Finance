@@ -313,7 +313,7 @@ function renderRowsHtml(ctx, filtered) {
           ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-medium shrink-0 bg-rose-500/15 text-rose-300 border-rose-500/30"><span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span>Offen</span>`
           : `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-medium shrink-0 bg-emerald-500/15 text-emerald-300 border-emerald-500/30"><span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>Geschlossen</span>`;
         return `
-          <div class="px-3 sm:px-4 py-2.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 sm:gap-4 hover:bg-zinc-900/60 transition ${e.isOpen ? 'border-l-2 border-l-rose-500/80' : 'border-l-2 border-l-emerald-500/70 opacity-80'}">
+          <div role="button" tabindex="0" data-oi-open="${esc(e.docId)}" class="px-3 sm:px-4 py-2.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 sm:gap-4 hover:bg-zinc-900/70 transition cursor-pointer ${e.isOpen ? 'border-l-2 border-l-rose-500/80' : 'border-l-2 border-l-emerald-500/70 opacity-80'}">
             <div class="flex items-center gap-2.5 min-w-0 flex-1">
               <div class="w-20 shrink-0">
                 <div class="text-xs font-mono text-zinc-300">${esc(e.date)}</div>
@@ -327,11 +327,10 @@ function renderRowsHtml(ctx, filtered) {
               </div>
             </div>
             <div class="flex items-center gap-2 shrink-0 ml-auto">
-              <span class="font-mono text-sm font-medium w-24 text-right ${amtCls}">${formatEur(e.amount)}</span>
               ${e.category === '1900' && e.status === 'open' ? `
                 <button type="button" data-oi-clear="${esc(e.docId)}" class="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs text-sky-300 transition whitespace-nowrap">Geklärt</button>
               ` : ''}
-              <button type="button" data-oi-open="${esc(e.docId)}" class="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs text-zinc-200 transition whitespace-nowrap">Öffnen</button>
+              <span class="font-mono text-sm font-medium w-24 text-right ${amtCls}">${formatEur(e.amount)}</span>
             </div>
           </div>
         `;
@@ -341,16 +340,24 @@ function renderRowsHtml(ctx, filtered) {
 }
 
 function bindOpenItemsRowEvents(ctx, modal) {
-  modal.querySelectorAll('[data-oi-open]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const doc = ctx.openItems?.docById?.get(String(btn.dataset.oiOpen));
+  modal.querySelectorAll('[data-oi-open]').forEach(row => {
+    const openDoc = () => {
+      const doc = ctx.openItems?.docById?.get(String(row.dataset.oiOpen));
       if (!doc) return;
       closeOpenItemsModal(ctx);
       ctx.openModal(doc);
+    };
+    row.addEventListener('click', openDoc);
+    row.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        openDoc();
+      }
     });
   });
   modal.querySelectorAll('[data-oi-clear]').forEach(btn => {
-    btn.addEventListener('click', async () => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
       const docId = btn.dataset.oiClear;
       btn.disabled = true;
       try {
@@ -439,8 +446,8 @@ export function renderOpenItemsModal(ctx) {
   };
 
   modal.innerHTML = `
-    <div class="bg-zinc-900 border border-zinc-800 rounded-2xl w-full max-w-5xl h-[90vh] flex flex-col shadow-2xl overflow-hidden text-zinc-100">
-      <div class="px-4 sm:px-5 py-3.5 border-b border-zinc-800 flex flex-wrap items-center justify-between gap-3 bg-zinc-950/60">
+    <div class="bg-zinc-900 border border-zinc-800 rounded-2xl w-full max-w-5xl h-[90vh] max-h-[90dvh] flex flex-col shadow-2xl overflow-hidden text-zinc-100">
+      <div class="shrink-0 px-4 sm:px-5 py-3.5 border-b border-zinc-800 flex flex-wrap items-center justify-between gap-3 bg-zinc-950/60">
         <div>
           <h3 class="text-base font-semibold text-white">Offene Postenliste</h3>
           <p class="text-xs text-zinc-400">Klärungsfälle, offene Ember-Kassenbons sowie Forderungs- und Pfandkonten im gesamten Bestand.</p>
@@ -452,7 +459,7 @@ export function renderOpenItemsModal(ctx) {
         </div>
       </div>
 
-      <div class="px-4 sm:px-5 py-3 border-b border-zinc-800 space-y-2.5 bg-zinc-900/80">
+      <div class="shrink-0 px-4 sm:px-5 py-3 border-b border-zinc-800 space-y-2.5 bg-zinc-900/80">
         <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
           ${kpiCard('4990', 'Klärung 4990', s['4990'], 'text-amber-300')}
           ${kpiCard('1900', 'Ember-Bons 1900', s['1900'], 'text-sky-300')}
@@ -481,7 +488,7 @@ export function renderOpenItemsModal(ctx) {
         <div id="oi-filtered-count" class="text-[11px] text-zinc-400 font-mono">${filtered.length} Posten · Summe ${formatEur(filteredSum)}</div>
       </div>
 
-      <div id="oi-list-wrap" class="flex-1 overflow-y-auto p-3 sm:p-5">
+      <div id="oi-list-wrap" class="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-5">
         ${renderRowsHtml(ctx, filtered)}
       </div>
     </div>
