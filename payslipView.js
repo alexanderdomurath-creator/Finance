@@ -1,7 +1,7 @@
 // payslipView.js – SAP-PDF-Import, Vorschau-Modal, Bank-Abgleich & Gehalts-Übersicht.
-import { callWithRetry } from './ledger.js?v=20261207-200';
-import { getAiConfig } from './aiSuggest.js?v=20261207-200';
-import { confirmDialog } from './confirmDialog.js?v=20261207-200';
+import { callWithRetry } from './ledger.js?v=20261207-201';
+import { getAiConfig } from './aiSuggest.js?v=20261207-201';
+import { confirmDialog } from './confirmDialog.js?v=20261207-201';
 
 const PDFJS_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
 const PDFJS_WORKER_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
@@ -45,13 +45,15 @@ async function extractPayslipWithAi(sanitizedText) {
   if (!cfg.apiKey) throw new Error('Kein KI-API-Key in den Einstellungen hinterlegt.');
 
   const prompt = [
-    'Extrahiere aus dieser deutschen SAP-Gehaltsabrechnung (Text) die Felder als reines JSON-Objekt ohne Markdown.',
+    'Extrahiere aus dieser deutschen SAP-Gehaltsabrechnung (Text) alle Werte vollständig als reines JSON-Objekt ohne Markdown.',
     'Felder: period (YYYY-MM), pay_date (YYYY-MM-DD oder null), employer (string), tax_class (string, z.B. "1"),',
     'gross_base, gross_bonus, gross_benefit, gross_total, tax_income, tax_soli, tax_church,',
-    'sv_kv, sv_rv, sv_av, sv_pv, other_deductions, other_additions, net_statutory, net_payout (alle Beträge als positive Zahlen mit Punkt als Dezimaltrennzeichen, 0 wenn nicht vorhanden).',
+    'sv_kv, sv_rv, sv_av, sv_pv, other_deductions, other_additions, net_statutory, net_payout (alle Beträge als positive Zahlen mit Punkt als Dezimaltrennzeichen, 0 wenn nicht vorhanden),',
+    'line_items (Array von { label, amount, category } für alle erkannten Lohnarten/Abzüge/Zuschüsse; Betrag bei Abzügen negativ, sonst positiv).',
+    'Wichtig: Überspringe keine Netto-Abzüge/Zuschüsse (z.B. bAV, VL, Sachbezug, Firmenwagen, Deutschlandticket, Kantine, Erstattungen) und keine kumulierten Vorjahreswerte einrechnen.',
     '',
     'Text:',
-    sanitizedText.slice(0, 7000)
+    sanitizedText.slice(0, 24000)
   ].join('\n');
 
   const fetchWithRetry = async (url, init) => {
@@ -399,6 +401,11 @@ export function createPayslipView(ctx) {
         <!-- Live-Checks -->
         <div id="ps-live-checks" class="bg-zinc-950 border border-zinc-800 rounded-xl p-3 space-y-2 text-xs"></div>
 
+        <details id="ps-line-items-wrap" class="text-xs text-zinc-400">
+          <summary id="ps-line-items-summary" class="cursor-pointer hover:text-zinc-200">Erkannte Einzelzeilen (${(data.line_items || []).length})</summary>
+          <div id="ps-line-items-list" class="mt-2 max-h-48 overflow-y-auto rounded-lg bg-zinc-950 border border-zinc-800 divide-y divide-zinc-800/70"></div>
+        </details>
+
         ${rawSanitizedText ? `
           <details class="text-xs text-zinc-400">
             <summary class="cursor-pointer hover:text-zinc-200">Extrahierten PDF-Text anzeigen (anonymisiert)</summary>
@@ -507,8 +514,27 @@ export function createPayslipView(ctx) {
       });
     };
 
+    const renderLineItems = () => {
+      const sumEl = modal.querySelector('#ps-line-items-summary');
+      const listEl = modal.querySelector('#ps-line-items-list');
+      const items = Array.isArray(data.line_items) ? data.line_items : [];
+      if (sumEl) sumEl.textContent = `Erkannte Einzelzeilen (${items.length})`;
+      if (!listEl) return;
+      listEl.innerHTML = items.length
+        ? items.map((it) => `
+          <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 text-[11px]">
+            <span class="truncate text-zinc-300">${esc(it.label || '')}</span>
+            <span class="flex items-center gap-2 shrink-0">
+              <span class="px-1.5 py-0.5 rounded bg-zinc-900 text-zinc-500 border border-zinc-800">${esc(it.category || '')}</span>
+              <span class="font-mono ${Number(it.amount) < 0 ? 'text-amber-300' : 'text-emerald-300'}">${eur(it.amount)}</span>
+            </span>
+          </div>`).join('')
+        : '<div class="px-2.5 py-2 text-[11px] text-zinc-500">Keine Einzelzeilen erkannt.</div>';
+    };
+
     modal.querySelectorAll('input').forEach((inp) => inp.addEventListener('input', updateChecks));
     updateChecks();
+    renderLineItems();
 
     const close = () => modal.remove();
     modal.querySelector('#ps-close-x').addEventListener('click', close);
@@ -521,12 +547,17 @@ export function createPayslipView(ctx) {
       try {
         const aiData = await extractPayslipWithAi(rawSanitizedText);
         for (const [k, v] of Object.entries(aiData || {})) {
+          if (k === 'line_items' && Array.isArray(v)) {
+            data.line_items = v;
+            continue;
+          }
           const textInp = modal.querySelector(`[data-ps-text="${k}"]`);
           if (textInp && v != null && String(v).trim()) textInp.value = String(v).trim();
           const numInp = modal.querySelector(`[data-ps-field="${k}"]`);
           if (numInp && Number.isFinite(Number(v))) numInp.value = Number(v).toFixed(2);
         }
         updateChecks();
+        renderLineItems();
         toast('Felder per KI aktualisiert – bitte kurz prüfen.');
       } catch (err) {
         toast(`KI-Extraktion fehlgeschlagen: ${err.message || err}`);

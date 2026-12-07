@@ -89,4 +89,29 @@ assert.strictEqual(sum.netToPayoutDiff, -550);
 assert.strictEqual(sum.byMonth.length, 2);
 assert.strictEqual(sum.byMonth[0].period, '2026-10');
 
+// 8) Kurzbezeichnungen & unklassifizierte Einzelzeilen
+const compactSap = `
+Entgeltabrechnung 12/2026
+Gesamtbrutto 4.000,00
+LSt. 600,00-
+SolZ 0,00
+KiSt 48,00-
+KV-AN 320,00-
+RV-AN 372,00-
+AV-AN 52,00-
+PV-AN 76,00-
+Sonderposition Test 15,00
+Deutschlandticket 49,00-
+Auszahlungsbetrag 2.483,00
+`;
+const compactParsed = PS.parseSapPayslip(compactSap);
+assert.strictEqual(compactParsed.tax_income, 600);
+assert.strictEqual(compactParsed.tax_church, 48);
+assert.strictEqual(compactParsed.sv_kv, 320);
+assert.strictEqual(compactParsed.sv_rv, 372);
+assert.strictEqual(compactParsed.sv_av, 52);
+assert.strictEqual(compactParsed.sv_pv, 76);
+assert.strictEqual(compactParsed.other_deductions, 49);
+assert(compactParsed.line_items.some(i => i.category === 'unclassified' && i.amount === 15), 'Unbekannte Lohnart muss in line_items landen');
+
 console.log('payslip: alle Tests ok');

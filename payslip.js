@@ -83,7 +83,7 @@
         if (!str) continue;
         const x = item.transform ? item.transform[4] : 0;
         const y = item.transform ? item.transform[5] : 0;
-        let row = rows.find((r) => Math.abs(r.y - y) <= 2.5);
+        let row = rows.find((r) => Math.abs(r.y - y) <= 2.0);
         if (!row) {
           row = { y, items: [] };
           rows.push(row);
@@ -202,15 +202,16 @@
       if (!amts.length) continue;
       const lower = line.toLowerCase();
 
-      // Arbeitgeber-Anteile und reine Bemessungsgrundlagen (Brutto-Werte für Steuer/SV) überspringen
+      // Arbeitgeber-Anteile, Jahres-/Kumulationswerte und reine Bemessungsgrundlagen überspringen
       const isAgPart = /\b(?:ag-?anteil|ag-?zuschuss|arbeitgeberanteil|arbeitgeberzuschuss|ag\s+zur)\b/i.test(lower);
-      const isBruttoBasis = /\b(?:steuer-?brutto|lst-?brutto|sv-?brutto|kv-?brutto|rv-?brutto|av-?brutto|pv-?brutto|gesamtbrutto\s+vorj)\b/i.test(lower);
-      if (isAgPart || isBruttoBasis) continue;
+      const isBruttoBasis = /\b(?:steuer-?brutto|lst-?brutto|sv-?brutto|kv-?brutto|rv-?brutto|av-?brutto|pv-?brutto|gesamtbrutto\s+vorj|kumuliert|vorjahr|\bytd\b)\b/i.test(lower);
+      const isMetaLine = /\b(?:steuerklasse|steuer-?id|iban|bic|personalnummer|pers\.?-?nr|kostenstelle|urlaub|eintritt|austritt|geburtsdatum|krankenkasse|bankverbindung|seite\s+\d)\b/i.test(lower);
+      if (isAgPart || isBruttoBasis || isMetaLine) continue;
 
       const val = pickLastPositive(amts);
       const signed = pickSignedLast(amts);
 
-      if (/gesamt-?brutto|bruttoentgelt|bruttobezüge|summe\s+brutto/i.test(lower) && !/vorjahr|kumuliert|ytd/i.test(lower)) {
+      if (/gesamt-?brutto|bruttoentgelt|bruttobezüge|summe\s+brutto/i.test(lower)) {
         if (!result.gross_total) result.gross_total = val;
         result.line_items.push({ label: line, amount: val, category: 'gross_total' });
       } else if (/\b(?:gesetzliches\s+netto|gesetzl\.?\s*netto|nettoentgelt|netto-?verdienst)\b/i.test(lower)) {
@@ -219,25 +220,25 @@
       } else if (/\b(?:auszahlungsbetrag|überweisungsbetrag|auszahlung|überweisung)\b/i.test(lower) && !/iban|konto|bank/i.test(lower)) {
         if (!result.net_payout) result.net_payout = val;
         result.line_items.push({ label: line, amount: val, category: 'net_payout' });
-      } else if (/lohnsteuer|\blst\b/i.test(lower) && !/brutto|basis|frei/i.test(lower)) {
+      } else if (/lohnsteuer|\blst\.?\b/i.test(lower) && !/brutto|basis|frei/i.test(lower)) {
         result.tax_income = r2(result.tax_income + val);
         result.line_items.push({ label: line, amount: -val, category: 'tax_income' });
-      } else if (/solidaritätszuschlag|\bsoli\b/i.test(lower)) {
+      } else if (/solidaritätszuschlag|\bsoli\b|\bsolz\b/i.test(lower)) {
         result.tax_soli = r2(result.tax_soli + val);
         result.line_items.push({ label: line, amount: -val, category: 'tax_soli' });
-      } else if (/kirchensteuer|\bkist\b/i.test(lower)) {
+      } else if (/kirchensteuer|\bki\.?st\b/i.test(lower)) {
         result.tax_church = r2(result.tax_church + val);
         result.line_items.push({ label: line, amount: -val, category: 'tax_church' });
-      } else if (/\b(?:kv-?beitrag|krankenversicherung|krankenvers\.)\b/i.test(lower)) {
+      } else if (/\b(?:kv-?beitrag|krankenversicherung|krankenvers\.|kv[\s-]+an|kv-?an-?anteil)\b/i.test(lower)) {
         result.sv_kv = r2(result.sv_kv + val);
         result.line_items.push({ label: line, amount: -val, category: 'sv_kv' });
-      } else if (/\b(?:rv-?beitrag|rentenversicherung|rentenvers\.)\b/i.test(lower)) {
+      } else if (/\b(?:rv-?beitrag|rentenversicherung|rentenvers\.|rv[\s-]+an|rv-?an-?anteil)\b/i.test(lower)) {
         result.sv_rv = r2(result.sv_rv + val);
         result.line_items.push({ label: line, amount: -val, category: 'sv_rv' });
-      } else if (/\b(?:av-?beitrag|arbeitslosenversicherung|arbeitslosenvers\.)\b/i.test(lower)) {
+      } else if (/\b(?:av-?beitrag|arbeitslosenversicherung|arbeitslosenvers\.|av[\s-]+an|av-?an-?anteil)\b/i.test(lower)) {
         result.sv_av = r2(result.sv_av + val);
         result.line_items.push({ label: line, amount: -val, category: 'sv_av' });
-      } else if (/\b(?:pv-?beitrag|pflegeversicherung|pflegevers\.)\b/i.test(lower)) {
+      } else if (/\b(?:pv-?beitrag|pflegeversicherung|pflegevers\.|pv[\s-]+an|pv-?an-?anteil)\b/i.test(lower)) {
         result.sv_pv = r2(result.sv_pv + val);
         result.line_items.push({ label: line, amount: -val, category: 'sv_pv' });
       } else if (/\b(?:geldwerter\s+vorteil|sachbezug|firmenwagen|dienstwagen|jobrad|fahrradleasing)\b/i.test(lower)) {
@@ -248,15 +249,17 @@
           result.other_deductions = r2(result.other_deductions + val);
           result.line_items.push({ label: line, amount: -val, category: 'other_deductions' });
         }
-      } else if (/\b(?:bonus|prämie|weihnachtsgeld|urlaubsgeld|einmalzahlung|tantieme|sonderzahlung|13\.\s*gehalt|überstunden)\b/i.test(lower)) {
+      } else if (/\b(?:bonus|prämie|weihnachtsgeld|urlaubsgeld|einmalzahlung|tantieme|sonderzahlung|13\.\s*gehalt|überstunden|zulage|rufbereitschaft)\b/i.test(lower)) {
         result.gross_bonus = r2(result.gross_bonus + val);
         result.line_items.push({ label: line, amount: val, category: 'gross_bonus' });
-      } else if (/\b(?:bav|entgeltumwandlung|vermögenswirksam|vl-?sparen|abzug\s+sachbezug|kantinenabzug|kantine)\b/i.test(lower)) {
+      } else if (/\b(?:bav|entgeltumwandlung|vermögenswirksam|vl-?sparen|abzug\s+sachbezug|kantinenabzug|kantine|netto-?abzug|deutschlandticket|jobticket|vorschuss|pfändung)\b/i.test(lower)) {
         result.other_deductions = r2(result.other_deductions + val);
         result.line_items.push({ label: line, amount: -val, category: 'other_deductions' });
-      } else if (/\b(?:zuschuss|erstattung|reisekosten|auslagen|spesen|fahrgeld)\b/i.test(lower) && signed > 0) {
+      } else if (/\b(?:zuschuss|erstattung|reisekosten|auslagen|spesen|fahrgeld|aufwandsentschädigung)\b/i.test(lower) && signed > 0) {
         result.other_additions = r2(result.other_additions + val);
         result.line_items.push({ label: line, amount: val, category: 'other_additions' });
+      } else {
+        result.line_items.push({ label: line, amount: signed, category: 'unclassified' });
       }
     }
 
