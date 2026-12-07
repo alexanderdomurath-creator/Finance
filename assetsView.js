@@ -27,10 +27,20 @@ export class AssetsController {
     this.sortByValue = false;
     this.modalAsset = null;
     this.modalOpen = false;
+    this.depInfoOpen = false;
+    document.addEventListener('click', (e) => {
+      if (!this.depInfoOpen || !this.el) return;
+      if (!e.target.closest('#asset-dep-info-wrap')) {
+        this.depInfoOpen = false;
+        this.el.querySelector('#asset-dep-info-popover')?.classList.add('hidden');
+        this.el.querySelector('#asset-dep-info-btn')?.setAttribute('aria-expanded', 'false');
+      }
+    });
   }
 
   async init(containerEl) {
     this.el = containerEl;
+    this.depInfoOpen = false;
     this.el.innerHTML = `<div class="${CARD} text-sm text-zinc-400">Lade Sachwerte…</div>`;
     await this.load();
     this.render();
@@ -157,7 +167,26 @@ export class AssetsController {
 
     this.el.querySelector('#asset-add-btn')?.addEventListener('click', () => this.openModal(null));
     this.el.querySelector('#asset-empty-add')?.addEventListener('click', () => this.openModal(null));
-    this.el.querySelector('#asset-book-dep')?.addEventListener('click', () => this.bookDepreciation());
+    const depInfoBtn = this.el.querySelector('#asset-dep-info-btn');
+    const depInfoPop = this.el.querySelector('#asset-dep-info-popover');
+    depInfoBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.depInfoOpen = !this.depInfoOpen;
+      depInfoPop?.classList.toggle('hidden', !this.depInfoOpen);
+      depInfoBtn.setAttribute('aria-expanded', this.depInfoOpen ? 'true' : 'false');
+    });
+    this.el.querySelector('#asset-dep-info-close')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.depInfoOpen = false;
+      depInfoPop?.classList.add('hidden');
+      depInfoBtn?.setAttribute('aria-expanded', 'false');
+    });
+    this.el.querySelector('#asset-book-dep')?.addEventListener('click', () => {
+      this.depInfoOpen = false;
+      depInfoPop?.classList.add('hidden');
+      depInfoBtn?.setAttribute('aria-expanded', 'false');
+      this.bookDepreciation();
+    });
     this.el.querySelectorAll('[data-asset-sort]').forEach(b => {
       b.onclick = () => { this.sortByValue = b.dataset.assetSort === 'val'; this.render(); };
     });
@@ -193,9 +222,32 @@ export class AssetsController {
           ${recon.status === 'underbooked' ? '<p class="text-[11px] text-zinc-500">Hinweis: Im Nebenbuch steht mehr Wert als auf 14xx im Hauptbuch. Prüfe im Journal, ob die Anschaffung auf 1410–1490 gebucht ist.</p>' : ''}
         </div>
         ${recon.status === 'depreciation_due' ? `
-          <button id="asset-book-dep" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-amber-600 hover:bg-amber-500 text-white">
-            Abschreibung buchen (${eur(recon.diff)})
-          </button>
+          <div id="asset-dep-info-wrap" class="relative flex items-center gap-1.5">
+            <button id="asset-book-dep" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-amber-600 hover:bg-amber-500 text-white">
+              Abschreibung buchen (${eur(recon.diff)})
+            </button>
+            <button type="button" id="asset-dep-info-btn" aria-label="Info zur Abschreibung" aria-expanded="${this.depInfoOpen ? 'true' : 'false'}" title="Was passiert beim Buchen?" class="w-7 h-7 rounded-lg border border-zinc-700 bg-zinc-950 hover:bg-zinc-800 text-zinc-400 hover:text-zinc-100 flex items-center justify-center shrink-0 transition-colors">
+              <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="10"/>
+                <line x1="12" y1="16" x2="12" y2="12"/>
+                <line x1="12" y1="8" x2="12.01" y2="8"/>
+              </svg>
+            </button>
+            <div id="asset-dep-info-popover" role="dialog" aria-label="Erläuterung Abschreibung buchen" class="${this.depInfoOpen ? '' : 'hidden '}absolute right-0 top-full mt-2 w-80 max-w-[calc(100vw-2rem)] z-40 bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl p-3.5 text-xs text-zinc-300 space-y-2">
+              <div class="flex items-center justify-between gap-2">
+                <span class="font-medium text-zinc-100">Was passiert beim Buchen?</span>
+                <button type="button" id="asset-dep-info-close" aria-label="Schließen" class="text-zinc-400 hover:text-white leading-none px-1">✕</button>
+              </div>
+              <p class="text-zinc-400 leading-relaxed">
+                Gleicht den Buchwert deiner Sachanlagen im Hauptbuch (<span class="font-mono text-zinc-200">14xx</span>) an den aktuellen Zeitwert im Nebenbuch an.
+              </p>
+              <ul class="space-y-1 text-zinc-400 list-disc pl-4 leading-relaxed">
+                <li><span class="text-zinc-200">Buchungssatz:</span> Soll <span class="font-mono text-zinc-200">4800</span> (Abschreibungen) an Haben <span class="font-mono text-zinc-200">14xx</span> über <span class="font-mono text-amber-300">${eur(recon.diff)}</span>.</li>
+                <li><span class="text-zinc-200">Wirkung:</span> Der Wertverlust erscheint als Aufwand in GuV &amp; Übersicht; der Bilanzwert sinkt auf den Nebenbuch-Stand.</li>
+                <li><span class="text-zinc-200">Bestätigung:</span> Vor dem Buchen öffnet sich ein Dialog mit Datum und exakten Konten.</li>
+              </ul>
+            </div>
+          </div>
         ` : ''}
       </div>`;
   }
