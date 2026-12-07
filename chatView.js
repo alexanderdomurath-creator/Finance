@@ -109,18 +109,12 @@ export class ChatController {
     const wrap = document.createElement('div');
     wrap.id = 'stash-chat-root';
     wrap.innerHTML = `
-      <div id="stash-chat-fab-group" class="hidden fixed bottom-5 right-5 z-[60] flex items-center gap-2.5">
-        <button type="button" id="stash-chat-mic-fab" aria-label="Stash-Chat per Spracheingabe öffnen" title="Spracheingabe starten"
-          class="w-12 h-12 rounded-2xl bg-zinc-900/95 hover:bg-zinc-800 border border-emerald-500/40 text-emerald-400 shadow-xl shadow-black/60 transition transform hover:scale-105 active:scale-95 flex items-center justify-center">
-          ${MIC_ICON_SVG}
-        </button>
-        <button type="button" id="stash-chat-fab" aria-label="Stash-Chat öffnen" title="Stash-Chat"
-          class="w-14 h-14 rounded-2xl bg-gradient-to-br from-emerald-400 to-teal-500 hover:from-emerald-300 hover:to-teal-400 text-zinc-950 shadow-xl shadow-emerald-500/25 transition transform hover:scale-105 active:scale-95 flex items-center justify-center">
-          <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true">
-            <path d="M12 5v14M5 12h14"/>
-          </svg>
-        </button>
-      </div>
+      <button type="button" id="stash-chat-fab" aria-label="Stash-Chat öffnen" title="Stash-Chat"
+        class="hidden fixed bottom-5 right-5 z-[60] w-14 h-14 rounded-2xl bg-gradient-to-br from-emerald-400 to-teal-500 hover:from-emerald-300 hover:to-teal-400 text-zinc-950 shadow-xl shadow-emerald-500/25 transition transform hover:scale-105 active:scale-95 flex items-center justify-center">
+        <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true">
+          <path d="M12 5v14M5 12h14"/>
+        </svg>
+      </button>
 
       <section id="stash-chat-drawer" aria-label="Stash-Chat"
         class="hidden fixed bottom-20 right-3 sm:right-5 z-[60] w-[calc(100vw-1.5rem)] sm:w-[27rem] flex flex-col bg-zinc-900 border border-zinc-800 rounded-2xl shadow-2xl shadow-black/80 overflow-hidden"
@@ -176,14 +170,6 @@ export class ChatController {
     document.body.appendChild(wrap);
 
     document.getElementById('stash-chat-fab').onclick = () => this.toggleOpen();
-    document.getElementById('stash-chat-mic-fab').onclick = () => {
-      if (this.listening) {
-        this.stopVoiceInput(false);
-        return;
-      }
-      if (!this.open) this.toggleOpen(true);
-      this.startVoiceInput({ autoSend: true });
-    };
     document.getElementById('chat-mic').onclick = () => this.toggleVoiceInput({ autoSend: true });
     document.getElementById('chat-btn-close').onclick = () => this.toggleOpen(false);
     document.getElementById('chat-btn-settings').onclick = () => {
@@ -231,16 +217,16 @@ export class ChatController {
   setVisible(visible) {
     this.visible = !!visible;
     this.mount();
-    const fabGroup = document.getElementById('stash-chat-fab-group');
+    const fab = document.getElementById('stash-chat-fab');
     const drawer = document.getElementById('stash-chat-drawer');
     if (!this.visible) {
       this.stopVoiceInput(true);
       this.open = false;
-      fabGroup?.classList.add('hidden');
+      fab?.classList.add('hidden');
       drawer?.classList.add('hidden');
       return;
     }
-    fabGroup?.classList.remove('hidden');
+    fab?.classList.remove('hidden');
     drawer?.classList.toggle('hidden', !this.open);
     this.renderSettings();
     this.renderMessages();
@@ -357,7 +343,6 @@ export class ChatController {
 
   updateVoiceUi() {
     const micBtn = document.getElementById('chat-mic');
-    const micFab = document.getElementById('stash-chat-mic-fab');
     if (micBtn) {
       micBtn.innerHTML = this.listening ? STOP_ICON_SVG : MIC_ICON_SVG;
       micBtn.setAttribute('aria-label', this.listening ? 'Spracheingabe stoppen' : 'Spracheingabe starten');
@@ -365,14 +350,6 @@ export class ChatController {
       micBtn.className = this.listening
         ? 'p-2 rounded-xl bg-rose-600 hover:bg-rose-500 border border-rose-400 text-white animate-pulse transition shrink-0 flex items-center justify-center'
         : 'p-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 hover:text-emerald-400 disabled:opacity-40 disabled:cursor-not-allowed transition shrink-0 flex items-center justify-center';
-    }
-    if (micFab) {
-      micFab.innerHTML = this.listening ? STOP_ICON_SVG : MIC_ICON_SVG;
-      micFab.setAttribute('aria-label', this.listening ? 'Spracheingabe stoppen' : 'Stash-Chat per Spracheingabe öffnen');
-      micFab.title = this.listening ? 'Aufnahme stoppen' : 'Spracheingabe starten';
-      micFab.className = this.listening
-        ? 'w-12 h-12 rounded-2xl bg-rose-600 hover:bg-rose-500 border border-rose-400 text-white shadow-xl shadow-rose-500/30 animate-pulse transition transform hover:scale-105 active:scale-95 flex items-center justify-center'
-        : 'w-12 h-12 rounded-2xl bg-zinc-900/95 hover:bg-zinc-800 border border-emerald-500/40 text-emerald-400 shadow-xl shadow-black/60 transition transform hover:scale-105 active:scale-95 flex items-center justify-center';
     }
     this.updateStatusBar();
   }
