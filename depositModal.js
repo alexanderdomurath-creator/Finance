@@ -1,6 +1,6 @@
 // depositModal.js – Modal zur KI-gestützten Pfanderfassung per Foto (Soll 1320 / Haben 2000)
-import { callWithRetry } from './ledger.js?v=20261207-185';
-import { getAiConfig, AI_DEFAULTS } from './aiSuggest.js?v=20261207-185';
+import { callWithRetry } from './ledger.js?v=20261207-186';
+import { getAiConfig, AI_DEFAULTS } from './aiSuggest.js?v=20261207-186';
 import {
   DEPOSIT_DEBIT_ACCOUNT,
   DEPOSIT_CONTRA_ACCOUNT,
@@ -8,7 +8,7 @@ import {
   resizeImageFile,
   analyzeDepositImage,
   buildDepositDocumentPayload
-} from './deposit.js?v=20261207-185';
+} from './deposit.js?v=20261207-186';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
@@ -164,7 +164,7 @@ export function openDepositModal({ sb, accounts = [], onNotify = () => {}, onBoo
     const count = totalCount();
 
     backdrop.innerHTML = `
-      <div class="bg-zinc-900 border border-zinc-800 rounded-2xl w-full max-w-2xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden">
+      <div class="bg-zinc-900 border border-zinc-800 rounded-2xl w-full max-w-2xl max-h-[calc(100dvh-1.5rem)] sm:max-h-[90dvh] flex flex-col shadow-2xl overflow-hidden">
         <div class="flex items-center justify-between gap-3 px-4 py-3 border-b border-zinc-800 bg-zinc-950/70 shrink-0">
           <div>
             <h2 class="text-base font-semibold text-white">Pfand-Foto erfassen</h2>
@@ -190,7 +190,7 @@ export function openDepositModal({ sb, accounts = [], onNotify = () => {}, onBoo
             <input id="pfand-file-gallery" type="file" accept="image/*" class="hidden">
             ${state.image ? `
               <div class="flex flex-col sm:flex-row items-center gap-3">
-                <img src="${state.image.dataUrl}" alt="Pfand-Vorschau" class="w-full sm:w-40 h-32 object-cover rounded-lg border border-zinc-800 bg-zinc-900">
+                <img src="${state.image.dataUrl}" alt="Pfand-Vorschau" class="w-28 h-28 sm:w-40 sm:h-32 object-cover rounded-lg border border-zinc-800 bg-zinc-900 shrink-0">
                 <div class="flex-1 space-y-2 text-center sm:text-left">
                   <div class="text-xs text-zinc-400">Foto geladen (${state.image.width}×${state.image.height} px)</div>
                   <div class="flex flex-wrap justify-center sm:justify-start gap-2">
@@ -244,16 +244,24 @@ export function openDepositModal({ sb, accounts = [], onNotify = () => {}, onBoo
               ${state.items.length ? state.items.map((it, idx) => {
                 const lineTotal = round2((Number(it.count) || 0) * (Number(it.unit_deposit) || 0));
                 return `
-                  <div class="grid grid-cols-12 gap-1.5 items-center bg-zinc-950 border border-zinc-800 rounded-lg p-2" data-idx="${idx}">
-                    <input type="text" class="pfand-label col-span-12 sm:col-span-5 bg-zinc-900 border border-zinc-800 rounded px-2 py-1 text-xs text-white" value="${esc(it.label)}" placeholder="Bezeichnung">
-                    <div class="col-span-5 sm:col-span-3 flex items-center gap-1">
-                      <button type="button" class="pfand-dec px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-xs text-zinc-200">−</button>
-                      <input type="number" min="0" step="1" class="pfand-count w-full min-w-0 text-center bg-zinc-900 border border-zinc-800 rounded px-1 py-1 text-xs text-white font-mono" value="${esc(it.count)}">
-                      <button type="button" class="pfand-inc px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-xs text-zinc-200">+</button>
+                  <div class="space-y-2 bg-zinc-950 border border-zinc-800 rounded-lg p-2.5" data-idx="${idx}">
+                    <div class="flex items-center gap-2">
+                      <input type="text" class="pfand-label flex-1 min-w-0 bg-zinc-900 border border-zinc-800 rounded px-2 py-1 text-xs text-white" value="${esc(it.label)}" placeholder="Bezeichnung">
+                      <button type="button" class="pfand-del px-1.5 py-1 text-zinc-500 hover:text-red-400 text-xs shrink-0" title="Entfernen">✕</button>
                     </div>
-                    <input type="number" min="0" step="0.01" class="pfand-rate col-span-3 sm:col-span-2 text-right bg-zinc-900 border border-zinc-800 rounded px-1.5 py-1 text-xs text-white font-mono" value="${Number(it.unit_deposit || 0).toFixed(2)}" title="Pfand je Stück (€)">
-                    <div class="col-span-3 sm:col-span-1 text-right font-mono text-xs text-emerald-400 tabular-nums">${eur(lineTotal)}</div>
-                    <button type="button" class="pfand-del col-span-1 text-center text-zinc-500 hover:text-red-400 text-xs" title="Entfernen">✕</button>
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                      <div class="flex items-center gap-1">
+                        <button type="button" class="pfand-dec px-2.5 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-xs text-zinc-200 font-medium">−</button>
+                        <input type="number" min="0" step="1" class="pfand-count w-12 text-center bg-zinc-900 border border-zinc-800 rounded px-1 py-1 text-xs text-white font-mono" value="${esc(it.count)}">
+                        <button type="button" class="pfand-inc px-2.5 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-xs text-zinc-200 font-medium">+</button>
+                      </div>
+                      <div class="flex items-center gap-2">
+                        <span class="text-xs text-zinc-500">×</span>
+                        <input type="number" min="0" step="0.01" class="pfand-rate w-20 text-right bg-zinc-900 border border-zinc-800 rounded px-2 py-1 text-xs text-white font-mono" value="${Number(it.unit_deposit || 0).toFixed(2)}" title="Pfand je Stück (€)">
+                        <span class="text-xs text-zinc-500">€</span>
+                        <span class="font-mono text-xs text-emerald-400 tabular-nums min-w-[4rem] text-right">${eur(lineTotal)}</span>
+                      </div>
+                    </div>
                   </div>
                 `;
               }).join('') : `
