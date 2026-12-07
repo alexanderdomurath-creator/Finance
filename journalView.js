@@ -1142,16 +1142,14 @@ export class JournalController {
   renderSummaryBar() {
     if (!this.documents.length) return '';
     const s = this.computeSummary(this.documents);
-    const hideSal = !!window.FinPrivacy?.isSalaryHidden();
-    const mask = window.FinPrivacy?.MASK || '•••• €';
     const saldoCls = s.sum >= 0 ? 'text-emerald-400' : 'text-rose-400';
     return `
       <div class="mb-2.5 px-3 py-2 rounded-lg bg-zinc-950/70 border border-zinc-800 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs">
         <span class="text-zinc-400 font-medium">Gesamtsumme <span class="text-zinc-500">(${s.activeCount} ${s.activeCount === 1 ? 'Beleg' : 'Belege'})</span></span>
         <div class="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono tabular-nums">
-          <span class="text-zinc-400">Einnahmen <span class="text-emerald-400 font-medium">${hideSal ? mask : this.formatSignedEur(s.inflow)}</span></span>
+          <span class="text-zinc-400">Einnahmen <span class="text-emerald-400 font-medium">${this.formatSignedEur(s.inflow)}</span></span>
           <span class="text-zinc-400">Ausgaben <span class="text-zinc-200 font-medium">${this.formatSignedEur(s.outflow)}</span></span>
-          <span class="text-zinc-300 font-semibold">Saldo <span class="${saldoCls}">${hideSal ? mask : this.formatSignedEur(s.sum)}</span></span>
+          <span class="text-zinc-300 font-semibold">Saldo <span class="${saldoCls}">${this.formatSignedEur(s.sum)}</span></span>
         </div>
       </div>
     `;
@@ -1159,11 +1157,9 @@ export class JournalController {
 
   renderGrandTotalRow() {
     const s = this.computeSummary(this.documents);
-    const hideSal = !!window.FinPrivacy?.isSalaryHidden();
-    const mask = window.FinPrivacy?.MASK || '•••• €';
     const saldoCls = s.sum >= 0 ? 'text-emerald-400' : 'text-rose-400';
     const splitInfo = s.inflow > 0 && s.outflow < 0
-      ? `<span class="hidden sm:inline text-[11px] font-normal text-zinc-400 font-mono tabular-nums">${hideSal ? mask : this.formatSignedEur(s.inflow)} / ${this.formatSignedEur(s.outflow)}</span>`
+      ? `<span class="hidden sm:inline text-[11px] font-normal text-zinc-400 font-mono tabular-nums">${this.formatSignedEur(s.inflow)} / ${this.formatSignedEur(s.outflow)}</span>`
       : '';
     return `
       <div class="px-2.5 py-2.5 bg-zinc-950/90 border-t-2 border-zinc-700 flex items-center justify-between gap-2 text-xs sm:text-sm">
@@ -1173,7 +1169,7 @@ export class JournalController {
         </div>
         <div class="flex items-center gap-3 shrink-0">
           ${splitInfo}
-          <span class="font-mono font-semibold tabular-nums ${saldoCls}">${hideSal ? mask : this.formatSignedEur(s.sum)}</span>
+          <span class="font-mono font-semibold tabular-nums ${saldoCls}">${this.formatSignedEur(s.sum)}</span>
         </div>
       </div>
     `;

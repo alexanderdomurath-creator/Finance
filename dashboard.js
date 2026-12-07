@@ -207,9 +207,9 @@ export class DashboardController {
         </button>` : ''}
 
         <div class="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
-          ${this.tile('Einnahmen', hideSal ? mask : eur(cur.income), 'text-emerald-400', hideSal ? 'ausgeblendet' : this.delta(cur.income, old?.income, true))}
+          ${this.tile('Einnahmen', eur(cur.income), 'text-emerald-400', this.delta(cur.income, old?.income, true))}
           ${this.tile('Ausgaben', eur(cur.expense), 'text-zinc-100', this.delta(cur.expense, old?.expense, false))}
-          ${this.tile('Saldo', hideSal ? mask : (cur.net > 0 ? '+' : '') + eur(cur.net), cur.net >= 0 ? 'text-emerald-400' : 'text-amber-400', hideSal ? 'ausgeblendet' : (cur.savingsRate == null ? 'keine Einnahmen' : `Sparquote ${pct(cur.savingsRate)}`))}
+          ${this.tile('Saldo', (cur.net > 0 ? '+' : '') + eur(cur.net), cur.net >= 0 ? 'text-emerald-400' : 'text-amber-400', cur.savingsRate == null ? 'keine Einnahmen' : `Sparquote ${pct(cur.savingsRate)}`)}
           ${this.tile(showTotalNw ? 'Gesamtvermögen' : 'Nettovermögen', eur(nwDisplay), nwDisplay >= 0 ? 'text-zinc-100' : 'text-amber-400', nwSub)}
         </div>
 
@@ -217,11 +217,11 @@ export class DashboardController {
 
         ${this.collapsibleCard(
           'sec:chart',
-          `<h3 class="font-medium text-zinc-100">${hideSal ? 'Ausgaben je Monat' : 'Einnahmen &amp; Ausgaben je Monat'}</h3>`,
+          '<h3 class="font-medium text-zinc-100">Einnahmen &amp; Ausgaben je Monat</h3>',
           this.chart(series, range),
           {
             rightHtml: `<div class="flex gap-3 text-xs text-zinc-400">
-              ${hideSal ? '' : '<span class="flex items-center gap-1"><i class="inline-block w-2.5 h-2.5 rounded-sm bg-emerald-500"></i>Einnahmen</span>'}
+              <span class="flex items-center gap-1"><i class="inline-block w-2.5 h-2.5 rounded-sm bg-emerald-500"></i>Einnahmen</span>
               <span class="flex items-center gap-1"><i class="inline-block w-2.5 h-2.5 rounded-sm bg-zinc-400"></i>Ausgaben</span>
             </div>`
           }
@@ -464,19 +464,16 @@ export class DashboardController {
   }
 
   chart(series, range) {
-    const hideSal = !!window.FinPrivacy?.isSalaryHidden();
-    const max = Math.max(1, ...series.map(s => hideSal ? s.expense : Math.max(s.income, s.expense)));
+    const max = Math.max(1, ...series.map(s => Math.max(s.income, s.expense)));
     const W = 640, H = 190, pl = 8, pr = 8, pt = 8, pb = 24;
     const bw = (W - pl - pr) / series.length;
     const y = v => pt + (H - pt - pb) * (1 - Math.max(0, v) / max);
     const inRange = m => m >= range.fromMonth && m <= range.toMonth;
     const bars = series.map((s, i) => {
-      const x = pl + i * bw, w = Math.max(2, bw * (hideSal ? 0.56 : 0.34)), o = inRange(s.month) ? 1 : 0.35;
-      const tipLines = hideSal
-        ? `Ausgaben: ${eur(s.expense)}`
-        : `Einnahmen: ${eur(s.income)}||Ausgaben: ${eur(s.expense)}||Saldo: ${(s.net > 0 ? '+' : '') + eur(s.net)}`;
-      const incBar = hideSal ? '' : `<rect x="${(x + bw / 2 - w - 1).toFixed(1)}" y="${y(s.income).toFixed(1)}" width="${w.toFixed(1)}" height="${(H - pb - y(s.income)).toFixed(1)}" rx="2" fill="#10b981"/>`;
-      const expX = hideSal ? (x + (bw - w) / 2) : (x + bw / 2 + 1);
+      const x = pl + i * bw, w = Math.max(2, bw * 0.34), o = inRange(s.month) ? 1 : 0.35;
+      const tipLines = `Einnahmen: ${eur(s.income)}||Ausgaben: ${eur(s.expense)}||Saldo: ${(s.net > 0 ? '+' : '') + eur(s.net)}`;
+      const incBar = `<rect x="${(x + bw / 2 - w - 1).toFixed(1)}" y="${y(s.income).toFixed(1)}" width="${w.toFixed(1)}" height="${(H - pb - y(s.income)).toFixed(1)}" rx="2" fill="#10b981"/>`;
+      const expX = x + bw / 2 + 1;
       return `<g opacity="${o}" class="group/bar cursor-pointer" data-tip-title="${esc(R.monthLabel(s.month))}" data-tip-lines="${esc(tipLines)}" ${tipJournalAttr(monthBounds(s.month))}>
         <rect x="${x.toFixed(1)}" y="${pt}" width="${bw.toFixed(1)}" height="${H - pt - pb}" rx="3" fill="#27272a" class="opacity-0 group-hover/bar:opacity-40 transition-opacity"/>
         ${incBar}
@@ -485,7 +482,7 @@ export class DashboardController {
     }).join('');
     const gridV = [0.5, 1].map(f => `<line x1="${pl}" x2="${W - pr}" y1="${y(max * f).toFixed(1)}" y2="${y(max * f).toFixed(1)}" stroke="#27272a" stroke-dasharray="3 3"/>
       <text x="${W - pr}" y="${(y(max * f) - 3).toFixed(1)}" text-anchor="end" font-size="9" fill="#52525b">${eur0(max * f)}</text>`).join('');
-    const total = series.reduce((a, s) => a + s.expense + (hideSal ? 0 : s.income), 0);
+    const total = series.reduce((a, s) => a + s.expense + s.income, 0);
     return total === 0
       ? '<p class="text-sm text-zinc-500 py-6 text-center">Noch keine Buchungen im Zeitraum.</p>'
       : `<svg viewBox="0 0 ${W} ${H}" class="w-full h-auto" role="img" aria-label="Balkendiagramm Einnahmen und Ausgaben je Monat">${gridV}<line x1="${pl}" x2="${W - pr}" y1="${H - pb}" y2="${H - pb}" stroke="#3f3f46"/>${bars}</svg>`;
@@ -496,7 +493,7 @@ export class DashboardController {
     const N = R.DB_NAMES;
     const hideSal = !!window.FinPrivacy?.isSalaryHidden();
     const mask = window.FinPrivacy?.MASK || '•••• €';
-    const share = v => (!hideSal && cur.income > 0 ? pct(v / cur.income) : '–');
+    const share = v => (cur.income > 0 ? pct(v / cur.income) : '–');
     const prevOf = (v, masked = false) => (masked ? '–' : (old == null || v == null ? '' : eur0(v)));
     const tone = v => (v < 0 ? 'text-amber-400' : 'text-emerald-400');
 
@@ -561,14 +558,14 @@ export class DashboardController {
     return `<div class="overflow-auto"><table class="w-full text-sm">
       <thead><tr class="text-left text-xs text-zinc-500"><th class="pb-1 font-normal"></th><th class="pb-1 px-2 font-normal text-right">Betrag</th><th class="pb-1 px-2 font-normal text-right">% Einn.</th><th class="pb-1 pl-2 font-normal text-right hidden sm:table-cell">Vorperiode</th></tr></thead>
       <tbody>
-      ${blockRows('inc', 'Einnahmen', cur.income, old?.income, cur.incomeByCategory || [], oldIncById, { sub: false, bold: true, toneCls: 'text-emerald-400', masked: hideSal })}
+      ${blockRows('inc', 'Einnahmen', cur.income, old?.income, cur.incomeByCategory || [], oldIncById, { sub: false, bold: true, toneCls: 'text-emerald-400' })}
       ${blockRows('1', '– ' + N[1], cur.db[1], od?.[1], expByLevel(1), oldExpById)}
-      ${row('= DB I', c.db1, oc?.db1, { bold: true, tone: tone(c.db1), masked: hideSal })}
+      ${row('= DB I', c.db1, oc?.db1, { bold: true, tone: tone(c.db1) })}
       ${blockRows('2', '– ' + N[2], cur.db[2], od?.[2], expByLevel(2), oldExpById)}
-      ${row('= DB II', c.db2, oc?.db2, { bold: true, tone: tone(c.db2), masked: hideSal })}
+      ${row('= DB II', c.db2, oc?.db2, { bold: true, tone: tone(c.db2) })}
       ${blockRows('3', '– ' + N[3], cur.db[3], od?.[3], expByLevel(3), oldExpById)}
       ${cur.db[0] ? blockRows('0', '– ' + N[0] + ' (z. B. ungeklärt 4990)', cur.db[0], od?.[0], expByLevel(0), oldExpById) : ''}
-      ${row('= Rest (Saldo)', c.rest, oc?.rest, { bold: true, tone: tone(c.rest), masked: hideSal })}
+      ${row('= Rest (Saldo)', c.rest, oc?.rest, { bold: true, tone: tone(c.rest) })}
       </tbody></table></div>
       <p class="text-xs text-zinc-500 mt-2">Klick auf einen Block zeigt alle enthaltenen Kostenarten. Die Stufe einer Kostenart ist je Konto hinterlegt (je Konto in report.js; sonst DB II). Einnahmen nur aus Ertragskonten, Umbuchungen zählen nicht.</p>`;
   }
@@ -1182,12 +1179,16 @@ export class DashboardController {
             ${this.tile('Auszahlung (Netto)', eur(sum.netPayout), 'text-emerald-400', sum.netStatutory > 0 && Math.abs(sum.netToPayoutDiff) >= 0.01 ? `Ges. Netto ${eur0(sum.netStatutory)} (${sum.netToPayoutDiff >= 0 ? '+' : ''}${eur0(sum.netToPayoutDiff)})` : `${sum.netRate.toFixed(1).replace('.', ',')} % Netto-Quote`)}
           </div>
 
-          ${sum.grossTotal > 0 ? `
+          ${sum.grossTotal > 0 ? (() => {
+            const statNet = sum.netStatutory > 0 ? sum.netStatutory : sum.netPayout;
+            const barTotal = Math.max(sum.grossTotal, statNet + sum.totalSv + sum.totalTaxes, 1);
+            const netLbl = sum.netStatutory > 0 ? 'Ges. Netto' : 'Netto';
+            return `
           <div class="space-y-2">
             <div class="h-3 w-full rounded-full overflow-hidden bg-zinc-950 border border-zinc-800 flex">
-              <div class="bg-emerald-500 h-full" style="width:${Math.max(0, (sum.netPayout / sum.grossTotal) * 100).toFixed(1)}%" title="Netto ${eur(sum.netPayout)}"></div>
-              <div class="bg-sky-400 h-full" style="width:${Math.max(0, (sum.totalSv / sum.grossTotal) * 100).toFixed(1)}%" title="SV ${eur(sum.totalSv)}"></div>
-              <div class="bg-amber-400 h-full" style="width:${Math.max(0, (sum.totalTaxes / sum.grossTotal) * 100).toFixed(1)}%" title="Steuern ${eur(sum.totalTaxes)}"></div>
+              <div class="bg-emerald-500 h-full" style="width:${Math.max(0, (statNet / barTotal) * 100).toFixed(1)}%" title="${netLbl} ${eur(statNet)} / Brutto ${eur(sum.grossTotal)}"></div>
+              <div class="bg-sky-400 h-full" style="width:${Math.max(0, (sum.totalSv / barTotal) * 100).toFixed(1)}%" title="SV ${eur(sum.totalSv)} / Brutto ${eur(sum.grossTotal)}"></div>
+              <div class="bg-amber-400 h-full" style="width:${Math.max(0, (sum.totalTaxes / barTotal) * 100).toFixed(1)}%" title="Steuern ${eur(sum.totalTaxes)} / Brutto ${eur(sum.grossTotal)}"></div>
             </div>
             <div class="grid sm:grid-cols-2 gap-x-6 gap-y-1 text-xs pt-1">
               <div class="flex justify-between py-1 border-b border-zinc-800/70"><span class="text-zinc-400">Grundgehalt</span><span class="font-mono text-zinc-200">${eur(sum.grossBase)}</span></div>
@@ -1212,7 +1213,7 @@ export class DashboardController {
                     sum.otherAdditions > 0 ? `<div class="flex justify-between text-zinc-400"><span>Zuschüsse / Erstattungen</span><span class="font-mono text-emerald-300">+${eur(sum.otherAdditions)}</span></div>` : ''
                   ].join('')}
             </div>` : ''}
-          </div>` : ''}
+          </div>`; })() : ''}
 
           ${trendMonths.length > 1 ? `<div><div class="text-xs text-zinc-400 mb-2">Brutto-Netto-Verlauf (${trendMonths.length} Monate)</div>${this.payslipChart(trendMonths)}</div>` : ''}
         </div>`;
@@ -1235,7 +1236,11 @@ export class DashboardController {
 
   payslipChart(byMonth) {
     if (!byMonth || !byMonth.length) return '';
-    const max = Math.max(1, ...byMonth.map(m => Math.max(m.grossTotal, m.netPayout)));
+    const max = Math.max(1, ...byMonth.map(m => {
+      const statNet = m.netStatutory > 0 ? m.netStatutory : m.netPayout;
+      const stacked = Math.max(0, statNet) + Math.max(0, m.totalSv) + Math.max(0, m.totalTaxes);
+      return Math.max(m.grossTotal, m.netPayout, stacked);
+    }));
     const W = 680, H = 140, padL = 46, padB = 22, padT = 8;
     const plotW = W - padL - 8, plotH = H - padB - padT;
     const step = plotW / byMonth.length;
@@ -1257,10 +1262,12 @@ export class DashboardController {
       const yPayout = padT + plotH - hPayout;
       const payslipId = m.payslipDocId || m.payoutDocId || m.docId || '';
       const payoutId = m.payoutDocId || m.payslipDocId || m.docId || '';
+      const grossLine = m.grossTotal > 0 ? `Gesamt-Brutto: ${eur(m.grossTotal)}` : '';
       const segAttrs = (titleLabel, amount, targetId, actionLabel) => {
         const cls = targetId ? 'cursor-pointer hover:opacity-80 transition-opacity' : 'cursor-default';
         const docAttr = targetId ? ` data-tip-doc-id="${esc(targetId)}" data-tip-doc-label="${esc(actionLabel)}"` : '';
-        return `class="${cls}" data-tip-title="${esc(`${m.period} · ${titleLabel}`)}" data-tip-lines="${esc(eur(amount))}"${docAttr}`;
+        const lines = [eur(amount), grossLine].filter(Boolean).join('||');
+        return `class="${cls}" data-tip-title="${esc(`${m.period} · ${titleLabel}`)}" data-tip-lines="${esc(lines)}"${docAttr}`;
       };
       return `<g>
         <rect x="${x1.toFixed(1)}" y="${yNet.toFixed(1)}" width="${barW.toFixed(1)}" height="${hNet.toFixed(1)}" rx="1.5" fill="#10b981" ${segAttrs(m.netStatutory > 0 ? 'Ges. Netto' : 'Netto', statNet, payslipId, 'Gehaltsabrechnungsbeleg →')}/>

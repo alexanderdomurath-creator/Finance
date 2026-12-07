@@ -289,8 +289,8 @@ export class StatementsController {
             <div class="flex items-center justify-between border-b border-zinc-800 pb-1.5">
               <h3 class="text-sm font-semibold text-emerald-300">Erträge</h3>
               <div class="flex items-center gap-4 text-sm font-mono tabular-nums">
-                <span class="font-semibold text-emerald-300">${esc(window.FinPrivacy?.isSalaryHidden() ? (window.FinPrivacy?.MASK || '•••• €') : eur(pnl.incomeTotal))}</span>
-                ${prevPnl ? `<span class="text-xs text-zinc-400 hidden sm:inline">Vorperiode: ${esc(window.FinPrivacy?.isSalaryHidden() ? (window.FinPrivacy?.MASK || '•••• €') : eur(prevPnl.incomeTotal))}${window.FinPrivacy?.isSalaryHidden() ? '' : ` (${deltaHtml(pnl.incomeTotal, prevPnl.incomeTotal)})`}</span>` : ''}
+                <span class="font-semibold text-emerald-300">${esc(eur(pnl.incomeTotal))}</span>
+                ${prevPnl ? `<span class="text-xs text-zinc-400 hidden sm:inline">Vorperiode: ${esc(eur(prevPnl.incomeTotal))} (${deltaHtml(pnl.incomeTotal, prevPnl.incomeTotal)})</span>` : ''}
               </div>
             </div>
             ${this.renderGroupList(pnl.incomeGroups, prevIncMap, { creditNature: true, range, emptyText: 'Keine Erträge im Zeitraum.' })}
@@ -310,8 +310,8 @@ export class StatementsController {
           <div class="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-zinc-700 text-sm font-semibold">
             <span>Periodenergebnis (Überschuss / Fehlbetrag)</span>
             <div class="flex items-center gap-4 font-mono tabular-nums">
-              <span class="${pnl.netResult >= 0 ? 'text-emerald-300' : 'text-rose-300'}">${esc(window.FinPrivacy?.isSalaryHidden() ? (window.FinPrivacy?.MASK || '•••• €') : eur(pnl.netResult))}</span>
-              ${prevPnl ? `<span class="text-xs font-normal text-zinc-400 hidden sm:inline">Vorperiode: ${esc(window.FinPrivacy?.isSalaryHidden() ? (window.FinPrivacy?.MASK || '•••• €') : eur(prevPnl.netResult))}${window.FinPrivacy?.isSalaryHidden() ? '' : ` (${deltaHtml(pnl.netResult, prevPnl.netResult)})`}</span>` : ''}
+              <span class="${pnl.netResult >= 0 ? 'text-emerald-300' : 'text-rose-300'}">${esc(eur(pnl.netResult))}</span>
+              ${prevPnl ? `<span class="text-xs font-normal text-zinc-400 hidden sm:inline">Vorperiode: ${esc(eur(prevPnl.netResult))} (${deltaHtml(pnl.netResult, prevPnl.netResult)})</span>` : ''}
             </div>
           </div>
         </div>
