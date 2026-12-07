@@ -338,10 +338,10 @@ export class DashboardController {
       }
       const docId = g.dataset.tipDocId || '';
       const hasAction = Boolean(jSpec || docId);
-      const actionLabel = docId ? 'Beleg &amp; Positionen öffnen →' : 'Belege im Belegjournal →';
+      const actionLabel = g.dataset.tipDocLabel || (docId ? 'Beleg &amp; Positionen öffnen →' : 'Belege im Belegjournal →');
       tip.innerHTML = `<div class="font-medium text-zinc-200 mb-0.5">${esc(title)}</div>` +
         lines.map(l => `<div class="font-mono text-[11px] text-zinc-300">${esc(l)}</div>`).join('') +
-        (hasAction ? `<button type="button" data-tip-go class="mt-1.5 pt-1 border-t border-zinc-800 w-full text-left text-[11px] text-emerald-400 hover:text-emerald-300 underline font-medium cursor-pointer">${actionLabel}</button>` : '');
+        (hasAction ? `<button type="button" data-tip-go class="mt-1.5 pt-1 border-t border-zinc-800 w-full text-left text-[11px] text-emerald-400 hover:text-emerald-300 underline font-medium cursor-pointer">${esc(actionLabel)}</button>` : '');
       if (hasAction) {
         tip.querySelector('[data-tip-go]')?.addEventListener('click', (e) => {
           e.preventDefault();
@@ -1114,38 +1114,44 @@ export class DashboardController {
     const allSum = PS.summarizePayslips(this.payslips, null);
     const activeDocIds = new Set((this.docs || []).map(d => String(d.id)));
     let inflows = null;
-    const resolvePayslipDocId = (p) => {
-      if (!p) return null;
-      if (p.matched_document_id && activeDocIds.has(String(p.matched_document_id))) {
-        return String(p.matched_document_id);
-      }
-      if (!PS.matchPayslipToDocuments || !this.docs?.length) return null;
-      if (!inflows) {
-        inflows = [];
-        for (const d of this.docs) {
-          const items = d.fin_document_items || [];
-          const bankItem = items.find(it => PAYMENT_ID.test(String(it.account_id || '')) && Number(it.amount) > 0);
-          if (!bankItem) continue;
-          const catItem = items.find(it => String(it.account_id || '') === '3000') || items.find(it => it !== bankItem);
-          inflows.push({
-            id: d.id,
-            posting_date: d.posting_date,
-            amount: Number(bankItem.amount),
-            text: d.fin_merchants?.name || '',
-            account_id: bankItem.account_id,
-            category_account_id: catItem ? catItem.account_id : ''
-          });
+    const resolvePayslipDocs = (p) => {
+      if (!p) return { payslipDocId: null, payoutDocId: null };
+      const payslipDocId = p.matched_document_id && activeDocIds.has(String(p.matched_document_id))
+        ? String(p.matched_document_id)
+        : null;
+      let payoutDocId = null;
+      if (PS.matchPayslipToDocuments && this.docs?.length) {
+        if (!inflows) {
+          inflows = [];
+          for (const d of this.docs) {
+            const items = d.fin_document_items || [];
+            const bankItem = items.find(it => PAYMENT_ID.test(String(it.account_id || '')) && Number(it.amount) > 0);
+            if (!bankItem) continue;
+            const catItem = items.find(it => String(it.account_id || '') === '3000') || items.find(it => it !== bankItem);
+            inflows.push({
+              id: d.id,
+              posting_date: d.posting_date,
+              amount: Number(bankItem.amount),
+              text: d.fin_merchants?.name || '',
+              account_id: bankItem.account_id,
+              category_account_id: catItem ? catItem.account_id : ''
+            });
+          }
+        }
+        const match = PS.matchPayslipToDocuments(p, inflows);
+        if (match?.matched && Math.abs(match.amtDiff || 0) <= 0.01) {
+          payoutDocId = String(match.matched.id);
         }
       }
-      const match = PS.matchPayslipToDocuments(p, inflows);
-      return match?.matched && Math.abs(match.amtDiff || 0) <= 0.01 ? String(match.matched.id) : null;
+      return { payslipDocId, payoutDocId };
     };
     const payslipById = new Map(this.payslips.filter(p => p?.id).map(p => [String(p.id), p]));
     const trendMonths = allSum.byMonth.slice(-12).map(m => {
       const p = (m.payslipId && payslipById.get(String(m.payslipId)))
         || this.payslips.find(x => x.period === m.period)
         || null;
-      return { ...m, docId: resolvePayslipDocId(p) };
+      const { payslipDocId, payoutDocId } = resolvePayslipDocs(p);
+      return { ...m, payslipDocId, payoutDocId, docId: payslipDocId || payoutDocId };
     });
     const inRangePayslips = this.payslips.filter((p) => {
       if (!p || !p.period) return false;
@@ -1249,22 +1255,19 @@ export class DashboardController {
       const ySv = yNet - hSv;
       const yTax = ySv - hTax;
       const yPayout = padT + plotH - hPayout;
-      const tipLines = [
-        `Brutto:     ${eur(m.grossTotal)}`,
-        ...(m.netStatutory > 0 ? [`Ges. Netto: ${eur(m.netStatutory)}`] : []),
-        `Auszahlung: ${eur(m.netPayout)}`,
-        `SV:         ${eur(m.totalSv)}`,
-        `Steuern:    ${eur(m.totalTaxes)}`
-      ].join('||');
-      const docAttr = m.docId ? ` data-tip-doc-id="${esc(m.docId)}"` : '';
-      const cls = m.docId ? 'group/bar cursor-pointer' : 'cursor-pointer';
-      return `<g class="${cls}" data-tip-title="${esc(m.period)}" data-tip-lines="${esc(tipLines)}"${docAttr}>
-        <rect x="${(padL + i * step).toFixed(1)}" y="${padT}" width="${step.toFixed(1)}" height="${plotH}" fill="transparent"/>
-        <rect x="${x1.toFixed(1)}" y="${yNet.toFixed(1)}" width="${barW.toFixed(1)}" height="${hNet.toFixed(1)}" rx="1.5" fill="#10b981"/>
-        <rect x="${x1.toFixed(1)}" y="${ySv.toFixed(1)}" width="${barW.toFixed(1)}" height="${hSv.toFixed(1)}" fill="#38bdf8"/>
-        <rect x="${x1.toFixed(1)}" y="${yTax.toFixed(1)}" width="${barW.toFixed(1)}" height="${hTax.toFixed(1)}" rx="1.5" fill="#fbbf24"/>
-        <rect x="${x2.toFixed(1)}" y="${yPayout.toFixed(1)}" width="${barW.toFixed(1)}" height="${hPayout.toFixed(1)}" rx="1.5" fill="#a78bfa"/>
-        <text x="${(x1 + groupW / 2).toFixed(1)}" y="${H - 6}" text-anchor="middle" fill="#71717a" font-size="9">${esc(m.period.slice(2))}</text>
+      const payslipId = m.payslipDocId || m.payoutDocId || m.docId || '';
+      const payoutId = m.payoutDocId || m.payslipDocId || m.docId || '';
+      const segAttrs = (titleLabel, amount, targetId, actionLabel) => {
+        const cls = targetId ? 'cursor-pointer hover:opacity-80 transition-opacity' : 'cursor-default';
+        const docAttr = targetId ? ` data-tip-doc-id="${esc(targetId)}" data-tip-doc-label="${esc(actionLabel)}"` : '';
+        return `class="${cls}" data-tip-title="${esc(`${m.period} · ${titleLabel}`)}" data-tip-lines="${esc(eur(amount))}"${docAttr}`;
+      };
+      return `<g>
+        <rect x="${x1.toFixed(1)}" y="${yNet.toFixed(1)}" width="${barW.toFixed(1)}" height="${hNet.toFixed(1)}" rx="1.5" fill="#10b981" ${segAttrs(m.netStatutory > 0 ? 'Ges. Netto' : 'Netto', statNet, payslipId, 'Gehaltsabrechnungsbeleg →')}/>
+        <rect x="${x1.toFixed(1)}" y="${ySv.toFixed(1)}" width="${barW.toFixed(1)}" height="${hSv.toFixed(1)}" fill="#38bdf8" ${segAttrs('Sozialabgaben', m.totalSv, payslipId, 'Gehaltsabrechnungsbeleg →')}/>
+        <rect x="${x1.toFixed(1)}" y="${yTax.toFixed(1)}" width="${barW.toFixed(1)}" height="${hTax.toFixed(1)}" rx="1.5" fill="#fbbf24" ${segAttrs('Steuern', m.totalTaxes, payslipId, 'Gehaltsabrechnungsbeleg →')}/>
+        <rect x="${x2.toFixed(1)}" y="${yPayout.toFixed(1)}" width="${barW.toFixed(1)}" height="${hPayout.toFixed(1)}" rx="1.5" fill="#a78bfa" ${segAttrs('Auszahlung', m.netPayout, payoutId, 'Auszahlungsbeleg →')}/>
+        <text x="${(x1 + groupW / 2).toFixed(1)}" y="${H - 6}" text-anchor="middle" fill="#71717a" font-size="9" class="pointer-events-none">${esc(m.period.slice(2))}</text>
       </g>`;
     }).join('');
 
