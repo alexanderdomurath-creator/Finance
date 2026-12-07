@@ -1,7 +1,7 @@
 // carbonView.js – Tab „CO₂e“: CO₂-Cockpit (Sektor, Kostenträger, Status, Quelle, Verlauf), Rechner & Ledger
-import { confirmDialog } from './confirmDialog.js?v=20261207-213';
-import { makePicker, closePicker } from './picker.js?v=20261207-213';
-import { carbonCardMixins, SOURCE_BADGES } from './carbonCards.js?v=20261207-213';
+import { confirmDialog } from './confirmDialog.js?v=20261207-215';
+import { makePicker, closePicker } from './picker.js?v=20261207-215';
+import { carbonCardMixins, SOURCE_BADGES } from './carbonCards.js?v=20261207-215';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const numFmt = (n, d = 1) => Number(n || 0).toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -81,6 +81,15 @@ export class CarbonController {
     this.reconcileId = null;
     this.detailId = null;
     this.editId = null;
+    this.budgetInfoOpen = false;
+    document.addEventListener('click', (e) => {
+      if (!this.budgetInfoOpen || !this.container) return;
+      if (!e.target.closest('#c-budget-info-wrap')) {
+        this.budgetInfoOpen = false;
+        this.container.querySelector('#c-budget-info-popover')?.classList.add('hidden');
+        this.container.querySelector('#c-budget-info-btn')?.setAttribute('aria-expanded', 'false');
+      }
+    });
 
     try { this.collapsed = new Set(JSON.parse(localStorage.getItem(COLLAPSED_STORAGE_KEY) || '[]')); }
     catch { this.collapsed = new Set(); }
@@ -88,6 +97,7 @@ export class CarbonController {
 
   async init(containerEl) {
     this.container = containerEl;
+    this.budgetInfoOpen = false;
     containerEl.innerHTML = `<div class="text-sm text-zinc-400">Lade CO₂e-Daten…</div>`;
     await this.load();
     this.render();
@@ -148,7 +158,7 @@ export class CarbonController {
 
   collapsibleCard(key, titleHtml, bodyHtml, { rightHtml = '', cardClass = CARD } = {}) {
     return `<details data-c-sec-key="${esc(key)}" ${this.isOpen(key) ? 'open' : ''} class="group/sec ${cardClass}">
-      <summary class="list-none [&::-webkit-details-marker]:hidden cursor-pointer select-none flex flex-wrap items-center justify-between gap-2">
+      <summary class="relative list-none [&::-webkit-details-marker]:hidden cursor-pointer select-none flex flex-wrap items-center justify-between gap-2">
         <div class="flex items-center gap-2 min-w-0">
           <span class="text-zinc-500 group-open/sec:rotate-90 transition-transform inline-block text-sm leading-none">›</span>
           ${titleHtml}
@@ -239,6 +249,8 @@ export class CarbonController {
     const annualScale = this.kind === 'month' ? 1 / 12 : this.kind === 'quarter' ? 0.25 : 1;
     const deRefTons = C.DE_AVG_TONS * annualScale;
     const targetRefTons = C.TARGET_15C_TONS * annualScale;
+    const monthlyBudgetKg = Math.round((C.TARGET_15C_TONS * 1000) / 12);
+    const deMonthlyKg = Math.round((C.DE_AVG_TONS * 1000) / 12);
     const pctDe = deRefTons > 0 ? Math.min(100, Math.round((sum.netTons / deRefTons) * 100)) : 0;
 
     const coById = new Map(this.costObjects.map(c => [c.id, c]));
@@ -307,12 +319,36 @@ export class CarbonController {
           '<h3 class="font-medium text-zinc-100">CO₂e-Verlauf je Monat</h3>',
           this.renderChart(series, range),
           {
-            rightHtml: `<div class="flex flex-wrap items-center gap-3 text-xs">
-              <div class="flex bg-zinc-950 p-0.5 rounded-lg border border-zinc-800" onclick="event.stopPropagation()">
+            rightHtml: `<div class="flex flex-wrap items-center gap-3 text-xs" onclick="event.stopPropagation()">
+              <div class="flex bg-zinc-950 p-0.5 rounded-lg border border-zinc-800">
                 <button type="button" data-c-chartmode="sector" class="px-2 py-0.5 rounded ${this.chartMode === 'sector' ? SEG_ON : SEG_OFF}">Sektoren</button>
                 <button type="button" data-c-chartmode="status" class="px-2 py-0.5 rounded ${this.chartMode === 'status' ? SEG_ON : SEG_OFF}">Status</button>
               </div>
               ${this.renderChartLegend()}
+              <div id="c-budget-info-wrap" class="sm:relative flex items-center">
+                <button type="button" id="c-budget-info-btn" aria-label="Info zur 1,5°-Ziel-Linie" aria-expanded="${this.budgetInfoOpen ? 'true' : 'false'}" title="Was bedeutet die 1,5°-Markierung?" class="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-zinc-700 bg-zinc-950 hover:bg-zinc-800 text-emerald-400 hover:text-emerald-300 transition-colors">
+                  <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="10"/>
+                    <line x1="12" y1="16" x2="12" y2="12"/>
+                    <line x1="12" y1="8" x2="12.01" y2="8"/>
+                  </svg>
+                  <span>1,5°-Ziel</span>
+                </button>
+                <div id="c-budget-info-popover" role="dialog" aria-label="Erläuterung 1,5°-Ziel" class="${this.budgetInfoOpen ? '' : 'hidden '}absolute left-0 right-0 sm:left-auto sm:right-0 top-full mt-2 sm:w-80 z-40 bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl p-3.5 text-xs text-zinc-300 space-y-2 cursor-default select-text">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="font-medium text-zinc-100">Was bedeutet das 1,5°-Ziel?</span>
+                    <button type="button" id="c-budget-info-close" aria-label="Schließen" class="text-zinc-400 hover:text-white leading-none px-1">✕</button>
+                  </div>
+                  <p class="text-zinc-400 leading-relaxed">
+                    Die gestrichelte grüne Linie markiert das persönliche Monatsbudget von <span class="font-mono text-emerald-400">~${monthlyBudgetKg} kg CO₂e/Monat</span> (<span class="font-mono text-zinc-200">${numFmt(C.TARGET_15C_TONS, 1)} t/Jahr</span>).
+                  </p>
+                  <ul class="space-y-1 text-zinc-400 list-disc pl-4 leading-relaxed">
+                    <li><span class="text-zinc-200">Richtwert:</span> Entspricht dem global verträglichen Pro-Kopf-Budget pro Jahr, um die Erderwärmung auf 1,5 °C zu begrenzen.</li>
+                    <li><span class="text-zinc-200">Einordnung:</span> Balken unter der Linie liegen im Zielbereich; der deutsche Durchschnitt liegt zum Vergleich bei <span class="font-mono text-zinc-200">${numFmt(C.DE_AVG_TONS, 1)} t/Jahr</span> (~${deMonthlyKg} kg/Monat).</li>
+                    <li><span class="text-zinc-200">Einzelmonate:</span> Spitzen (z. B. Flüge oder Heizung) sind normal – entscheidend ist der Jahresschnitt.</li>
+                  </ul>
+                </div>
+              </div>
             </div>`
           }
         )}
@@ -891,6 +927,23 @@ export class CarbonController {
     });
     this.container.querySelectorAll('[data-c-chartmode]').forEach(b => {
       b.onclick = () => { this.chartMode = b.dataset.cChartmode; this.render(); };
+    });
+
+    const budgetInfoBtn = this.container.querySelector('#c-budget-info-btn');
+    const budgetInfoPop = this.container.querySelector('#c-budget-info-popover');
+    budgetInfoBtn?.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.budgetInfoOpen = !this.budgetInfoOpen;
+      budgetInfoPop?.classList.toggle('hidden', !this.budgetInfoOpen);
+      budgetInfoBtn.setAttribute('aria-expanded', this.budgetInfoOpen ? 'true' : 'false');
+    });
+    this.container.querySelector('#c-budget-info-close')?.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.budgetInfoOpen = false;
+      budgetInfoPop?.classList.add('hidden');
+      budgetInfoBtn?.setAttribute('aria-expanded', 'false');
     });
 
     this.container.querySelector('#c-reset-filters')?.addEventListener('click', () => this.resetFilters());

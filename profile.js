@@ -1,6 +1,6 @@
 // profile.js – Zentrales Benutzerprofil in Supabase (user_profiles) mit localStorage-Cache/Fallback.
-import { callWithRetry } from './ledger.js?v=20261207-213';
-import { AI_DEFAULTS, getAiConfig, setAiConfig, clearAiConfig } from './aiSuggest.js?v=20261207-213';
+import { callWithRetry } from './ledger.js?v=20261207-215';
+import { AI_DEFAULTS, getAiConfig, setAiConfig, clearAiConfig } from './aiSuggest.js?v=20261207-215';
 
 let profileState = { loaded: false, available: true, userId: null };
 

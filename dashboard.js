@@ -1,5 +1,5 @@
 // dashboard.js – Dashboard & Reporting für Stash (liest nur, bucht nichts). Rechenlogik: report.js (window.FinReport).
-import { showDrilldown } from './drilldown.js?v=20261207-213';
+import { showDrilldown } from './drilldown.js?v=20261207-215';
 const R = window.FinReport;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
@@ -7,9 +7,9 @@ const eur0 = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', cu
 const pct = n => (n * 100).toLocaleString('de-DE', { maximumFractionDigits: 0 }) + ' %';
 const pct1 = n => (n * 100).toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' %';
 const ACC_COLORS = ['#38bdf8', '#f59e0b', '#a78bfa', '#fb7185', '#22d3ee', '#fb923c', '#818cf8', '#94a3b8'];
-const CARD = 'bg-zinc-900 border border-zinc-800 rounded-xl p-4';
-const TILE = 'bg-zinc-950 border border-zinc-800 rounded-lg p-3';
-const SEG_ON = 'bg-emerald-600 text-white', SEG_OFF = 'text-zinc-400 hover:text-white';
+const CARD = 'stash-card rounded-2xl p-4';
+const TILE = 'bg-zinc-950 border border-zinc-800 rounded-xl p-3';
+const SEG_ON = 'stash-brand-grad font-semibold', SEG_OFF = 'text-zinc-400 hover:text-zinc-200';
 const KINDS = [['month', 'Monat'], ['quarter', 'Quartal'], ['year', 'Jahr'], ['last12', '12 Monate'], ['all', 'Gesamt']];
 const PAYMENT_ID = /^(10|11|12|21)\d{2}$/;
 
@@ -221,8 +221,8 @@ export class DashboardController {
           this.chart(series, range),
           {
             rightHtml: `<div class="flex gap-3 text-xs text-zinc-400">
-              <span class="flex items-center gap-1"><i class="inline-block w-2.5 h-2.5 rounded-sm bg-emerald-500"></i>Einnahmen</span>
-              <span class="flex items-center gap-1"><i class="inline-block w-2.5 h-2.5 rounded-sm bg-zinc-400"></i>Ausgaben</span>
+              <span class="flex items-center gap-1.5"><i class="inline-block w-2.5 h-2.5 rounded-sm stash-brand-grad"></i>Einnahmen</span>
+              <span class="flex items-center gap-1.5"><i class="inline-block w-2.5 h-2.5 rounded-sm" style="background-color:var(--text-muted)"></i>Ausgaben</span>
             </div>`
           }
         )}
@@ -472,20 +472,21 @@ export class DashboardController {
     const bars = series.map((s, i) => {
       const x = pl + i * bw, w = Math.max(2, bw * 0.34), o = inRange(s.month) ? 1 : 0.35;
       const tipLines = `Einnahmen: ${eur(s.income)}||Ausgaben: ${eur(s.expense)}||Saldo: ${(s.net > 0 ? '+' : '') + eur(s.net)}`;
-      const incBar = `<rect x="${(x + bw / 2 - w - 1).toFixed(1)}" y="${y(s.income).toFixed(1)}" width="${w.toFixed(1)}" height="${(H - pb - y(s.income)).toFixed(1)}" rx="2" fill="#10b981"/>`;
+      const incBar = `<rect x="${(x + bw / 2 - w - 1).toFixed(1)}" y="${y(s.income).toFixed(1)}" width="${w.toFixed(1)}" height="${(H - pb - y(s.income)).toFixed(1)}" rx="2.5" fill="url(#stash-chart-inc)"/>`;
       const expX = x + bw / 2 + 1;
       return `<g opacity="${o}" class="group/bar cursor-pointer" data-tip-title="${esc(R.monthLabel(s.month))}" data-tip-lines="${esc(tipLines)}" ${tipJournalAttr(monthBounds(s.month))}>
-        <rect x="${x.toFixed(1)}" y="${pt}" width="${bw.toFixed(1)}" height="${H - pt - pb}" rx="3" fill="#27272a" class="opacity-0 group-hover/bar:opacity-40 transition-opacity"/>
+        <rect x="${x.toFixed(1)}" y="${pt}" width="${bw.toFixed(1)}" height="${H - pt - pb}" rx="4" fill="var(--card-hover)" class="opacity-0 group-hover/bar:opacity-70 transition-opacity"/>
         ${incBar}
-        <rect x="${expX.toFixed(1)}" y="${y(s.expense).toFixed(1)}" width="${w.toFixed(1)}" height="${(H - pb - y(s.expense)).toFixed(1)}" rx="2" fill="#a1a1aa"/>
-        <text x="${(x + bw / 2).toFixed(1)}" y="${H - 8}" text-anchor="middle" font-size="${series.length > 18 ? 8 : 10}" fill="#71717a">${R.monthShort(s.month)}${s.month.endsWith('-01') || i === 0 ? ' ' + s.month.slice(2, 4) : ''}</text></g>`;
+        <rect x="${expX.toFixed(1)}" y="${y(s.expense).toFixed(1)}" width="${w.toFixed(1)}" height="${(H - pb - y(s.expense)).toFixed(1)}" rx="2.5" fill="var(--text-muted)"/>
+        <text x="${(x + bw / 2).toFixed(1)}" y="${H - 8}" text-anchor="middle" font-size="${series.length > 18 ? 8 : 10}" fill="var(--text-dim)">${R.monthShort(s.month)}${s.month.endsWith('-01') || i === 0 ? ' ' + s.month.slice(2, 4) : ''}</text></g>`;
     }).join('');
-    const gridV = [0.5, 1].map(f => `<line x1="${pl}" x2="${W - pr}" y1="${y(max * f).toFixed(1)}" y2="${y(max * f).toFixed(1)}" stroke="#27272a" stroke-dasharray="3 3"/>
-      <text x="${W - pr}" y="${(y(max * f) - 3).toFixed(1)}" text-anchor="end" font-size="9" fill="#52525b">${eur0(max * f)}</text>`).join('');
+    const gridV = [0.5, 1].map(f => `<line x1="${pl}" x2="${W - pr}" y1="${y(max * f).toFixed(1)}" y2="${y(max * f).toFixed(1)}" stroke="var(--border)" stroke-dasharray="3 3"/>
+      <text x="${W - pr}" y="${(y(max * f) - 3).toFixed(1)}" text-anchor="end" font-size="9" fill="var(--text-dim)">${eur0(max * f)}</text>`).join('');
+    const defs = `<defs><linearGradient id="stash-chart-inc" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#34D399"/><stop offset="50%" stop-color="#2DD4BF"/><stop offset="100%" stop-color="#22D3EE"/></linearGradient></defs>`;
     const total = series.reduce((a, s) => a + s.expense + s.income, 0);
     return total === 0
       ? '<p class="text-sm text-zinc-500 py-6 text-center">Noch keine Buchungen im Zeitraum.</p>'
-      : `<svg viewBox="0 0 ${W} ${H}" class="w-full h-auto" role="img" aria-label="Balkendiagramm Einnahmen und Ausgaben je Monat">${gridV}<line x1="${pl}" x2="${W - pr}" y1="${H - pb}" y2="${H - pb}" stroke="#3f3f46"/>${bars}</svg>`;
+      : `<svg viewBox="0 0 ${W} ${H}" class="w-full h-auto" role="img" aria-label="Balkendiagramm Einnahmen und Ausgaben je Monat">${defs}${gridV}<line x1="${pl}" x2="${W - pr}" y1="${H - pb}" y2="${H - pb}" stroke="var(--border-strong)"/>${bars}</svg>`;
   }
 
   /** Kaskade Einnahmen → DB I → DB II → Rest; Beträge mit Anteil an den Einnahmen, Vorperiode und aufklappbaren Kostenarten. */
