@@ -165,4 +165,41 @@ assert(csvLines[1].includes('Amber (Belege/Tank)'));
 assert(csvLines[1].includes('27,2'));
 assert(csvLines[3].includes('"Abschlag; Mai"'));
 
+// 9. Journal-Filter, Volltextsuche, JSON-Export & Amber-Referenz-Parser
+assert.strictEqual(
+  C.filterCarbonEntries(cockpitEntries, { activityType: 'car_petrol' }).length,
+  1
+);
+assert.strictEqual(
+  C.filterCarbonEntries(cockpitEntries, { query: 'amber:101', costObjects: cos }).length,
+  1
+);
+assert.strictEqual(
+  C.filterCarbonEntries(cockpitEntries, { query: 'edeka', costObjects: cos }).length,
+  1
+);
+assert.strictEqual(
+  C.filterCarbonEntries(cockpitEntries, { query: 'argentinien', costObjects: cos }).length,
+  2
+);
+assert.strictEqual(
+  C.filterCarbonEntries(cockpitEntries, { from: '2026-05-01', to: '2026-05-31', status: 'estimated' }).length,
+  1
+);
+
+const jsonOut = JSON.parse(C.carbonJson(cockpitEntries.slice(0, 1), cos));
+assert.strictEqual(jsonOut.length, 1);
+assert.strictEqual(jsonOut[0].cost_object_code, '1200-MOBILITAET');
+assert.strictEqual(jsonOut[0].activity_label, 'Rindfleisch');
+assert.strictEqual(jsonOut[0].source_ref_id, 'amber:101:food_beef');
+
+const refPurchase = C.describeCarbonSourceRef('amber_inventory', 'amber:101:food_beef');
+assert.strictEqual(refPurchase.kind, 'Ember Einkauf / Tankquittung');
+assert.strictEqual(refPurchase.purchaseId, '101');
+assert.strictEqual(refPurchase.activity, 'food_beef');
+
+const refHh = C.describeCarbonSourceRef('amber_inventory', 'amber_hh:log_42');
+assert.strictEqual(refHh.kind, 'Ember Haushalts-Vorgang');
+assert.strictEqual(refHh.refId, 'log_42');
+
 console.log('carbon.test.js: alle Tests bestanden');

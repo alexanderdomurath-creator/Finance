@@ -182,8 +182,9 @@ export const carbonCardMixins = {
       ${top.map(a => {
         const share = sum.grossKg > 0 ? Math.round((a.grossKg / sum.grossKg) * 100) : 0;
         const col = SECTOR_COLORS[a.sector] || SECTOR_COLORS.consumption;
+        const active = this.filterActivity === a.activityType;
         return `
-          <div class="py-1.5 flex items-center justify-between gap-2">
+          <button type="button" data-c-pick-act="${esc(a.activityType)}" class="w-full text-left py-1.5 px-1.5 -mx-1.5 rounded flex items-center justify-between gap-2 ${active ? 'bg-zinc-800/80 ring-1 ring-emerald-500/40' : 'hover:bg-zinc-800/40'}">
             <div class="min-w-0 flex items-center gap-2">
               <i class="inline-block w-2 h-2 rounded-full shrink-0 ${col.bg}"></i>
               <div class="min-w-0">
@@ -195,7 +196,7 @@ export const carbonCardMixins = {
               <span class="text-zinc-100">${numFmt(a.netKg, 1)} kg</span>
               <span class="text-zinc-500 ml-1">(${share}%)</span>
             </div>
-          </div>`;
+          </button>`;
       }).join('')}
     </div>`;
   }

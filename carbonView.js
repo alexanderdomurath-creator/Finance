@@ -1,7 +1,7 @@
 // carbonView.js – Tab „CO₂e“: CO₂-Cockpit (Sektor, Kostenträger, Status, Quelle, Verlauf), Rechner & Ledger
-import { confirmDialog } from './confirmDialog.js?v=20261207-187';
-import { makePicker, closePicker } from './picker.js?v=20261207-187';
-import { carbonCardMixins, SOURCE_BADGES } from './carbonCards.js?v=20261207-187';
+import { confirmDialog } from './confirmDialog.js?v=20261207-212';
+import { makePicker, closePicker } from './picker.js?v=20261207-212';
+import { carbonCardMixins, SOURCE_BADGES } from './carbonCards.js?v=20261207-212';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const numFmt = (n, d = 1) => Number(n || 0).toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -72,11 +72,15 @@ export class CarbonController {
     this.filterSector = 'all'; // 'all' | 'mobility' | 'housing' | 'nutrition' | 'consumption'
     this.filterSource = 'all'; // 'all' | 'amber_inventory' | 'finance_import' | 'manual_travel' | 'reconciliation'
     this.filterCostObject = 'all';
+    this.filterActivity = 'all';
+    this.searchQuery = '';
     this.journalLimit = 100;
 
-    // Rechner-State
+    // Rechner- & Journal-Detail/Edit-State
     this.mode = 'flight';
     this.reconcileId = null;
+    this.detailId = null;
+    this.editId = null;
 
     try { this.collapsed = new Set(JSON.parse(localStorage.getItem(COLLAPSED_STORAGE_KEY) || '[]')); }
     catch { this.collapsed = new Set(); }
@@ -164,7 +168,12 @@ export class CarbonController {
   }
 
   hasActiveFilters() {
-    return this.filterStatus !== 'all' || this.filterSector !== 'all' || this.filterSource !== 'all' || this.filterCostObject !== 'all';
+    return this.filterStatus !== 'all'
+      || this.filterSector !== 'all'
+      || this.filterSource !== 'all'
+      || this.filterCostObject !== 'all'
+      || this.filterActivity !== 'all'
+      || Boolean(this.searchQuery.trim());
   }
 
   resetFilters() {
@@ -172,10 +181,14 @@ export class CarbonController {
     this.filterSector = 'all';
     this.filterSource = 'all';
     this.filterCostObject = 'all';
+    this.filterActivity = 'all';
+    this.searchQuery = '';
     this.render();
   }
 
   render() {
+    const activeEl = document.activeElement;
+    const keepSearchFocus = activeEl?.id === 'c-flt-search' ? { start: activeEl.selectionStart, end: activeEl.selectionEnd } : null;
     closePicker();
     if (!this.available) {
       this.container.innerHTML = `<div class="${CARD} text-sm text-amber-400">
@@ -193,15 +206,17 @@ export class CarbonController {
     const canNav = ['month', 'quarter', 'year'].includes(this.kind);
     const atEnd = canNav && R.periodRange(this.kind, R.shiftAnchor(this.kind, this.anchor, 1)).fromMonth > nowMonth();
 
-    const periodEntries = this.entries.filter(e =>
-      (!range.from || e.booking_date >= range.from) && (!range.to || e.booking_date <= range.to)
-    );
-    const filteredEntries = periodEntries.filter(e => {
-      if (this.filterStatus !== 'all' && e.status !== this.filterStatus) return false;
-      if (this.filterSector !== 'all' && e.sector !== this.filterSector) return false;
-      if (this.filterSource !== 'all' && e.source_system !== this.filterSource) return false;
-      if (this.filterCostObject !== 'all' && e.cost_object_id !== this.filterCostObject) return false;
-      return true;
+    const periodEntries = C.filterCarbonEntries(this.entries, { from: range.from, to: range.to });
+    const filteredEntries = C.filterCarbonEntries(this.entries, {
+      from: range.from,
+      to: range.to,
+      sector: this.filterSector,
+      source: this.filterSource,
+      costObjectId: this.filterCostObject,
+      activityType: this.filterActivity,
+      status: this.filterStatus,
+      query: this.searchQuery,
+      costObjects: this.costObjects
     });
 
     const sum = C.summarizeCarbon(filteredEntries, {
@@ -349,33 +364,44 @@ export class CarbonController {
         ${this.collapsibleCard(
           'sec:c-journal',
           `<h3 class="font-medium text-zinc-100">CO₂e-Journal (${filteredEntries.length})</h3>`,
-          this.renderJournalBody(filteredEntries, periodEstCount, coById, range),
+          this.renderJournalBody(filteredEntries, periodEstCount, coById, range, sum),
           {
-            rightHtml: `<div class="flex items-center gap-2" onclick="event.stopPropagation()">
+            rightHtml: `<div class="flex flex-wrap items-center gap-2" onclick="event.stopPropagation()">
               <button type="button" id="c-backfill" class="px-2.5 py-1 rounded text-xs bg-zinc-800 hover:bg-zinc-700 text-sky-300 border border-zinc-700">Bankumsätze nachbuchen</button>
               <button type="button" id="c-csv-export" class="px-2.5 py-1 rounded text-xs bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700">CSV-Export</button>
+              <button type="button" id="c-json-export" class="px-2.5 py-1 rounded text-xs bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700">JSON-Export</button>
               <button type="button" id="c-reload" class="px-2.5 py-1 rounded text-xs bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700">Neu laden</button>
             </div>`
           }
         )}
       </div>
+      ${this.renderEditModal(coById)}
       <div id="c-chart-tip" class="pointer-events-none fixed z-50 hidden px-2.5 py-1.5 rounded-lg bg-zinc-950/95 border border-zinc-700 shadow-xl text-xs text-zinc-100 whitespace-nowrap"></div>
     `;
 
     this.bind(filteredEntries, range);
     this.updatePreview();
+    if (keepSearchFocus) {
+      const inp = this.container.querySelector('#c-flt-search');
+      if (inp) {
+        inp.focus();
+        if (keepSearchFocus.start != null) inp.setSelectionRange(keepSearchFocus.start, keepSearchFocus.end);
+      }
+    }
   }
 
   renderActiveFilterBar(coById) {
     const C = window.FinCarbon;
     const pills = [];
     if (this.filterSector !== 'all') pills.push(`Sektor: ${C.SECTORS[this.filterSector] || this.filterSector}`);
+    if (this.filterActivity !== 'all') pills.push(`Aktivität: ${C.activityLabel(this.filterActivity)}`);
     if (this.filterSource !== 'all') pills.push(`Quelle: ${C.sourceLabel(this.filterSource)}`);
     if (this.filterStatus !== 'all') pills.push(`Status: ${this.filterStatus}`);
     if (this.filterCostObject !== 'all') {
       const co = coById.get(this.filterCostObject);
       pills.push(`Objekt: ${co ? co.code : this.filterCostObject}`);
     }
+    if (this.searchQuery.trim()) pills.push(`Suche: „${this.searchQuery.trim()}“`);
     return `
       <div class="flex flex-wrap items-center justify-between gap-2 bg-emerald-500/10 border border-emerald-500/30 rounded-xl px-3 py-2 text-xs text-emerald-200">
         <div class="flex flex-wrap items-center gap-1.5">
@@ -386,30 +412,65 @@ export class CarbonController {
       </div>`;
   }
 
-  renderJournalBody(visibleEntries, periodEstCount, coById, range) {
+  renderJournalBody(visibleEntries, periodEstCount, coById, range, sum) {
     const C = window.FinCarbon;
     const activeCoList = this.costObjects.filter(o => o.type !== 'PROFIT_CENTER');
     const shown = visibleEntries.slice(0, this.journalLimit);
 
+    const actSet = new Set(Object.keys(C.ACTIVITY_LABELS));
+    for (const f of this.factors) if (f.category) actSet.add(f.category);
+    for (const e of this.entries) if (e.activity_type) actSet.add(e.activity_type);
+    const actOpts = [...actSet].sort((a, b) => C.activityLabel(a).localeCompare(C.activityLabel(b), 'de'));
+
+    const srcSet = new Set(Object.keys(C.SOURCE_LABELS));
+    for (const e of this.entries) if (e.source_system) srcSet.add(e.source_system);
+    const srcOpts = [...srcSet];
+
+    const verifiedCount = sum ? sum.byStatus.verified.count : visibleEntries.filter(e => e.status !== 'estimated').length;
+    const estCount = sum ? sum.estimatedCount : visibleEntries.filter(e => e.status === 'estimated').length;
+    const verifiedPct = visibleEntries.length > 0 ? Math.round((verifiedCount / visibleEntries.length) * 100) : 100;
+    const netKg = sum ? sum.netKg : visibleEntries.reduce((a, e) => a + Number(e.co2e_kg || 0), 0);
+    const offsetKg = sum ? sum.offsetKg : visibleEntries.reduce((a, e) => a + ((e.is_offset_or_feedin || Number(e.co2e_kg) < 0) ? Math.abs(Number(e.co2e_kg || 0)) : 0), 0);
+
     return `
-      <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-3 text-xs">
-        <select id="c-flt-sector" class="${INPUT} py-1.5 text-xs">
-          <option value="all">Alle Sektoren</option>
-          ${Object.entries(C.SECTORS).map(([k, v]) => `<option value="${k}" ${this.filterSector === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}
-        </select>
-        <select id="c-flt-source" class="${INPUT} py-1.5 text-xs">
-          <option value="all">Alle Quellen</option>
-          ${Object.entries(C.SOURCE_LABELS).map(([k, v]) => `<option value="${k}" ${this.filterSource === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}
-        </select>
-        <select id="c-flt-co" class="${INPUT} py-1.5 text-xs">
-          <option value="all">Alle Kostenträger</option>
-          ${activeCoList.map(o => `<option value="${esc(o.id)}" ${this.filterCostObject === o.id ? 'selected' : ''}>${esc(o.code)} · ${esc(o.name)}</option>`).join('')}
-        </select>
-        <select id="c-flt-status" class="${INPUT} py-1.5 text-xs">
-          <option value="all" ${this.filterStatus === 'all' ? 'selected' : ''}>Alle Status</option>
-          <option value="verified" ${this.filterStatus === 'verified' ? 'selected' : ''}>Nur verified</option>
-          <option value="estimated" ${this.filterStatus === 'estimated' ? 'selected' : ''}>Nur estimated (${periodEstCount})</option>
-        </select>
+      <div class="space-y-2 mb-3 text-xs">
+        <div class="relative flex items-center gap-2">
+          <input id="c-flt-search" type="search" class="${INPUT} py-1.5 text-xs pr-8" placeholder="Suche in Notiz, Referenz (source_ref_id), Aktivität, Kostenträger…" value="${esc(this.searchQuery)}">
+          ${this.searchQuery ? `<button type="button" id="c-flt-search-clear" title="Suche leeren" class="px-2 py-1.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700 shrink-0">✕</button>` : ''}
+        </div>
+        <div class="grid grid-cols-2 sm:grid-cols-5 gap-2">
+          <select id="c-flt-sector" class="${INPUT} py-1.5 text-xs">
+            <option value="all">Alle Sektoren</option>
+            ${Object.entries(C.SECTORS).map(([k, v]) => `<option value="${k}" ${this.filterSector === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}
+          </select>
+          <select id="c-flt-act" class="${INPUT} py-1.5 text-xs">
+            <option value="all">Alle Aktivitäten</option>
+            ${actOpts.map(k => `<option value="${esc(k)}" ${this.filterActivity === k ? 'selected' : ''}>${esc(C.activityLabel(k))}</option>`).join('')}
+          </select>
+          <select id="c-flt-co" class="${INPUT} py-1.5 text-xs">
+            <option value="all">Alle Kostenträger</option>
+            ${activeCoList.map(o => `<option value="${esc(o.id)}" ${this.filterCostObject === o.id ? 'selected' : ''}>${esc(o.code)} · ${esc(o.name)}</option>`).join('')}
+          </select>
+          <select id="c-flt-source" class="${INPUT} py-1.5 text-xs">
+            <option value="all">Alle Quellen</option>
+            ${srcOpts.map(k => `<option value="${esc(k)}" ${this.filterSource === k ? 'selected' : ''}>${esc(C.sourceLabel(k))}</option>`).join('')}
+          </select>
+          <select id="c-flt-status" class="${INPUT} py-1.5 text-xs">
+            <option value="all" ${this.filterStatus === 'all' ? 'selected' : ''}>Alle Status</option>
+            <option value="verified" ${this.filterStatus === 'verified' ? 'selected' : ''}>Nur verified</option>
+            <option value="estimated" ${this.filterStatus === 'estimated' ? 'selected' : ''}>Nur estimated (${periodEstCount})</option>
+          </select>
+        </div>
+      </div>
+      <div class="mb-3 px-3 py-2 rounded-lg bg-zinc-950/80 border border-zinc-800/90 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div class="flex flex-wrap items-center gap-3">
+          <span class="text-zinc-400">Gefiltert: <strong class="font-mono text-zinc-100">${visibleEntries.length}</strong> Buchung${visibleEntries.length === 1 ? '' : 'en'}</span>
+          <span class="text-zinc-400">Netto: <strong class="font-mono ${netKg < 0 ? 'text-emerald-400' : 'text-white'}">${fmtCo2(netKg)}</strong>${offsetKg > 0 ? ` <span class="text-emerald-400/90">(−${numFmt(offsetKg, 1)} kg Offset)</span>` : ''}</span>
+        </div>
+        <div class="text-zinc-400">
+          <span class="${estCount ? 'text-amber-300' : 'text-emerald-400'} font-mono">${verifiedPct} %</span> verified
+          <span class="text-zinc-500">(${verifiedCount} ver. · ${estCount} est.)</span>
+        </div>
       </div>
       ${this.renderTariffSettings()}
       ${this.filterStatus === 'estimated' && periodEstCount > 0 ? this.renderAnnualReconciliation() : ''}
@@ -420,6 +481,7 @@ export class CarbonController {
             const isEst = e.status === 'estimated';
             const isOff = e.is_offset_or_feedin || Number(e.co2e_kg) < 0;
             const showRec = this.reconcileId === e.id;
+            const showDet = this.detailId === e.id;
             const badge = SOURCE_BADGES[e.source_system] || { short: e.source_system || '–', cls: 'bg-zinc-800 text-zinc-300 border-zinc-700' };
             return `
               <div class="py-2.5">
@@ -427,9 +489,10 @@ export class CarbonController {
                   <div class="min-w-0">
                     <div class="flex flex-wrap items-center gap-1.5">
                       <span class="font-mono text-xs text-zinc-400">${esc(e.booking_date)}</span>
-                      <span class="font-mono text-xs text-white">${esc(co?.code || '–')}</span>
+                      <span class="font-mono text-xs text-white" title="${esc(co?.name || '')}">${esc(co?.code || '–')}</span>
                       <span class="px-1.5 py-0.5 rounded text-[10px] border ${badge.cls}" title="${esc(e.source_ref_id || '')}">${esc(badge.short)}</span>
                       <span class="px-1.5 py-0.5 rounded text-[10px] border ${isEst ? 'bg-amber-500/15 text-amber-300 border-amber-500/30' : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'}">${isEst ? 'estimated' : 'verified'}</span>
+                      ${isOff ? `<span class="px-1.5 py-0.5 rounded text-[10px] border bg-emerald-500/10 text-emerald-300 border-emerald-500/30">Offset</span>` : ''}
                       <span class="text-xs text-zinc-400">${esc(C.SECTORS[e.sector] || e.sector)}</span>
                     </div>
                     <div class="text-xs text-zinc-300 mt-0.5">
@@ -437,13 +500,17 @@ export class CarbonController {
                       ${e.notes ? `<span class="text-zinc-500"> · ${esc(e.notes)}</span>` : ''}
                     </div>
                   </div>
-                  <div class="flex items-center gap-2 shrink-0">
-                    <span class="font-mono text-sm font-medium ${isOff ? 'text-emerald-400' : 'text-zinc-100'}">${numFmt(e.co2e_kg, 2)} kg</span>
+                  <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+                    <span class="font-mono text-sm font-medium mr-1 ${isOff ? 'text-emerald-400' : 'text-zinc-100'}">${numFmt(e.co2e_kg, 2)} kg</span>
+                    <button type="button" data-c-detail="${esc(e.id)}" class="text-xs px-2 py-1 rounded border ${showDet ? 'border-emerald-600 bg-emerald-950/50 text-emerald-300' : 'border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-zinc-300'}">Details</button>
+                    <button type="button" data-c-edit="${esc(e.id)}" class="text-xs px-2 py-1 rounded border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-zinc-200">Bearbeiten</button>
                     ${isEst ? `<button type="button" data-c-reconcile="${esc(e.id)}" class="text-xs px-2 py-1 rounded border border-amber-700 bg-amber-950/40 hover:bg-amber-900/50 text-amber-300">Abgleichen</button>` : ''}
                     ${isEst ? `<button type="button" data-c-verify="${esc(e.id)}" class="text-xs px-2 py-1 rounded border border-emerald-700 bg-emerald-950/50 hover:bg-emerald-900/60 text-emerald-300">Verifizieren</button>` : ''}
+                    ${!isOff ? `<button type="button" data-c-reverse="${esc(e.id)}" class="text-xs px-2 py-1 rounded border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-amber-300">Storno</button>` : ''}
                     <button type="button" data-c-del="${esc(e.id)}" class="text-xs px-2 py-1 rounded border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-red-300">Löschen</button>
                   </div>
                 </div>
+                ${showDet ? this.renderEntryDetail(e, co) : ''}
                 ${showRec ? `
                   <div class="mt-2 p-2.5 rounded-lg bg-zinc-950 border border-zinc-800 flex flex-wrap items-center gap-2 text-xs">
                     <span class="text-zinc-400">Echte Menge (${esc(e.unit)}):</span>
@@ -463,6 +530,110 @@ export class CarbonController {
       : `<p class="text-xs text-zinc-500">Keine Einträge für ${esc(range.label)} mit diesen Filtern.</p>`}
       <p class="text-[11px] text-zinc-500 mt-3">${this.entries.length} Buchungen gesamt geladen${this.loadedAt ? ` · Stand ${this.loadedAt.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} Uhr` : ''}</p>
     `;
+  }
+
+  renderEntryDetail(e, co) {
+    const C = window.FinCarbon;
+    const refInfo = C.describeCarbonSourceRef(e.source_system, e.source_ref_id);
+    const factor = C.resolveFactor(this.factors, e.activity_type, e.unit, e.booking_date);
+    const factorRow = this.factors.find(f =>
+      f.category === e.activity_type && f.unit === e.unit
+      && (!f.valid_from || f.valid_from <= e.booking_date)
+      && (!f.valid_to || f.valid_to >= e.booking_date)
+    );
+    const createdStr = e.created_at ? new Date(e.created_at).toLocaleString('de-DE') : '–';
+    return `
+      <div class="mt-2 p-3 rounded-lg bg-zinc-950 border border-zinc-800 text-xs space-y-2">
+        ${e.source_system === 'amber_inventory' ? `
+          <div class="px-2.5 py-1.5 rounded border border-amber-500/30 bg-amber-500/10 text-amber-200">
+            <strong>Ember / Amber Buchung:</strong> Automatisch aus Ember synchronisiert. Änderungen oder Löschungen in Stash werden nicht an Ember zurückgemeldet; zum Neutralisieren ohne erneuten Import empfiehlt sich „Storno“.
+          </div>` : ''}
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5 text-zinc-300">
+          <div><span class="text-zinc-500">Kostenträger:</span> <span class="font-mono text-white">${esc(co?.code || '–')}</span> ${co?.name ? `· ${esc(co.name)}` : ''}</div>
+          <div><span class="text-zinc-500">Aktivität (Key):</span> <span class="font-mono">${esc(e.activity_type)}</span> (${esc(e.unit)})</div>
+          <div><span class="text-zinc-500">Emissionsfaktor:</span> ${factor != null ? `<span class="font-mono">${numFmt(factor, 4)} kg/${esc(e.unit)}</span>${factorRow?.source_note ? ` <span class="text-zinc-500">(${esc(factorRow.source_note)})</span>` : ''}` : 'Manuell / kein Faktor'}</div>
+          <div><span class="text-zinc-500">Quellsystem:</span> ${esc(C.sourceLabel(e.source_system))} <span class="font-mono text-zinc-500">(${esc(e.source_system)})</span></div>
+          <div><span class="text-zinc-500">Referenz-ID:</span> <span class="font-mono break-all">${esc(e.source_ref_id || '–')}</span>${refInfo ? ` <span class="text-zinc-400">(${esc(refInfo.kind)})</span>` : ''}</div>
+          <div><span class="text-zinc-500">Offset / Einspeisung:</span> ${e.is_offset_or_feedin ? 'Ja' : 'Nein'} · <span class="text-zinc-500">Erstellt:</span> ${esc(createdStr)}</div>
+        </div>
+        ${e.notes ? `<div class="pt-1 border-t border-zinc-800/80 text-zinc-300"><span class="text-zinc-500">Notiz:</span> ${esc(e.notes)}</div>` : ''}
+      </div>`;
+  }
+
+  renderEditModal(coById) {
+    if (!this.editId) return '';
+    const e = this.entries.find(x => x.id === this.editId);
+    if (!e) return '';
+    const C = window.FinCarbon;
+    const actSet = new Set(Object.keys(C.ACTIVITY_LABELS));
+    for (const f of this.factors) if (f.category) actSet.add(f.category);
+    if (e.activity_type) actSet.add(e.activity_type);
+    const actOpts = [...actSet].sort((a, b) => C.activityLabel(a).localeCompare(C.activityLabel(b), 'de'));
+    const cos = this.costObjects.filter(o => o.type !== 'PROFIT_CENTER' && (o.status !== 'CLOSED' || o.id === e.cost_object_id));
+    const units = ['km', 'liter', 'kwh', 'eur', 'kg'];
+    return `
+      <div id="c-edit-modal" class="fixed inset-0 z-[80] bg-black/80 backdrop-blur-sm flex items-center justify-center p-3">
+        <div class="bg-zinc-900 border border-zinc-800 rounded-xl w-full max-w-lg p-4 sm:p-5 text-zinc-100 shadow-2xl max-h-[90vh] overflow-y-auto">
+          <div class="flex items-center justify-between gap-2 mb-3">
+            <h3 class="text-base font-semibold text-white">CO₂e-Buchung bearbeiten</h3>
+            <button type="button" id="c-ed-close" class="text-zinc-400 hover:text-white px-2 py-1 text-sm">✕</button>
+          </div>
+          ${e.source_system === 'amber_inventory' ? `
+            <div class="mb-3 p-2.5 rounded-lg border border-amber-500/30 bg-amber-500/10 text-xs text-amber-200">
+              <strong>Hinweis (Ember/Amber):</strong> Diese Buchung stammt aus <span class="font-mono">${esc(e.source_system)}</span>${e.source_ref_id ? ` (<span class="font-mono">${esc(e.source_ref_id)}</span>)` : ''}. Änderungen wirken nur in Stash.
+            </div>` : ''}
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+            <label class="text-zinc-400">Datum
+              <input id="c-ed-date" type="date" class="${INPUT} mt-1" value="${esc(e.booking_date)}">
+            </label>
+            <label class="text-zinc-400">Sektor
+              <select id="c-ed-sector" class="${INPUT} mt-1">
+                ${Object.entries(C.SECTORS).map(([k, v]) => `<option value="${k}" ${e.sector === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}
+              </select>
+            </label>
+            <label class="text-zinc-400 sm:col-span-2">Kostenträger
+              <select id="c-ed-co" class="${INPUT} mt-1">
+                ${cos.map(o => `<option value="${esc(o.id)}" ${e.cost_object_id === o.id ? 'selected' : ''}>${esc(o.code)} · ${esc(o.name)}</option>`).join('')}
+              </select>
+            </label>
+            <label class="text-zinc-400 sm:col-span-2">Aktivität
+              <select id="c-ed-act" class="${INPUT} mt-1">
+                ${actOpts.map(k => `<option value="${esc(k)}" ${e.activity_type === k ? 'selected' : ''}>${esc(C.activityLabel(k))} (${esc(k)})</option>`).join('')}
+              </select>
+            </label>
+            <label class="text-zinc-400">Menge
+              <input id="c-ed-qty" inputmode="decimal" class="${INPUT} mt-1" value="${esc(e.quantity)}">
+            </label>
+            <label class="text-zinc-400">Einheit
+              <select id="c-ed-unit" class="${INPUT} mt-1">
+                ${units.map(u => `<option value="${u}" ${e.unit === u ? 'selected' : ''}>${u}</option>`).join('')}
+              </select>
+            </label>
+            <label class="text-zinc-400">CO₂e (kg)
+              <div class="flex gap-1.5 mt-1">
+                <input id="c-ed-kg" inputmode="decimal" class="${INPUT}" value="${esc(e.co2e_kg)}">
+                <button type="button" id="c-ed-recalc" title="CO₂e aus Emissionsfaktor neu berechnen" class="px-2.5 py-1.5 rounded bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 shrink-0">↻</button>
+              </div>
+            </label>
+            <label class="text-zinc-400">Status
+              <select id="c-ed-status" class="${INPUT} mt-1">
+                <option value="verified" ${e.status === 'verified' ? 'selected' : ''}>verified</option>
+                <option value="estimated" ${e.status === 'estimated' ? 'selected' : ''}>estimated</option>
+              </select>
+            </label>
+            <label class="flex items-center gap-2 text-zinc-300 sm:col-span-2 pt-1">
+              <input id="c-ed-offset" type="checkbox" class="rounded bg-zinc-950 border-zinc-700" ${e.is_offset_or_feedin ? 'checked' : ''}> Gutschrift / Offset / Einspeisung
+            </label>
+            <label class="text-zinc-400 sm:col-span-2">Notiz
+              <input id="c-ed-notes" class="${INPUT} mt-1" value="${esc(e.notes || '')}" placeholder="Optional">
+            </label>
+          </div>
+          <div class="mt-4 flex justify-end gap-2">
+            <button type="button" id="c-ed-cancel" class="px-3 py-2 rounded-lg text-xs bg-zinc-800 hover:bg-zinc-700 text-zinc-300">Abbrechen</button>
+            <button type="button" id="c-ed-save" class="${BTN} text-xs">Änderungen speichern</button>
+          </div>
+        </div>
+      </div>`;
   }
 
   renderModeFields() {
@@ -747,8 +918,26 @@ export class CarbonController {
         this.render();
       };
     });
+    this.container.querySelectorAll('[data-c-pick-act]').forEach(b => {
+      b.onclick = () => {
+        const act = b.dataset.cPickAct;
+        if (!act) return;
+        this.filterActivity = this.filterActivity === act ? 'all' : act;
+        this.render();
+      };
+    });
 
+    this.container.querySelector('#c-flt-search')?.addEventListener('input', e => {
+      this.searchQuery = e.target.value;
+      this.journalLimit = 100;
+      this.render();
+    });
+    this.container.querySelector('#c-flt-search-clear')?.addEventListener('click', () => {
+      this.searchQuery = '';
+      this.render();
+    });
     this.container.querySelector('#c-flt-sector')?.addEventListener('change', e => { this.filterSector = e.target.value; this.render(); });
+    this.container.querySelector('#c-flt-act')?.addEventListener('change', e => { this.filterActivity = e.target.value; this.render(); });
     this.container.querySelector('#c-flt-source')?.addEventListener('change', e => { this.filterSource = e.target.value; this.render(); });
     this.container.querySelector('#c-flt-co')?.addEventListener('change', e => { this.filterCostObject = e.target.value; this.render(); });
     this.container.querySelector('#c-flt-status')?.addEventListener('change', e => { this.filterStatus = e.target.value; this.render(); });
@@ -766,6 +955,19 @@ export class CarbonController {
       const a = Object.assign(document.createElement('a'), {
         href: url,
         download: `stash-co2e-${range.from || 'gesamt'}_${range.to || 'heute'}.csv`
+      });
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+
+    this.container.querySelector('#c-json-export')?.addEventListener('click', () => {
+      if (!filteredEntries.length) return this.onNotify('Keine CO₂e-Buchungen für Export vorhanden.');
+      const json = C.carbonJson(filteredEntries, this.costObjects);
+      const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = Object.assign(document.createElement('a'), {
+        href: url,
+        download: `stash-co2e-${range.from || 'gesamt'}_${range.to || 'heute'}.json`
       });
       a.click();
       URL.revokeObjectURL(url);
@@ -799,6 +1001,15 @@ export class CarbonController {
     this.container.querySelector('#c-ann-run')?.addEventListener('click', () => {
       this.runAnnualReconciliation().catch(e => this.onNotify('Abgleich fehlgeschlagen: ' + (e.message || e)));
     });
+    this.container.querySelectorAll('[data-c-detail]').forEach(b => {
+      b.onclick = () => { this.detailId = this.detailId === b.dataset.cDetail ? null : b.dataset.cDetail; this.render(); };
+    });
+    this.container.querySelectorAll('[data-c-edit]').forEach(b => {
+      b.onclick = () => { this.editId = b.dataset.cEdit; this.render(); };
+    });
+    this.container.querySelectorAll('[data-c-reverse]').forEach(b => {
+      b.onclick = () => this.reverseEntry(b.dataset.cReverse).catch(e => this.onNotify('Storno fehlgeschlagen: ' + (e.message || e)));
+    });
     this.container.querySelectorAll('[data-c-reconcile]').forEach(b => {
       b.onclick = () => { this.reconcileId = this.reconcileId === b.dataset.cReconcile ? null : b.dataset.cReconcile; this.render(); };
     });
@@ -812,6 +1023,32 @@ export class CarbonController {
     this.container.querySelectorAll('[data-c-del]').forEach(b => {
       b.onclick = () => this.remove(b.dataset.cDel).catch(e => this.onNotify('Löschen fehlgeschlagen: ' + (e.message || e)));
     });
+
+    const editModal = this.container.querySelector('#c-edit-modal');
+    if (editModal) {
+      const closeEdit = () => { this.editId = null; this.render(); };
+      editModal.addEventListener('click', ev => { if (ev.target === editModal) closeEdit(); });
+      this.container.querySelector('#c-ed-close')?.addEventListener('click', closeEdit);
+      this.container.querySelector('#c-ed-cancel')?.addEventListener('click', closeEdit);
+      this.container.querySelector('#c-ed-recalc')?.addEventListener('click', () => {
+        try {
+          const act = this.container.querySelector('#c-ed-act')?.value;
+          const unit = this.container.querySelector('#c-ed-unit')?.value;
+          const date = this.container.querySelector('#c-ed-date')?.value;
+          const qty = parseFloat(String(this.container.querySelector('#c-ed-qty')?.value || '').replace(',', '.'));
+          const isOffset = Boolean(this.container.querySelector('#c-ed-offset')?.checked);
+          const res = C.calcActivity({ category: act, unit, quantity: qty, date, factors: this.factors, isOffset });
+          const kgEl = this.container.querySelector('#c-ed-kg');
+          if (kgEl) kgEl.value = String(res.co2eKg);
+          this.onNotify(`Neu berechnet: ${numFmt(res.co2eKg, 2)} kg (Faktor ${numFmt(res.factor, 4)})`);
+        } catch (err) {
+          this.onNotify(err.message || 'Neuberechnung nicht möglich');
+        }
+      });
+      this.container.querySelector('#c-ed-save')?.addEventListener('click', () => {
+        this.saveEdit().catch(e => this.onNotify('Speichern fehlgeschlagen: ' + (e.message || e)));
+      });
+    }
 
     this.bindChartTooltips();
   }
@@ -973,6 +1210,79 @@ export class CarbonController {
     }
   }
 
+  async saveEdit() {
+    if (!this.editId) return;
+    const q = id => this.container.querySelector('#' + id);
+    const booking_date = q('c-ed-date')?.value;
+    const sector = q('c-ed-sector')?.value;
+    const cost_object_id = q('c-ed-co')?.value;
+    const activity_type = q('c-ed-act')?.value;
+    const quantity = parseFloat(String(q('c-ed-qty')?.value || '').replace(',', '.'));
+    const unit = q('c-ed-unit')?.value;
+    const co2e_kg = parseFloat(String(q('c-ed-kg')?.value || '').replace(',', '.'));
+    const status = q('c-ed-status')?.value || 'verified';
+    const is_offset_or_feedin = Boolean(q('c-ed-offset')?.checked) || co2e_kg < 0;
+    const notes = q('c-ed-notes')?.value.trim() || null;
+
+    if (!booking_date) return this.onNotify('Bitte ein Datum wählen.');
+    if (!cost_object_id) return this.onNotify('Bitte ein Kontierungsobjekt wählen.');
+    if (!Number.isFinite(quantity) || quantity <= 0) return this.onNotify('Bitte eine gültige Menge > 0 eingeben.');
+    if (!Number.isFinite(co2e_kg)) return this.onNotify('Bitte einen gültigen CO₂e-Wert eingeben.');
+
+    const { error } = await this.sb.from('carbon_ledger').update({
+      booking_date,
+      sector,
+      cost_object_id,
+      activity_type,
+      quantity,
+      unit,
+      co2e_kg,
+      is_offset_or_feedin,
+      status,
+      notes
+    }).eq('id', this.editId);
+    if (error) throw error;
+    this.editId = null;
+    await this.load();
+    this.render();
+    this.onNotify('CO₂e-Buchung aktualisiert');
+  }
+
+  async reverseEntry(id) {
+    const entry = this.entries.find(e => e.id === id);
+    if (!entry) return;
+    const isAmber = entry.source_system === 'amber_inventory';
+    const msg = isAmber
+      ? `Diese Buchung stammt aus Ember/Amber (${entry.source_ref_id || 'amber_inventory'}).\n\nEs wird eine Gegenbuchung über ${numFmt(-Number(entry.co2e_kg || 0), 2)} kg CO₂e angelegt, sodass die Originalbuchung als Duplikatsperre erhalten bleibt und Ember sie nicht erneut importiert.`
+      : `Es wird eine Gegenbuchung über ${numFmt(-Number(entry.co2e_kg || 0), 2)} kg CO₂e mit heutigem/ursprünglichem Buchungsdatum (${entry.booking_date}) angelegt.`;
+    if (!await confirmDialog({
+      title: 'CO₂e-Buchung stornieren (Gegenbuchung)?',
+      message: msg,
+      confirmLabel: 'Stornobuchung anlegen',
+      danger: false
+    })) return;
+
+    const revKg = -Number(entry.co2e_kg || 0);
+    const { error } = await this.sb.from('carbon_ledger').insert({
+      booking_date: entry.booking_date,
+      sector: entry.sector,
+      cost_object_id: entry.cost_object_id,
+      activity_type: entry.activity_type,
+      quantity: Number(entry.quantity || 0),
+      unit: entry.unit,
+      co2e_kg: revKg,
+      is_offset_or_feedin: revKg < 0,
+      status: 'verified',
+      source_system: 'reconciliation',
+      source_ref_id: null,
+      notes: `Storno zu ${entry.booking_date} (${window.FinCarbon.activityLabel(entry.activity_type)})${entry.notes ? `: ${entry.notes}` : ''}`
+    });
+    if (error) throw error;
+    await this.load();
+    this.render();
+    this.onNotify('Stornobuchung angelegt');
+  }
+
   async verify(id) {
     const { error } = await this.sb.from('carbon_ledger').update({ status: 'verified' }).eq('id', id);
     if (error) throw error;
@@ -982,14 +1292,21 @@ export class CarbonController {
   }
 
   async remove(id) {
+    const entry = this.entries.find(e => e.id === id);
+    const isAmber = entry?.source_system === 'amber_inventory';
+    const message = isAmber
+      ? `Hinweis: Diese Buchung stammt aus Ember/Amber (${entry.source_ref_id || 'amber_inventory'}).\n\nWenn du sie löschst, wird sie dauerhaft entfernt und könnte bei einem erneuten Ember-Sync wieder angelegt werden. Alternativ kannst du sie über „Storno“ neutralisieren.`
+      : 'Der Eintrag wird dauerhaft aus dem carbon_ledger entfernt.';
     if (!await confirmDialog({
       title: 'CO₂e-Buchung löschen?',
-      message: 'Der Eintrag wird dauerhaft aus dem carbon_ledger entfernt.',
+      message,
       confirmLabel: 'Löschen',
       danger: true
     })) return;
     const { error } = await this.sb.from('carbon_ledger').delete().eq('id', id);
     if (error) throw error;
+    if (this.detailId === id) this.detailId = null;
+    if (this.editId === id) this.editId = null;
     await this.load();
     this.render();
     this.onNotify('CO₂e-Buchung gelöscht');

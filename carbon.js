@@ -520,6 +520,97 @@
     return [header, ...rows].join('\r\n');
   }
 
+  function carbonJson(entries, costObjects = []) {
+    const coById = new Map((costObjects || []).map(c => [c.id, c]));
+    const rows = (entries || []).map(e => {
+      const co = coById.get(e.cost_object_id);
+      return {
+        id: e.id || null,
+        booking_date: e.booking_date || null,
+        sector: e.sector || null,
+        sector_label: SECTORS[e.sector] || e.sector || null,
+        cost_object_id: e.cost_object_id || null,
+        cost_object_code: co?.code || null,
+        cost_object_name: co?.name || null,
+        activity_type: e.activity_type || null,
+        activity_label: activityLabel(e.activity_type),
+        quantity: Number(e.quantity || 0),
+        unit: e.unit || null,
+        co2e_kg: Number(e.co2e_kg || 0),
+        is_offset_or_feedin: Boolean(e.is_offset_or_feedin),
+        status: e.status || null,
+        source_system: e.source_system || null,
+        source_label: sourceLabel(e.source_system),
+        source_ref_id: e.source_ref_id || null,
+        notes: e.notes || null,
+        created_at: e.created_at || null
+      };
+    });
+    return JSON.stringify(rows, null, 2);
+  }
+
+  function describeCarbonSourceRef(sourceSystem, sourceRefId) {
+    const ref = String(sourceRefId || '').trim();
+    if (!ref) return null;
+    if (sourceSystem === 'amber_inventory') {
+      if (ref.startsWith('amber_hh:')) {
+        return { kind: 'Ember Haushalts-Vorgang', refId: ref.slice('amber_hh:'.length) };
+      }
+      if (ref.startsWith('amber:')) {
+        const parts = ref.split(':');
+        return {
+          kind: 'Ember Einkauf / Tankquittung',
+          purchaseId: parts[1] || null,
+          activity: parts.slice(2).join(':') || null
+        };
+      }
+      return { kind: 'Ember / Amber Referenz', refId: ref };
+    }
+    if (sourceSystem === 'finance_import') {
+      return { kind: 'Bank-Import (Beleg-Hash)', refId: ref };
+    }
+    return { kind: 'Referenz', refId: ref };
+  }
+
+  function filterCarbonEntries(entries, {
+    from = null,
+    to = null,
+    sector = 'all',
+    source = 'all',
+    costObjectId = 'all',
+    activityType = 'all',
+    status = 'all',
+    query = '',
+    costObjects = []
+  } = {}) {
+    const q = String(query || '').trim().toLowerCase();
+    const coById = q ? new Map((costObjects || []).map(c => [c.id, c])) : null;
+    return (entries || []).filter(e => {
+      if (from && (!e.booking_date || e.booking_date < from)) return false;
+      if (to && (!e.booking_date || e.booking_date > to)) return false;
+      if (sector !== 'all' && e.sector !== sector) return false;
+      if (source !== 'all' && e.source_system !== source) return false;
+      if (costObjectId !== 'all' && e.cost_object_id !== costObjectId) return false;
+      if (activityType !== 'all' && e.activity_type !== activityType) return false;
+      if (status !== 'all' && e.status !== status) return false;
+      if (q) {
+        const co = coById.get(e.cost_object_id);
+        const hay = [
+          e.notes,
+          e.source_ref_id,
+          e.activity_type,
+          activityLabel(e.activity_type),
+          e.source_system,
+          sourceLabel(e.source_system),
+          co?.code,
+          co?.name
+        ].filter(Boolean).join(' ').toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }
+
   const DEFAULT_TARIFFS = {
     gasCtPerKwh: 11.0,
     electricityCtPerKwh: 32.0,
@@ -689,6 +780,9 @@
     summarizeCarbon,
     monthlyCarbonSeries,
     carbonCsv,
+    carbonJson,
+    describeCarbonSourceRef,
+    filterCarbonEntries,
     matchBankTransactionCarbon,
     calcReconciliationDiff
   };
