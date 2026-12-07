@@ -1145,9 +1145,14 @@ export class DashboardController {
       const yNet = padT + plotH - hNet;
       const ySv = yNet - hSv;
       const yTax = ySv - hTax;
-      const tip = `${m.period}: Brutto ${eur(m.grossTotal)} · Netto ${eur(m.netPayout)} · Steuern ${eur(m.totalTaxes)} · SV ${eur(m.totalSv)}`;
-      return `<g>
-        <title>${esc(tip)}</title>
+      const tipLines = [
+        `Brutto:  ${eur(m.grossTotal)}`,
+        `Netto:   ${eur(m.netPayout)}`,
+        `SV:      ${eur(m.totalSv)}`,
+        `Steuern: ${eur(m.totalTaxes)}`
+      ].join('||');
+      return `<g class="cursor-pointer" data-tip-title="${esc(m.period)}" data-tip-lines="${esc(tipLines)}">
+        <rect x="${(padL + i * step).toFixed(1)}" y="${padT}" width="${step.toFixed(1)}" height="${plotH}" fill="transparent"/>
         <rect x="${x.toFixed(1)}" y="${yNet.toFixed(1)}" width="${barW.toFixed(1)}" height="${hNet.toFixed(1)}" rx="1.5" fill="#10b981"/>
         <rect x="${x.toFixed(1)}" y="${ySv.toFixed(1)}" width="${barW.toFixed(1)}" height="${hSv.toFixed(1)}" fill="#38bdf8"/>
         <rect x="${x.toFixed(1)}" y="${yTax.toFixed(1)}" width="${barW.toFixed(1)}" height="${hTax.toFixed(1)}" rx="1.5" fill="#fbbf24"/>
