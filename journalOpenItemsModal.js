@@ -247,77 +247,115 @@ function exportOpenItemsCsv(entries) {
   URL.revokeObjectURL(url);
 }
 
+async function fetchAllPages(buildQuery, pageSize = 1000) {
+  const { data: first, error, count } = await buildQuery(0, pageSize - 1, true);
+  if (error) throw error;
+  const rows = [...(first || [])];
+  if (!first || first.length < pageSize) return rows;
+
+  const total = Number(count) || 0;
+  if (total > pageSize) {
+    const pages = [];
+    for (let from = pageSize; from < total; from += pageSize) {
+      pages.push(buildQuery(from, Math.min(from + pageSize - 1, total - 1), false));
+    }
+    const results = await Promise.all(pages);
+    for (const r of results) {
+      if (r.error) throw r.error;
+      if (r.data) rows.push(...r.data);
+    }
+    return rows;
+  }
+
+  for (let from = pageSize; ; from += pageSize) {
+    const { data, error: pErr } = await buildQuery(from, from + pageSize - 1, false);
+    if (pErr) throw pErr;
+    if (data) rows.push(...data);
+    if (!data || data.length < pageSize) break;
+  }
+  return rows;
+}
+
 async function fetchRelevantOpenItemDocs(ctx) {
   const coCol = ctx.hasCoColumn && ctx.coAvailable ? ', cost_object_id, accrual_months' : '';
   const notesCol = ctx.hasNotesColumn ? ', notes' : '';
   const selectStr = `id, created_at, doc_date, posting_date, total_amount, status, source, ember_receipt_id, merchant_id${notesCol}, fin_merchants(name), fin_document_items(id, line_no, account_id, amount, description${coCol})`;
 
-  const byId = new Map();
-
-  const loadOpenDocs = async () => {
-    for (let from = 0; ; from += 1000) {
-      const { data, error } = await ctx.sb
+  const [openDocs, specialRows] = await Promise.all([
+    fetchAllPages((from, to, withCount) =>
+      ctx.sb
         .from('fin_documents')
-        .select(selectStr)
+        .select(selectStr, withCount ? { count: 'exact' } : undefined)
         .eq('status', 'open')
         .order('posting_date', { ascending: false })
         .order('id', { ascending: true })
-        .range(from, from + 999);
+        .range(from, to)
+    ),
+    fetchAllPages((from, to, withCount) =>
+      ctx.sb
+        .from('fin_document_items')
+        .select('document_id', withCount ? { count: 'exact' } : undefined)
+        .in('account_id', ['1900', '1300', '1310', '1320'])
+        .range(from, to)
+    )
+  ]);
+
+  const byId = new Map();
+  for (const doc of openDocs) byId.set(String(doc.id), doc);
+
+  const missingIds = [...new Set(specialRows.map(r => r.document_id).filter(Boolean).map(String))]
+    .filter(id => !byId.has(id));
+
+  if (missingIds.length) {
+    const chunkJobs = [];
+    for (let i = 0; i < missingIds.length; i += 200) {
+      const chunk = missingIds.slice(i, i + 200);
+      chunkJobs.push(
+        ctx.sb
+          .from('fin_documents')
+          .select(selectStr)
+          .in('id', chunk)
+          .neq('status', 'reversed')
+      );
+    }
+    const chunkResults = await Promise.all(chunkJobs);
+    for (const { data, error } of chunkResults) {
       if (error) throw error;
       for (const doc of data || []) byId.set(String(doc.id), doc);
-      if (!data || data.length < 1000) break;
     }
-  };
-
-  const loadSpecialAccountDocIds = async () => {
-    const ids = new Set();
-    for (let from = 0; ; from += 1000) {
-      const { data, error } = await ctx.sb
-        .from('fin_document_items')
-        .select('document_id')
-        .in('account_id', ['4990', '1900', '1300', '1310', '1320'])
-        .range(from, from + 999);
-      if (error) throw error;
-      for (const row of data || []) if (row.document_id) ids.add(String(row.document_id));
-      if (!data || data.length < 1000) break;
-    }
-    return [...ids];
-  };
-
-  const [, specialIds] = await Promise.all([loadOpenDocs(), loadSpecialAccountDocIds()]);
-  const missingIds = specialIds.filter(id => !byId.has(id));
-
-  for (let i = 0; i < missingIds.length; i += 200) {
-    const chunk = missingIds.slice(i, i + 200);
-    const { data, error } = await ctx.sb
-      .from('fin_documents')
-      .select(selectStr)
-      .in('id', chunk)
-      .neq('status', 'reversed');
-    if (error) throw error;
-    for (const doc of data || []) byId.set(String(doc.id), doc);
   }
 
   return [...byId.values()];
 }
 
-export async function openOpenItemsModal(ctx) {
+export async function openOpenItemsModal(ctx, { force = false } = {}) {
   if (ctx._loadingOpenItems) return;
+
+  const hasFullLocal = !force
+    && ctx.loadLimit === 'all'
+    && !ctx.hasMoreDocs
+    && (ctx.filterMode === 'active' || ctx.filterMode === 'all')
+    && Array.isArray(ctx.rawDocuments);
+
+  const localActive = (ctx.rawDocuments || []).filter(d => d.status !== 'reversed');
+  const localClassified = classifyOpenItems(ctx, localActive);
+
+  ctx.openItems = {
+    loading: !hasFullLocal,
+    entries: localClassified.entries,
+    docById: localClassified.docById,
+    summary: summarizeCategories(localClassified.entries),
+    category: ctx.openItems?.category || 'all',
+    statusFilter: ctx.openItems?.statusFilter || 'all',
+    search: ctx.openItems?.search || ''
+  };
+  renderOpenItemsModal(ctx);
+
+  if (hasFullLocal) return;
+
   ctx._loadingOpenItems = true;
   const btn = ctx.container?.querySelector('#btn-open-items');
   if (btn) btn.disabled = true;
-
-  const prev = ctx.openItems;
-  ctx.openItems = {
-    loading: true,
-    entries: prev?.entries || [],
-    docById: prev?.docById || new Map(),
-    summary: prev?.summary || summarizeCategories([]),
-    category: prev?.category || 'all',
-    statusFilter: prev?.statusFilter || 'all',
-    search: prev?.search || ''
-  };
-  renderOpenItemsModal(ctx);
 
   try {
     const relevantDocs = await fetchRelevantOpenItemDocs(ctx);
@@ -413,7 +451,7 @@ function bindOpenItemsRowEvents(ctx, modal) {
         const { error } = await ctx.sb.from('fin_documents').update({ status: 'cleared' }).eq('id', docId);
         if (error) throw error;
         ctx.onNotify('Beleg als geklärt markiert.');
-        await openOpenItemsModal(ctx);
+        await openOpenItemsModal(ctx, { force: true });
         ctx.refresh().catch(() => {});
       } catch (err) {
         btn.disabled = false;
@@ -548,7 +586,7 @@ export function renderOpenItemsModal(ctx) {
   });
   modal.querySelector('#oi-close')?.addEventListener('click', () => closeOpenItemsModal(ctx));
   modal.querySelector('#oi-refresh')?.addEventListener('click', () => {
-    openOpenItemsModal(ctx).catch(err => ctx.onNotify('Aktualisieren fehlgeschlagen: ' + (err.message || err)));
+    openOpenItemsModal(ctx, { force: true }).catch(err => ctx.onNotify('Aktualisieren fehlgeschlagen: ' + (err.message || err)));
   });
   modal.querySelector('#oi-export')?.addEventListener('click', () => {
     exportOpenItemsCsv(getFilteredEntries(ctx.openItems));
