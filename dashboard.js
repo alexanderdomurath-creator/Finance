@@ -1095,6 +1095,21 @@ export class DashboardController {
     const sum = PS.summarizePayslips(this.payslips, range);
     const allSum = PS.summarizePayslips(this.payslips, null);
     const trendMonths = allSum.byMonth.slice(-12);
+    const inRangePayslips = this.payslips.filter((p) => {
+      if (!p || !p.period) return false;
+      if (range?.fromMonth && p.period < range.fromMonth) return false;
+      if (range?.toMonth && p.period > range.toMonth) return false;
+      return true;
+    });
+    const postNetMap = new Map();
+    for (const p of inRangePayslips) {
+      for (const it of (Array.isArray(p.line_items) ? p.line_items : [])) {
+        if (it.category !== 'other_deductions' && it.category !== 'other_additions') continue;
+        const cleanLabel = String(it.label || '').replace(/\s+-?(?:\d{1,3}(?:\.\d{3})+|\d+),\d{2}(?:\s*-)?\s*$/, '').trim() || it.label || 'Position';
+        postNetMap.set(cleanLabel, (postNetMap.get(cleanLabel) || 0) + (Number(it.amount) || 0));
+      }
+    }
+    const postNetItems = [...postNetMap.entries()];
 
     const body = !sum.count
       ? `<div class="space-y-3">
@@ -1124,8 +1139,21 @@ export class DashboardController {
               ${sum.grossBenefit > 0 ? `<div class="flex justify-between py-1 border-b border-zinc-800/70"><span class="text-zinc-400">Geldwerter Vorteil</span><span class="font-mono text-zinc-200">${eur(sum.grossBenefit)}</span></div>` : ''}
               ${sum.netStatutory > 0 ? `<div class="flex justify-between py-1 border-b border-zinc-800/70"><span class="text-zinc-400">Gesetzliches Netto</span><span class="font-mono text-zinc-200">${eur(sum.netStatutory)}</span></div>` : ''}
               ${sum.otherDeductions > 0 || sum.otherAdditions > 0 ? `<div class="flex justify-between py-1 border-b border-zinc-800/70"><span class="text-zinc-400">Sonstige Abzüge / Zuschüsse</span><span class="font-mono text-zinc-300">${eur(sum.otherAdditions - sum.otherDeductions)}</span></div>` : ''}
-              ${sum.netStatutory > 0 ? `<div class="flex justify-between py-1 border-b border-zinc-800/70"><span class="text-zinc-400">Diff. Netto → Auszahlung</span><span class="font-mono ${Math.abs(sum.netToPayoutDiff) < 0.01 ? 'text-zinc-400' : 'text-amber-300'}">${sum.netToPayoutDiff >= 0 ? '+' : ''}${eur(sum.netToPayoutDiff)}</span></div>` : ''}
+              ${sum.netStatutory > 0 ? `<div class="flex justify-between py-1 border-b border-zinc-800/70"><span class="text-zinc-400">Diff. Netto → Auszahlung</span><span class="font-mono text-zinc-300">${sum.netToPayoutDiff >= 0 ? '+' : ''}${eur(sum.netToPayoutDiff)}</span></div>` : ''}
             </div>
+            ${sum.netStatutory > 0 && (postNetItems.length || Math.abs(sum.netToPayoutDiff) >= 0.01) ? `
+            <div class="bg-zinc-950/60 border border-zinc-800/80 rounded-lg p-2.5 space-y-1 text-xs">
+              <div class="flex justify-between text-zinc-400 font-medium pb-1 border-b border-zinc-800/70">
+                <span>Weg vom Netto zur Auszahlung</span>
+                <span class="font-mono text-zinc-200">${eur(sum.netStatutory)} → <b class="text-emerald-400">${eur(sum.netPayout)}</b></span>
+              </div>
+              ${postNetItems.length
+                ? postNetItems.map(([lbl, amt]) => `<div class="flex justify-between gap-2 text-zinc-400"><span class="truncate">${esc(lbl)}</span><span class="font-mono shrink-0 ${amt < 0 ? 'text-zinc-300' : 'text-emerald-300'}">${amt >= 0 ? '+' : ''}${eur(amt)}</span></div>`).join('')
+                : [
+                    sum.otherDeductions > 0 ? `<div class="flex justify-between text-zinc-400"><span>Sonstige Abzüge</span><span class="font-mono text-zinc-300">−${eur(sum.otherDeductions)}</span></div>` : '',
+                    sum.otherAdditions > 0 ? `<div class="flex justify-between text-zinc-400"><span>Zuschüsse / Erstattungen</span><span class="font-mono text-emerald-300">+${eur(sum.otherAdditions)}</span></div>` : ''
+                  ].join('')}
+            </div>` : ''}
           </div>` : ''}
 
           ${trendMonths.length > 1 ? `<div><div class="text-xs text-zinc-400 mb-2">Brutto-Netto-Verlauf (${trendMonths.length} Monate)</div>${this.payslipChart(trendMonths)}</div>` : ''}

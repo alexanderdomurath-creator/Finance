@@ -1,7 +1,7 @@
 // payslipView.js – SAP-PDF-Import, Vorschau-Modal, Bank-Abgleich & Gehalts-Übersicht.
-import { callWithRetry } from './ledger.js?v=20261207-203';
-import { getAiConfig } from './aiSuggest.js?v=20261207-203';
-import { confirmDialog } from './confirmDialog.js?v=20261207-203';
+import { callWithRetry } from './ledger.js?v=20261207-204';
+import { getAiConfig } from './aiSuggest.js?v=20261207-204';
+import { confirmDialog } from './confirmDialog.js?v=20261207-204';
 
 const PDFJS_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
 const PDFJS_WORKER_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
@@ -224,7 +224,7 @@ export function createPayslipView(ctx) {
       const netDiffStr = p.net_statutory > 0
         ? (Math.abs(cons.netToPayoutDiff) < 0.01
           ? '<span class="text-zinc-500">0,00 €</span>'
-          : `<span class="${cons.netToPayoutOk ? 'text-zinc-300' : 'text-amber-400'}">${cons.netToPayoutDiff >= 0 ? '+' : ''}${eur(cons.netToPayoutDiff)}</span>`)
+          : `<span class="text-zinc-300">${cons.netToPayoutDiff >= 0 ? '+' : ''}${eur(cons.netToPayoutDiff)}</span>`)
         : '<span class="text-zinc-600">—</span>';
 
       return `
@@ -467,21 +467,28 @@ export function createPayslipView(ctx) {
             <span class="text-zinc-500">(Steuern ${cons.effectiveTaxRate.toFixed(1).replace('.', ',')} % · SV ${cons.effectiveSvRate.toFixed(1).replace('.', ',')} %)</span>
           </div>
         </div>
-        ${data.net_statutory > 0 ? `
-        <div class="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-zinc-800/80">
-          <div>
-            <span class="text-zinc-400">Netto → Auszahlung:</span>
-            <span class="font-mono text-zinc-200 ml-1">${eur(data.net_statutory)}</span>
-            <span class="text-zinc-500 mx-1">→</span>
-            <b class="font-mono text-emerald-400">${eur(data.net_payout)}</b>
-            <span class="ml-2 font-mono text-zinc-300">(${cons.netToPayoutDiff >= 0 ? '+' : ''}${eur(cons.netToPayoutDiff)})</span>
-          </div>
-          <div class="${cons.netToPayoutOk ? 'text-emerald-400' : 'text-amber-400'}">
-            ${cons.netToPayoutOk
-              ? (Math.abs(cons.netToPayoutDiff) < 0.01 ? '✓ Netto entspricht Auszahlung' : '✓ Differenz durch Abzüge/Zuschüsse erklärt')
-              : `⚠ Unerklärte Differenz: ${eur(cons.netToPayoutGap)}`}
-          </div>
-        </div>` : ''}
+        ${data.net_statutory > 0 ? (() => {
+          const postItems = (Array.isArray(data.line_items) ? data.line_items : [])
+            .filter((it) => it.category === 'other_deductions' || it.category === 'other_additions');
+          const stepsHtml = postItems.length
+            ? postItems.map((it) => `
+              <div class="flex justify-between gap-2 text-[11px] text-zinc-400 pl-2">
+                <span class="truncate">${esc(it.label || '')}</span>
+                <span class="font-mono shrink-0 ${Number(it.amount) < 0 ? 'text-zinc-300' : 'text-emerald-300'}">${Number(it.amount) >= 0 ? '+' : ''}${eur(it.amount)}</span>
+              </div>`).join('')
+            : [
+                data.other_deductions > 0 ? `<div class="flex justify-between gap-2 text-[11px] text-zinc-400 pl-2"><span>Sonstige Abzüge</span><span class="font-mono text-zinc-300">−${eur(data.other_deductions)}</span></div>` : '',
+                data.other_additions > 0 ? `<div class="flex justify-between gap-2 text-[11px] text-zinc-400 pl-2"><span>Zuschüsse / Erstattungen</span><span class="font-mono text-emerald-300">+${eur(data.other_additions)}</span></div>` : ''
+              ].join('');
+          return `
+          <div class="pt-1.5 border-t border-zinc-800/80 space-y-1">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <span class="text-zinc-400">Weg vom Netto zur Auszahlung:</span>
+              <span class="font-mono text-zinc-300">${eur(data.net_statutory)} → <b class="text-emerald-400">${eur(data.net_payout)}</b> <span class="text-zinc-500">(${cons.netToPayoutDiff >= 0 ? '+' : ''}${eur(cons.netToPayoutDiff)})</span></span>
+            </div>
+            ${stepsHtml}
+          </div>`;
+        })() : ''}
         <div class="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-zinc-800/80">
           <div class="flex items-center gap-2 flex-wrap">
             <span class="text-zinc-400">Bankeingang:</span>
