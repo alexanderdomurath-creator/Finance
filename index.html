@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Stash</title>
-  <meta name="theme-color" content="#09090b">
+  <meta name="theme-color" content="#0B0C0E" id="meta-theme-color">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -12,6 +12,18 @@
   <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png">
   <link rel="apple-touch-icon" href="./icon-192.png">
   <link rel="manifest" href="./manifest.webmanifest">
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem('stash.theme.v1');
+        if (t === 'light') {
+          document.documentElement.setAttribute('data-theme', 'light');
+          var m = document.getElementById('meta-theme-color');
+          if (m) m.setAttribute('content', '#F6F4EF');
+        }
+      } catch (e) {}
+    })();
+  </script>
   <script>
     // Fehler sichtbar machen (am Handy gibt es kein F12) + Notausgang gegen veraltete Caches
     function showBootError(msg) {
@@ -30,20 +42,143 @@
     window.addEventListener('unhandledrejection', function (e) { showBootError((e.reason && e.reason.message) || e.reason); });
   </script>
   <style>
-    :root { color-scheme: dark; }
-    html, body { max-width: 100%; overflow-x: clip; }
+    :root {
+      color-scheme: dark;
+      --bg: #0B0C0E;
+      --bg-elevated: rgba(11, 12, 14, 0.85);
+      --card: #141619;
+      --card-hover: #1B1E23;
+      --surface-subtle: #0F1114;
+      --border: rgba(255, 255, 255, 0.07);
+      --border-strong: rgba(255, 255, 255, 0.14);
+      --text: #F4F4F5;
+      --text-muted: #A1A1AA;
+      --text-dim: #71717A;
+      --accent: #2DD4BF;
+      --accent-bright: #34D399;
+      --accent-glow: rgba(45, 212, 191, 0.24);
+      --accent-soft: rgba(45, 212, 191, 0.14);
+      --brand-gradient: linear-gradient(135deg, #34D399 0%, #2DD4BF 50%, #22D3EE 100%);
+      --brand-shadow: 0 10px 25px -5px rgba(20, 184, 166, 0.30), 0 4px 10px -4px rgba(6, 182, 212, 0.22);
+    }
+    html[data-theme="light"] {
+      color-scheme: light;
+      --bg: #F6F4EF;
+      --bg-elevated: rgba(246, 244, 239, 0.88);
+      --card: #FFFFFF;
+      --card-hover: #F2EFE8;
+      --surface-subtle: #EFECE5;
+      --border: rgba(11, 12, 14, 0.08);
+      --border-strong: rgba(11, 12, 14, 0.16);
+      --text: #18181B;
+      --text-muted: #52525B;
+      --text-dim: #71717A;
+      --accent: #0D9488;
+      --accent-bright: #059669;
+      --accent-glow: rgba(13, 148, 136, 0.22);
+      --accent-soft: rgba(13, 148, 136, 0.11);
+      --brand-shadow: 0 10px 25px -5px rgba(13, 148, 136, 0.28), 0 4px 10px -4px rgba(6, 182, 212, 0.20);
+    }
+    html, body { max-width: 100%; overflow-x: clip; background-color: var(--bg); color: var(--text); }
+
+    /* Ember-aligned surface & border tokens */
+    .stash-bg { background-color: var(--bg); }
+    .stash-header, .stash-bottom-nav {
+      background-color: var(--bg-elevated);
+      backdrop-filter: blur(24px);
+      -webkit-backdrop-filter: blur(24px);
+      border-color: var(--border);
+    }
+    .stash-card {
+      background-color: var(--card);
+      border: 1px solid var(--border);
+    }
+    .stash-card-interactive {
+      background-color: var(--card);
+      border: 1px solid var(--border);
+      transition: background-color .15s, border-color .15s, transform .15s;
+    }
+    .stash-card-interactive:hover { background-color: var(--card-hover); border-color: var(--border-strong); }
+    .stash-brand-grad {
+      background-image: var(--brand-gradient);
+      box-shadow: var(--brand-shadow);
+      color: #09090B;
+    }
+    .stash-brand-text { color: var(--accent); }
+    .stash-utility-btn {
+      width: 2rem; height: 2rem; border-radius: 9999px;
+      background-color: var(--card); border: 1px solid var(--border);
+      color: var(--text-muted);
+      display: inline-flex; align-items: center; justify-content: center;
+      transition: background-color .15s, color .15s, border-color .15s;
+    }
+    .stash-utility-btn:hover { background-color: var(--card-hover); color: var(--text); border-color: var(--border-strong); }
+
+    /* Harmonize existing Tailwind dark classes with Stash Design System */
+    body.bg-zinc-950 { background-color: var(--bg) !important; color: var(--text) !important; }
+    .bg-zinc-900, .bg-zinc-900\/90, .bg-zinc-900\/95 { background-color: var(--card) !important; }
+    .bg-zinc-950, .bg-zinc-950\/60, .bg-zinc-950\/70, .bg-zinc-950\/80 { background-color: var(--surface-subtle) !important; }
+    .border-zinc-800, .border-zinc-800\/80, .border-zinc-800\/90, .border-zinc-900 { border-color: var(--border) !important; }
+    .hover\:bg-zinc-800:hover, .hover\:bg-zinc-800\/60:hover, .hover\:bg-zinc-900:hover, .hover\:bg-zinc-900\/60:hover { background-color: var(--card-hover) !important; }
+
+    /* Light-mode readable text & inputs */
+    html[data-theme="light"] .text-zinc-100,
+    html[data-theme="light"] .text-zinc-200,
+    html[data-theme="light"] .text-zinc-300 { color: var(--text) !important; }
+    html[data-theme="light"] .text-zinc-400 { color: var(--text-muted) !important; }
+    html[data-theme="light"] .text-zinc-500,
+    html[data-theme="light"] .text-zinc-600 { color: var(--text-dim) !important; }
+    html[data-theme="light"] .text-white:not(.bg-emerald-600):not(.bg-amber-600):not(.bg-red-600):not(.bg-sky-600):not(.stash-keep-white) { color: var(--text) !important; }
+    html[data-theme="light"] .bg-zinc-800,
+    html[data-theme="light"] .bg-zinc-800\/80,
+    html[data-theme="light"] .bg-zinc-800\/90 { background-color: #E7E3DA !important; color: var(--text) !important; }
+    html[data-theme="light"] .border-zinc-700 { border-color: var(--border-strong) !important; }
+    html[data-theme="light"] .text-emerald-300,
+    html[data-theme="light"] .text-emerald-400 { color: #047857 !important; }
+    html[data-theme="light"] .text-amber-300,
+    html[data-theme="light"] .text-amber-400 { color: #B45309 !important; }
+    html[data-theme="light"] .text-sky-300,
+    html[data-theme="light"] .text-sky-400 { color: #0369A1 !important; }
+    html[data-theme="light"] .text-red-300,
+    html[data-theme="light"] .text-red-400 { color: #B91C1C !important; }
+    html[data-theme="light"] select option,
+    html[data-theme="light"] select optgroup { background-color: #FFFFFF; color: #18181B; }
+    html[data-theme="light"] select option:checked { background-color: #CCFBF1; color: #0F766E; }
+
+    /* Unified forms & tabular numbers */
+    input:not([type="checkbox"]):not([type="radio"]), select, textarea {
+      border-radius: 0.75rem !important;
+      transition: border-color .15s, box-shadow .15s;
+    }
+    /* Shell & Bottom-Sheet helpers (independent of precompiled styles.css) */
+    .stash-bottom-nav { left: 0; right: 0; padding-bottom: env(safe-area-inset-bottom, 0px); }
+    .stash-bottom-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); align-items: center; height: 4rem; }
+    .stash-fab { width: 2.75rem; height: 2.75rem; margin-top: -0.5rem; border-radius: 1rem; }
+    .stash-logo-box { width: 2rem; height: 2rem; border-radius: 0.75rem; }
+    .stash-app-pad { padding-top: 1.25rem; padding-bottom: 7rem; }
+    .stash-toast-pos { top: 4.25rem; }
+    .stash-modal-backdrop { align-items: flex-end; padding: 0; }
+    .stash-sheet { border-top-left-radius: 1.5rem; border-top-right-radius: 1.5rem; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+    @media (min-width: 640px) {
+      .stash-modal-backdrop { align-items: center; padding: 1rem; }
+      .stash-sheet { border-radius: 1.5rem; }
+    }
+    .tabular-nums { font-variant-numeric: tabular-nums; }
+
     select {
       -webkit-appearance: none; appearance: none; cursor: pointer;
       background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23a1a1aa' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 8l5 5 5-5'/%3E%3C/svg%3E");
       background-repeat: no-repeat; background-position: right .5rem center; background-size: 1rem;
       padding-right: 1.9rem !important;
-      transition: border-color .15s, box-shadow .15s;
     }
-    select:hover { border-color: #52525b !important; }
-    select:focus { outline: none; border-color: #10b981 !important; box-shadow: 0 0 0 2px rgba(16,185,129,.25); }
-    select option, select optgroup { background-color: #18181b; color: #e4e4e7; padding: .4rem .6rem; }
-    select option:checked { background-color: #065f46; color: #fff; }
-    input:focus, textarea:focus { outline: none; border-color: #10b981 !important; box-shadow: 0 0 0 2px rgba(16,185,129,.25); }
+    select:hover { border-color: var(--border-strong) !important; }
+    select:focus, input:focus, textarea:focus {
+      outline: none;
+      border-color: var(--accent) !important;
+      box-shadow: 0 0 0 3px var(--accent-glow) !important;
+    }
+    select option, select optgroup { background-color: #141619; color: #e4e4e7; padding: .4rem .6rem; }
+    select option:checked { background-color: #0F766E; color: #fff; }
     details > summary { list-style: none; display: flex; align-items: center; gap: .4rem; user-select: none; transition: color .15s; }
     details > summary::-webkit-details-marker { display: none; }
     details > summary::before {
@@ -52,87 +187,108 @@
       transform: rotate(-45deg); transition: transform .15s;
     }
     details[open] > summary::before { transform: rotate(45deg); }
-    details > summary:hover { color: #34d399; }
+    details > summary:hover { color: var(--accent); }
     * { scrollbar-width: thin; scrollbar-color: #3f3f46 transparent; }
   </style>
   <link rel="preconnect" href="https://odaxtofsxgzptrmwmpge.supabase.co" crossorigin>
-  <link rel="stylesheet" href="styles.css?v=20261207-210">
+  <link rel="stylesheet" href="styles.css?v=20261207-213">
 </head>
 <body class="bg-zinc-950 text-zinc-200 min-h-screen">
-  <div id="app" class="max-w-5xl mx-auto px-4 py-6">
-    <header class="flex items-center justify-between gap-3 mb-6">
-      <h1 class="flex items-center gap-2 text-xl font-semibold text-emerald-400"><svg class="w-6 h-6" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4h10l4 5.500L12 21 3 9.500z"/></svg>Stash</h1>
-      <div class="flex items-center gap-1.5">
+  <header class="stash-header sticky top-0 z-40 border-b">
+    <div class="max-w-5xl mx-auto px-4 h-14 flex items-center justify-between gap-3">
+      <div class="flex items-center gap-2 min-w-0">
+        <button type="button" id="btn-header-back" aria-label="Zurück" title="Zurück" class="hidden stash-utility-btn shrink-0">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+        </button>
+        <button type="button" id="btn-brand-home" class="group flex items-center gap-2.5 text-left focus:outline-none">
+          <span class="stash-logo-box stash-brand-grad flex items-center justify-center shrink-0 transition-transform group-hover:scale-105">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4h10l4 5.5L12 21 3 9.5z"/></svg>
+          </span>
+          <span class="text-lg font-semibold tracking-tight group-hover:text-emerald-400 transition-colors">Stash</span>
+        </button>
+      </div>
+      <div class="flex items-center gap-2 shrink-0">
         <button type="button" id="btn-salary-privacy" aria-pressed="false" title="Gehaltsinformationen ausblenden" aria-label="Gehaltsinformationen ein-/ausblenden"
-          class="hidden p-1.5 rounded-xl text-zinc-600 hover:text-zinc-300 hover:bg-zinc-900/80 transition">
+          class="hidden stash-utility-btn">
           <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
         </button>
-        <div id="header-menu-wrap" class="relative text-sm text-zinc-400">
-        <button type="button" id="btn-header-menu" aria-expanded="false" aria-haspopup="menu" class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-zinc-800/80 bg-zinc-900/60 hover:bg-zinc-800/80 hover:text-zinc-200 transition">
-          <svg class="w-4 h-4 shrink-0 text-zinc-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
-          <span id="userbox" class="max-w-[10rem] sm:max-w-[14rem] truncate">Menü</span>
-          <svg class="w-3.5 h-3.5 shrink-0 text-zinc-500" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg>
+        <button type="button" id="btn-theme-toggle" aria-pressed="false" title="Farbschema wechseln (Hell / Dunkel)" aria-label="Farbschema wechseln"
+          class="stash-utility-btn">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
         </button>
-        <div id="headerMenu" role="menu" class="hidden absolute right-0 mt-1.5 w-56 rounded-xl bg-zinc-900 border border-zinc-800 shadow-xl p-1.5 z-40">
-          <div id="header-menu-auth" class="hidden">
-            <div id="header-menu-email" class="px-2.5 py-1.5 text-xs text-zinc-400 truncate"></div>
-            <button type="button" id="btn-logout" role="menuitem" class="w-full text-left px-2.5 py-1.5 rounded-lg text-zinc-200 hover:bg-zinc-800 transition">Abmelden</button>
-            <div class="my-1 border-t border-zinc-800/80"></div>
+        <div id="header-menu-wrap" class="relative text-sm text-zinc-400">
+          <button type="button" id="btn-header-menu" aria-expanded="false" aria-haspopup="menu" title="Konto & Menü" aria-label="Konto & Menü" class="stash-utility-btn">
+            <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+          </button>
+          <div id="headerMenu" role="menu" class="hidden absolute right-0 mt-2 w-60 rounded-2xl bg-zinc-900 border border-zinc-800 shadow-2xl p-1.5 z-50">
+            <div id="header-menu-auth" class="hidden">
+              <div class="px-2.5 pt-1.5 pb-0.5 text-[11px] uppercase tracking-wider text-zinc-500">Angemeldet als</div>
+              <div id="header-menu-email" class="px-2.5 pb-1.5 text-xs text-zinc-200 font-medium truncate"></div>
+              <span id="userbox" class="hidden">Menü</span>
+              <button type="button" id="btn-logout" role="menuitem" class="w-full text-left px-2.5 py-2 rounded-xl text-zinc-200 hover:bg-zinc-800 transition">Abmelden</button>
+              <div class="my-1 border-t border-zinc-800/80"></div>
+            </div>
+            <div class="px-2.5 py-1.5 flex items-center justify-between text-xs text-zinc-500">
+              <span>Version</span>
+              <span id="appVersionBadge" class="font-mono text-zinc-400"></span>
+            </div>
           </div>
-          <div class="px-2.5 py-1 flex items-center justify-between text-xs text-zinc-500">
-            <span>Version</span>
-            <span id="appVersionBadge" class="font-mono text-zinc-400"></span>
-          </div>
-        </div>
         </div>
       </div>
-    </header>
+    </div>
+  </header>
 
+  <div id="app" class="max-w-5xl mx-auto px-4 stash-app-pad">
     <div id="boot" class="text-sm text-zinc-400">Lade…</div>
 
-    <section id="view-login" class="hidden max-w-sm bg-zinc-900 border border-zinc-800 rounded-xl p-5">
+    <section id="view-login" class="hidden max-w-sm mx-auto mt-8 stash-card rounded-2xl p-6 shadow-xl">
       <form id="login-form" class="space-y-3">
-        <input id="email" type="email" autocomplete="email" placeholder="E-Mail" class="w-full bg-zinc-950 border border-zinc-800 rounded px-3 py-2">
-        <input id="password" type="password" autocomplete="current-password" placeholder="Passwort" class="w-full bg-zinc-950 border border-zinc-800 rounded px-3 py-2">
-        <div class="flex gap-2">
-          <button type="submit" id="btn-login" class="flex-1 bg-emerald-600 hover:bg-emerald-500 rounded px-3 py-2">Anmelden</button>
-          <button type="button" id="btn-signup" class="flex-1 border border-zinc-700 hover:bg-zinc-800 rounded px-3 py-2">Registrieren</button>
+        <input id="email" type="email" autocomplete="email" placeholder="E-Mail" class="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-sm">
+        <input id="password" type="password" autocomplete="current-password" placeholder="Passwort" class="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-sm">
+        <div class="flex gap-2 pt-1">
+          <button type="submit" id="btn-login" class="flex-1 stash-brand-grad font-semibold rounded-xl px-3 py-2.5 text-sm transition hover:opacity-90">Anmelden</button>
+          <button type="button" id="btn-signup" class="flex-1 border border-zinc-700 hover:bg-zinc-800 rounded-xl px-3 py-2.5 text-sm transition">Registrieren</button>
         </div>
         <p id="login-msg" class="text-sm text-amber-400"></p>
       </form>
     </section>
 
     <main id="view-main" class="hidden">
-      <nav class="mb-5 text-sm" id="tabs"></nav>
+      <nav id="tabs" class="hidden"></nav>
       <div id="tab-content"></div>
     </main>
-    <div id="toast" role="status" aria-live="polite" class="fixed z-[100] top-4 left-1/2 -translate-x-1/2 max-w-[92vw] sm:max-w-lg rounded-xl px-4 py-2.5 text-sm font-medium shadow-2xl shadow-black/70 backdrop-blur-sm border cursor-pointer hidden"></div>
+    <div id="toast" role="status" aria-live="polite" class="fixed z-[100] stash-toast-pos left-1/2 -translate-x-1/2 max-w-[92vw] sm:max-w-lg rounded-2xl px-4 py-2.5 text-sm font-medium shadow-2xl shadow-black/70 backdrop-blur-sm border cursor-pointer hidden"></div>
     <button id="btn-back-to-top" type="button" aria-label="Nach oben scrollen" title="Nach oben"
-      class="hidden fixed bottom-24 right-5 z-30 w-11 h-11 rounded-full bg-zinc-900/90 hover:bg-zinc-800 border border-zinc-700 hover:border-emerald-500/60 text-zinc-200 hover:text-emerald-300 shadow-lg shadow-black/50 backdrop-blur-sm flex items-center justify-center transition-all duration-200">
+      class="hidden fixed bottom-20 left-4 z-30 w-10 h-10 rounded-full bg-zinc-900/90 hover:bg-zinc-800 border border-zinc-700 hover:border-emerald-500/60 text-zinc-200 hover:text-emerald-300 shadow-lg shadow-black/50 backdrop-blur-sm flex items-center justify-center transition-all duration-200">
       <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 15l-6-6-6 6"/></svg>
     </button>
   </div>
+
+  <!-- Fixe Bottom-Navigation (2 links, + Mitte, 2 rechts) -->
+  <nav id="bottom-nav" aria-label="Hauptnavigation" class="hidden fixed bottom-0 z-40 stash-bottom-nav border-t">
+    <div id="bottom-nav-inner" class="max-w-2xl mx-auto px-2 stash-bottom-grid"></div>
+  </nav>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
-  <script src="parse.js?v=20261207-210"></script>
-  <script src="report.js?v=20261207-210"></script>
-  <script src="paypal.js?v=20261207-210"></script>
-  <script src="amazon.js?v=20261207-210"></script>
-  <script src="myprotein.js?v=20261207-210"></script>
-  <script src="bahn.js?v=20261207-210"></script>
-  <script src="booking.js?v=20261207-210"></script>
-  <script src="detailProviders.js?v=20261207-210"></script>
-  <script src="rules.js?v=20261207-210"></script>
-  <script src="suggest.js?v=20261207-210"></script>
-  <script src="assets.js?v=20261207-210"></script>
-  <script src="carbon.js?v=20261207-212"></script>
-  <script src="timeline.js?v=20261207-210"></script>
-  <script src="payslip.js?v=20261207-210"></script>
-  <script type="module" src="app.js?v=20261207-212"></script>
+  <script src="parse.js?v=20261207-213"></script>
+  <script src="report.js?v=20261207-213"></script>
+  <script src="paypal.js?v=20261207-213"></script>
+  <script src="amazon.js?v=20261207-213"></script>
+  <script src="myprotein.js?v=20261207-213"></script>
+  <script src="bahn.js?v=20261207-213"></script>
+  <script src="booking.js?v=20261207-213"></script>
+  <script src="detailProviders.js?v=20261207-213"></script>
+  <script src="rules.js?v=20261207-213"></script>
+  <script src="suggest.js?v=20261207-213"></script>
+  <script src="assets.js?v=20261207-213"></script>
+  <script src="carbon.js?v=20261207-213"></script>
+  <script src="timeline.js?v=20261207-213"></script>
+  <script src="payslip.js?v=20261207-213"></script>
+  <script type="module" src="app.js?v=20261207-213"></script>
   
 <!-- Split- & Kategorisierungs-Modal -->
-<div id="doc-modal" class="fixed inset-0 z-50 hidden bg-black/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4">
-  <div class="bg-zinc-900 border border-zinc-800 rounded-xl w-full min-w-0 max-w-2xl overflow-y-auto overflow-x-hidden overscroll-contain p-4 sm:p-6 text-zinc-100 shadow-2xl" style="max-height:92vh;max-height:92dvh">
+<div id="doc-modal" class="fixed inset-0 z-50 hidden bg-black/80 backdrop-blur-sm flex stash-modal-backdrop justify-center">
+  <div class="bg-zinc-900 border border-zinc-800 stash-sheet w-full min-w-0 max-w-2xl overflow-y-auto overflow-x-hidden overscroll-contain p-4 sm:p-6 text-zinc-100 shadow-2xl" style="max-height:92vh;max-height:92dvh">
     <div id="modal-top-bar" class="hidden flex items-center justify-between gap-2 mb-3">
       <button type="button" id="btn-modal-return" class="hidden inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700 transition-colors">← Zurück zur Übersicht</button>
       <div id="modal-nav" class="hidden ml-auto flex items-center gap-1.5">
@@ -222,8 +378,8 @@
   </div>
 </div>
 <!-- Navigations-Konfigurations-Modal -->
-<div id="nav-config-modal" class="fixed inset-0 z-50 hidden bg-black/80 backdrop-blur-sm flex items-center justify-center p-3">
-  <div class="bg-zinc-900 border border-zinc-800 rounded-xl w-full max-w-sm overflow-y-auto overscroll-contain p-4 sm:p-5 text-zinc-100 shadow-2xl" style="max-height:90vh;max-height:90dvh">
+<div id="nav-config-modal" class="fixed inset-0 z-50 hidden bg-black/80 backdrop-blur-sm flex stash-modal-backdrop justify-center">
+  <div class="bg-zinc-900 border border-zinc-800 stash-sheet w-full max-w-sm overflow-y-auto overscroll-contain p-4 sm:p-5 text-zinc-100 shadow-2xl" style="max-height:90vh;max-height:90dvh">
     <div class="flex items-start justify-between gap-3 mb-2">
       <div>
         <h3 class="text-base font-semibold text-white">Navigation anpassen</h3>
@@ -240,6 +396,39 @@
         Fertig
       </button>
     </div>
+  </div>
+</div>
+
+<!-- Capture-Hub Modal / Bottom-Sheet (+) -->
+<div id="capture-hub-modal" class="fixed inset-0 z-50 hidden bg-black/80 backdrop-blur-sm flex stash-modal-backdrop justify-center">
+  <div class="bg-zinc-900 border border-zinc-800 stash-sheet w-full max-w-md overflow-y-auto overscroll-contain p-5 text-zinc-100 shadow-2xl" style="max-height:88vh;max-height:88dvh">
+    <div class="flex items-center justify-between gap-3 mb-4">
+      <div class="flex items-center gap-2.5">
+        <span class="stash-logo-box stash-brand-grad flex items-center justify-center shrink-0">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        </span>
+        <div>
+          <h3 class="text-base font-semibold">Schnell erfassen</h3>
+          <p class="text-xs text-zinc-400">Import, Klärung &amp; Belege</p>
+        </div>
+      </div>
+      <button type="button" id="capture-hub-close" aria-label="Schließen" class="stash-utility-btn">✕</button>
+    </div>
+    <div id="capture-hub-actions" class="space-y-2"></div>
+  </div>
+</div>
+
+<!-- Mehr-Sheet Modal -->
+<div id="more-sheet-modal" class="fixed inset-0 z-50 hidden bg-black/80 backdrop-blur-sm flex stash-modal-backdrop justify-center">
+  <div class="bg-zinc-900 border border-zinc-800 stash-sheet w-full max-w-md overflow-y-auto overscroll-contain p-5 text-zinc-100 shadow-2xl" style="max-height:88vh;max-height:88dvh">
+    <div class="flex items-center justify-between gap-3 mb-4">
+      <div>
+        <h3 class="text-base font-semibold">Weitere Bereiche</h3>
+        <p class="text-xs text-zinc-400">Auswertungen, Planung &amp; Stammdaten</p>
+      </div>
+      <button type="button" id="more-sheet-close" aria-label="Schließen" class="stash-utility-btn">✕</button>
+    </div>
+    <div id="more-sheet-list" class="grid grid-cols-2 gap-2"></div>
   </div>
 </div>
 </body>

@@ -1,7 +1,7 @@
 // journalSplitModal.js – Split- & Kategorisierungs-Modal inkl. KI-/Historien-Vorschläge, Bon-Positionen und Storno
-import { confirmDialog } from './confirmDialog.js?v=20261207-187';
-import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261207-187';
-import { makePicker, closePicker } from './picker.js?v=20261207-187';
+import { confirmDialog } from './confirmDialog.js?v=20261207-213';
+import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261207-213';
+import { makePicker, closePicker } from './picker.js?v=20261207-213';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
