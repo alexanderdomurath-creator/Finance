@@ -12,6 +12,9 @@ export function openModal(ctx, doc, paypalPayment = null) {
     if (ctx.returnTo) {
       retBtn.textContent = `← Zurück zu ${ctx.returnTo.label}`;
       retBtn.classList.remove('hidden');
+    } else if (ctx.returnToOpenItems) {
+      retBtn.textContent = '← Zurück zu Offene Posten';
+      retBtn.classList.remove('hidden');
     } else {
       retBtn.classList.add('hidden');
     }
@@ -604,11 +607,29 @@ export function setModalProgress(pct, label = '') {
   if (bar) bar.style.width = `${p}%`;
 }
 
+function restoreOpenItemsIfPending(ctx, { force = true } = {}) {
+  const saved = ctx.returnToOpenItems;
+  if (!saved) return false;
+  ctx.returnToOpenItems = null;
+  if (ctx.openOpenItemsModal) {
+    ctx.openOpenItemsModal({ force, state: saved }).catch(err =>
+      ctx.onNotify('Offene Posten konnten nicht geladen werden: ' + (err.message || err))
+    );
+  }
+  return true;
+}
+
 export function triggerReturn(ctx) {
   const info = ctx.returnTo;
-  ctx.returnTo = null;
+  if (info) {
+    ctx.returnTo = null;
+    ctx.returnToOpenItems = null;
+    document.getElementById('doc-modal')?.classList.add('hidden');
+    if (info.onReturn) info.onReturn();
+    return;
+  }
   document.getElementById('doc-modal')?.classList.add('hidden');
-  if (info?.onReturn) info.onReturn();
+  restoreOpenItemsIfPending(ctx, { force: false });
 }
 
 export function bindModalEvents(ctx) {
@@ -623,6 +644,7 @@ export function bindModalEvents(ctx) {
   });
   document.getElementById('btn-close-modal')?.addEventListener('click', () => {
     document.getElementById('doc-modal').classList.add('hidden');
+    restoreOpenItemsIfPending(ctx, { force: false });
   });
 
   document.getElementById('btn-add-split')?.addEventListener('click', () => {
@@ -678,6 +700,7 @@ export function bindModalEvents(ctx) {
       document.getElementById('doc-modal').classList.add('hidden');
       setModalProgress(null);
       ctx.onNotify('Beleg storniert.');
+      restoreOpenItemsIfPending(ctx, { force: true });
     } catch (e) {
       setModalProgress(null);
       if (revBtn) revBtn.disabled = false;
@@ -747,12 +770,13 @@ export async function saveModalSplits(ctx, goNext = false) {
     const docNotes = document.getElementById('modal-doc-notes')?.value.trim() || '';
     const snap = ctx.snapshotDoc(ctx.activeDoc, bookedDocId);
     setModalProgress(35, 'Beleg wird umgebucht…');
+    const preserveOpen = ctx.activeDoc?.source === 'ember_receipt' && ctx.activeDoc?.status === 'open';
     const newDocId = await ctx.ledger.reclassifyOrSplitDocument(
       bookedDocId,
       ctx.activeBankItem.account_id,
       bankAmt,
       splits,
-      { notes: docNotes }
+      { notes: docNotes, preserveOpen }
     );
     ctx.recordRecentInternalOrders(splits.map(sp => sp.cost_object_id));
     if (snap) {
@@ -795,6 +819,7 @@ export async function saveModalSplits(ctx, goNext = false) {
     document.getElementById('doc-modal').classList.add('hidden');
     setModalProgress(null);
     ctx.onNotify('Beleg umgebucht.');
+    restoreOpenItemsIfPending(ctx, { force: true });
   } catch (e) {
     setModalProgress(null);
     if (/^Beleg gebucht|^Beleg wurde bereits storniert|^Beleg wird bereits umgebucht/i.test(e.message || '')) {
@@ -807,6 +832,7 @@ export async function saveModalSplits(ctx, goNext = false) {
       }
       ctx.onNotify(e.message);
       await ctx.refresh();
+      restoreOpenItemsIfPending(ctx, { force: true });
       return;
     }
     ctx.onNotify('Buchen fehlgeschlagen: ' + (e.message || e));

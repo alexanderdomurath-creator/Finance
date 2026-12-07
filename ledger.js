@@ -336,7 +336,15 @@ export class LedgerService {
         { timeoutMs: 20000, retries: 0, label: 'Beleg atomar umbuchen' }
       );
 
-      if (!atomicErr && atomicId) return atomicId;
+      if (!atomicErr && atomicId) {
+        if (options.preserveOpen) {
+          await callWithRetry(
+            () => this.sb.from('fin_documents').update({ status: 'open' }).eq('id', atomicId),
+            { timeoutMs: 12000, retries: 1, label: 'Offenen Status erhalten' }
+          );
+        }
+        return atomicId;
+      }
 
       const msg = atomicErr?.message || '';
       const isMissingRpc = atomicErr?.code === 'PGRST202'
@@ -476,13 +484,14 @@ export class LedgerService {
 
     const plainItems = items.map(({ account_id, amount, description }) => ({ account_id, amount, description }));
     const reclassHash = `reclass:${origDocId}`;
+    const keepOpen = Boolean(options.preserveOpen) || (origDoc.source === 'ember_receipt' && origDoc.status === 'open');
     let { data, error } = await callWithRetry(
       () => this.sb.rpc('fin_post_document', {
         p_doc_date: origDoc.doc_date,
         p_posting_date: origDoc.posting_date,
         p_merchant_id: origDoc.merchant_id,
         p_total_amount: Math.abs(bankAmount),
-        p_status: 'cleared',
+        p_status: keepOpen ? 'open' : 'cleared',
         p_source: origDoc.source,
         p_raw_hash: reclassHash,
         p_ember_receipt_id: origDoc.ember_receipt_id,
