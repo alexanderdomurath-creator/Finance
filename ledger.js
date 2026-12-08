@@ -311,11 +311,14 @@ export class LedgerService {
     this._reclassifyingIds.add(origDocId);
     try {
       const notes = options.notes && String(options.notes).trim() ? String(options.notes).trim() : null;
+      const bankDescription = options.bankDescription && String(options.bankDescription).trim()
+        ? String(options.bankDescription).trim()
+        : 'Split-Buchung Bankseite';
       const items = [
         {
           account_id: bankAccountId,
           amount: Number(bankAmount.toFixed(2)),
-          description: 'Split-Buchung Bankseite'
+          description: bankDescription
         },
         ...newSplits.map(s => ({
           account_id: s.account_id,
@@ -337,7 +340,7 @@ export class LedgerService {
       );
 
       if (!atomicErr && atomicId) {
-        if (options.preserveOpen) {
+        if (options.preserveOpen || newSplits.some(s => s.account_id === '4990')) {
           await callWithRetry(
             () => this.sb.from('fin_documents').update({ status: 'open' }).eq('id', atomicId),
             { timeoutMs: 12000, retries: 1, label: 'Offenen Status erhalten' }
@@ -484,7 +487,7 @@ export class LedgerService {
 
     const plainItems = items.map(({ account_id, amount, description }) => ({ account_id, amount, description }));
     const reclassHash = `reclass:${origDocId}`;
-    const keepOpen = Boolean(options.preserveOpen) || (origDoc.source === 'ember_receipt' && origDoc.status === 'open');
+    const keepOpen = Boolean(options.preserveOpen) || newSplits.some(s => s.account_id === '4990') || (origDoc.source === 'ember_receipt' && origDoc.status === 'open');
     let { data, error } = await callWithRetry(
       () => this.sb.rpc('fin_post_document', {
         p_doc_date: origDoc.doc_date,

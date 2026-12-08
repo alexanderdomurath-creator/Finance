@@ -144,6 +144,7 @@ function classifyOpenItems(ctx, docs) {
     if (items4990.length) {
       const amt4990 = items4990.reduce((s, i) => s + (Number(i.amount) || 0), 0);
       const displayAmt = bankItem && String(bankItem.account_id) !== '4990' ? Number(bankItem.amount) || 0 : -amt4990;
+      const desc4990 = items4990.map(i => i.description).filter(Boolean).join(' · ').trim();
       entries.push({
         id: `${doc.id}:4990`,
         docId: String(doc.id),
@@ -151,7 +152,7 @@ function classifyOpenItems(ctx, docs) {
         accountId: '4990',
         date: doc.posting_date || doc.doc_date || '',
         merchant,
-        description: baseDesc || items4990[0]?.description || '',
+        description: desc4990 || baseDesc,
         notes: doc.notes || '',
         amount: displayAmt,
         rawAmount: amt4990,

@@ -1,13 +1,13 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { confirmDialog } from './confirmDialog.js?v=20261207-238';
-import { makePicker } from './picker.js?v=20261207-238';
-import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch } from './journalDetailMatcher.js?v=20261207-238';
-import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261207-238';
-import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261207-238';
-import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261207-238';
-import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl } from './journalSplitModal.js?v=20261207-238';
-import { openDepositModal } from './depositModal.js?v=20261207-238';
-import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261207-238';
+import { confirmDialog } from './confirmDialog.js?v=20261208-239';
+import { makePicker } from './picker.js?v=20261208-239';
+import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch } from './journalDetailMatcher.js?v=20261208-239';
+import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261208-239';
+import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261208-239';
+import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261208-239';
+import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl } from './journalSplitModal.js?v=20261208-239';
+import { openDepositModal } from './depositModal.js?v=20261208-239';
+import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261208-239';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v2';
@@ -2405,7 +2405,9 @@ export class JournalController {
     const descParty = sepIdx > 0 ? desc.slice(0, sepIdx).trim() : '';
     const rawPurpose = sepIdx > 0 ? desc.slice(sepIdx + 3).trim() : desc;
     const counterPurpose = counterItems.map(i => i.description).filter(Boolean).join(' · ');
-    const descPurpose = (desc === 'Split-Buchung Bankseite' && counterPurpose) ? counterPurpose : rawPurpose;
+    const descPurpose = counterPurpose || rawPurpose;
+    const bankRefHint = (rawPurpose && rawPurpose !== 'Split-Buchung Bankseite' && rawPurpose !== descPurpose) ? `Bankreferenz: ${rawPurpose}` : '';
+    const descTitle = [descPurpose, bankRefHint].filter(Boolean).join('\n');
     const docNote = String(doc.notes || '').trim();
     const creditor = doc.fin_merchants?.name || descParty || '';
     const creditorHtml = creditor
@@ -2452,7 +2454,7 @@ export class JournalController {
             <div class="min-w-0 flex-1" title="${esc(creditor)}">${creditorHtml}</div>
             <span class="font-mono text-sm font-semibold shrink-0 tabular-nums ${amountColor}">${amountText}</span>
           </div>
-          ${descPurpose ? `<div class="text-xs text-zinc-400 truncate mt-0.5">${esc(descPurpose)}</div>` : ''}
+          ${descPurpose ? `<div class="text-xs text-zinc-400 truncate mt-0.5" title="${esc(descTitle)}">${esc(descPurpose)}</div>` : ''}
           ${docNote ? `<div class="text-xs text-sky-300/90 truncate mt-0.5" title="${esc(docNote)}"><span class="text-[10px] uppercase tracking-wide text-sky-400/80 mr-1">Notiz:</span>${esc(docNote)}</div>` : ''}
           <div class="flex flex-wrap items-center gap-1.5 mt-1.5">
             ${(() => {
@@ -2492,7 +2494,7 @@ export class JournalController {
             <div class="w-48 shrink-0 min-w-0" title="${esc(creditor)}">${creditorHtml}</div>
             <div class="min-w-0 flex-1 flex flex-col justify-center">
               <div class="min-w-0 flex items-center gap-2">
-                ${descPurpose ? `<div class="text-xs text-zinc-400 truncate">${esc(descPurpose)}</div>` : ''}
+                ${descPurpose ? `<div class="text-xs text-zinc-400 truncate" title="${esc(descTitle)}">${esc(descPurpose)}</div>` : ''}
                 ${amznBtnDesktop}
                 ${dbBtnDesktop}
                 ${isReversed ? '<span class="text-[10px] uppercase bg-red-950 text-red-400 px-1.5 py-0.5 rounded shrink-0">Storniert</span>' : ''}

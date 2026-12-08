@@ -1,7 +1,7 @@
 // journalSplitModal.js – Split- & Kategorisierungs-Modal inkl. KI-/Historien-Vorschläge, Bon-Positionen und Storno
-import { confirmDialog } from './confirmDialog.js?v=20261207-234';
-import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261207-234';
-import { makePicker, closePicker } from './picker.js?v=20261207-234';
+import { confirmDialog } from './confirmDialog.js?v=20261208-239';
+import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261208-239';
+import { makePicker, closePicker } from './picker.js?v=20261208-239';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -19,7 +19,7 @@ export function openModal(ctx, doc, paypalPayment = null) {
       retBtn.classList.add('hidden');
     }
   }
-  ctx.ppPending = paypalPayment ? { code: paypalPayment.code, date: paypalPayment.date, docId: doc.id } : null;
+  ctx.ppPending = paypalPayment ? { code: paypalPayment.code, date: paypalPayment.date, docId: doc.id, orderId: paypalPayment.orderId || null } : null;
   const bankItem = ctx.findBankItem(doc);
   const counterItems = (doc.fin_document_items || []).filter(i => i.id !== bankItem.id);
 
@@ -47,6 +47,13 @@ export function openModal(ctx, doc, paypalPayment = null) {
     }
     if (amznUrl) {
       parts.push(`<a href="${esc(amznUrl)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-lg border bg-amber-500/10 text-amber-300 border-amber-500/30 hover:bg-amber-500/20 transition">Amazon-Bestellung <span class="font-mono font-semibold">${esc(amznOrder)}</span> öffnen ↗</a>`);
+    }
+    const rawBankDesc = String(bankItem.description || '').trim();
+    const sepIdx = rawBankDesc.indexOf(' – ');
+    const bankRef = sepIdx > 0 ? rawBankDesc.slice(sepIdx + 3).trim() : rawBankDesc;
+    const counterText = counterItems.map(i => i.description).filter(Boolean).join(' · ');
+    if (bankRef && bankRef !== 'Split-Buchung Bankseite' && (paypalPayment || bankRef !== counterText)) {
+      parts.push(`<span class="inline-flex items-center text-[11px] text-zinc-400 bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-1">Bankreferenz: ${esc(bankRef)}</span>`);
     }
     if (parts.length) {
       dbLookupEl.innerHTML = `<div class="flex flex-wrap gap-2">${parts.join('')}</div>`;
@@ -80,6 +87,7 @@ export function openModal(ctx, doc, paypalPayment = null) {
 
   if (paypalPayment) {
     let hits = 0;
+    const fallbackDesc = counterItems.find(i => i.account_id === '4990')?.description || bankItem.description || '';
     paypalPayment.positions.forEach(p => {
       const sg = window.FinRules && ctx.hasRules
         ? window.FinRules.suggest(`${merchantName} ${p.description || ''}`, ctx.rules)
@@ -87,7 +95,7 @@ export function openModal(ctx, doc, paypalPayment = null) {
       const acc = pickValidAcc(sg);
       if (acc) hits++;
       const rowAmt = p.amount ? Math.abs(p.amount) : (paypalPayment.positions.length === 1 ? Math.abs(bankAmt) : 0);
-      appendSplitRow(ctx, acc, rowAmt, p.description || '');
+      appendSplitRow(ctx, acc, rowAmt, (p.description || '').trim() || fallbackDesc);
     });
     const isPartialBank = paypalPayment.bankAmount != null && Math.abs(paypalPayment.bankAmount - paypalPayment.amount) > 0.01;
     document.getElementById('modal-meta').textContent += ` · ${ctx.ppResult?.label || 'Händler'}-Vorschlag` +
@@ -394,7 +402,7 @@ export function appendSplitRow(ctx, selectedAccountId = '4100', absAmount = 0, n
 
   row.innerHTML = `
     <div class="acc-slot col-span-12 sm:col-span-5"></div>
-    <input type="text" placeholder="Notiz (optional)" value="${esc(note)}" class="split-note col-span-7 sm:col-span-4 min-w-0 w-full bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs text-zinc-200">
+    <input type="text" placeholder="Belegtext / Artikelname" value="${esc(note)}" class="split-note col-span-7 sm:col-span-4 min-w-0 w-full bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs text-zinc-200">
     <input type="number" step="0.01" min="0.01" value="${absAmount ? absAmount.toFixed(2) : ''}" placeholder="0.00" class="split-amount col-span-4 sm:col-span-2 min-w-0 w-full bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs font-mono text-right text-white">
     <button type="button" class="btn-remove-row col-span-1 min-w-0 text-zinc-500 hover:text-red-400 text-center text-sm">✕</button>
     ${withCo ? `<div class="co-slot col-span-12 sm:col-span-9 flex flex-col sm:flex-row sm:flex-wrap gap-1.5 min-w-0"><button type="button" class="btn-new-co order-last shrink-0 px-2.5 py-1.5 text-xs rounded border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-emerald-400" title="Kostenstelle, Innenauftrag oder Profit Center neu anlegen">+ Neu</button></div>
@@ -770,13 +778,19 @@ export async function saveModalSplits(ctx, goNext = false) {
     const docNotes = document.getElementById('modal-doc-notes')?.value.trim() || '';
     const snap = ctx.snapshotDoc(ctx.activeDoc, bookedDocId);
     setModalProgress(35, 'Beleg wird umgebucht…');
-    const preserveOpen = ctx.activeDoc?.source === 'ember_receipt' && ctx.activeDoc?.status === 'open';
+    const preserveOpen = (ctx.activeDoc?.source === 'ember_receipt' && ctx.activeDoc?.status === 'open') || splits.some(sp => sp.account_id === '4990');
+    const origBankDesc = String(ctx.activeBankItem?.description || '').trim();
+    const baseBankDesc = (origBankDesc && origBankDesc !== 'Split-Buchung Bankseite') ? origBankDesc : '';
+    const pendingOid = ctx.ppPending?.orderId ? String(ctx.ppPending.orderId).trim() : '';
+    const bankDescription = pendingOid && !baseBankDesc.toUpperCase().includes(pendingOid.toUpperCase())
+      ? (baseBankDesc ? `${baseBankDesc} · ${pendingOid}` : pendingOid)
+      : (baseBankDesc || 'Split-Buchung Bankseite');
     const newDocId = await ctx.ledger.reclassifyOrSplitDocument(
       bookedDocId,
       ctx.activeBankItem.account_id,
       bankAmt,
       splits,
-      { notes: docNotes, preserveOpen }
+      { notes: docNotes, preserveOpen, bankDescription }
     );
     ctx.recordRecentInternalOrders(splits.map(sp => sp.cost_object_id));
     if (snap) {
