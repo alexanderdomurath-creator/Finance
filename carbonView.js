@@ -312,7 +312,7 @@ export class CarbonController {
           <div class="${TILE}">
             <div class="flex items-center justify-between gap-1.5">
               <div class="text-[11px] uppercase tracking-wider text-zinc-500 truncate">Netto · ${esc(range.label)}</div>
-              ${this.renderKpiInfo('net', 'Netto-Emissionen', `<p>Brutto-Emissionen abzüglich Offsets und Einspeisungen (<span class="font-mono text-zinc-200">is_offset_or_feedin</span> bzw. negative Werte).</p><p>Der Balken zeigt den Anteil am deutschen Pro-Kopf-Durchschnitt (<span class="font-mono text-zinc-200">${numFmt(C.DE_AVG_TONS, 1)} t/Jahr</span>); grün bedeutet im 1,5°-Zielbereich.</p>`)}
+              ${this.renderKpiInfo('net', 'Netto-Emissionen', `<p>Brutto-Emissionen abzüglich Offsets und Einspeisungen (<span class="font-mono text-zinc-200">is_offset_or_feedin</span> bzw. negative Werte).</p><p>Der Balken zeigt den Anteil am deutschen Pro-Kopf-Durchschnitt (<span class="font-mono text-zinc-200">${numFmt(C.DE_AVG_TONS, 1)} t/Jahr</span>); grün bedeutet im 1,5°-Zielbereich.</p>`, 'right')}
             </div>
             <div class="text-lg font-mono font-semibold ${sum.netTons <= targetRefTons ? 'text-emerald-400' : 'text-amber-300'} mt-0.5">${fmtCo2(sum.netKg)}</div>
             <div class="w-full bg-zinc-800 h-1.5 rounded-full mt-1.5 overflow-hidden">
@@ -335,7 +335,7 @@ export class CarbonController {
           <div class="${TILE}">
             <div class="flex items-center justify-between gap-1.5">
               <div class="text-[11px] uppercase tracking-wider text-zinc-500 truncate">Intensität</div>
-              ${this.renderKpiInfo('intensity', 'CO₂e-Intensität', `<p>Setzt deine Brutto-Emissionen ins Verhältnis zu deinen Finanzbuchungen im selben Zeitraum:</p><p><span class="font-mono text-zinc-200">kg/€</span> = Brutto-CO₂e geteilt durch Aufwandsbuchungen (Konten 4xxx–9xxx).</p><p><span class="font-mono text-zinc-200">kg / 1.000 € Eink.</span> = Brutto-CO₂e je 1.000 € Ertrag (Konten 3xxx).</p>`)}
+              ${this.renderKpiInfo('intensity', 'CO₂e-Intensität', `<p>Setzt deine Brutto-Emissionen ins Verhältnis zu deinen Finanzbuchungen im selben Zeitraum:</p><p><span class="font-mono text-zinc-200">kg/€</span> = Brutto-CO₂e geteilt durch Aufwandsbuchungen (Konten 4xxx–9xxx).</p><p><span class="font-mono text-zinc-200">kg / 1.000 € Eink.</span> = Brutto-CO₂e je 1.000 € Ertrag (Konten 3xxx).</p>`, 'right')}
             </div>
             <div class="text-lg font-mono font-semibold text-white mt-0.5">${sum.kgPerEur != null ? `${numFmt(sum.kgPerEur, 2)} kg/€` : '–'}</div>
             <div class="text-[11px] text-zinc-500">${sum.kgPer1000Income != null ? `${numFmt(sum.kgPer1000Income, 1)} kg / 1.000 € Eink.` : 'Noch keine Einkünfte'}</div>
@@ -556,15 +556,16 @@ export class CarbonController {
     }
   }
 
-  renderKpiInfo(key, title, bodyHtml) {
+  renderKpiInfo(key, title, bodyHtml, align = 'left') {
     const open = this.openKpiInfo === key;
-    return `<div data-c-kpi-info-wrap class="sm:relative inline-flex items-center">
-      <button type="button" data-c-kpi-info-btn="${esc(key)}" aria-label="Info: ${esc(title)}" aria-expanded="${open ? 'true' : 'false'}" title="Details zu dieser KPI" class="inline-flex items-center justify-center w-5 h-5 rounded-full border border-zinc-700/80 bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-emerald-300 transition-colors shrink-0">
-        <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    const posCls = align === 'right' ? 'right-0' : 'left-0';
+    return `<div data-c-kpi-info-wrap class="relative inline-flex items-center">
+      <button type="button" data-c-kpi-info-btn="${esc(key)}" aria-label="Info: ${esc(title)}" aria-expanded="${open ? 'true' : 'false'}" title="Details zu dieser KPI" class="inline-flex items-center justify-center p-0.5 rounded text-zinc-500 hover:text-zinc-300 transition-colors shrink-0">
+        <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>
         </svg>
       </button>
-      <div data-c-kpi-info-pop="${esc(key)}" role="dialog" aria-label="${esc(title)}" class="${open ? '' : 'hidden '}fixed inset-x-3 bottom-4 sm:inset-auto sm:absolute sm:right-0 sm:top-full sm:mt-1.5 sm:w-80 z-50 bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl p-3.5 text-xs text-zinc-300 space-y-1.5 cursor-default select-text font-sans normal-case tracking-normal text-left">
+      <div data-c-kpi-info-pop="${esc(key)}" role="dialog" aria-label="${esc(title)}" style="width:min(20rem,calc(100vw - 2rem))" class="${open ? '' : 'hidden '}absolute ${posCls} top-full mt-2 z-50 bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl p-3.5 text-xs text-zinc-300 space-y-1.5 cursor-default select-text font-sans normal-case tracking-normal text-left">
         <div class="flex items-center justify-between gap-2">
           <span class="font-medium text-zinc-100">${esc(title)}</span>
           <button type="button" data-c-kpi-info-close aria-label="Schließen" class="text-zinc-400 hover:text-white leading-none px-1">✕</button>
