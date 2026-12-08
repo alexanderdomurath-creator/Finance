@@ -84,12 +84,18 @@ export class CarbonController {
     this.detailId = null;
     this.editId = null;
     this.budgetInfoOpen = false;
+    this.openKpiInfo = null;
     document.addEventListener('click', (e) => {
-      if (!this.budgetInfoOpen || !this.container) return;
-      if (!e.target.closest('#c-budget-info-wrap')) {
+      if (!this.container) return;
+      if (this.budgetInfoOpen && !e.target.closest('#c-budget-info-wrap')) {
         this.budgetInfoOpen = false;
         this.container.querySelector('#c-budget-info-popover')?.classList.add('hidden');
         this.container.querySelector('#c-budget-info-btn')?.setAttribute('aria-expanded', 'false');
+      }
+      if (this.openKpiInfo && !e.target.closest('[data-c-kpi-info-wrap]')) {
+        this.openKpiInfo = null;
+        this.container.querySelectorAll('[data-c-kpi-info-pop]').forEach(p => p.classList.add('hidden'));
+        this.container.querySelectorAll('[data-c-kpi-info-btn]').forEach(b => b.setAttribute('aria-expanded', 'false'));
       }
     });
 
@@ -100,6 +106,7 @@ export class CarbonController {
   async init(containerEl) {
     this.container = containerEl;
     this.budgetInfoOpen = false;
+    this.openKpiInfo = null;
     containerEl.innerHTML = `<div class="text-sm text-zinc-400">Lade CO₂e-Daten…</div>`;
     await this.load();
     this.render();
@@ -295,12 +302,18 @@ export class CarbonController {
 
         <div class="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
           <div class="${TILE}">
-            <div class="text-[11px] uppercase tracking-wider text-zinc-500">Brutto · ${esc(range.label)}</div>
+            <div class="flex items-center justify-between gap-1.5">
+              <div class="text-[11px] uppercase tracking-wider text-zinc-500 truncate">Brutto · ${esc(range.label)}</div>
+              ${this.renderKpiInfo('gross', 'Brutto-Emissionen', `<p>Summe aller positiven CO₂e-Buchungen im gewählten Zeitraum (ohne Kompensationen und Einspeisungen).</p><p>Das Ziel (<span class="font-mono text-zinc-200">${numFmt(C.TARGET_15C_TONS, 1)} t/Jahr</span>) wird anteilig auf Monat oder Quartal skaliert.</p>`)}
+            </div>
             <div class="text-lg font-mono font-semibold text-white mt-0.5">${fmtCo2(sum.grossKg)}</div>
             <div class="text-[11px] text-zinc-500">${sum.entryCount} Buchung${sum.entryCount === 1 ? '' : 'en'} · Ziel ${numFmt(targetRefTons, 2)} t</div>
           </div>
           <div class="${TILE}">
-            <div class="text-[11px] uppercase tracking-wider text-zinc-500">Netto · ${esc(range.label)}</div>
+            <div class="flex items-center justify-between gap-1.5">
+              <div class="text-[11px] uppercase tracking-wider text-zinc-500 truncate">Netto · ${esc(range.label)}</div>
+              ${this.renderKpiInfo('net', 'Netto-Emissionen', `<p>Brutto-Emissionen abzüglich Offsets und Einspeisungen (<span class="font-mono text-zinc-200">is_offset_or_feedin</span> bzw. negative Werte).</p><p>Der Balken zeigt den Anteil am deutschen Pro-Kopf-Durchschnitt (<span class="font-mono text-zinc-200">${numFmt(C.DE_AVG_TONS, 1)} t/Jahr</span>); grün bedeutet im 1,5°-Zielbereich.</p>`)}
+            </div>
             <div class="text-lg font-mono font-semibold ${sum.netTons <= targetRefTons ? 'text-emerald-400' : 'text-amber-300'} mt-0.5">${fmtCo2(sum.netKg)}</div>
             <div class="w-full bg-zinc-800 h-1.5 rounded-full mt-1.5 overflow-hidden">
               <div class="h-full ${sum.netTons <= targetRefTons ? 'bg-emerald-500' : 'bg-amber-400'}" style="width:${pctDe}%"></div>
@@ -308,7 +321,10 @@ export class CarbonController {
             <div class="text-[11px] text-zinc-500 mt-1">${pctDe}% des DE-Schnitts${sum.offsetKg > 0 ? ` (−${numFmt(sum.offsetKg, 0)} kg Offset)` : ''}</div>
           </div>
           <div class="${TILE}">
-            <div class="text-[11px] uppercase tracking-wider text-zinc-500">Datenqualität</div>
+            <div class="flex items-center justify-between gap-1.5">
+              <div class="text-[11px] uppercase tracking-wider text-zinc-500 truncate">Datenqualität</div>
+              ${this.renderKpiInfo('quality', 'Datenqualität (verified vs. estimated)', `<p><span class="text-emerald-300">verified</span>: Exakte Messwerte wie Tankbelege, Zählerstände oder Flugdistanzen.</p><p><span class="text-amber-300">estimated</span>: Schätzwerte wie Energieabschläge, Mietwagen-Schätzungen oder Abfall-Richtwerte. Schätzungen können im Journal abgeglichen werden.</p>`)}
+            </div>
             <div class="text-lg font-mono font-semibold ${sum.estimatedCount ? 'text-amber-300' : 'text-emerald-400'} mt-0.5">${verifiedPct} % verifiziert</div>
             <div class="w-full bg-zinc-800 h-1.5 rounded-full mt-1.5 overflow-hidden flex">
               <div class="bg-emerald-500 h-full" style="width:${verifiedPct}%"></div>
@@ -317,7 +333,10 @@ export class CarbonController {
             <div class="text-[11px] text-zinc-500 mt-1">${verifiedCount} verified · ${sum.estimatedCount} estimated</div>
           </div>
           <div class="${TILE}">
-            <div class="text-[11px] uppercase tracking-wider text-zinc-500">Intensität</div>
+            <div class="flex items-center justify-between gap-1.5">
+              <div class="text-[11px] uppercase tracking-wider text-zinc-500 truncate">Intensität</div>
+              ${this.renderKpiInfo('intensity', 'CO₂e-Intensität', `<p>Setzt deine Brutto-Emissionen ins Verhältnis zu deinen Finanzbuchungen im selben Zeitraum:</p><p><span class="font-mono text-zinc-200">kg/€</span> = Brutto-CO₂e geteilt durch Aufwandsbuchungen (Konten 4xxx–9xxx).</p><p><span class="font-mono text-zinc-200">kg / 1.000 € Eink.</span> = Brutto-CO₂e je 1.000 € Ertrag (Konten 3xxx).</p>`)}
+            </div>
             <div class="text-lg font-mono font-semibold text-white mt-0.5">${sum.kgPerEur != null ? `${numFmt(sum.kgPerEur, 2)} kg/€` : '–'}</div>
             <div class="text-[11px] text-zinc-500">${sum.kgPer1000Income != null ? `${numFmt(sum.kgPer1000Income, 1)} kg / 1.000 € Eink.` : 'Noch keine Einkünfte'}</div>
           </div>
@@ -325,8 +344,11 @@ export class CarbonController {
 
         <div class="${TILE} space-y-2.5">
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="text-[11px] uppercase tracking-wider text-zinc-500">
-              Durchschnitt vs. 1,5°-Ziel pro Person · ${esc(range.label)}
+            <div class="flex items-center gap-1.5">
+              <div class="text-[11px] uppercase tracking-wider text-zinc-500">
+                Durchschnitt vs. 1,5°-Ziel pro Person · ${esc(range.label)}
+              </div>
+              ${this.renderKpiInfo('target_avg', 'Durchschnitt vs. 1,5°-Ziel', `<p>Normiert deinen Netto-Ausstoß auf Tage (bei Monatsansicht) bzw. Monate und vergleicht ihn direkt mit dem 1,5°-Pro-Kopf-Budget (<span class="font-mono text-zinc-200">${numFmt(C.TARGET_15C_TONS, 1)} t/Jahr</span>).</p><p>Zeigt zudem die Jahreshochrechnung auf Basis des aktuellen Zeitraums.</p>`)}
             </div>
             <span class="px-2 py-0.5 rounded-full text-[11px] font-medium border ${
               rel.onTrack
@@ -386,7 +408,10 @@ export class CarbonController {
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           <div role="button" tabindex="0" data-c-pick-scope="waste" class="${TILE} cursor-pointer transition-colors ${this.filterScope === 'waste' ? 'ring-1 ring-emerald-500/60 bg-zinc-900' : 'hover:border-zinc-700'}">
             <div class="flex items-center justify-between gap-2">
-              <div class="text-[11px] uppercase tracking-wider text-zinc-500">Entsorgung (Scope 3.5)</div>
+              <div class="flex items-center gap-1.5">
+                <div class="text-[11px] uppercase tracking-wider text-zinc-500">Entsorgung (Scope 3.5)</div>
+                ${this.renderKpiInfo('waste', 'Entsorgung (Scope 3.5)', `<p>Alle Abfall- und Entsorgungsbuchungen aus Amber (<span class="font-mono text-zinc-200">waste_scope_3_5</span> bzw. <span class="font-mono text-zinc-200">waste_*</span>).</p><p>Richtwerte je kg: Restmüll <span class="font-mono">0,35</span>, Biomüll/Verderb <span class="font-mono">0,15</span>, Wertstoff <span class="font-mono">0,03</span>, Sperrmüll <span class="font-mono">0,50 kg CO₂e</span>. Klick auf Karte oder Fraktion filtert das Journal.</p>`)}
+              </div>
               <span class="text-[10px] px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-zinc-400">${sum.waste.wasteCount} Buchung${sum.waste.wasteCount === 1 ? '' : 'en'}</span>
             </div>
             <div class="flex items-baseline gap-2.5 mt-0.5">
@@ -403,7 +428,10 @@ export class CarbonController {
           </div>
           <div role="button" tabindex="0" data-c-pick-scope="avoidable_loss" class="${TILE} cursor-pointer transition-colors ${this.filterScope === 'avoidable_loss' ? 'ring-1 ring-amber-500/60 bg-zinc-900' : 'hover:border-zinc-700'}">
             <div class="flex items-center justify-between gap-2">
-              <div class="text-[11px] uppercase tracking-wider text-zinc-500">Vermeidbare Verluste (Kto 4900)</div>
+              <div class="flex items-center gap-1.5">
+                <div class="text-[11px] uppercase tracking-wider text-zinc-500">Vermeidbare Verluste (Kto 4900)</div>
+                ${this.renderKpiInfo('avoidable_loss', 'Vermeidbare Verluste (Kto 4900)', `<p>Verdorbene Lebensmittel und Inventurdifferenzen (Bewegungsart <span class="font-mono text-zinc-200">551</span> / <span class="font-mono text-zinc-200">organic</span> / <span class="font-mono text-zinc-200">4900</span>).</p><p>Der €-Wert stammt direkt aus den Soll-Buchungen auf Konto <span class="font-mono text-zinc-200">4900</span>; das CO₂e kombiniert Entsorgungs-CO₂e und ursprüngliches Einkaufs-CO₂e aus der Notiz.</p>`)}
+              </div>
               <span class="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/10 border border-amber-500/30 text-amber-300">${sum.waste.avoidableLoss.finDocCount} Beleg${sum.waste.avoidableLoss.finDocCount === 1 ? '' : 'e'}</span>
             </div>
             <div class="flex items-baseline gap-2.5 mt-0.5">
@@ -526,6 +554,24 @@ export class CarbonController {
         if (keepSearchFocus.start != null) inp.setSelectionRange(keepSearchFocus.start, keepSearchFocus.end);
       }
     }
+  }
+
+  renderKpiInfo(key, title, bodyHtml) {
+    const open = this.openKpiInfo === key;
+    return `<div data-c-kpi-info-wrap class="sm:relative inline-flex items-center">
+      <button type="button" data-c-kpi-info-btn="${esc(key)}" aria-label="Info: ${esc(title)}" aria-expanded="${open ? 'true' : 'false'}" title="Details zu dieser KPI" class="inline-flex items-center justify-center w-5 h-5 rounded-full border border-zinc-700/80 bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-emerald-300 transition-colors shrink-0">
+        <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>
+        </svg>
+      </button>
+      <div data-c-kpi-info-pop="${esc(key)}" role="dialog" aria-label="${esc(title)}" class="${open ? '' : 'hidden '}fixed inset-x-3 bottom-4 sm:inset-auto sm:absolute sm:right-0 sm:top-full sm:mt-1.5 sm:w-80 z-50 bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl p-3.5 text-xs text-zinc-300 space-y-1.5 cursor-default select-text font-sans normal-case tracking-normal text-left">
+        <div class="flex items-center justify-between gap-2">
+          <span class="font-medium text-zinc-100">${esc(title)}</span>
+          <button type="button" data-c-kpi-info-close aria-label="Schließen" class="text-zinc-400 hover:text-white leading-none px-1">✕</button>
+        </div>
+        <div class="text-zinc-400 leading-relaxed space-y-1">${bodyHtml}</div>
+      </div>
+    </div>`;
   }
 
   renderActiveFilterBar(coById) {
@@ -1068,6 +1114,31 @@ export class CarbonController {
       this.budgetInfoOpen = false;
       budgetInfoPop?.classList.add('hidden');
       budgetInfoBtn?.setAttribute('aria-expanded', 'false');
+    });
+
+    this.container.querySelectorAll('[data-c-kpi-info-btn]').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const key = btn.dataset.cKpiInfoBtn;
+        const next = this.openKpiInfo === key ? null : key;
+        this.openKpiInfo = next;
+        this.container.querySelectorAll('[data-c-kpi-info-pop]').forEach(p => {
+          p.classList.toggle('hidden', p.dataset.cKpiInfoPop !== next);
+        });
+        this.container.querySelectorAll('[data-c-kpi-info-btn]').forEach(b => {
+          b.setAttribute('aria-expanded', b.dataset.cKpiInfoBtn === next ? 'true' : 'false');
+        });
+      });
+    });
+    this.container.querySelectorAll('[data-c-kpi-info-close]').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.openKpiInfo = null;
+        this.container.querySelectorAll('[data-c-kpi-info-pop]').forEach(p => p.classList.add('hidden'));
+        this.container.querySelectorAll('[data-c-kpi-info-btn]').forEach(b => b.setAttribute('aria-expanded', 'false'));
+      });
     });
 
     this.container.querySelector('#c-reset-filters')?.addEventListener('click', () => this.resetFilters());
