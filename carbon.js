@@ -30,6 +30,14 @@
     consumption: 'Konsum'
   };
 
+  const WASTE_CATEGORY = 'waste_scope_3_5';
+  const WASTE_FRACTIONS = {
+    residual: 'Restmüll',
+    organic: 'Biomüll / Verderb',
+    recycling: 'Wertstoff / Recycling',
+    bulky: 'Sperrmüll'
+  };
+
   const SOURCE_LABELS = {
     amber_inventory: 'Amber (Belege/Tank)',
     finance_import: 'Bank-Import',
@@ -53,6 +61,10 @@
     flight_premium_economy: 'Flug (Premium Eco)',
     flight_business: 'Flug (Business)',
     flight_first: 'Flug (First)',
+    waste_residual: 'Restmüll',
+    waste_organic: 'Biomüll / Verderb',
+    waste_recycling: 'Wertstoff / Recycling',
+    waste_bulky: 'Sperrmüll',
     manual_entry: 'Manuelle Buchung'
   };
 
@@ -78,7 +90,11 @@
     'food_beef|kg': 13.6,
     'food_dairy|kg': 3.5,
     'food_veg|kg': 0.6,
-    'food_drinks|kg': 0.4
+    'food_drinks|kg': 0.4,
+    'waste_residual|kg': 0.35,
+    'waste_organic|kg': 0.15,
+    'waste_recycling|kg': 0.03,
+    'waste_bulky|kg': 0.5
   };
 
   // Häufige IATA-Flughäfen: [Breitengrad, Längengrad, Stadt]
@@ -417,6 +433,8 @@
       s.netKg = r2(s.netKg);
     }
 
+    const waste = summarizeWaste(entries, { financeDocs, periodStart, periodEnd });
+
     return {
       entryCount,
       grossKg: r2(grossKg),
@@ -430,10 +448,136 @@
       bySource,
       byActivity,
       byCostObject,
+      waste,
       totalSpendEur: r2(totalSpendEur),
       totalIncomeEur: r2(totalIncomeEur),
       kgPerEur: totalSpendEur > 0 ? r2(grossKg / totalSpendEur) : null,
       kgPer1000Income: totalIncomeEur > 0 ? r2((grossKg / totalIncomeEur) * 1000) : null
+    };
+  }
+
+  function isWasteEntry(e) {
+    return Boolean(e && (e.category === WASTE_CATEGORY || String(e.activity_type || '').startsWith('waste_')));
+  }
+
+  function getWasteFraction(e) {
+    if (!e) return null;
+    if (e.fraction) return String(e.fraction);
+    const act = String(e.activity_type || '');
+    return act.startsWith('waste_') ? act.slice('waste_'.length) : null;
+  }
+
+  function isAvoidableLossEntry(e) {
+    if (!isWasteEntry(e)) return false;
+    if (getWasteFraction(e) === 'organic') return true;
+    return /(?:4900|verderb|\b551\b)/i.test(String(e.notes || ''));
+  }
+
+  function parsePurchaseCo2eFromNotes(notes) {
+    const m = String(notes || '').match(/einkauf\s*:?\s*(\d+(?:[.,]\d+)?)\s*kg/i);
+    if (!m) return 0;
+    const v = parseFloat(m[1].replace(',', '.'));
+    return Number.isFinite(v) && v > 0 ? r4(v) : 0;
+  }
+
+  function extractWasteLogId(e) {
+    const ref = String(e?.source_ref_id || '');
+    return ref.startsWith('amber_waste:') ? ref.slice('amber_waste:'.length) : null;
+  }
+
+  function buildWasteFinanceMap(financeDocs) {
+    const map = new Map();
+    for (const doc of financeDocs || []) {
+      if (doc.status === 'reversed') continue;
+      const hash = String(doc.raw_hash || '');
+      if (!hash.startsWith('ember_w551:')) continue;
+      const logId = hash.slice('ember_w551:'.length);
+      let eur4900 = 0;
+      for (const it of doc.fin_document_items || []) {
+        if (String(it.account_id || '') === '4900' && Number(it.amount || 0) > 0) {
+          eur4900 += Number(it.amount || 0);
+        }
+      }
+      map.set(logId, { doc, eur4900: r2(eur4900) });
+    }
+    return map;
+  }
+
+  function summarizeWaste(entries, { financeDocs = [], periodStart = null, periodEnd = null } = {}) {
+    const inPeriod = d => (!periodStart || (d && d >= periodStart)) && (!periodEnd || (d && d <= periodEnd));
+    let wasteCount = 0;
+    let wasteMassKg = 0;
+    let wasteCo2eKg = 0;
+    const byFraction = {
+      residual: { fraction: 'residual', label: WASTE_FRACTIONS.residual, count: 0, massKg: 0, co2eKg: 0 },
+      organic: { fraction: 'organic', label: WASTE_FRACTIONS.organic, count: 0, massKg: 0, co2eKg: 0 },
+      recycling: { fraction: 'recycling', label: WASTE_FRACTIONS.recycling, count: 0, massKg: 0, co2eKg: 0 },
+      bulky: { fraction: 'bulky', label: WASTE_FRACTIONS.bulky, count: 0, massKg: 0, co2eKg: 0 }
+    };
+    let lossCount = 0;
+    let lossMassKg = 0;
+    let lossDisposalCo2eKg = 0;
+    let lossPurchaseCo2eKg = 0;
+
+    for (const e of entries || []) {
+      if ((periodStart || periodEnd) && !inPeriod(e.booking_date)) continue;
+      if (!isWasteEntry(e)) continue;
+      const mass = Number(e.quantity || 0);
+      const co2 = Number(e.co2e_kg || 0);
+      wasteCount++;
+      wasteMassKg += mass;
+      wasteCo2eKg += co2;
+      const frac = getWasteFraction(e);
+      if (frac) {
+        if (!byFraction[frac]) {
+          byFraction[frac] = { fraction: frac, label: WASTE_FRACTIONS[frac] || frac, count: 0, massKg: 0, co2eKg: 0 };
+        }
+        byFraction[frac].count++;
+        byFraction[frac].massKg += mass;
+        byFraction[frac].co2eKg += co2;
+      }
+      if (isAvoidableLossEntry(e)) {
+        lossCount++;
+        lossMassKg += mass;
+        lossDisposalCo2eKg += co2;
+        lossPurchaseCo2eKg += parsePurchaseCo2eFromNotes(e.notes);
+      }
+    }
+
+    let lossEur = 0;
+    let finDocCount = 0;
+    for (const doc of financeDocs || []) {
+      if (doc.status === 'reversed') continue;
+      if ((periodStart || periodEnd) && !inPeriod(doc.posting_date)) continue;
+      let has4900 = false;
+      for (const it of doc.fin_document_items || []) {
+        if (String(it.account_id || '') === '4900' && Number(it.amount || 0) > 0) {
+          lossEur += Number(it.amount || 0);
+          has4900 = true;
+        }
+      }
+      if (has4900 || doc.source === 'ember_waste_551') finDocCount++;
+    }
+
+    for (const f of Object.values(byFraction)) {
+      f.massKg = r2(f.massKg);
+      f.co2eKg = r2(f.co2eKg);
+    }
+
+    return {
+      wasteCount,
+      wasteMassKg: r2(wasteMassKg),
+      wasteCo2eKg: r2(wasteCo2eKg),
+      byFraction,
+      avoidableLoss: {
+        count: lossCount,
+        massKg: r2(lossMassKg),
+        disposalCo2eKg: r2(lossDisposalCo2eKg),
+        purchaseCo2eKg: r2(lossPurchaseCo2eKg),
+        totalCo2eKg: r2(lossDisposalCo2eKg + lossPurchaseCo2eKg),
+        eur: r2(lossEur),
+        finDocCount
+      }
     };
   }
 
@@ -534,6 +678,8 @@
         cost_object_name: co?.name || null,
         activity_type: e.activity_type || null,
         activity_label: activityLabel(e.activity_type),
+        category: e.category || null,
+        fraction: getWasteFraction(e),
         quantity: Number(e.quantity || 0),
         unit: e.unit || null,
         co2e_kg: Number(e.co2e_kg || 0),
@@ -553,6 +699,9 @@
     const ref = String(sourceRefId || '').trim();
     if (!ref) return null;
     if (sourceSystem === 'amber_inventory') {
+      if (ref.startsWith('amber_waste:')) {
+        return { kind: 'Ember Abfall / Verderb (Scope 3.5)', refId: ref.slice('amber_waste:'.length) };
+      }
       if (ref.startsWith('amber_hh:')) {
         return { kind: 'Ember Haushalts-Vorgang', refId: ref.slice('amber_hh:'.length) };
       }
@@ -580,6 +729,8 @@
     costObjectId = 'all',
     activityType = 'all',
     status = 'all',
+    scope = 'all',
+    fraction = 'all',
     query = '',
     costObjects = []
   } = {}) {
@@ -593,11 +744,18 @@
       if (costObjectId !== 'all' && e.cost_object_id !== costObjectId) return false;
       if (activityType !== 'all' && e.activity_type !== activityType) return false;
       if (status !== 'all' && e.status !== status) return false;
+      if (scope === 'waste' && !isWasteEntry(e)) return false;
+      if (scope === 'avoidable_loss' && !isAvoidableLossEntry(e)) return false;
+      if (fraction !== 'all' && getWasteFraction(e) !== fraction) return false;
       if (q) {
         const co = coById.get(e.cost_object_id);
+        const frac = getWasteFraction(e);
         const hay = [
           e.notes,
           e.source_ref_id,
+          e.category,
+          frac,
+          frac ? WASTE_FRACTIONS[frac] : null,
           e.activity_type,
           activityLabel(e.activity_type),
           e.source_system,
@@ -756,6 +914,79 @@
     };
   }
 
+  /**
+   * Berechnet den jeweiligen CO2e-Durchschnittswert der Netto-Emissionen
+   * in Relation zum 1,5-Grad-Ziel pro Person (TARGET_15C_TONS = 2,0 t/Jahr)
+   * abhängig von der gewählten Periode ('month' | 'quarter' | 'year' | 'last12' | 'all').
+   */
+  function calcTargetRelation(netKg, range, { nowDate = null } = {}) {
+    const net = Number(netKg || 0);
+    const kind = range?.kind || 'year';
+    const today = nowDate || new Date().toISOString().slice(0, 10);
+    const fromDate = range?.from || `${today.slice(0, 7)}-01`;
+    const toDate = range?.to || today;
+    const fromMonth = range?.fromMonth || fromDate.slice(0, 7);
+    const toMonth = range?.toMonth || toDate.slice(0, 7);
+
+    const isCurrentPeriod = fromDate <= today && toDate > today;
+    const effectiveToDate = isCurrentPeriod ? today : toDate;
+    const effectiveToMonth = isCurrentPeriod ? today.slice(0, 7) : toMonth;
+
+    const [fy, fm] = fromMonth.split('-').map(Number);
+    const [ty, tm] = effectiveToMonth.split('-').map(Number);
+    const months = Math.max(1, (ty - fy) * 12 + (tm - fm) + 1);
+
+    const parseUtc = d => {
+      const [y, m, day] = String(d).slice(0, 10).split('-').map(Number);
+      return Date.UTC(y, (m || 1) - 1, day || 1);
+    };
+    const days = Math.max(1, Math.floor((parseUtc(effectiveToDate) - parseUtc(fromDate)) / 86400000) + 1);
+
+    const annualTargetKg = TARGET_15C_TONS * 1000;
+    const monthlyTargetKg = annualTargetKg / 12;
+    const dailyTargetKg = annualTargetKg / 365;
+
+    const avgDailyKg = net / days;
+    const avgMonthlyKg = net / months;
+    const annualizedKg = avgMonthlyKg * 12;
+
+    const isDailyPrimary = kind === 'month';
+    const avgKg = isDailyPrimary ? avgDailyKg : avgMonthlyKg;
+    const targetKg = isDailyPrimary ? dailyTargetKg : monthlyTargetKg;
+    const unitLabel = isDailyPrimary ? 'Tag' : 'Monat';
+    const avgLabel = isDailyPrimary ? 'Ø / Tag' : 'Ø / Monat';
+    const pctOfTarget = targetKg > 0 ? Math.round(((avgKg / targetKg) * 100) * 10) / 10 : 0;
+    const ratio = targetKg > 0 ? r2(avgKg / targetKg) : 0;
+    const deltaKg = r2(avgKg - targetKg);
+    const periodTargetKg = r2(monthlyTargetKg * months);
+    const periodDeAvgKg = r2(((DE_AVG_TONS * 1000) / 12) * months);
+
+    return {
+      kind,
+      months,
+      days,
+      isCurrentPeriod,
+      isDailyPrimary,
+      unitLabel,
+      avgLabel,
+      netKg: r2(net),
+      avgKg: r2(avgKg),
+      targetKg: r2(targetKg),
+      avgDailyKg: r2(avgDailyKg),
+      avgMonthlyKg: r2(avgMonthlyKg),
+      annualizedTons: r2(annualizedKg / 1000),
+      dailyTargetKg: r2(dailyTargetKg),
+      monthlyTargetKg: r2(monthlyTargetKg),
+      annualTargetTons: TARGET_15C_TONS,
+      periodTargetKg,
+      periodDeAvgKg,
+      pctOfTarget,
+      ratio,
+      deltaKg,
+      onTrack: avgKg <= targetKg
+    };
+  }
+
   const api = {
     DE_AVG_TONS,
     TARGET_15C_TONS,
@@ -765,10 +996,19 @@
     CABIN_MULTIPLIERS,
     CABIN_LABELS,
     SECTORS,
+    WASTE_CATEGORY,
+    WASTE_FRACTIONS,
     SOURCE_LABELS,
     ACTIVITY_LABELS,
     activityLabel,
     sourceLabel,
+    isWasteEntry,
+    getWasteFraction,
+    isAvoidableLossEntry,
+    parsePurchaseCo2eFromNotes,
+    extractWasteLogId,
+    buildWasteFinanceMap,
+    summarizeWaste,
     DEFAULT_FACTORS,
     DEFAULT_TARIFFS,
     AIRPORTS,
@@ -784,7 +1024,8 @@
     describeCarbonSourceRef,
     filterCarbonEntries,
     matchBankTransactionCarbon,
-    calcReconciliationDiff
+    calcReconciliationDiff,
+    calcTargetRelation
   };
 
   if (typeof module === 'object' && module.exports) module.exports = api;

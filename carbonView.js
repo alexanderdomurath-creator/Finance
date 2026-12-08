@@ -73,6 +73,8 @@ export class CarbonController {
     this.filterSource = 'all'; // 'all' | 'amber_inventory' | 'finance_import' | 'manual_travel' | 'reconciliation'
     this.filterCostObject = 'all';
     this.filterActivity = 'all';
+    this.filterScope = 'all'; // 'all' | 'waste' | 'avoidable_loss'
+    this.filterFraction = 'all'; // 'all' | 'residual' | 'organic' | 'recycling' | 'bulky'
     this.searchQuery = '';
     this.journalLimit = 100;
 
@@ -126,7 +128,7 @@ export class CarbonController {
       this.sb.from('fin_cost_objects').select('*').order('code'),
       this.loadAllPaged(() =>
         this.sb.from('fin_documents')
-          .select('id, posting_date, status, fin_document_items(account_id, amount, cost_object_id)')
+          .select('id, posting_date, status, source, raw_hash, fin_document_items(account_id, amount, cost_object_id)')
           .neq('status', 'reversed')
           .order('posting_date', { ascending: false })
           .order('id')
@@ -183,6 +185,8 @@ export class CarbonController {
       || this.filterSource !== 'all'
       || this.filterCostObject !== 'all'
       || this.filterActivity !== 'all'
+      || this.filterScope !== 'all'
+      || this.filterFraction !== 'all'
       || Boolean(this.searchQuery.trim());
   }
 
@@ -192,6 +196,8 @@ export class CarbonController {
     this.filterSource = 'all';
     this.filterCostObject = 'all';
     this.filterActivity = 'all';
+    this.filterScope = 'all';
+    this.filterFraction = 'all';
     this.searchQuery = '';
     this.render();
   }
@@ -225,6 +231,8 @@ export class CarbonController {
       costObjectId: this.filterCostObject,
       activityType: this.filterActivity,
       status: this.filterStatus,
+      scope: this.filterScope,
+      fraction: this.filterFraction,
       query: this.searchQuery,
       costObjects: this.costObjects
     });
@@ -235,6 +243,7 @@ export class CarbonController {
       periodStart: range.from,
       periodEnd: range.to
     });
+    const wasteFinMap = C.buildWasteFinanceMap(this.financeDocs);
     const periodEstCount = periodEntries.filter(e => e.status === 'estimated').length;
 
     const seriesFrom = range.kind === 'all'
@@ -246,9 +255,9 @@ export class CarbonController {
 
     const verifiedCount = sum.byStatus.verified.count;
     const verifiedPct = sum.entryCount > 0 ? Math.round((verifiedCount / sum.entryCount) * 100) : 100;
-    const annualScale = this.kind === 'month' ? 1 / 12 : this.kind === 'quarter' ? 0.25 : 1;
-    const deRefTons = C.DE_AVG_TONS * annualScale;
-    const targetRefTons = C.TARGET_15C_TONS * annualScale;
+    const rel = C.calcTargetRelation(sum.netKg, range);
+    const deRefTons = rel.periodDeAvgKg / 1000;
+    const targetRefTons = rel.periodTargetKg / 1000;
     const monthlyBudgetKg = Math.round((C.TARGET_15C_TONS * 1000) / 12);
     const deMonthlyKg = Math.round((C.DE_AVG_TONS * 1000) / 12);
     const pctDe = deRefTons > 0 ? Math.min(100, Math.round((sum.netTons / deRefTons) * 100)) : 0;
@@ -311,6 +320,99 @@ export class CarbonController {
             <div class="text-[11px] uppercase tracking-wider text-zinc-500">Intensität</div>
             <div class="text-lg font-mono font-semibold text-white mt-0.5">${sum.kgPerEur != null ? `${numFmt(sum.kgPerEur, 2)} kg/€` : '–'}</div>
             <div class="text-[11px] text-zinc-500">${sum.kgPer1000Income != null ? `${numFmt(sum.kgPer1000Income, 1)} kg / 1.000 € Eink.` : 'Noch keine Einkünfte'}</div>
+          </div>
+        </div>
+
+        <div class="${TILE} space-y-2.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="text-[11px] uppercase tracking-wider text-zinc-500">
+              Durchschnitt vs. 1,5°-Ziel pro Person · ${esc(range.label)}
+            </div>
+            <span class="px-2 py-0.5 rounded-full text-[11px] font-medium border ${
+              rel.onTrack
+                ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                : rel.pctOfTarget <= 150
+                  ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                  : 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+            }">
+              ${rel.onTrack ? 'Im 1,5°-Ziel' : `${numFmt(rel.pctOfTarget, 0)} % vom Ziel`}
+            </span>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <div class="text-[11px] text-zinc-400">${esc(rel.avgLabel)} (Ist)</div>
+              <div class="text-lg font-mono font-semibold ${rel.onTrack ? 'text-emerald-400' : 'text-amber-300'}">
+                ${fmtCo2(rel.avgKg)}/${esc(rel.unitLabel)}
+              </div>
+              <div class="text-[11px] text-zinc-500">
+                ${rel.isDailyPrimary
+                  ? `${rel.days} Tage · Monat ${fmtCo2(sum.netKg)}`
+                  : `${rel.months} Mon. · Ø ${fmtCo2(rel.avgDailyKg)}/Tag`}
+              </div>
+            </div>
+            <div>
+              <div class="text-[11px] text-zinc-400">1,5°-Ziel pro Person</div>
+              <div class="text-lg font-mono font-semibold text-zinc-100">
+                ${fmtCo2(rel.targetKg)}/${esc(rel.unitLabel)}
+              </div>
+              <div class="text-[11px] text-zinc-500">
+                ${numFmt(rel.annualTargetTons, 1)} t/Jahr · Periodenziel ${fmtCo2(rel.periodTargetKg)}
+              </div>
+            </div>
+            <div>
+              <div class="text-[11px] text-zinc-400">Relation zum Ziel</div>
+              <div class="text-lg font-mono font-semibold ${rel.onTrack ? 'text-emerald-400' : rel.pctOfTarget <= 150 ? 'text-amber-300' : 'text-rose-400'}">
+                ${numFmt(rel.pctOfTarget, 1)} % <span class="text-xs font-normal text-zinc-400">(${numFmt(rel.ratio, 2)}×)</span>
+              </div>
+              <div class="text-[11px] text-zinc-500">
+                ${rel.deltaKg <= 0
+                  ? `${fmtCo2(Math.abs(rel.deltaKg))}/${esc(rel.unitLabel)} unter Ziel`
+                  : `+${fmtCo2(rel.deltaKg)}/${esc(rel.unitLabel)} über Ziel`}
+                · Hochr. ${numFmt(rel.annualizedTons, 2)} t/J
+              </div>
+            </div>
+          </div>
+          <div class="space-y-1">
+            <div class="relative w-full bg-zinc-800 h-2 rounded-full overflow-hidden">
+              <div class="h-full transition-all ${rel.onTrack ? 'bg-emerald-500' : rel.pctOfTarget <= 150 ? 'bg-amber-400' : 'bg-rose-500'}" style="width:${Math.max(0, Math.min(100, rel.pctOfTarget))}%"></div>
+            </div>
+            <div class="flex justify-between text-[10px] text-zinc-500 font-mono">
+              <span>0 %</span>
+              <span>100 % = ${fmtCo2(rel.targetKg)}/${esc(rel.unitLabel)} (1,5°-Ziel)</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div role="button" tabindex="0" data-c-pick-scope="waste" class="${TILE} cursor-pointer transition-colors ${this.filterScope === 'waste' ? 'ring-1 ring-emerald-500/60 bg-zinc-900' : 'hover:border-zinc-700'}">
+            <div class="flex items-center justify-between gap-2">
+              <div class="text-[11px] uppercase tracking-wider text-zinc-500">Entsorgung (Scope 3.5)</div>
+              <span class="text-[10px] px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-zinc-400">${sum.waste.wasteCount} Buchung${sum.waste.wasteCount === 1 ? '' : 'en'}</span>
+            </div>
+            <div class="flex items-baseline gap-2.5 mt-0.5">
+              <span class="text-lg font-mono font-semibold text-white">${fmtCo2(sum.waste.wasteCo2eKg)}</span>
+              <span class="text-xs font-mono text-zinc-400">${numFmt(sum.waste.wasteMassKg, 1)} kg Abfall</span>
+            </div>
+            <div class="flex flex-wrap gap-1.5 mt-2">
+              ${Object.values(sum.waste.byFraction).filter(f => f.count > 0 || this.filterFraction === f.fraction).map(f => `
+                <button type="button" data-c-pick-fraction="${esc(f.fraction)}" class="px-1.5 py-0.5 rounded text-[10px] border transition ${this.filterFraction === f.fraction ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' : 'bg-zinc-900 text-zinc-300 border-zinc-800 hover:border-zinc-600'}">
+                  ${esc(f.label)}: ${numFmt(f.massKg, 1)} kg (${numFmt(f.co2eKg, 1)} kg CO₂e)
+                </button>
+              `).join('') || '<span class="text-[11px] text-zinc-500">Keine Entsorgungsbuchungen im Zeitraum</span>'}
+            </div>
+          </div>
+          <div role="button" tabindex="0" data-c-pick-scope="avoidable_loss" class="${TILE} cursor-pointer transition-colors ${this.filterScope === 'avoidable_loss' ? 'ring-1 ring-amber-500/60 bg-zinc-900' : 'hover:border-zinc-700'}">
+            <div class="flex items-center justify-between gap-2">
+              <div class="text-[11px] uppercase tracking-wider text-zinc-500">Vermeidbare Verluste (Kto 4900)</div>
+              <span class="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/10 border border-amber-500/30 text-amber-300">${sum.waste.avoidableLoss.finDocCount} Beleg${sum.waste.avoidableLoss.finDocCount === 1 ? '' : 'e'}</span>
+            </div>
+            <div class="flex items-baseline gap-2.5 mt-0.5">
+              <span class="text-lg font-mono font-semibold text-amber-300">${eur(sum.waste.avoidableLoss.eur)}</span>
+              <span class="text-xs font-mono text-zinc-200">${fmtCo2(sum.waste.avoidableLoss.totalCo2eKg)} CO₂e</span>
+            </div>
+            <div class="text-[11px] text-zinc-500 mt-1">
+              ${numFmt(sum.waste.avoidableLoss.disposalCo2eKg, 1)} kg Entsorgung + ${numFmt(sum.waste.avoidableLoss.purchaseCo2eKg, 1)} kg Einkauf · ${numFmt(sum.waste.avoidableLoss.massKg, 1)} kg (${sum.waste.avoidableLoss.count} Buch.)
+            </div>
           </div>
         </div>
 
@@ -400,7 +502,7 @@ export class CarbonController {
         ${this.collapsibleCard(
           'sec:c-journal',
           `<h3 class="font-medium text-zinc-100">CO₂e-Journal (${filteredEntries.length})</h3>`,
-          this.renderJournalBody(filteredEntries, periodEstCount, coById, range, sum),
+          this.renderJournalBody(filteredEntries, periodEstCount, coById, range, sum, wasteFinMap),
           {
             rightHtml: `<div class="flex flex-wrap items-center gap-2" onclick="event.stopPropagation()">
               <button type="button" id="c-backfill" class="px-2.5 py-1 rounded text-xs bg-zinc-800 hover:bg-zinc-700 text-sky-300 border border-zinc-700">Bankumsätze nachbuchen</button>
@@ -437,6 +539,9 @@ export class CarbonController {
       const co = coById.get(this.filterCostObject);
       pills.push(`Objekt: ${co ? co.code : this.filterCostObject}`);
     }
+    if (this.filterScope === 'waste') pills.push('Bereich: Entsorgung (Scope 3.5)');
+    if (this.filterScope === 'avoidable_loss') pills.push('Bereich: Vermeidbare Verluste (4900)');
+    if (this.filterFraction !== 'all') pills.push(`Fraktion: ${C.WASTE_FRACTIONS[this.filterFraction] || this.filterFraction}`);
     if (this.searchQuery.trim()) pills.push(`Suche: „${this.searchQuery.trim()}“`);
     return `
       <div class="flex flex-wrap items-center justify-between gap-2 bg-emerald-500/10 border border-emerald-500/30 rounded-xl px-3 py-2 text-xs text-emerald-200">
@@ -448,7 +553,7 @@ export class CarbonController {
       </div>`;
   }
 
-  renderJournalBody(visibleEntries, periodEstCount, coById, range, sum) {
+  renderJournalBody(visibleEntries, periodEstCount, coById, range, sum, wasteFinMap = new Map()) {
     const C = window.FinCarbon;
     const activeCoList = this.costObjects.filter(o => o.type !== 'PROFIT_CENTER');
     const shown = visibleEntries.slice(0, this.journalLimit);
@@ -473,6 +578,17 @@ export class CarbonController {
         <div class="relative flex items-center gap-2">
           <input id="c-flt-search" type="search" class="${INPUT} py-1.5 text-xs pr-8" placeholder="Suche in Notiz, Referenz (source_ref_id), Aktivität, Kostenträger…" value="${esc(this.searchQuery)}">
           ${this.searchQuery ? `<button type="button" id="c-flt-search-clear" title="Suche leeren" class="px-2 py-1.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700 shrink-0">✕</button>` : ''}
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <div class="flex bg-zinc-950 p-0.5 rounded-lg border border-zinc-800">
+            <button type="button" data-c-flt-scope="all" class="px-2.5 py-1 rounded ${this.filterScope === 'all' ? SEG_ON : SEG_OFF}">Alle</button>
+            <button type="button" data-c-flt-scope="waste" class="px-2.5 py-1 rounded ${this.filterScope === 'waste' ? SEG_ON : SEG_OFF}">Entsorgung (Scope 3.5)</button>
+            <button type="button" data-c-flt-scope="avoidable_loss" class="px-2.5 py-1 rounded ${this.filterScope === 'avoidable_loss' ? SEG_ON : SEG_OFF}">Vermeidbare Verluste (4900)</button>
+          </div>
+          <select id="c-flt-fraction" class="${INPUT} py-1 text-xs w-auto min-w-[11rem]">
+            <option value="all" ${this.filterFraction === 'all' ? 'selected' : ''}>Alle Fraktionen</option>
+            ${Object.entries(C.WASTE_FRACTIONS).map(([k, v]) => `<option value="${k}" ${this.filterFraction === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}
+          </select>
         </div>
         <div class="grid grid-cols-2 sm:grid-cols-5 gap-2">
           <select id="c-flt-sector" class="${INPUT} py-1.5 text-xs">
@@ -519,6 +635,9 @@ export class CarbonController {
             const showRec = this.reconcileId === e.id;
             const showDet = this.detailId === e.id;
             const badge = SOURCE_BADGES[e.source_system] || { short: e.source_system || '–', cls: 'bg-zinc-800 text-zinc-300 border-zinc-700' };
+            const wasteFrac = C.isWasteEntry(e) ? C.getWasteFraction(e) : null;
+            const wasteLogId = C.extractWasteLogId(e);
+            const finMatch = wasteLogId ? wasteFinMap.get(wasteLogId) : null;
             return `
               <div class="py-2.5">
                 <div class="flex flex-wrap items-center justify-between gap-2">
@@ -529,6 +648,8 @@ export class CarbonController {
                       <span class="px-1.5 py-0.5 rounded text-[10px] border ${badge.cls}" title="${esc(e.source_ref_id || '')}">${esc(badge.short)}</span>
                       <span class="px-1.5 py-0.5 rounded text-[10px] border ${isEst ? 'bg-amber-500/15 text-amber-300 border-amber-500/30' : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'}">${isEst ? 'estimated' : 'verified'}</span>
                       ${isOff ? `<span class="px-1.5 py-0.5 rounded text-[10px] border bg-emerald-500/10 text-emerald-300 border-emerald-500/30">Offset</span>` : ''}
+                      ${wasteFrac ? `<span class="px-1.5 py-0.5 rounded text-[10px] border bg-zinc-800 text-zinc-200 border-zinc-700">${esc(C.WASTE_FRACTIONS[wasteFrac] || wasteFrac)}</span>` : ''}
+                      ${finMatch && finMatch.eur4900 > 0 ? `<span class="px-1.5 py-0.5 rounded text-[10px] border bg-amber-500/15 text-amber-300 border-amber-500/30 font-mono">Kto 4900: ${eur(finMatch.eur4900)}</span>` : ''}
                       <span class="text-xs text-zinc-400">${esc(C.SECTORS[e.sector] || e.sector)}</span>
                     </div>
                     <div class="text-xs text-zinc-300 mt-0.5">
@@ -546,7 +667,7 @@ export class CarbonController {
                     <button type="button" data-c-del="${esc(e.id)}" class="text-xs px-2 py-1 rounded border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-red-300">Löschen</button>
                   </div>
                 </div>
-                ${showDet ? this.renderEntryDetail(e, co) : ''}
+                ${showDet ? this.renderEntryDetail(e, co, finMatch) : ''}
                 ${showRec ? `
                   <div class="mt-2 p-2.5 rounded-lg bg-zinc-950 border border-zinc-800 flex flex-wrap items-center gap-2 text-xs">
                     <span class="text-zinc-400">Echte Menge (${esc(e.unit)}):</span>
@@ -568,7 +689,7 @@ export class CarbonController {
     `;
   }
 
-  renderEntryDetail(e, co) {
+  renderEntryDetail(e, co, finMatch = null) {
     const C = window.FinCarbon;
     const refInfo = C.describeCarbonSourceRef(e.source_system, e.source_ref_id);
     const factor = C.resolveFactor(this.factors, e.activity_type, e.unit, e.booking_date);
@@ -578,6 +699,7 @@ export class CarbonController {
       && (!f.valid_to || f.valid_to >= e.booking_date)
     );
     const createdStr = e.created_at ? new Date(e.created_at).toLocaleString('de-DE') : '–';
+    const purchaseKg = C.parsePurchaseCo2eFromNotes(e.notes);
     return `
       <div class="mt-2 p-3 rounded-lg bg-zinc-950 border border-zinc-800 text-xs space-y-2">
         ${e.source_system === 'amber_inventory' ? `
@@ -591,6 +713,8 @@ export class CarbonController {
           <div><span class="text-zinc-500">Quellsystem:</span> ${esc(C.sourceLabel(e.source_system))} <span class="font-mono text-zinc-500">(${esc(e.source_system)})</span></div>
           <div><span class="text-zinc-500">Referenz-ID:</span> <span class="font-mono break-all">${esc(e.source_ref_id || '–')}</span>${refInfo ? ` <span class="text-zinc-400">(${esc(refInfo.kind)})</span>` : ''}</div>
           <div><span class="text-zinc-500">Offset / Einspeisung:</span> ${e.is_offset_or_feedin ? 'Ja' : 'Nein'} · <span class="text-zinc-500">Erstellt:</span> ${esc(createdStr)}</div>
+          ${purchaseKg > 0 ? `<div><span class="text-zinc-500">Einkaufs-CO₂e (lt. Notiz):</span> <span class="font-mono text-amber-300">${numFmt(purchaseKg, 2)} kg</span></div>` : ''}
+          ${finMatch ? `<div><span class="text-zinc-500">Finanzbeleg (Kto 4900):</span> <span class="font-mono text-amber-300">${eur(finMatch.eur4900)}</span> <span class="text-zinc-500">(${esc(finMatch.doc.posting_date)} · ${esc(finMatch.doc.raw_hash || '')})</span></div>` : ''}
         </div>
         ${e.notes ? `<div class="pt-1 border-t border-zinc-800/80 text-zinc-300"><span class="text-zinc-500">Notiz:</span> ${esc(e.notes)}</div>` : ''}
       </div>`;
@@ -994,6 +1118,41 @@ export class CarbonController {
     this.container.querySelector('#c-flt-source')?.addEventListener('change', e => { this.filterSource = e.target.value; this.render(); });
     this.container.querySelector('#c-flt-co')?.addEventListener('change', e => { this.filterCostObject = e.target.value; this.render(); });
     this.container.querySelector('#c-flt-status')?.addEventListener('change', e => { this.filterStatus = e.target.value; this.render(); });
+    this.container.querySelector('#c-flt-fraction')?.addEventListener('change', e => {
+      this.filterFraction = e.target.value;
+      if (this.filterFraction !== 'all' && this.filterScope === 'all') this.filterScope = 'waste';
+      this.render();
+    });
+    this.container.querySelectorAll('[data-c-flt-scope]').forEach(b => {
+      b.onclick = () => {
+        this.filterScope = b.dataset.cFltScope;
+        if (this.filterScope === 'all') this.filterFraction = 'all';
+        this.render();
+      };
+    });
+    this.container.querySelectorAll('[data-c-pick-scope]').forEach(el => {
+      const toggle = () => {
+        const s = el.dataset.cPickScope;
+        this.filterScope = this.filterScope === s ? 'all' : s;
+        if (this.filterScope !== 'waste') this.filterFraction = 'all';
+        this.render();
+      };
+      el.addEventListener('click', toggle);
+      el.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } });
+    });
+    this.container.querySelectorAll('[data-c-pick-fraction]').forEach(b => {
+      b.addEventListener('click', e => {
+        e.stopPropagation();
+        const f = b.dataset.cPickFraction;
+        if (this.filterFraction === f) {
+          this.filterFraction = 'all';
+        } else {
+          this.filterScope = 'waste';
+          this.filterFraction = f;
+        }
+        this.render();
+      });
+    });
 
     this.container.querySelector('#c-show-more')?.addEventListener('click', () => {
       this.journalLimit += 150;

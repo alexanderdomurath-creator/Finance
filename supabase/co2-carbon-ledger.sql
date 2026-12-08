@@ -63,12 +63,15 @@ create table if not exists carbon_ledger (
   status               text not null default 'verified' check (status in ('estimated','verified')),
   source_system        text not null check (source_system in ('amber_inventory','finance_import','manual_travel','reconciliation')),
   source_ref_id        text,
+  category             text,
+  fraction             text,
   notes                text,
   created_at           timestamptz not null default now()
 );
 
 create index if not exists carbon_ledger_date_idx on carbon_ledger (user_id, booking_date desc);
 create index if not exists carbon_ledger_co_idx   on carbon_ledger (cost_object_id);
+create index if not exists idx_carbon_ledger_category_fraction on carbon_ledger (category, fraction);
 create unique index if not exists carbon_ledger_dedupe_uidx
   on carbon_ledger (user_id, source_system, source_ref_id)
   where source_ref_id is not null;
@@ -99,7 +102,11 @@ values
   ('food_beef',              'kg',   13.600000, '2024-01-01', null, 'UBA Rindfleisch'),
   ('food_dairy',             'kg',    3.500000, '2024-01-01', null, 'UBA Milchprodukte Ø'),
   ('food_veg',               'kg',    0.600000, '2024-01-01', null, 'UBA Gemüse/Obst Ø'),
-  ('food_drinks',            'kg',    0.400000, '2024-01-01', null, 'UBA Getränke Ø')
+  ('food_drinks',            'kg',    0.400000, '2024-01-01', null, 'UBA Getränke Ø'),
+  ('waste_residual',         'kg',    0.350000, '2024-01-01', null, 'Scope 3.5 Restmüll (Richtwert)'),
+  ('waste_organic',          'kg',    0.150000, '2024-01-01', null, 'Scope 3.5 Biomüll / Verderb (Richtwert)'),
+  ('waste_recycling',        'kg',    0.030000, '2024-01-01', null, 'Scope 3.5 Wertstoff / Recycling (Richtwert)'),
+  ('waste_bulky',            'kg',    0.500000, '2024-01-01', null, 'Scope 3.5 Sperrmüll (Richtwert)')
 on conflict (category, unit, valid_from) do nothing;
 
 notify pgrst, 'reload schema';
