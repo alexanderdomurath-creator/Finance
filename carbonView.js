@@ -1,7 +1,7 @@
 // carbonView.js – Tab „CO₂e“: CO₂-Cockpit (Sektor, Kostenträger, Status, Quelle, Verlauf), Rechner & Ledger
 import { confirmDialog } from './confirmDialog.js?v=20261207-234';
 import { makePicker, closePicker } from './picker.js?v=20261207-234';
-import { carbonCardMixins, SOURCE_BADGES } from './carbonCards.js?v=20261207-234';
+import { carbonCardMixins, SOURCE_BADGES } from './carbonCards.js?v=20261208-244';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const numFmt = (n, d = 1) => Number(n || 0).toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -447,7 +447,7 @@ export class CarbonController {
         ${this.collapsibleCard(
           'sec:c-chart',
           '<h3 class="font-medium text-zinc-100">CO₂e-Verlauf je Monat</h3>',
-          this.renderChart(series, range),
+          this.renderChart(series, range, rel),
           {
             rightHtml: `<div class="flex flex-wrap items-center gap-3 text-xs" onclick="event.stopPropagation()">
               <div class="flex bg-zinc-950 p-0.5 rounded-lg border border-zinc-800">
