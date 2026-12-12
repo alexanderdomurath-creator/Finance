@@ -665,13 +665,16 @@ export async function saveModalSplits(ctx, goNext = false) {
     const bankAmt = Number(ctx.activeBankItem.amount) || 0;
     const sign = bankAmt < 0 ? 1 : -1;
 
-    const splits = [...document.querySelectorAll('.split-row')].map(row => ({
-      account_id: row.querySelector('.split-account').value,
-      amount: sign * Math.abs(parseFloat(row.querySelector('.split-amount').value)),
-      description: row.querySelector('.split-note').value.trim(),
-      cost_object_id: row.querySelector('.split-io')?.value || row.querySelector('.split-cc')?.value || row.querySelector('.split-pc')?.value || null,
-      accrual_months: Math.max(1, parseInt(row.querySelector('.split-accrual')?.value, 10) || 1)
-    }));
+    const splits = [...document.querySelectorAll('.split-row')].map(row => {
+      const rawVal = parseFloat(String(row.querySelector('.split-amount').value).replace(',', '.')) || 0;
+      return {
+        account_id: row.querySelector('.split-account').value,
+        amount: sign * rawVal,
+        description: row.querySelector('.split-note').value.trim(),
+        cost_object_id: row.querySelector('.split-io')?.value || row.querySelector('.split-cc')?.value || row.querySelector('.split-pc')?.value || null,
+        accrual_months: Math.max(1, parseInt(row.querySelector('.split-accrual')?.value, 10) || 1)
+      };
+    });
 
     if (splits.some(sp => !sp.account_id)) {
       ctx.onNotify('Bitte für jede Position ein Konto wählen.');
