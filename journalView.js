@@ -1,11 +1,13 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { confirmDialog } from './confirmDialog.js?v=20261206-171';
-import { makePicker } from './picker.js?v=20261206-171';
-import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch } from './journalDetailMatcher.js?v=20261206-171';
-import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261206-171';
-import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261206-171';
-import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261206-171';
-import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl } from './journalSplitModal.js?v=20261206-171';
+import { confirmDialog } from './confirmDialog.js?v=20261208-245';
+import { makePicker } from './picker.js?v=20261208-245';
+import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch } from './journalDetailMatcher.js?v=20261208-245';
+import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261208-245';
+import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261208-245';
+import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261208-245';
+import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl } from './journalSplitModal.js?v=20261208-245';
+import { openDepositModal } from './depositModal.js?v=20261208-245';
+import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261208-245';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v2';
@@ -42,6 +44,7 @@ export class JournalController {
     this.documents = [];
     this.activeDoc = null;
     this.filterMode = 'active'; // 'active' | 'unassigned' | 'all'
+    this.loadedWithReversed = false;
     this.loadLimit = this.loadLoadLimit(); // '300' | '1000' | '3000' | 'all'
     this.renderLimit = RENDER_CHUNK_SIZE;
     this.filters = this.emptyFilters();
@@ -63,6 +66,7 @@ export class JournalController {
     this.ppResult = null;           // PayPal-/Amazon-Abgleich: { label, matches: [{ payment, doc, ambiguous }], unmatched, skipped, foreignCurrency }
     this.ppBatch = { selected: new Set(), accountId: '', coId: '', accrual: 1, busy: false };
     this.dedupe = null;             // Dublettenprüfung: { groups, keepByGroup, reversing } | null
+    this.openItems = null;          // Offene Postenliste Modal state | null
     this.rules = [];                // fin_category_rules (leer, solange die Tabelle fehlt)
     this.hasRules = false;
     this.showRules = false;
@@ -80,6 +84,7 @@ export class JournalController {
     this.pendingDocId = null;
     this.pendingFilters = null;
     this.returnTo = null;
+    this.returnToOpenItems = null;
     this.bindModalEvents();
     if (typeof document !== 'undefined') {
       document.addEventListener('keydown', (e) => {
@@ -115,16 +120,6 @@ export class JournalController {
         }
       });
     }
-    if (typeof window !== 'undefined') {
-      window.addEventListener('scroll', () => this.updateBackToTop(), { passive: true });
-    }
-  }
-
-  updateBackToTop() {
-    const btn = this.container?.querySelector('#btn-back-to-top');
-    if (!btn) return;
-    const scrollY = window.scrollY || document.documentElement?.scrollTop || 0;
-    btn.classList.toggle('hidden', scrollY <= 400);
   }
 
   loadVisibleFilters() {
@@ -244,7 +239,10 @@ export class JournalController {
 
   findBankItem(doc) {
     const items = doc.fin_document_items || [];
-    return items.find(i => this.isPaymentAccount(i.account_id)) || items[0] || { id: '', account_id: '', amount: 0, description: '' };
+    return items.find(i => this.isPaymentAccount(i.account_id))
+      || (doc.source === 'ember_receipt' ? items.find(i => String(i.account_id) === '1900') : null)
+      || items[0]
+      || { id: '', account_id: '', amount: 0, description: '' };
   }
 
   emptyFilters() {
@@ -517,7 +515,7 @@ export class JournalController {
       <input type="number" min="2000" max="2100" class="nc-year ${cls} col-span-3 sm:col-span-1 font-mono" placeholder="Jahr">
       <div class="col-span-6 flex justify-end gap-1.5">
         <button type="button" class="nc-cancel px-2.5 py-1.5 text-xs rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300">Abbrechen</button>
-        <button type="button" class="nc-save px-2.5 py-1.5 text-xs rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium">Anlegen &amp; wählen</button>
+        <button type="button" class="nc-save px-2.5 py-1.5 text-xs rounded-lg stash-brand-grad font-semibold transition hover:opacity-90">Anlegen &amp; wählen</button>
       </div>
     </div>`;
   }
@@ -594,7 +592,9 @@ export class JournalController {
       .select('*')
       .order('id');
     if (error) throw error;
-    this.accounts = (data || []).filter(a => a.is_active !== false);
+    const activeAccs = (data || []).filter(a => a.is_active !== false);
+    window.FinPrivacy?.setAccounts?.(data || []);
+    this.accounts = window.FinPrivacy?.filterAccounts ? window.FinPrivacy.filterAccounts(activeAccs) : activeAccs;
   }
 
   hasActiveSearch() {
@@ -631,7 +631,7 @@ export class JournalController {
       let q = this.sb
         .from('fin_documents')
         .select(`
-          id, doc_date, posting_date, total_amount, status, source, ember_receipt_id${notesCol},
+          id, created_at, doc_date, posting_date, total_amount, status, source, ember_receipt_id${notesCol},
           fin_merchants ( id, name, default_account_id ),
           fin_document_items ( id, line_no, account_id, amount, description${coCol} )
         `)
@@ -655,6 +655,7 @@ export class JournalController {
       return false;
     };
 
+    const includeReversed = this.filterMode === 'all';
     const fetchAll = loadAll || this.loadLimit === 'all';
     const target = fetchAll ? Infinity : (Number(this.loadLimit) || 300);
     const out = [];
@@ -677,6 +678,7 @@ export class JournalController {
       }
     }
     this.hasMoreDocs = !fetchAll && mayHaveMore;
+    this.loadedWithReversed = includeReversed;
     return out;
   }
 
@@ -720,7 +722,10 @@ export class JournalController {
 
   applyFilters(updateDom = true) {
     this.renderLimit = RENDER_CHUNK_SIZE;
-    let docs = this.rawDocuments;
+    let docs = window.FinPrivacy?.filterDocs ? window.FinPrivacy.filterDocs(this.rawDocuments) : this.rawDocuments;
+    if (this.filterMode !== 'all') {
+      docs = docs.filter(d => d.status !== 'reversed');
+    }
     if (window.FinParse?.filterDocumentsByCostObjects) {
       docs = window.FinParse.filterDocumentsByCostObjects(docs, this.filters, this.costObjects, (id) => this.isPaymentAccount(id));
     }
@@ -756,7 +761,7 @@ export class JournalController {
     docs = [...docs].sort((a, b) => {
       const da = this.getDisplayDate(a);
       const db = this.getDisplayDate(b);
-      return db.localeCompare(da) || String(b.posting_date || '').localeCompare(String(a.posting_date || ''));
+      return db.localeCompare(da) || String(b.posting_date || '').localeCompare(String(a.posting_date || '')) || String(b.created_at || '').localeCompare(String(a.created_at || ''));
     });
     this.documents = docs;
     if (updateDom) this.renderRowsOnly();
@@ -769,9 +774,24 @@ export class JournalController {
     return doc.posting_date || '';
   }
 
+  formatCreatedTime(doc) {
+    if (!doc?.created_at) return '';
+    const d = new Date(doc.created_at);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+  }
+
+  formatCreatedTooltip(doc) {
+    if (!doc?.created_at) return '';
+    const d = new Date(doc.created_at);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  }
+
   getYearOptions() {
+    const visibleRaw = window.FinPrivacy?.filterDocs ? window.FinPrivacy.filterDocs(this.rawDocuments) : this.rawDocuments;
     const years = new Set(
-      this.rawDocuments.map(d => String(this.getDisplayDate(d) || '').slice(0, 4)).filter(y => /^\d{4}$/.test(y))
+      visibleRaw.map(d => String(this.getDisplayDate(d) || '').slice(0, 4)).filter(y => /^\d{4}$/.test(y))
     );
     const cur = Array.isArray(this.filters.year) ? this.filters.year : (this.filters.year ? [this.filters.year] : []);
     for (const y of cur) if (y) years.add(String(y));
@@ -999,8 +1019,11 @@ export class JournalController {
 
   countLabel() {
     if (this.loadingAll) return 'Lade alle Belege…';
+    const baseTotal = this.filterMode === 'all'
+      ? this.rawDocuments.length
+      : this.rawDocuments.filter(d => d.status !== 'reversed').length;
     if (this.hasActiveSearch() || this.filterMode === 'unassigned') {
-      return `${this.documents.length} von ${this.rawDocuments.length} Belegen`;
+      return `${this.documents.length} von ${baseTotal} Belegen`;
     }
     return this.hasMoreDocs ? `Letzte ${this.documents.length} Belege` : `${this.documents.length} Belege`;
   }
@@ -1191,13 +1214,20 @@ export class JournalController {
       `;
       return rowsHtml + loadMoreHtml + this.renderGrandTotalRow();
     }
+    const hideSal = !!window.FinPrivacy?.isSalaryHidden();
+    const mask = window.FinPrivacy?.MASK || '•••• €';
+    const nodeHasSalary = (n) => {
+      if (n.docs?.some(d => window.FinPrivacy?.isSalaryDoc(d))) return true;
+      return Array.isArray(n.children) && n.children.some(nodeHasSalary);
+    };
     const renderNodes = (nodes) => nodes.map(node => {
       const isCollapsed = this.collapsedGroups.has(node.path);
       const indentPx = node.level * 16;
-      const sumText = this.formatSignedEur(node.sum);
+      const maskNode = hideSal && nodeHasSalary(node);
+      const sumText = maskNode ? mask : this.formatSignedEur(node.sum);
       const sumColor = node.sum >= 0 ? 'text-emerald-400' : 'text-zinc-200';
       const splitInfo = node.inflow > 0 && node.outflow < 0
-        ? `<span class="hidden sm:inline text-[11px] font-normal text-zinc-400 font-mono tabular-nums">${this.formatSignedEur(node.inflow)} / ${this.formatSignedEur(node.outflow)}</span>`
+        ? `<span class="hidden sm:inline text-[11px] font-normal text-zinc-400 font-mono tabular-nums">${maskNode ? mask : this.formatSignedEur(node.inflow)} / ${this.formatSignedEur(node.outflow)}</span>`
         : '';
       const bgCls = node.level === 0
         ? 'bg-zinc-950/90 border-y border-zinc-800/90'
@@ -1380,7 +1410,7 @@ export class JournalController {
         <div class="pt-2 border-t border-zinc-800 flex flex-col sm:flex-row sm:items-center gap-2">
           <span class="text-xs text-zinc-400 shrink-0">Konto zuordnen:</span>
           <div id="bulk-acc-slot" class="flex-1 min-w-0"></div>
-          <button id="btn-bulk-assign-acc" type="button" ${busy || !this.bulkAccountId || count === 0 ? 'disabled' : ''} class="px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium text-white bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed transition shrink-0">
+          <button id="btn-bulk-assign-acc" type="button" ${busy || !this.bulkAccountId || count === 0 ? 'disabled' : ''} class="px-3 py-1.5 rounded-xl text-xs sm:text-sm font-semibold stash-brand-grad hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed transition shrink-0">
             ${this._bulkAssigning ? 'Wird zugeordnet…' : `Auf Konto zuordnen (${count})`}
           </button>
         </div>
@@ -1862,66 +1892,94 @@ export class JournalController {
     }
   }
 
+  updateFilterButtonsUi() {
+    this.container?.querySelectorAll('.filter-btn').forEach(btn => {
+      const active = btn.dataset.filter === this.filterMode;
+      btn.classList.toggle('stash-brand-grad', active);
+      btn.classList.toggle('font-semibold', active);
+      btn.classList.toggle('text-zinc-400', !active);
+      btn.classList.toggle('hover:text-zinc-200', !active);
+    });
+  }
+
   renderList() {
     const activeFilterCount = this.activeFilterCount();
     const unassignedCount = this.rawDocuments.filter(d =>
       d.status !== 'reversed' && (d.fin_document_items || []).some(i => i.account_id === '4990')
     ).length;
 
+    const toolBtn = 'journal-action-btn px-2.5 py-1.5 rounded-lg text-xs font-medium border transition inline-flex items-center gap-1.5 whitespace-nowrap';
+    const toolIdle = `${toolBtn} bg-zinc-950/70 hover:bg-zinc-800 border-zinc-800 text-zinc-300 hover:text-zinc-100`;
+    const toolActive = `${toolBtn} bg-zinc-800 border-emerald-500/60 text-emerald-300`;
+
     this.container.innerHTML = `
       ${this.returnTo ? `<div class="mb-3"><button type="button" id="btn-journal-return" class="inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-zinc-800 transition-colors">← Zurück zu ${esc(this.returnTo.label)}</button></div>` : ''}
       <div class="bg-zinc-900/90 border border-zinc-800 rounded-xl p-3 sm:p-5">
-        <div class="flex flex-wrap justify-between items-center gap-2 sm:gap-3 mb-2.5 sm:mb-4">
-          <div class="flex flex-wrap items-center gap-1.5 sm:gap-2 w-full sm:w-auto">
-            <div class="flex items-center justify-between gap-2 w-full sm:w-auto">
-              <div class="flex items-center gap-1.5 sm:gap-2 min-w-0">
-                <span id="doc-count" class="text-xs sm:text-sm text-zinc-300 font-medium truncate">${this.countLabel()}</span>
-                <select id="doc-load-limit" aria-label="Anzahl zu ladender Belege" class="bg-zinc-950 border border-zinc-800 rounded-lg px-2 py-1 text-xs text-zinc-300 focus:outline-none focus:border-emerald-500 shrink-0">
-                  <option value="300" ${this.loadLimit === '300' ? 'selected' : ''}>Letzte 300</option>
-                  <option value="1000" ${this.loadLimit === '1000' ? 'selected' : ''}>Letzte 1.000</option>
-                  <option value="3000" ${this.loadLimit === '3000' ? 'selected' : ''}>Letzte 3.000</option>
-                  <option value="all" ${this.loadLimit === 'all' ? 'selected' : ''}>Alle laden</option>
-                </select>
-              </div>
-              <div id="actions-menu-wrap" class="relative sm:hidden shrink-0">
-                <button id="btn-actions-menu" type="button" aria-label="Weitere Aktionen" class="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border ${this.actionsMenuOpen || this.mass.open || this.showRules ? 'border-emerald-500 text-emerald-300' : 'border-zinc-700 text-zinc-200'} text-xs font-bold leading-none transition">⋯</button>
-                <div id="actions-menu-popover" class="${this.actionsMenuOpen ? '' : 'hidden '}absolute right-0 top-full mt-1.5 w-56 z-40 bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl p-1 space-y-0.5">
-                  ${this.hasRules ? `<button type="button" data-action="rules" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs ${this.showRules ? 'bg-zinc-800 text-white' : 'text-zinc-200 hover:bg-zinc-800'} flex items-center justify-between"><span>Regeln</span><span class="text-zinc-400">${this.rules.length}</span></button>` : ''}
-                  <button type="button" data-action="undo" id="btn-undo-mobile" ${this._undoing || !this.undoStack.length ? 'disabled' : ''} class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs text-zinc-200 hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-between"><span>↩ Rückgängig</span><span class="undo-count text-zinc-400">${this.undoStack.length || ''}</span></button>
-                  <button type="button" data-action="paypal" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs text-sky-300 hover:bg-zinc-800">PayPal / Amazon / DB / Myprotein</button>
-                  <button type="button" data-action="mass" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs ${this.mass.open ? 'bg-zinc-800 text-white' : 'text-sky-300 hover:bg-zinc-800'}">Massenzuordnung</button>
-                  <button type="button" data-action="dedupe" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs ${this.dedupe ? 'bg-zinc-800 text-white' : 'text-amber-300 hover:bg-zinc-800'}">Dubletten prüfen</button>
-                  <button type="button" data-action="reconcile" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs text-emerald-400 hover:bg-zinc-800 font-medium">Umbuchungen abgleichen</button>
+        <div class="mb-2.5 sm:mb-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+              <div class="flex items-center justify-between gap-2 w-full sm:w-auto">
+                <div class="flex items-center gap-2 min-w-0">
+                  <span id="doc-count" class="text-xs sm:text-sm text-zinc-300 font-medium truncate">${this.countLabel()}</span>
+                  <select id="doc-load-limit" aria-label="Anzahl zu ladender Belege" class="py-1.5 bg-zinc-950 border border-zinc-800 rounded-lg px-2 text-xs text-zinc-300 focus:outline-none focus:border-emerald-500 shrink-0">
+                    <option value="300" ${this.loadLimit === '300' ? 'selected' : ''}>Letzte 300</option>
+                    <option value="1000" ${this.loadLimit === '1000' ? 'selected' : ''}>Letzte 1.000</option>
+                    <option value="3000" ${this.loadLimit === '3000' ? 'selected' : ''}>Letzte 3.000</option>
+                    <option value="all" ${this.loadLimit === 'all' ? 'selected' : ''}>Alle laden</option>
+                  </select>
+                </div>
+                <div id="actions-menu-wrap" class="relative sm:hidden shrink-0">
+                  <button id="btn-actions-menu" type="button" aria-label="Weitere Aktionen" class="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border ${this.actionsMenuOpen || this.mass.open || this.showRules || this.openItems ? 'border-emerald-500 text-emerald-300' : 'border-zinc-700 text-zinc-200'} text-xs font-bold leading-none transition">⋯</button>
+                  <div id="actions-menu-popover" class="${this.actionsMenuOpen ? '' : 'hidden '}absolute right-0 top-full mt-1.5 w-56 z-40 bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl p-1 space-y-0.5">
+                    <button type="button" data-action="undo" id="btn-undo-mobile" ${this._undoing || !this.undoStack.length ? 'disabled' : ''} class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs text-zinc-200 hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-between"><span>↩ Rückgängig</span><span class="undo-count text-zinc-400">${this.undoStack.length || ''}</span></button>
+                    <button type="button" data-action="open-items" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs text-zinc-200 hover:bg-zinc-800">Offene Posten</button>
+                    <button type="button" data-action="paypal" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs text-zinc-200 hover:bg-zinc-800">PayPal / Amazon / DB / Myprotein</button>
+                    <button type="button" data-action="deposit" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs text-zinc-200 hover:bg-zinc-800">Pfand-Foto</button>
+                    <button type="button" data-action="mass" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs ${this.mass.open ? 'bg-zinc-800 text-emerald-300' : 'text-zinc-200 hover:bg-zinc-800'}">Massenzuordnung</button>
+                    ${this.hasRules ? `<button type="button" data-action="rules" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs ${this.showRules ? 'bg-zinc-800 text-emerald-300' : 'text-zinc-200 hover:bg-zinc-800'} flex items-center justify-between"><span>Regeln</span><span class="text-zinc-400">${this.rules.length}</span></button>` : ''}
+                    <button type="button" data-action="dedupe" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs ${this.dedupe ? 'bg-zinc-800 text-amber-300' : 'text-zinc-200 hover:bg-zinc-800'}">Dubletten prüfen</button>
+                    <button type="button" data-action="reconcile" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs text-emerald-400 hover:bg-zinc-800 font-medium">Umbuchungen abgleichen</button>
+                  </div>
                 </div>
               </div>
-            </div>
-            <div class="flex items-center justify-between gap-1.5 w-full sm:w-auto">
-              <div class="flex bg-zinc-950 p-1 rounded-lg border border-zinc-800 text-xs">
-                <button data-filter="active" class="filter-btn px-2 sm:px-2.5 py-1 rounded ${this.filterMode === 'active' ? 'bg-emerald-600 text-white' : 'text-zinc-400 hover:text-white'}">Aktiv</button>
-                <button data-filter="unassigned" class="filter-btn px-2 sm:px-2.5 py-1 rounded ${this.filterMode === 'unassigned' ? 'bg-amber-600 text-white' : 'text-zinc-400 hover:text-white'}">
-                  <span class="sm:hidden">4990 (${unassignedCount})</span><span class="hidden sm:inline">Klärung 4990 (${unassignedCount})</span>
-                </button>
-                <button data-filter="all" class="filter-btn px-2 sm:px-2.5 py-1 rounded ${this.filterMode === 'all' ? 'bg-zinc-700 text-white' : 'text-zinc-400 hover:text-white'}">
-                  <span class="sm:hidden">Alle</span><span class="hidden sm:inline">Inkl. Stornos</span>
+              <div class="flex items-center justify-between gap-1.5 w-full sm:w-auto">
+                <div class="flex bg-zinc-950 p-1 rounded-lg border border-zinc-800 text-xs items-center">
+                  <button data-filter="active" class="filter-btn px-2 sm:px-2.5 py-1 rounded whitespace-nowrap transition-colors ${this.filterMode === 'active' ? 'stash-brand-grad font-semibold' : 'text-zinc-400 hover:text-zinc-200'}">Aktiv</button>
+                  <button data-filter="unassigned" class="filter-btn px-2 sm:px-2.5 py-1 rounded whitespace-nowrap transition-colors ${this.filterMode === 'unassigned' ? 'stash-brand-grad font-semibold' : 'text-zinc-400 hover:text-zinc-200'}">
+                    <span class="sm:hidden">4990 (${unassignedCount})</span><span class="hidden sm:inline">Klärung 4990 (${unassignedCount})</span>
+                  </button>
+                  <button data-filter="all" class="filter-btn px-2 sm:px-2.5 py-1 rounded whitespace-nowrap transition-colors ${this.filterMode === 'all' ? 'stash-brand-grad font-semibold' : 'text-zinc-400 hover:text-zinc-200'}">
+                    <span class="sm:hidden">Alle</span><span class="hidden sm:inline">Inkl. Stornos</span>
+                  </button>
+                </div>
+                <button id="btn-mobile-filters" type="button" class="sm:hidden flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-800/90 hover:bg-zinc-700 border ${activeFilterCount > 0 || this.mobileFiltersOpen ? 'border-emerald-500/60 text-emerald-300' : 'border-zinc-700 text-zinc-300'} text-xs font-medium shrink-0 transition">
+                  <span>Filter${activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}</span>
+                  <span class="text-[10px] text-zinc-400">${this.mobileFiltersOpen ? '▲' : '▼'}</span>
                 </button>
               </div>
-              <button id="btn-mobile-filters" type="button" class="sm:hidden flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-800/90 hover:bg-zinc-700 border ${activeFilterCount > 0 || this.mobileFiltersOpen ? 'border-emerald-500/60 text-emerald-300' : 'border-zinc-700 text-zinc-300'} text-xs font-medium shrink-0 transition">
-                <span>Filter${activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}</span>
-                <span class="text-[10px] text-zinc-400">${this.mobileFiltersOpen ? '▲' : '▼'}</span>
+            </div>
+            <div class="hidden sm:flex items-center gap-2 shrink-0">
+              <button data-action="undo" id="btn-undo" type="button" ${this._undoing || !this.undoStack.length ? 'disabled' : ''} title="${esc(this.undoStack.length ? `Rückgängig: ${this.undoStack[this.undoStack.length - 1].label} (Strg+Z)` : 'Nichts zum Rückgängigmachen')}" class="${toolIdle} disabled:opacity-40 disabled:cursor-not-allowed">${this._undoing ? 'Rückgängig…' : (this.undoStack.length ? `↩ Rückgängig (${this.undoStack.length})` : '↩ Rückgängig')}</button>
+              <button data-action="reconcile" id="btn-reconcile-transfers" type="button" class="journal-action-btn px-3 py-1.5 rounded-xl stash-brand-grad text-xs font-semibold transition hover:opacity-90 whitespace-nowrap inline-flex items-center">
+                Umbuchungen abgleichen
               </button>
             </div>
           </div>
-          <div class="hidden sm:flex flex-wrap gap-2 w-auto">
-            <button data-action="undo" id="btn-undo" type="button" ${this._undoing || !this.undoStack.length ? 'disabled' : ''} title="${esc(this.undoStack.length ? `Rückgängig: ${this.undoStack[this.undoStack.length - 1].label} (Strg+Z)` : 'Nichts zum Rückgängigmachen')}" class="journal-action-btn bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 disabled:cursor-not-allowed text-zinc-200 border border-zinc-700 text-sm font-medium px-3 py-2 rounded-lg transition">${this._undoing ? 'Rückgängig…' : (this.undoStack.length ? `↩ Rückgängig (${this.undoStack.length})` : '↩ Rückgängig')}</button>
-            ${this.hasRules ? `<button data-action="rules" id="btn-rules" class="journal-action-btn bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700 text-sm font-medium px-3 py-2 rounded-lg transition">Regeln (${this.rules.length})</button>` : ''}
-            <button data-action="paypal" id="btn-paypal" class="journal-action-btn bg-zinc-800 hover:bg-zinc-700 text-sky-300 border border-zinc-700 text-sm font-medium px-4 py-2 rounded-lg transition">
+
+          <div class="hidden sm:flex flex-wrap items-center gap-1.5 pt-2.5 mt-2.5 border-t border-zinc-800/80">
+            <button data-action="open-items" id="btn-open-items" type="button" class="${this.openItems ? toolActive : toolIdle}">
+              <span class="rounded-full" style="width:6px;height:6px;background:${unassignedCount > 0 ? '#fbbf24' : '#34d399'};display:inline-block"></span>
+              <span>Offene Posten</span>
+            </button>
+            <button data-action="paypal" id="btn-paypal" type="button" class="${toolIdle}">
               PayPal / Amazon / DB / Myprotein
             </button>
-            <button data-action="mass" id="btn-mass" class="journal-action-btn bg-zinc-800 hover:bg-zinc-700 ${this.mass.open ? 'text-white border-sky-600' : 'text-sky-300 border-zinc-700'} border text-sm font-medium px-3 py-2 rounded-lg transition">Massenzuordnung</button>
-            <button data-action="dedupe" id="btn-dedupe" class="journal-action-btn bg-zinc-800 hover:bg-zinc-700 ${this.dedupe ? 'text-white border-amber-500' : 'text-amber-300 border-zinc-700'} border text-sm font-medium px-3 py-2 rounded-lg transition">Dubletten prüfen</button>
-            <button data-action="reconcile" id="btn-reconcile-transfers" class="journal-action-btn bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium px-4 py-2 rounded-lg transition">
-              Umbuchungen abgleichen
+            <button data-action="deposit" id="btn-deposit" type="button" class="${toolIdle}">
+              Pfand-Foto
             </button>
+            <button data-action="mass" id="btn-mass" type="button" class="${this.mass.open ? toolActive : toolIdle}">Massenzuordnung</button>
+            ${this.hasRules ? `<button data-action="rules" id="btn-rules" type="button" class="${this.showRules ? toolActive : toolIdle}">Regeln (${this.rules.length})</button>` : ''}
+            <button data-action="dedupe" id="btn-dedupe" type="button" class="${this.dedupe ? `${toolBtn} bg-zinc-800 border-amber-500/60 text-amber-300` : toolIdle}">Dubletten prüfen</button>
           </div>
           <input id="pp-file" type="file" accept=".csv,.json,text/csv,application/json" class="hidden">
         </div>
@@ -1962,16 +2020,7 @@ export class JournalController {
           ${this.renderDocListHtml()}
         </div>
       </div>
-      <button id="btn-back-to-top" type="button" aria-label="Nach oben scrollen" title="Nach oben"
-        class="hidden fixed bottom-24 right-5 z-30 w-11 h-11 rounded-full bg-zinc-900/90 hover:bg-zinc-800 border border-zinc-700 hover:border-emerald-500/60 text-zinc-200 hover:text-emerald-300 shadow-lg shadow-black/50 backdrop-blur-sm flex items-center justify-center transition-all duration-200">
-        <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 15l-6-6-6 6"/></svg>
-      </button>
     `;
-
-    this.container.querySelector('#btn-back-to-top')?.addEventListener('click', () => {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    });
-    this.updateBackToTop();
 
     this.container.querySelector('#doc-load-limit')?.addEventListener('change', (e) => {
       this.setLoadLimit(e.target.value);
@@ -1982,7 +2031,19 @@ export class JournalController {
 
     this.container.querySelectorAll('.filter-btn').forEach(btn => {
       btn.addEventListener('click', () => {
-        this.filterMode = btn.dataset.filter;
+        const nextMode = btn.dataset.filter;
+        if (!nextMode || nextMode === this.filterMode) return;
+        this.filterMode = nextMode;
+        this.updateFilterButtonsUi();
+        const canFilterLocally = nextMode === 'all'
+          ? this.loadedWithReversed
+          : (!this.loadedWithReversed || !this.hasMoreDocs);
+        if (canFilterLocally) {
+          this.applyFilters(true);
+          return;
+        }
+        const countEl = this.container?.querySelector('#doc-count');
+        if (countEl) countEl.textContent = 'Lade Belege…';
         this.refresh().catch(e => this.onNotify('Fehler beim Laden: ' + (e.message || e)));
       });
     });
@@ -2004,8 +2065,17 @@ export class JournalController {
         this.container.querySelector('#actions-menu-popover')?.classList.add('hidden');
         switch (btn.dataset.action) {
           case 'undo': this.undoLastAction().catch(e => this.onNotify('Rückgängig fehlgeschlagen: ' + (e.message || e))); break;
+          case 'open-items': openOpenItemsModal(this).catch(e => this.onNotify('Offene Posten konnten nicht geladen werden: ' + (e.message || e))); break;
           case 'rules': this.showRules = !this.showRules; this.renderList(); break;
           case 'paypal': ppFile?.click(); break;
+          case 'deposit':
+            openDepositModal({
+              sb: this.sb,
+              accounts: this.accounts,
+              onNotify: this.onNotify,
+              onBooked: async () => { await this.loadAccounts(); await this.load(); }
+            });
+            break;
           case 'mass': this.mass.open = !this.mass.open; this.renderList(); break;
           case 'dedupe': this.checkDuplicates().catch(e => this.onNotify('Dublettenprüfung fehlgeschlagen: ' + (e.message || e))); break;
           case 'reconcile': this.reconcileTransfers().catch(e => this.onNotify('Abgleich fehlgeschlagen: ' + (e.message || e))); break;
@@ -2075,8 +2145,11 @@ export class JournalController {
     bindSearch('#f-date-from', 'dateFrom', 'change');
     bindSearch('#f-date-to', 'dateTo', 'change');
 
+    const usedPrimaryAccIds = new Set(
+      this.rawDocuments.map(d => String(this.findBankItem(d)?.account_id || '')).filter(Boolean)
+    );
     const accOpts = this.accounts
-      .filter(a => this.isPaymentAccount(a.id))
+      .filter(a => this.isPaymentAccount(a.id) || String(a.id) === '1320' || usedPrimaryAccIds.has(String(a.id)))
       .map(a => ({ value: String(a.id), label: `${a.id} ${a.name}` }));
     this.mountMultiFilter(
       this.container.querySelector('#f-account-slot'),
@@ -2302,13 +2375,15 @@ export class JournalController {
       ? 'text-zinc-500 line-through'
       : displayAmount >= 0 ? 'text-emerald-400' : 'text-zinc-100';
 
+    const isSalary = !!window.FinPrivacy?.isSalaryHidden() && !!window.FinPrivacy?.isSalaryDoc(doc);
+    const mask = window.FinPrivacy?.MASK || '•••• €';
     const counterDetails = [];
     const categoryBadges = counterItems.map(ci => {
       const badgeStyle = ci.account_id === '4990'
         ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
         : 'bg-zinc-800 text-zinc-300 border-zinc-700';
       const accName = this.getAccountName(ci.account_id);
-      const amtStr = Math.abs(Number(ci.amount)).toFixed(2).replace('.', ',') + ' €';
+      const amtStr = isSalary ? mask : Math.abs(Number(ci.amount)).toFixed(2).replace('.', ',') + ' €';
       const amtLabel = counterItems.length > 1 ? ` (${amtStr})` : '';
       const co = ci.cost_object_id ? this.costObjectLabel(ci.cost_object_id) : '';
       const detailParts = [
@@ -2330,7 +2405,9 @@ export class JournalController {
     const descParty = sepIdx > 0 ? desc.slice(0, sepIdx).trim() : '';
     const rawPurpose = sepIdx > 0 ? desc.slice(sepIdx + 3).trim() : desc;
     const counterPurpose = counterItems.map(i => i.description).filter(Boolean).join(' · ');
-    const descPurpose = (desc === 'Split-Buchung Bankseite' && counterPurpose) ? counterPurpose : rawPurpose;
+    const descPurpose = counterPurpose || rawPurpose;
+    const bankRefHint = (rawPurpose && rawPurpose !== 'Split-Buchung Bankseite' && rawPurpose !== descPurpose) ? `Bankreferenz: ${rawPurpose}` : '';
+    const descTitle = [descPurpose, bankRefHint].filter(Boolean).join('\n');
     const docNote = String(doc.notes || '').trim();
     const creditor = doc.fin_merchants?.name || descParty || '';
     const creditorHtml = creditor
@@ -2355,14 +2432,14 @@ export class JournalController {
       ? `<a href="${esc(amznUrl)}" target="_blank" rel="noopener noreferrer" class="amzn-link inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs border bg-amber-500/10 text-amber-300 border-amber-500/30 hover:bg-amber-500/20 transition whitespace-nowrap shrink-0" title="Amazon-Bestellung ${esc(amznOrder)} öffnen">Amazon ↗</a>`
       : '';
     const roundedDisplayAmt = Math.round(displayAmount * 100) / 100 || 0;
-    const amountText = `${roundedDisplayAmt >= 0 ? '+' : '-'}${Math.abs(roundedDisplayAmt).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
+    const amountText = isSalary ? mask : `${roundedDisplayAmt >= 0 ? '+' : '-'}${Math.abs(roundedDisplayAmt).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
     const mobileBadges = counterItems.map(ci => {
       const badgeStyle = ci.account_id === '4990'
         ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
         : 'bg-zinc-800 text-zinc-300 border-zinc-700';
       const co = ci.cost_object_id ? this.costObjectLabel(ci.cost_object_id) : '';
       return `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] leading-tight border ${badgeStyle}">
-        ${esc(this.getAccountName(ci.account_id))}${counterItems.length > 1 ? ` (${Math.abs(Number(ci.amount)).toFixed(2)} €)` : ''}
+        ${esc(this.getAccountName(ci.account_id))}${counterItems.length > 1 ? ` (${isSalary ? mask : `${Math.abs(Number(ci.amount)).toFixed(2)} €`})` : ''}
       </span>${co ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] leading-tight border bg-sky-500/10 text-sky-300 border-sky-500/30">${esc(co)}</span>` : ''}`;
     }).join('');
 
@@ -2377,13 +2454,18 @@ export class JournalController {
             <div class="min-w-0 flex-1" title="${esc(creditor)}">${creditorHtml}</div>
             <span class="font-mono text-sm font-semibold shrink-0 tabular-nums ${amountColor}">${amountText}</span>
           </div>
-          ${descPurpose ? `<div class="text-xs text-zinc-400 truncate mt-0.5">${esc(descPurpose)}</div>` : ''}
+          ${descPurpose ? `<div class="text-xs text-zinc-400 truncate mt-0.5" title="${esc(descTitle)}">${esc(descPurpose)}</div>` : ''}
           ${docNote ? `<div class="text-xs text-sky-300/90 truncate mt-0.5" title="${esc(docNote)}"><span class="text-[10px] uppercase tracking-wide text-sky-400/80 mr-1">Notiz:</span>${esc(docNote)}</div>` : ''}
           <div class="flex flex-wrap items-center gap-1.5 mt-1.5">
             ${(() => {
               const displayDate = this.getDisplayDate(doc, bankItem);
-              const dateTitle = displayDate && doc.posting_date && displayDate !== doc.posting_date ? ` title="Buchungsdatum: ${esc(doc.posting_date)}"` : '';
-              return `<span class="text-[11px] font-mono text-zinc-500"${dateTitle}>${esc(displayDate)}</span>`;
+              const createdTime = this.formatCreatedTime(doc);
+              const createdFull = this.formatCreatedTooltip(doc);
+              const tipParts = [];
+              if (displayDate && doc.posting_date && displayDate !== doc.posting_date) tipParts.push(`Buchungsdatum: ${doc.posting_date}`);
+              if (createdFull) tipParts.push(`Erfasst: ${createdFull}`);
+              const dateTitle = tipParts.length ? ` title="${esc(tipParts.join(' · '))}"` : '';
+              return `<span class="text-[11px] font-mono text-zinc-500"${dateTitle}>${esc(displayDate)}${createdTime ? ` · ${esc(createdTime)}` : ''}</span>`;
             })()}
             ${bankShort ? `<span class="text-[11px] text-zinc-500">· ${esc(bankShort)}</span>` : ''}
             ${isReversed ? '<span class="text-[10px] uppercase bg-red-950 text-red-400 px-1.5 py-0.5 rounded">Storniert</span>' : ''}
@@ -2397,14 +2479,22 @@ export class JournalController {
           <div class="flex items-center gap-4 min-w-0 flex-1 overflow-hidden">
             ${(() => {
               const displayDate = this.getDisplayDate(doc, bankItem);
-              const dateTitle = displayDate && doc.posting_date && displayDate !== doc.posting_date ? ` title="Buchungsdatum: ${esc(doc.posting_date)}"` : '';
-              return `<span class="text-xs font-mono text-zinc-400 shrink-0 w-[5.5rem]"${dateTitle}>${esc(displayDate)}</span>`;
+              const createdTime = this.formatCreatedTime(doc);
+              const createdFull = this.formatCreatedTooltip(doc);
+              const tipParts = [];
+              if (displayDate && doc.posting_date && displayDate !== doc.posting_date) tipParts.push(`Buchungsdatum: ${doc.posting_date}`);
+              if (createdFull) tipParts.push(`Erfasst: ${createdFull}`);
+              const dateTitle = tipParts.length ? ` title="${esc(tipParts.join(' · '))}"` : '';
+              return `<div class="shrink-0 w-[5.5rem] flex flex-col leading-tight"${dateTitle}>
+                <span class="text-xs font-mono text-zinc-400">${esc(displayDate)}</span>
+                ${createdTime ? `<span class="text-[10px] font-mono text-zinc-500">${esc(createdTime)} Uhr</span>` : ''}
+              </div>`;
             })()}
             <span class="text-xs text-zinc-400 w-24 truncate shrink-0">${esc(bankShort)}</span>
             <div class="w-48 shrink-0 min-w-0" title="${esc(creditor)}">${creditorHtml}</div>
             <div class="min-w-0 flex-1 flex flex-col justify-center">
               <div class="min-w-0 flex items-center gap-2">
-                ${descPurpose ? `<div class="text-xs text-zinc-400 truncate">${esc(descPurpose)}</div>` : ''}
+                ${descPurpose ? `<div class="text-xs text-zinc-400 truncate" title="${esc(descTitle)}">${esc(descPurpose)}</div>` : ''}
                 ${amznBtnDesktop}
                 ${dbBtnDesktop}
                 ${isReversed ? '<span class="text-[10px] uppercase bg-red-950 text-red-400 px-1.5 py-0.5 rounded shrink-0">Storniert</span>' : ''}
@@ -2424,6 +2514,7 @@ export class JournalController {
   // --- Modal & Split-Editor Logik ---
 
   openModal(doc, paypalPayment = null) { return openModalImpl(this, doc, paypalPayment); }
+  openOpenItemsModal(opts) { return openOpenItemsModal(this, opts); }
   getNavigableDocs() { return getNavigableDocsImpl(this); }
   updateModalNav(doc) { return updateModalNavImpl(this, doc); }
   navigateModal(delta) { return navigateModalImpl(this, delta); }

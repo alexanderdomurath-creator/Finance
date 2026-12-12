@@ -187,16 +187,28 @@ async function run() {
       await page.goto(url, { waitUntil: 'networkidle' });
       await page.waitForSelector('#view-main:not(.hidden)', { timeout: 10000 });
 
-      // Tab-Wechsel: Buchungen -> Import -> Buchungen
-      await page.click('button[data-tab="tx"]');
+      // Tab-Wechsel: Buchungen -> Mehr-Sheet -> Import -> Buchungen
+      await page.click('#bottom-nav button[data-tab="tx"]');
       await page.waitForSelector('.doc-row[data-doc-id="doc-1"]', { timeout: 10000 });
 
-      await page.click('button[data-tab="import"]');
+      await page.click('#btn-nav-more');
+      await page.waitForSelector('#more-sheet-modal:not(.hidden)', { timeout: 5000 });
+      await page.click('#more-sheet-list button[data-tab="import"]');
       await page.waitForSelector('#tab-content', { timeout: 5000 });
       const importText = await page.locator('#tab-content').textContent();
       assert.ok(/CSV|Import/i.test(importText || ''), 'Import-Tab sollte CSV-Import anzeigen');
 
-      await page.click('button[data-tab="tx"]');
+      // Capture-Hub (+) & Theme-Toggle prüfen
+      await page.click('#btn-capture-hub');
+      await page.waitForSelector('#capture-hub-modal:not(.hidden)', { timeout: 5000 });
+      await page.click('#capture-hub-close');
+
+      await page.click('#btn-theme-toggle');
+      const themeVal = await page.evaluate(() => document.documentElement.getAttribute('data-theme'));
+      assert.equal(themeVal, 'light', 'Theme-Toggle muss Light-Mode aktivieren');
+      await page.click('#btn-theme-toggle');
+
+      await page.click('#bottom-nav button[data-tab="tx"]');
       await page.waitForSelector('.doc-row[data-doc-id="doc-1"]', { timeout: 10000 });
 
       // Split-Modal öffnen

@@ -311,11 +311,14 @@ export class LedgerService {
     this._reclassifyingIds.add(origDocId);
     try {
       const notes = options.notes && String(options.notes).trim() ? String(options.notes).trim() : null;
+      const bankDescription = options.bankDescription && String(options.bankDescription).trim()
+        ? String(options.bankDescription).trim()
+        : 'Split-Buchung Bankseite';
       const items = [
         {
           account_id: bankAccountId,
           amount: Number(bankAmount.toFixed(2)),
-          description: 'Split-Buchung Bankseite'
+          description: bankDescription
         },
         ...newSplits.map(s => ({
           account_id: s.account_id,
@@ -336,7 +339,15 @@ export class LedgerService {
         { timeoutMs: 20000, retries: 0, label: 'Beleg atomar umbuchen' }
       );
 
-      if (!atomicErr && atomicId) return atomicId;
+      if (!atomicErr && atomicId) {
+        if (options.preserveOpen || newSplits.some(s => s.account_id === '4990')) {
+          await callWithRetry(
+            () => this.sb.from('fin_documents').update({ status: 'open' }).eq('id', atomicId),
+            { timeoutMs: 12000, retries: 1, label: 'Offenen Status erhalten' }
+          );
+        }
+        return atomicId;
+      }
 
       const msg = atomicErr?.message || '';
       const isMissingRpc = atomicErr?.code === 'PGRST202'
@@ -371,6 +382,81 @@ export class LedgerService {
     }
   }
 
+  /**
+   * 2b. Einzelne 4990-Position (z. B. aus dem Monatsabschluss-Wizard) per Storno & Neu
+   * auf ein Zielkonto + optionales Kostenobjekt (Kostenstelle / Innenauftrag) umkontieren.
+   */
+  async reclassify4990Item({ documentId, itemId, targetAccountId, costObjectId = null }) {
+    if (!targetAccountId || targetAccountId === '4990') {
+      throw new Error('Bitte ein gültiges Zielkonto (ungleich 4990) wählen.');
+    }
+
+    const { data: origDoc, error: fetchErr } = await callWithRetry(
+      () => this.sb
+        .from('fin_documents')
+        .select(`
+          id, doc_date, posting_date, merchant_id, total_amount, source, ember_receipt_id,
+          fin_document_items ( id, line_no, account_id, amount, description, cost_object_id )
+        `)
+        .eq('id', documentId)
+        .single(),
+      { timeoutMs: 12000, retries: 1, label: '4990-Beleg lesen' }
+    );
+    if (fetchErr) throw fetchErr;
+
+    const { error: revErr } = await callWithRetry(
+      () => this.sb.rpc('fin_reverse_document', { p_doc_id: documentId }),
+      { timeoutMs: 12000, retries: 0, label: 'Beleg stornieren' }
+    );
+    if (revErr) throw revErr;
+
+    const sortedItems = [...(origDoc.fin_document_items || [])].sort((a, b) => a.line_no - b.line_no);
+    const newItems = sortedItems.map(it => ({
+      account_id: it.id === itemId ? targetAccountId : it.account_id,
+      amount: Number(Number(it.amount).toFixed(2)),
+      description: it.description || '',
+      cost_object_id: it.id === itemId ? (costObjectId || null) : (it.cost_object_id || null)
+    }));
+
+    const stillHas4990 = newItems.some(it => it.account_id === '4990');
+    const { data: newDocId, error: postErr } = await callWithRetry(
+      () => this.sb.rpc('fin_post_document', {
+        p_doc_date: origDoc.doc_date,
+        p_posting_date: origDoc.posting_date,
+        p_merchant_id: origDoc.merchant_id,
+        p_total_amount: origDoc.total_amount,
+        p_status: stillHas4990 ? 'open' : 'cleared',
+        p_source: origDoc.source,
+        p_raw_hash: null,
+        p_ember_receipt_id: origDoc.ember_receipt_id,
+        p_items: newItems
+      }),
+      { timeoutMs: 20000, retries: 0, label: 'Umkontierten Beleg buchen' }
+    );
+    if (postErr) throw postErr;
+
+    if (newDocId && newItems.some(i => i.cost_object_id)) {
+      const { data: createdItems } = await this.sb
+        .from('fin_document_items')
+        .select('id, line_no, cost_object_id')
+        .eq('document_id', newDocId)
+        .order('line_no');
+      if (createdItems) {
+        for (let idx = 0; idx < newItems.length; idx++) {
+          const targetCostObj = newItems[idx]?.cost_object_id;
+          const row = createdItems[idx];
+          if (row && targetCostObj && row.cost_object_id !== targetCostObj) {
+            await this.sb
+              .from('fin_document_items')
+              .update({ cost_object_id: targetCostObj })
+              .eq('id', row.id);
+          }
+        }
+      }
+    }
+    return newDocId;
+  }
+
   async _reclassifyLegacy(origDocId, bankAccountId, bankAmount, newSplits, options, items) {
     const { data: origDoc, error: origErr } = await callWithRetry(
       () => this.sb
@@ -401,13 +487,14 @@ export class LedgerService {
 
     const plainItems = items.map(({ account_id, amount, description }) => ({ account_id, amount, description }));
     const reclassHash = `reclass:${origDocId}`;
+    const keepOpen = Boolean(options.preserveOpen) || newSplits.some(s => s.account_id === '4990') || (origDoc.source === 'ember_receipt' && origDoc.status === 'open');
     let { data, error } = await callWithRetry(
       () => this.sb.rpc('fin_post_document', {
         p_doc_date: origDoc.doc_date,
         p_posting_date: origDoc.posting_date,
         p_merchant_id: origDoc.merchant_id,
         p_total_amount: Math.abs(bankAmount),
-        p_status: 'cleared',
+        p_status: keepOpen ? 'open' : 'cleared',
         p_source: origDoc.source,
         p_raw_hash: reclassHash,
         p_ember_receipt_id: origDoc.ember_receipt_id,
@@ -434,6 +521,10 @@ export class LedgerService {
     if (origDoc.source === 'ember_receipt') {
       const { error: lErr } = await this.sb.from('fin_receipt_lines').update({ document_id: data }).eq('document_id', origDocId);
       if (lErr) diag.add('Bon-Positionen nicht umgehängt: ' + (lErr.message || lErr));
+    }
+    const { error: psErr } = await this.sb.from('fin_payslips').update({ matched_document_id: data }).eq('matched_document_id', origDocId);
+    if (psErr && !/fin_payslips|does not exist|42P01|PGRST205|schema cache/i.test(psErr.message || '')) {
+      diag.add('Gehaltsabrechnung nicht umgehängt: ' + (psErr.message || psErr));
     }
     await this.applyCostObjects(data, newSplits);
     if (options.notes && String(options.notes).trim()) {

@@ -1,5 +1,5 @@
 // dashboard.js – Dashboard & Reporting für Stash (liest nur, bucht nichts). Rechenlogik: report.js (window.FinReport).
-import { showDrilldown } from './drilldown.js?v=20261206-178';
+import { showDrilldown } from './drilldown.js?v=20261208-245';
 const R = window.FinReport;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
@@ -7,9 +7,9 @@ const eur0 = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', cu
 const pct = n => (n * 100).toLocaleString('de-DE', { maximumFractionDigits: 0 }) + ' %';
 const pct1 = n => (n * 100).toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' %';
 const ACC_COLORS = ['#38bdf8', '#f59e0b', '#a78bfa', '#fb7185', '#22d3ee', '#fb923c', '#818cf8', '#94a3b8'];
-const CARD = 'bg-zinc-900 border border-zinc-800 rounded-xl p-4';
-const TILE = 'bg-zinc-950 border border-zinc-800 rounded-lg p-3';
-const SEG_ON = 'bg-emerald-600 text-white', SEG_OFF = 'text-zinc-400 hover:text-white';
+const CARD = 'stash-card rounded-2xl p-4';
+const TILE = 'bg-zinc-950 border border-zinc-800 rounded-xl p-3';
+const SEG_ON = 'stash-brand-grad font-semibold', SEG_OFF = 'text-zinc-400 hover:text-zinc-200';
 const KINDS = [['month', 'Monat'], ['quarter', 'Quartal'], ['year', 'Jahr'], ['last12', '12 Monate'], ['all', 'Gesamt']];
 const PAYMENT_ID = /^(10|11|12|21)\d{2}$/;
 
@@ -31,6 +31,7 @@ export class DashboardController {
     this.docs = null;
     this.costObjects = [];
     this.realAssets = [];
+    this.payslips = [];
     try { this.includeRealAssets = localStorage.getItem('stash_dash_include_real_assets_v1') === '1'; }
     catch { this.includeRealAssets = false; }
     try { this.collapsed = new Set(JSON.parse(localStorage.getItem('stash_dash_collapsed_v1') || '[]')); }
@@ -52,15 +53,9 @@ export class DashboardController {
     this.render();
   }
 
-  async load() {
-    this.el.innerHTML = `<div class="${CARD} text-sm text-zinc-400">Lade Hauptbuch…</div>`;
+  async loadDocs(withCo) {
     const out = [];
-    const { data: cos, error: coErr } = await this.sb.from('fin_cost_objects').select('*').order('code');
-    this.costObjects = coErr ? [] : (cos || []);
-    this.hasCo = !coErr;
-    const { data: assetRows, error: assetErr } = await this.sb.from('fin_assets').select('*');
-    this.realAssets = assetErr ? (window.FinAssets?.readAssetsFromStorage() || []) : (assetRows || []);
-    const coCols = this.hasCo ? ', cost_object_id, accrual_months' : '';
+    const coCols = withCo ? ', cost_object_id, accrual_months' : '';
     for (let from = 0; ; from += 1000) {
       const { data, error } = await this.sb
         .from('fin_documents')
@@ -69,15 +64,30 @@ export class DashboardController {
         .order('posting_date', { ascending: false })
         .order('id')
         .range(from, from + 999);
-      if (error && this.hasCo && /cost_object_id|accrual_months/.test(error.message || '')) {
+      if (error && withCo && /cost_object_id|accrual_months/.test(error.message || '')) {
         this.hasCo = false; // Spalten fehlen: ohne CO-Daten neu laden
-        return this.load();
+        return this.loadDocs(false);
       }
       if (error) throw error;
       out.push(...data);
-      if (data.length < 1000) break;
+      if (data.length < 1000) return out;
     }
-    this.docs = out;
+  }
+
+  async load() {
+    this.el.innerHTML = `<div class="${CARD} text-sm text-zinc-400">Lade Hauptbuch…</div>`;
+    this.hasCo = true;
+    const [coRes, assetRes, psRes, docs] = await Promise.all([
+      this.sb.from('fin_cost_objects').select('*').order('code'),
+      this.sb.from('fin_assets').select('*'),
+      this.sb.from('fin_payslips').select('*').order('period', { ascending: false }),
+      this.loadDocs(true)
+    ]);
+    this.costObjects = coRes.error ? [] : (coRes.data || []);
+    if (coRes.error) this.hasCo = false;
+    this.realAssets = assetRes.error ? (window.FinAssets?.readAssetsFromStorage() || []) : (assetRes.data || []);
+    this.payslips = psRes.error ? [] : (psRes.data || []);
+    this.docs = docs;
     this.loadedAt = new Date();
   }
 
@@ -119,8 +129,9 @@ export class DashboardController {
 
   // ---------- Darstellung ----------
   render() {
-    const docs = this.docs || [];
-    const map = R.accountMap(this.accounts);
+    const docs = window.FinPrivacy?.filterDocs ? window.FinPrivacy.filterDocs(this.docs || []) : (this.docs || []);
+    const accounts = window.FinPrivacy?.filterAccounts ? window.FinPrivacy.filterAccounts(this.accounts || []) : (this.accounts || []);
+    const map = R.accountMap(accounts);
     const minDate = docs.length ? docs.reduce((m, d) => (d.posting_date < m ? d.posting_date : m), docs[0].posting_date) : null;
     const range = R.periodRange(this.kind, this.anchor, minDate);
     const prev = R.previousRange(range);
@@ -143,9 +154,12 @@ export class DashboardController {
     const coCardHtml = this.costObjectCard(docs, map, range);
     this._curRange = range;
     const costElements = this.hasCo && this.costObjects.length ? R.costElementReport(docs, map, this.costObjects, range) : null;
+    const hideSal = !!window.FinPrivacy?.isSalaryHidden();
+    const mask = window.FinPrivacy?.MASK || '•••• €';
     const anchors = [
       ['sec:db', 'Deckungsbeitrag'],
       ['sec:chart', 'Monatschart'],
+      ...(!hideSal ? [['sec:payslip', 'Brutto & Gehalt']] : []),
       ...(coCardHtml ? [['sec:co', 'Kontierung']] : []),
       ['sec:cat', 'Kostenarten'],
       ['sec:merchants', 'Top-Händler'],
@@ -208,11 +222,13 @@ export class DashboardController {
           this.chart(series, range),
           {
             rightHtml: `<div class="flex gap-3 text-xs text-zinc-400">
-              <span class="flex items-center gap-1"><i class="inline-block w-2.5 h-2.5 rounded-sm bg-emerald-500"></i>Einnahmen</span>
-              <span class="flex items-center gap-1"><i class="inline-block w-2.5 h-2.5 rounded-sm bg-zinc-400"></i>Ausgaben</span>
+              <span class="flex items-center gap-1.5"><i class="inline-block w-2.5 h-2.5 rounded-sm stash-brand-grad"></i>Einnahmen</span>
+              <span class="flex items-center gap-1.5"><i class="inline-block w-2.5 h-2.5 rounded-sm" style="background-color:var(--text-muted)"></i>Ausgaben</span>
             </div>`
           }
         )}
+
+        ${hideSal ? '' : this.payslipCard(range)}
 
         ${coCardHtml}
 
@@ -263,6 +279,7 @@ export class DashboardController {
       this.drillAcc(accId, coId);
     });
     this.el.querySelector('#dash-clearing')?.addEventListener('click', () => this.onNavigate('tx', 'unassigned'));
+    this.el.querySelector('#dash-goto-import-payslip')?.addEventListener('click', () => this.onNavigate('import'));
     this.el.querySelector('#dash-uncoded')?.addEventListener('click', () => this.drillUncoded(range));
     this.el.querySelector('#dash-reload').onclick = () => this.reload().catch(e => this.toast('Laden fehlgeschlagen: ' + (e.message || e)));
     this.el.querySelector('#dash-csv-matrix').onclick = () => {
@@ -320,15 +337,19 @@ export class DashboardController {
       if (g.dataset.tipJournal) {
         try { jSpec = JSON.parse(g.dataset.tipJournal); } catch {}
       }
+      const docId = g.dataset.tipDocId || '';
+      const hasAction = Boolean(jSpec || docId);
+      const actionLabel = g.dataset.tipDocLabel || (docId ? 'Beleg &amp; Positionen öffnen →' : 'Belege im Belegjournal →');
       tip.innerHTML = `<div class="font-medium text-zinc-200 mb-0.5">${esc(title)}</div>` +
         lines.map(l => `<div class="font-mono text-[11px] text-zinc-300">${esc(l)}</div>`).join('') +
-        (jSpec ? `<button type="button" data-tip-go class="mt-1.5 pt-1 border-t border-zinc-800 w-full text-left text-[11px] text-emerald-400 hover:text-emerald-300 underline font-medium cursor-pointer">Belege im Belegjournal →</button>` : '');
-      if (jSpec) {
+        (hasAction ? `<button type="button" data-tip-go class="mt-1.5 pt-1 border-t border-zinc-800 w-full text-left text-[11px] text-emerald-400 hover:text-emerald-300 underline font-medium cursor-pointer">${esc(actionLabel)}</button>` : '');
+      if (hasAction) {
         tip.querySelector('[data-tip-go]')?.addEventListener('click', (e) => {
           e.preventDefault();
           e.stopPropagation();
           tip.classList.add('hidden');
-          this.openJournalWithFilters(jSpec);
+          if (docId) this.onNavigate('tx', { docId });
+          else this.openJournalWithFilters(jSpec);
         });
       }
       tip.classList.remove('hidden');
@@ -337,10 +358,17 @@ export class DashboardController {
     tip.addEventListener('mouseenter', cancelHide);
     tip.addEventListener('mouseleave', scheduleHide);
     this.el.querySelectorAll('[data-tip-title]').forEach(g => {
+      const hasAction = Boolean(g.dataset.tipJournal || g.dataset.tipDocId);
       g.addEventListener('mouseenter', e => show(g, e.clientX, e.clientY));
-      g.addEventListener('mousemove', e => { if (!g.dataset.tipJournal) place(e.clientX, e.clientY); });
+      g.addEventListener('mousemove', e => { if (!hasAction) place(e.clientX, e.clientY); });
       g.addEventListener('mouseleave', scheduleHide);
-      if (g.dataset.tipJournal) {
+      if (g.dataset.tipDocId) {
+        g.addEventListener('click', e => {
+          if (e.target.closest('button, a, summary')) return;
+          tip.classList.add('hidden');
+          this.onNavigate('tx', { docId: g.dataset.tipDocId });
+        });
+      } else if (g.dataset.tipJournal) {
         g.addEventListener('click', e => {
           if (e.target.closest('button, a, summary')) return;
           try {
@@ -355,7 +383,8 @@ export class DashboardController {
 
   /** Belege hinter einer Kostenart (optional gefiltert auf eine Kostenstelle oder einen Innenauftrag). */
   drillAcc(accountId, costObjectId = null) {
-    const map = R.accountMap(this.accounts);
+    const accounts = window.FinPrivacy?.filterAccounts ? window.FinPrivacy.filterAccounts(this.accounts || []) : (this.accounts || []);
+    const map = R.accountMap(accounts);
     const acc = map.get(String(accountId));
     const accTitle = acc ? `${acc.id} · ${acc.name}` : String(accountId);
     if (costObjectId) {
@@ -391,7 +420,7 @@ export class DashboardController {
       title: 'Ohne Kontierung',
       subtitle: `Unkontierte Aufwandspositionen · ${sub}`,
       uncoded: true,
-      accounts: R.accountMap(this.accounts),
+      accounts: R.accountMap(window.FinPrivacy?.filterAccounts ? window.FinPrivacy.filterAccounts(this.accounts || []) : (this.accounts || [])),
       range,
       onSelectDoc: (docId) => this.onNavigate('tx', { docId }),
       onOpenJournal: () => {
@@ -416,7 +445,7 @@ export class DashboardController {
     showDrilldown(this.sb, {
       title: `${co.code} · ${co.name}`,
       subtitle: `Aufwandsbelege · ${sub}${ids.length > 1 ? ' · inkl. Innenaufträge' : ''}`,
-      costObjectIds: ids, accounts: R.accountMap(this.accounts), range: period,
+      costObjectIds: ids, accounts: R.accountMap(window.FinPrivacy?.filterAccounts ? window.FinPrivacy.filterAccounts(this.accounts || []) : (this.accounts || [])), range: period,
       onSelectDoc: (docId) => this.onNavigate('tx', { docId })
     });
   }
@@ -445,47 +474,52 @@ export class DashboardController {
     const bars = series.map((s, i) => {
       const x = pl + i * bw, w = Math.max(2, bw * 0.34), o = inRange(s.month) ? 1 : 0.35;
       const tipLines = `Einnahmen: ${eur(s.income)}||Ausgaben: ${eur(s.expense)}||Saldo: ${(s.net > 0 ? '+' : '') + eur(s.net)}`;
+      const incBar = `<rect x="${(x + bw / 2 - w - 1).toFixed(1)}" y="${y(s.income).toFixed(1)}" width="${w.toFixed(1)}" height="${(H - pb - y(s.income)).toFixed(1)}" rx="2.5" fill="url(#stash-chart-inc)"/>`;
+      const expX = x + bw / 2 + 1;
       return `<g opacity="${o}" class="group/bar cursor-pointer" data-tip-title="${esc(R.monthLabel(s.month))}" data-tip-lines="${esc(tipLines)}" ${tipJournalAttr(monthBounds(s.month))}>
-        <rect x="${x.toFixed(1)}" y="${pt}" width="${bw.toFixed(1)}" height="${H - pt - pb}" rx="3" fill="#27272a" class="opacity-0 group-hover/bar:opacity-40 transition-opacity"/>
-        <rect x="${(x + bw / 2 - w - 1).toFixed(1)}" y="${y(s.income).toFixed(1)}" width="${w.toFixed(1)}" height="${(H - pb - y(s.income)).toFixed(1)}" rx="2" fill="#10b981"/>
-        <rect x="${(x + bw / 2 + 1).toFixed(1)}" y="${y(s.expense).toFixed(1)}" width="${w.toFixed(1)}" height="${(H - pb - y(s.expense)).toFixed(1)}" rx="2" fill="#a1a1aa"/>
-        <text x="${(x + bw / 2).toFixed(1)}" y="${H - 8}" text-anchor="middle" font-size="${series.length > 18 ? 8 : 10}" fill="#71717a">${R.monthShort(s.month)}${s.month.endsWith('-01') || i === 0 ? ' ' + s.month.slice(2, 4) : ''}</text></g>`;
+        <rect x="${x.toFixed(1)}" y="${pt}" width="${bw.toFixed(1)}" height="${H - pt - pb}" rx="4" fill="var(--card-hover)" class="opacity-0 group-hover/bar:opacity-70 transition-opacity"/>
+        ${incBar}
+        <rect x="${expX.toFixed(1)}" y="${y(s.expense).toFixed(1)}" width="${w.toFixed(1)}" height="${(H - pb - y(s.expense)).toFixed(1)}" rx="2.5" fill="var(--text-muted)"/>
+        <text x="${(x + bw / 2).toFixed(1)}" y="${H - 8}" text-anchor="middle" font-size="${series.length > 18 ? 8 : 10}" fill="var(--text-dim)">${R.monthShort(s.month)}${s.month.endsWith('-01') || i === 0 ? ' ' + s.month.slice(2, 4) : ''}</text></g>`;
     }).join('');
-    const gridV = [0.5, 1].map(f => `<line x1="${pl}" x2="${W - pr}" y1="${y(max * f).toFixed(1)}" y2="${y(max * f).toFixed(1)}" stroke="#27272a" stroke-dasharray="3 3"/>
-      <text x="${W - pr}" y="${(y(max * f) - 3).toFixed(1)}" text-anchor="end" font-size="9" fill="#52525b">${eur0(max * f)}</text>`).join('');
-    const total = series.reduce((a, s) => a + s.expense, 0) + series.reduce((a, s) => a + s.income, 0);
+    const gridV = [0.5, 1].map(f => `<line x1="${pl}" x2="${W - pr}" y1="${y(max * f).toFixed(1)}" y2="${y(max * f).toFixed(1)}" stroke="var(--border)" stroke-dasharray="3 3"/>
+      <text x="${W - pr}" y="${(y(max * f) - 3).toFixed(1)}" text-anchor="end" font-size="9" fill="var(--text-dim)">${eur0(max * f)}</text>`).join('');
+    const defs = `<defs><linearGradient id="stash-chart-inc" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#34D399"/><stop offset="50%" stop-color="#2DD4BF"/><stop offset="100%" stop-color="#22D3EE"/></linearGradient></defs>`;
+    const total = series.reduce((a, s) => a + s.expense + s.income, 0);
     return total === 0
       ? '<p class="text-sm text-zinc-500 py-6 text-center">Noch keine Buchungen im Zeitraum.</p>'
-      : `<svg viewBox="0 0 ${W} ${H}" class="w-full h-auto" role="img" aria-label="Balkendiagramm Einnahmen und Ausgaben je Monat">${gridV}<line x1="${pl}" x2="${W - pr}" y1="${H - pb}" y2="${H - pb}" stroke="#3f3f46"/>${bars}</svg>`;
+      : `<svg viewBox="0 0 ${W} ${H}" class="w-full h-auto" role="img" aria-label="Balkendiagramm Einnahmen und Ausgaben je Monat">${defs}${gridV}<line x1="${pl}" x2="${W - pr}" y1="${H - pb}" y2="${H - pb}" stroke="var(--border-strong)"/>${bars}</svg>`;
   }
 
   /** Kaskade Einnahmen → DB I → DB II → Rest; Beträge mit Anteil an den Einnahmen, Vorperiode und aufklappbaren Kostenarten. */
   dbCascade(cur, old) {
     const N = R.DB_NAMES;
+    const hideSal = !!window.FinPrivacy?.isSalaryHidden();
+    const mask = window.FinPrivacy?.MASK || '•••• €';
     const share = v => (cur.income > 0 ? pct(v / cur.income) : '–');
-    const prevOf = v => (old == null || v == null ? '' : eur0(v));
+    const prevOf = (v, masked = false) => (masked ? '–' : (old == null || v == null ? '' : eur0(v)));
     const tone = v => (v < 0 ? 'text-amber-400' : 'text-emerald-400');
 
     const oldExpById = new Map((old?.byCategory || []).map(c => [c.id, c.amount]));
     const oldIncById = new Map((old?.incomeByCategory || []).map(c => [c.id, c.amount]));
     const expByLevel = lvl => (cur.byCategory || []).filter(c => c.db === lvl);
 
-    const previewText = items => {
+    const previewText = (items, masked = false) => {
       if (!items.length) return '';
       const countLbl = `${items.length} ${items.length === 1 ? 'Kostenart' : 'Kostenarten'}`;
-      const top = items.slice(0, 3).map(c => `${esc(c.name)} ${eur0(c.amount)}`).join(', ');
+      const top = items.slice(0, 3).map(c => masked ? esc(c.name) : `${esc(c.name)} ${eur0(c.amount)}`).join(', ');
       const more = items.length > 3 ? `, +${items.length - 3} weitere` : '';
       return `${countLbl} · ${top}${more}`;
     };
 
-    const row = (label, v, o, { sub = false, bold = false, tone = '' } = {}) => `<tr class="border-t border-zinc-800/80 ${bold ? 'font-semibold' : ''}">
+    const row = (label, v, o, { sub = false, bold = false, tone = '', masked = false } = {}) => `<tr class="border-t border-zinc-800/80 ${bold ? 'font-semibold' : ''}">
       <td class="py-1.5 pr-2 ${sub ? 'text-zinc-400 pl-3' : 'text-zinc-100'}">${label}</td>
-      <td class="py-1.5 px-2 text-right font-mono ${tone}">${eur(v)}</td>
+      <td class="py-1.5 px-2 text-right font-mono ${tone}">${masked ? mask : eur(v)}</td>
       <td class="py-1.5 px-2 text-right text-xs text-zinc-500 w-14">${share(v)}</td>
-      <td class="py-1.5 pl-2 text-right text-xs text-zinc-500 font-mono hidden sm:table-cell">${prevOf(o)}</td></tr>`;
+      <td class="py-1.5 pl-2 text-right text-xs text-zinc-500 font-mono hidden sm:table-cell">${prevOf(o, masked)}</td></tr>`;
 
-    const blockRows = (key, label, v, o, items, oldMap, { sub = true, bold = false, toneCls = '' } = {}) => {
-      if (!items.length) return row(label, v, o, { sub, bold, tone: toneCls });
+    const blockRows = (key, label, v, o, items, oldMap, { sub = true, bold = false, toneCls = '', masked = false } = {}) => {
+      if (!items.length) return row(label, v, o, { sub, bold, tone: toneCls, masked });
       const open = this.openDbBlocks.has(key);
       const blockTotal = items.reduce((s, c) => s + c.amount, 0);
       const head = `<tr data-db-toggle="${esc(key)}" class="border-t border-zinc-800/80 cursor-pointer hover:bg-zinc-800/40 transition-colors ${bold ? 'font-semibold' : ''}">
@@ -494,17 +528,18 @@ export class DashboardController {
             <span class="text-zinc-500 text-xs mt-0.5 inline-block transition-transform ${open ? 'rotate-90' : ''}">›</span>
             <span class="min-w-0">
               <span class="block">${label}</span>
-              <span class="block text-[11px] font-normal text-zinc-500 truncate max-w-[36rem]">${previewText(items)}</span>
+              <span class="block text-[11px] font-normal text-zinc-500 truncate max-w-[36rem]">${previewText(items, masked)}</span>
             </span>
           </button>
         </td>
-        <td class="py-1.5 px-2 text-right font-mono align-top ${toneCls}">${eur(v)}</td>
+        <td class="py-1.5 px-2 text-right font-mono align-top ${toneCls}">${masked ? mask : eur(v)}</td>
         <td class="py-1.5 px-2 text-right text-xs text-zinc-500 w-14 align-top">${share(v)}</td>
-        <td class="py-1.5 pl-2 text-right text-xs text-zinc-500 font-mono hidden sm:table-cell align-top">${prevOf(o)}</td>
+        <td class="py-1.5 pl-2 text-right text-xs text-zinc-500 font-mono hidden sm:table-cell align-top">${prevOf(o, masked)}</td>
       </tr>`;
       if (!open) return head;
       const details = items.map(c => {
-        const blockShare = Math.abs(blockTotal) >= 0.005 ? pct(c.amount / blockTotal) : '–';
+        const itemMasked = masked || (hideSal && window.FinPrivacy?.isSalaryAccount(c.id, c.name));
+        const blockShare = !itemMasked && Math.abs(blockTotal) >= 0.005 ? pct(c.amount / blockTotal) : '–';
         return `<tr class="border-t border-zinc-800/40 bg-zinc-950/50 text-xs">
           <td class="py-1 pr-2 pl-8 text-zinc-300">
             <span class="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
@@ -514,9 +549,9 @@ export class DashboardController {
               <button type="button" data-drill-acc="${esc(c.id)}" class="px-1.5 py-0 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[10px] text-zinc-400 hover:text-zinc-100">Belege</button>
             </span>
           </td>
-          <td class="py-1 px-2 text-right font-mono text-zinc-300">${eur(c.amount)}</td>
+          <td class="py-1 px-2 text-right font-mono text-zinc-300">${itemMasked ? mask : eur(c.amount)}</td>
           <td class="py-1 px-2 text-right text-zinc-500">${share(c.amount)}</td>
-          <td class="py-1 pl-2 text-right text-zinc-500 font-mono hidden sm:table-cell">${prevOf(oldMap.get(c.id))}</td>
+          <td class="py-1 pl-2 text-right text-zinc-500 font-mono hidden sm:table-cell">${prevOf(oldMap.get(c.id), itemMasked)}</td>
         </tr>`;
       }).join('');
       return head + details;
@@ -1046,7 +1081,12 @@ export class DashboardController {
 
   simpleList(rows, empty) {
     if (!rows.length) return `<p class="text-sm text-zinc-500">${empty}</p>`;
-    return `<div class="divide-y divide-zinc-800/80">${rows.map(c => `<div class="flex justify-between gap-2 py-1.5 text-sm"><span class="truncate text-zinc-200"><span class="font-mono text-xs text-zinc-500">${esc(c.id)}</span> ${esc(c.name)}</span><span class="font-mono shrink-0 text-emerald-400">${eur(c.amount)}</span></div>`).join('')}</div>`;
+    const hideSal = !!window.FinPrivacy?.isSalaryHidden();
+    const mask = window.FinPrivacy?.MASK || '•••• €';
+    return `<div class="divide-y divide-zinc-800/80">${rows.map(c => {
+      const masked = hideSal && window.FinPrivacy?.isSalaryAccount(c.id, c.name);
+      return `<div class="flex justify-between gap-2 py-1.5 text-sm"><span class="truncate text-zinc-200"><span class="font-mono text-xs text-zinc-500">${esc(c.id)}</span> ${esc(c.name)}</span><span class="font-mono shrink-0 text-emerald-400">${masked ? mask : eur(c.amount)}</span></div>`;
+    }).join('')}</div>`;
   }
 
   accountList(map, bal) {
@@ -1055,6 +1095,201 @@ export class DashboardController {
     if (!rows.length) return '<p class="text-sm text-zinc-500">Keine Kontostände vorhanden.</p>';
     return `<div class="grid sm:grid-cols-2 gap-x-6 divide-y sm:divide-y-0 divide-zinc-800/80">${rows.map(r => `<div class="flex justify-between gap-2 py-1.5 text-sm"><span class="truncate text-zinc-200"><span class="font-mono text-xs text-zinc-500">${esc(r.id)}</span> ${esc(r.name)}${r.id === R.EMBER_ACCOUNT ? ' <span class="text-xs text-zinc-500">(offene Bons)</span>' : ''}</span><span class="font-mono shrink-0 ${r.v < 0 ? 'text-amber-400' : 'text-zinc-100'}">${eur(r.v)}</span></div>`).join('')}</div>
       <p class="text-xs text-zinc-500 mt-2">Salden entstehen nur aus importierten Belegen – Anfangsbestände vor dem ersten Import fehlen, falls nicht gebucht.</p>`;
+  }
+
+  payslipCard(range) {
+    const PS = window.FinPayslip;
+    if (!PS || !this.payslips.length) {
+      return this.collapsibleCard(
+        'sec:payslip',
+        '<h3 class="font-medium text-zinc-100">Gehalt &amp; Brutto-Netto</h3>',
+        `<div class="flex flex-wrap items-center justify-between gap-3 text-xs text-zinc-400">
+          <span>Noch keine SAP-Gehaltsabrechnungen erfasst. Im Import-Tab kannst du PDFs lokal einlesen und mit Konto 3000 abgleichen.</span>
+          <button type="button" id="dash-goto-import-payslip" class="px-3 py-1.5 rounded-xl stash-brand-grad font-semibold transition hover:opacity-90 shrink-0">SAP-PDF importieren →</button>
+        </div>`
+      );
+    }
+
+    const sum = PS.summarizePayslips(this.payslips, range);
+    const allSum = PS.summarizePayslips(this.payslips, null);
+    const activeDocIds = new Set((this.docs || []).map(d => String(d.id)));
+    let inflows = null;
+    const resolvePayslipDocs = (p) => {
+      if (!p) return { payslipDocId: null, payoutDocId: null };
+      const payslipDocId = p.matched_document_id && activeDocIds.has(String(p.matched_document_id))
+        ? String(p.matched_document_id)
+        : null;
+      let payoutDocId = null;
+      if (PS.matchPayslipToDocuments && this.docs?.length) {
+        if (!inflows) {
+          inflows = [];
+          for (const d of this.docs) {
+            const items = d.fin_document_items || [];
+            const bankItem = items.find(it => PAYMENT_ID.test(String(it.account_id || '')) && Number(it.amount) > 0);
+            if (!bankItem) continue;
+            const catItem = items.find(it => String(it.account_id || '') === '3000') || items.find(it => it !== bankItem);
+            inflows.push({
+              id: d.id,
+              posting_date: d.posting_date,
+              amount: Number(bankItem.amount),
+              text: d.fin_merchants?.name || '',
+              account_id: bankItem.account_id,
+              category_account_id: catItem ? catItem.account_id : ''
+            });
+          }
+        }
+        const match = PS.matchPayslipToDocuments(p, inflows);
+        if (match?.matched && Math.abs(match.amtDiff || 0) <= 0.01) {
+          payoutDocId = String(match.matched.id);
+        }
+      }
+      return { payslipDocId, payoutDocId };
+    };
+    const payslipById = new Map(this.payslips.filter(p => p?.id).map(p => [String(p.id), p]));
+    const trendMonths = allSum.byMonth.slice(-12).map(m => {
+      const p = (m.payslipId && payslipById.get(String(m.payslipId)))
+        || this.payslips.find(x => x.period === m.period)
+        || null;
+      const { payslipDocId, payoutDocId } = resolvePayslipDocs(p);
+      return { ...m, payslipDocId, payoutDocId, docId: payslipDocId || payoutDocId };
+    });
+    const inRangePayslips = this.payslips.filter((p) => {
+      if (!p || !p.period) return false;
+      if (range?.fromMonth && p.period < range.fromMonth) return false;
+      if (range?.toMonth && p.period > range.toMonth) return false;
+      return true;
+    });
+    const postNetMap = new Map();
+    for (const p of inRangePayslips) {
+      for (const it of (Array.isArray(p.line_items) ? p.line_items : [])) {
+        if (it.category !== 'other_deductions' && it.category !== 'other_additions') continue;
+        const cleanLabel = String(it.label || '').replace(/\s+-?(?:\d{1,3}(?:\.\d{3})+|\d+),\d{2}(?:\s*-)?\s*$/, '').trim() || it.label || 'Position';
+        postNetMap.set(cleanLabel, (postNetMap.get(cleanLabel) || 0) + (Number(it.amount) || 0));
+      }
+    }
+    const postNetItems = [...postNetMap.entries()];
+
+    const body = !sum.count
+      ? `<div class="space-y-3">
+          <p class="text-xs text-zinc-400">Keine Gehaltsabrechnung im Zeitraum <b class="text-zinc-200">${esc(range.label)}</b> (${this.payslips.length} Abrechnung${this.payslips.length === 1 ? '' : 'en'} insgesamt vorhanden).</p>
+          ${this.payslipChart(trendMonths)}
+        </div>`
+      : `<div class="space-y-4">
+          <div class="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+            ${this.tile('Gesamt-Brutto', eur(sum.grossTotal), 'text-zinc-100', sum.grossBonus > 0 ? `inkl. ${eur0(sum.grossBonus)} Bonus` : `${sum.count} Abrechnung${sum.count === 1 ? '' : 'en'}`)}
+            ${this.tile('Steuern', eur(sum.totalTaxes), 'text-amber-400', `${sum.effectiveTaxRate.toFixed(1).replace('.', ',')} % vom Brutto`)}
+            ${this.tile('Sozialabgaben', eur(sum.totalSv), 'text-sky-400', `${sum.effectiveSvRate.toFixed(1).replace('.', ',')} % vom Brutto`)}
+            ${this.tile('Auszahlung (Netto)', eur(sum.netPayout), 'text-emerald-400', sum.netStatutory > 0 && Math.abs(sum.netToPayoutDiff) >= 0.01 ? `Ges. Netto ${eur0(sum.netStatutory)} (${sum.netToPayoutDiff >= 0 ? '+' : ''}${eur0(sum.netToPayoutDiff)})` : `${sum.netRate.toFixed(1).replace('.', ',')} % Netto-Quote`)}
+          </div>
+
+          ${sum.grossTotal > 0 ? (() => {
+            const statNet = sum.netStatutory > 0 ? sum.netStatutory : sum.netPayout;
+            const barTotal = Math.max(sum.grossTotal, statNet + sum.totalSv + sum.totalTaxes, 1);
+            const netLbl = sum.netStatutory > 0 ? 'Ges. Netto' : 'Netto';
+            return `
+          <div class="space-y-2">
+            <div class="h-3 w-full rounded-full overflow-hidden bg-zinc-950 border border-zinc-800 flex">
+              <div class="stash-brand-grad h-full" style="width:${Math.max(0, (statNet / barTotal) * 100).toFixed(1)}%" title="${netLbl} ${eur(statNet)} / Brutto ${eur(sum.grossTotal)}"></div>
+              <div class="bg-sky-400 h-full" style="width:${Math.max(0, (sum.totalSv / barTotal) * 100).toFixed(1)}%" title="SV ${eur(sum.totalSv)} / Brutto ${eur(sum.grossTotal)}"></div>
+              <div class="bg-amber-400 h-full" style="width:${Math.max(0, (sum.totalTaxes / barTotal) * 100).toFixed(1)}%" title="Steuern ${eur(sum.totalTaxes)} / Brutto ${eur(sum.grossTotal)}"></div>
+            </div>
+            <div class="grid sm:grid-cols-2 gap-x-6 gap-y-1 text-xs pt-1">
+              <div class="flex justify-between py-1 border-b border-zinc-800/70"><span class="text-zinc-400">Grundgehalt</span><span class="font-mono text-zinc-200">${eur(sum.grossBase)}</span></div>
+              <div class="flex justify-between py-1 border-b border-zinc-800/70"><span class="text-zinc-400">Lohnsteuer / Soli / KiSt</span><span class="font-mono text-amber-300">−${eur(sum.totalTaxes)}</span></div>
+              ${sum.grossBonus > 0 ? `<div class="flex justify-between py-1 border-b border-zinc-800/70"><span class="text-zinc-400">Bonus / Sonderzahlung</span><span class="font-mono text-zinc-200">${eur(sum.grossBonus)}</span></div>` : ''}
+              <div class="flex justify-between py-1 border-b border-zinc-800/70"><span class="text-zinc-400">KV / RV / AV / PV</span><span class="font-mono text-sky-300">−${eur(sum.totalSv)}</span></div>
+              ${sum.grossBenefit > 0 ? `<div class="flex justify-between py-1 border-b border-zinc-800/70"><span class="text-zinc-400">Geldwerter Vorteil</span><span class="font-mono text-zinc-200">${eur(sum.grossBenefit)}</span></div>` : ''}
+              ${sum.netStatutory > 0 ? `<div class="flex justify-between py-1 border-b border-zinc-800/70"><span class="text-zinc-400">Gesetzliches Netto</span><span class="font-mono text-zinc-200">${eur(sum.netStatutory)}</span></div>` : ''}
+              ${sum.otherDeductions > 0 || sum.otherAdditions > 0 ? `<div class="flex justify-between py-1 border-b border-zinc-800/70"><span class="text-zinc-400">Sonstige Abzüge / Zuschüsse</span><span class="font-mono text-zinc-300">${eur(sum.otherAdditions - sum.otherDeductions)}</span></div>` : ''}
+              ${sum.netStatutory > 0 ? `<div class="flex justify-between py-1 border-b border-zinc-800/70"><span class="text-zinc-400">Diff. Netto → Auszahlung</span><span class="font-mono text-zinc-300">${sum.netToPayoutDiff >= 0 ? '+' : ''}${eur(sum.netToPayoutDiff)}</span></div>` : ''}
+            </div>
+            ${sum.netStatutory > 0 && (postNetItems.length || Math.abs(sum.netToPayoutDiff) >= 0.01) ? `
+            <div class="bg-zinc-950/60 border border-zinc-800/80 rounded-lg p-2.5 space-y-1 text-xs">
+              <div class="flex justify-between text-zinc-400 font-medium pb-1 border-b border-zinc-800/70">
+                <span>Weg vom Netto zur Auszahlung</span>
+                <span class="font-mono text-zinc-200">${eur(sum.netStatutory)} → <b class="text-emerald-400">${eur(sum.netPayout)}</b></span>
+              </div>
+              ${postNetItems.length
+                ? postNetItems.map(([lbl, amt]) => `<div class="flex justify-between gap-2 text-zinc-400"><span class="truncate">${esc(lbl)}</span><span class="font-mono shrink-0 ${amt < 0 ? 'text-zinc-300' : 'text-emerald-300'}">${amt >= 0 ? '+' : ''}${eur(amt)}</span></div>`).join('')
+                : [
+                    sum.otherDeductions > 0 ? `<div class="flex justify-between text-zinc-400"><span>Sonstige Abzüge</span><span class="font-mono text-zinc-300">−${eur(sum.otherDeductions)}</span></div>` : '',
+                    sum.otherAdditions > 0 ? `<div class="flex justify-between text-zinc-400"><span>Zuschüsse / Erstattungen</span><span class="font-mono text-emerald-300">+${eur(sum.otherAdditions)}</span></div>` : ''
+                  ].join('')}
+            </div>` : ''}
+          </div>`; })() : ''}
+
+          ${trendMonths.length > 1 ? `<div><div class="text-xs text-zinc-400 mb-2">Brutto-Netto-Verlauf (${trendMonths.length} Monate)</div>${this.payslipChart(trendMonths)}</div>` : ''}
+        </div>`;
+
+    return this.collapsibleCard(
+      'sec:payslip',
+      '<h3 class="font-medium text-zinc-100">Gehalt &amp; Brutto-Netto</h3>',
+      body,
+      {
+        rightHtml: `<div class="flex flex-wrap items-center gap-3 text-xs text-zinc-400">
+          <span class="flex items-center gap-1.5"><i class="inline-block w-2.5 h-2.5 rounded-sm stash-brand-grad"></i>Ges. Netto</span>
+          <span class="flex items-center gap-1.5"><i class="inline-block w-2.5 h-2.5 rounded-sm bg-violet-400"></i>Auszahlung</span>
+          <span class="flex items-center gap-1.5"><i class="inline-block w-2.5 h-2.5 rounded-sm bg-sky-400"></i>SV</span>
+          <span class="flex items-center gap-1.5"><i class="inline-block w-2.5 h-2.5 rounded-sm bg-amber-400"></i>Steuern</span>
+          <button type="button" id="dash-goto-import-payslip" class="text-emerald-400 hover:underline ml-1">+ PDF</button>
+        </div>`
+      }
+    );
+  }
+
+  payslipChart(byMonth) {
+    if (!byMonth || !byMonth.length) return '';
+    const max = Math.max(1, ...byMonth.map(m => {
+      const statNet = m.netStatutory > 0 ? m.netStatutory : m.netPayout;
+      const stacked = Math.max(0, statNet) + Math.max(0, m.totalSv) + Math.max(0, m.totalTaxes);
+      return Math.max(m.grossTotal, m.netPayout, stacked);
+    }));
+    const W = 680, H = 140, padL = 46, padB = 22, padT = 8;
+    const plotW = W - padL - 8, plotH = H - padB - padT;
+    const step = plotW / byMonth.length;
+    const gap = Math.min(4, step * 0.08);
+    const barW = Math.min(20, Math.max(6, (step * 0.68 - gap) / 2));
+
+    const bars = byMonth.map((m, i) => {
+      const groupW = barW * 2 + gap;
+      const x1 = padL + i * step + (step - groupW) / 2;
+      const x2 = x1 + barW + gap;
+      const statNet = m.netStatutory > 0 ? m.netStatutory : m.netPayout;
+      const hNet = (Math.max(0, statNet) / max) * plotH;
+      const hSv = (Math.max(0, m.totalSv) / max) * plotH;
+      const hTax = (Math.max(0, m.totalTaxes) / max) * plotH;
+      const hPayout = (Math.max(0, m.netPayout) / max) * plotH;
+      const yNet = padT + plotH - hNet;
+      const ySv = yNet - hSv;
+      const yTax = ySv - hTax;
+      const yPayout = padT + plotH - hPayout;
+      const payslipId = m.payslipDocId || m.payoutDocId || m.docId || '';
+      const payoutId = m.payoutDocId || m.payslipDocId || m.docId || '';
+      const grossLine = m.grossTotal > 0 ? `Gesamt-Brutto: ${eur(m.grossTotal)}` : '';
+      const segAttrs = (titleLabel, amount, targetId, actionLabel) => {
+        const cls = targetId ? 'cursor-pointer hover:opacity-80 transition-opacity' : 'cursor-default';
+        const docAttr = targetId ? ` data-tip-doc-id="${esc(targetId)}" data-tip-doc-label="${esc(actionLabel)}"` : '';
+        const lines = [eur(amount), grossLine].filter(Boolean).join('||');
+        return `class="${cls}" data-tip-title="${esc(`${m.period} · ${titleLabel}`)}" data-tip-lines="${esc(lines)}"${docAttr}`;
+      };
+      return `<g>
+        <rect x="${x1.toFixed(1)}" y="${yNet.toFixed(1)}" width="${barW.toFixed(1)}" height="${hNet.toFixed(1)}" rx="2" fill="url(#stash-ps-net)" ${segAttrs(m.netStatutory > 0 ? 'Ges. Netto' : 'Netto', statNet, payslipId, 'Gehaltsabrechnungsbeleg →')}/>
+        <rect x="${x1.toFixed(1)}" y="${ySv.toFixed(1)}" width="${barW.toFixed(1)}" height="${hSv.toFixed(1)}" fill="#38bdf8" ${segAttrs('Sozialabgaben', m.totalSv, payslipId, 'Gehaltsabrechnungsbeleg →')}/>
+        <rect x="${x1.toFixed(1)}" y="${yTax.toFixed(1)}" width="${barW.toFixed(1)}" height="${hTax.toFixed(1)}" rx="2" fill="#fbbf24" ${segAttrs('Steuern', m.totalTaxes, payslipId, 'Gehaltsabrechnungsbeleg →')}/>
+        <rect x="${x2.toFixed(1)}" y="${yPayout.toFixed(1)}" width="${barW.toFixed(1)}" height="${hPayout.toFixed(1)}" rx="2" fill="#a78bfa" ${segAttrs('Auszahlung', m.netPayout, payoutId, 'Auszahlungsbeleg →')}/>
+        <text x="${(x1 + groupW / 2).toFixed(1)}" y="${H - 6}" text-anchor="middle" fill="var(--text-dim)" font-size="9" class="pointer-events-none">${esc(m.period.slice(2))}</text>
+      </g>`;
+    }).join('');
+
+    const defs = `<defs><linearGradient id="stash-ps-net" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#34D399"/><stop offset="50%" stop-color="#2DD4BF"/><stop offset="100%" stop-color="#22D3EE"/></linearGradient></defs>`;
+    return `<svg viewBox="0 0 ${W} ${H}" class="w-full h-36 overflow-visible">
+      ${defs}
+      <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + plotH}" stroke="var(--border)"/>
+      <line x1="${padL}" y1="${padT + plotH}" x2="${W - 8}" y2="${padT + plotH}" stroke="var(--border-strong)"/>
+      <text x="${padL - 5}" y="${padT + 8}" text-anchor="end" fill="var(--text-dim)" font-size="9">${esc(eur0(max))}</text>
+      <text x="${padL - 5}" y="${padT + plotH}" text-anchor="end" fill="var(--text-dim)" font-size="9">0 €</text>
+      ${bars}
+    </svg>`;
   }
 
   download(name, csv) {

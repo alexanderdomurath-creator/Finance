@@ -87,12 +87,31 @@ export async function showDrilldown(sb, opts) {
     const accFilterSet = isCo && opts.accountIds?.length ? new Set(opts.accountIds.map(String)) : null;
     const map = opts.accounts;
     const accName = id => map?.get(id)?.name || id;
+    const hideVape = !!window.FinPrivacy?.isVapeHidden();
+    let vapeExcludedDocIds = null;
+    if (hideVape && !isExpenseMode && docs.length) {
+      const vapeIds = window.FinPrivacy?.getVapeAccountIds ? window.FinPrivacy.getVapeAccountIds() : ['4550'];
+      if (vapeIds.length) {
+        vapeExcludedDocIds = new Set();
+        const docIds = docs.map(d => d.id);
+        for (let i = 0; i < docIds.length; i += 500) {
+          const { data: vRows } = await sb.from('fin_document_items')
+            .select('document_id')
+            .in('document_id', docIds.slice(i, i + 500))
+            .in('account_id', vapeIds);
+          for (const r of (vRows || [])) vapeExcludedDocIds.add(String(r.document_id));
+        }
+      }
+    }
     const range = opts.range || null;
     const inRange = range ? new Set(R.monthRange(range.fromMonth, range.toMonth)) : null;
 
     const rows = [];
     for (const d of docs) {
+      if (vapeExcludedDocIds && vapeExcludedDocIds.has(String(d.id))) continue;
+      if (hideVape && window.FinPrivacy?.isVapeDoc(d)) continue;
       for (const it of d.fin_document_items || []) {
+        if (hideVape && window.FinPrivacy?.isVapeAccount(it.account_id, accName(it.account_id))) continue;
         const amt = Number(it.amount) || 0;
         if (isExpenseMode) {
           if (isUncoded ? it.cost_object_id : !idSet.has(it.cost_object_id)) continue;

@@ -1,5 +1,5 @@
 // confirmDialog.js – Bestätigungsdialog im App-Design (ersetzt window.confirm). Liefert ein Promise<boolean>.
-const BTN = 'px-4 py-2 text-sm rounded-lg font-medium transition focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-zinc-900';
+const BTN = 'px-4 py-2 text-sm rounded-xl font-medium transition focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-zinc-900';
 let current = null;
 
 /**
@@ -11,12 +11,12 @@ export function confirmDialog({ title = 'Bitte bestätigen', message = '', confi
   if (current) current.close(false);
   return new Promise(resolve => {
     const overlay = document.createElement('div');
-    overlay.className = 'fixed inset-0 z-[90] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4';
+    overlay.className = 'fixed inset-0 z-[90] bg-black/80 backdrop-blur-sm flex stash-modal-backdrop justify-center';
     overlay.setAttribute('role', 'alertdialog');
     overlay.setAttribute('aria-modal', 'true');
 
     const card = document.createElement('div');
-    card.className = 'bg-zinc-900 border border-zinc-800 rounded-xl w-full max-w-sm p-5 text-zinc-100 shadow-2xl';
+    card.className = 'bg-zinc-900 border border-zinc-800 stash-sheet w-full max-w-sm p-5 text-zinc-100 shadow-2xl';
 
     const h = document.createElement('h3');
     h.className = 'text-base font-semibold text-white';
@@ -33,7 +33,7 @@ export function confirmDialog({ title = 'Bitte bestätigen', message = '', confi
     cancel.textContent = cancelLabel;
     const ok = document.createElement('button');
     ok.type = 'button';
-    ok.className = `${BTN} text-white ${danger ? 'bg-red-600 hover:bg-red-500 focus:ring-red-500' : 'bg-emerald-600 hover:bg-emerald-500 focus:ring-emerald-500'}`;
+    ok.className = `${BTN} ${danger ? 'bg-red-600 hover:bg-red-500 text-white focus:ring-red-500' : 'stash-brand-grad font-semibold hover:opacity-90 focus:ring-teal-500'}`;
     ok.textContent = confirmLabel;
     row.append(cancel, ok);
     card.append(h, p, row);

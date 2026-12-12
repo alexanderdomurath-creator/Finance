@@ -1,8 +1,9 @@
 // profile.js – Zentrales Benutzerprofil in Supabase (user_profiles) mit localStorage-Cache/Fallback.
-import { callWithRetry } from './ledger.js?v=20261206-169';
-import { AI_DEFAULTS, getAiConfig, setAiConfig, clearAiConfig } from './aiSuggest.js?v=20261206-169';
+import { callWithRetry } from './ledger.js?v=20261208-245';
+import { AI_DEFAULTS, getAiConfig, setAiConfig, clearAiConfig } from './aiSuggest.js?v=20261208-245';
 
-let profileState = { loaded: false, available: true, userId: null };
+const AVATAR_STORAGE_PREFIX = 'stash.profileAvatar.v1:';
+let profileState = { loaded: false, available: true, hasAvatarColumn: true, userId: null };
 
 function getLocalSyncKey() {
   return typeof window !== 'undefined' && window.FinTimeline?.getTimelineSyncKey
@@ -10,10 +11,73 @@ function getLocalSyncKey() {
     : '';
 }
 
+function avatarStorageKey(syncKey = getLocalSyncKey()) {
+  const clean = String(syncKey || '').trim();
+  return `${AVATAR_STORAGE_PREFIX}${clean || '_local'}`;
+}
+
+export function getProfileAvatar(syncKey = getLocalSyncKey()) {
+  try {
+    return localStorage.getItem(avatarStorageKey(syncKey)) || '';
+  } catch {
+    return '';
+  }
+}
+
+function setLocalAvatar(dataUrl, syncKey = getLocalSyncKey()) {
+  const clean = String(dataUrl || '').trim();
+  try {
+    const key = avatarStorageKey(syncKey);
+    if (clean) localStorage.setItem(key, clean);
+    else localStorage.removeItem(key);
+  } catch {}
+  return clean;
+}
+
+export function isAvatarSyncAvailable() {
+  return profileState.available && profileState.hasAvatarColumn;
+}
+
+/**
+ * Schneidet ein Bild-File mittig quadratisch zu und skaliert es auf `size`×`size` px (JPEG).
+ */
+export async function resizeAvatarFile(file, size = 160, quality = 0.82) {
+  if (!file) throw new Error('Keine Bilddatei ausgewählt.');
+  const dataUrl = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Bild konnte nicht gelesen werden.'));
+    reader.readAsDataURL(file);
+  });
+  const img = await new Promise((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('Bildformat wird nicht unterstützt.'));
+    el.src = dataUrl;
+  });
+  const w = img.naturalWidth || img.width;
+  const h = img.naturalHeight || img.height;
+  const side = Math.max(1, Math.min(w, h));
+  const sx = Math.floor((w - side) / 2);
+  const sy = Math.floor((h - side) / 2);
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  ctx.drawImage(img, sx, sy, side, side, 0, 0, size, size);
+  return canvas.toDataURL('image/jpeg', quality);
+}
+
 function setLocalSyncKey(val) {
   return typeof window !== 'undefined' && window.FinTimeline?.setTimelineSyncKey
     ? window.FinTimeline.setTimelineSyncKey(val)
     : String(val || '').trim();
+}
+
+function isMissingAvatarColumnError(err) {
+  if (!err) return false;
+  const msg = String(err.message || '');
+  return /avatar_url/i.test(msg) && /does not exist|schema cache|not find|column/i.test(msg);
 }
 
 function isMissingTableError(err) {
@@ -39,7 +103,7 @@ export function isProfileSyncAvailable() {
 export function clearProfileLocalCache() {
   clearAiConfig();
   setLocalSyncKey('');
-  profileState = { loaded: false, available: true, userId: null };
+  profileState = { loaded: false, available: true, hasAvatarColumn: true, userId: null };
 }
 
 /**
@@ -50,31 +114,53 @@ export async function loadUserProfile(sb, userId) {
   if (!sb || !userId) return { available: false, migrated: false };
   profileState.userId = userId;
   try {
-    const { data, error } = await callWithRetry(
+    let hasAvatarCol = true;
+    let res = await callWithRetry(
       () => sb.from('user_profiles')
-        .select('user_id, timeline_sync_key, ai_provider, ai_model, ai_api_key')
+        .select('user_id, timeline_sync_key, ai_provider, ai_model, ai_api_key, avatar_url')
         .eq('user_id', userId)
         .maybeSingle(),
       { label: 'user_profiles.load', timeoutMs: 8000, retries: 1 }
     );
+    if (res.error && isMissingAvatarColumnError(res.error)) {
+      hasAvatarCol = false;
+      res = await callWithRetry(
+        () => sb.from('user_profiles')
+          .select('user_id, timeline_sync_key, ai_provider, ai_model, ai_api_key')
+          .eq('user_id', userId)
+          .maybeSingle(),
+        { label: 'user_profiles.load', timeoutMs: 8000, retries: 1 }
+      );
+    }
+    const { data, error } = res;
     if (error) {
       if (isMissingTableError(error)) {
-        profileState = { loaded: true, available: false, userId };
+        profileState = { loaded: true, available: false, hasAvatarColumn: false, userId };
         return { available: false, migrated: false };
       }
       throw error;
     }
 
-    profileState = { loaded: true, available: true, userId };
+    profileState = { loaded: true, available: true, hasAvatarColumn: hasAvatarCol, userId };
     const localSync = getLocalSyncKey();
     const localAi = getAiConfig();
 
     if (data) {
       const patch = {};
+      let activeSync = localSync;
       if (data.timeline_sync_key) {
-        setLocalSyncKey(data.timeline_sync_key);
+        activeSync = setLocalSyncKey(data.timeline_sync_key);
       } else if (localSync) {
         patch.timeline_sync_key = localSync;
+      }
+
+      if (hasAvatarCol) {
+        const localAv = getProfileAvatar(activeSync) || getProfileAvatar('');
+        if (data.avatar_url) {
+          setLocalAvatar(data.avatar_url, activeSync);
+        } else if (localAv) {
+          patch.avatar_url = localAv;
+        }
       }
 
       if (data.ai_api_key) {
@@ -124,7 +210,12 @@ export async function loadUserProfile(sb, userId) {
 }
 
 export async function saveTimelineSyncKeyToProfile(sb, syncKey) {
+  const prevSync = getLocalSyncKey();
+  const prevAvatar = getProfileAvatar(prevSync);
   const clean = setLocalSyncKey(syncKey);
+  if (clean && prevAvatar && !getProfileAvatar(clean)) {
+    setLocalAvatar(prevAvatar, clean);
+  }
   if (!sb || !profileState.available) return { ok: true, synced: false, value: clean };
   const userId = await resolveUserId(sb);
   if (!userId) return { ok: true, synced: false, value: clean };
@@ -166,4 +257,34 @@ export async function saveAiConfigToProfile(sb, { provider, model, apiKey }) {
     throw error;
   }
   return { ok: true, synced: true, config: cfg };
+}
+
+export async function saveProfileAvatarToProfile(sb, avatarUrl, syncKey = getLocalSyncKey()) {
+  const cleanSync = String(syncKey || '').trim();
+  const clean = setLocalAvatar(avatarUrl, cleanSync);
+  if (!sb || !profileState.available || !profileState.hasAvatarColumn) {
+    return { ok: true, synced: false, avatarUrl: clean, syncKey: cleanSync };
+  }
+  const userId = await resolveUserId(sb);
+  if (!userId) return { ok: true, synced: false, avatarUrl: clean, syncKey: cleanSync };
+
+  const payload = { user_id: userId, avatar_url: clean || null };
+  if (cleanSync) payload.timeline_sync_key = cleanSync;
+
+  const { error } = await callWithRetry(
+    () => sb.from('user_profiles').upsert(payload, { onConflict: 'user_id' }),
+    { label: 'user_profiles.saveAvatar', timeoutMs: 8000, retries: 1 }
+  );
+  if (error) {
+    if (isMissingTableError(error)) {
+      profileState.available = false;
+      return { ok: true, synced: false, avatarUrl: clean, syncKey: cleanSync };
+    }
+    if (isMissingAvatarColumnError(error)) {
+      profileState.hasAvatarColumn = false;
+      return { ok: true, synced: false, avatarUrl: clean, syncKey: cleanSync };
+    }
+    throw error;
+  }
+  return { ok: true, synced: true, avatarUrl: clean, syncKey: cleanSync };
 }

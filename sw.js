@@ -1,49 +1,57 @@
-// Network-First Service Worker mit Offline-Fallback für die App-Shell.
+// Versionierte Assets (?v=...) & gepinnte CDNs: Cache-First; HTML/Shell: Network-First mit Offline-Fallback.
 // Bei Änderungen an app.js/parse.js/index.html: SHELL_CACHE hochzählen UND ?v= in index.html.
-const SHELL_CACHE = 'finance-shell-v20261212-001';
+const SHELL_CACHE = 'finance-shell-v20261206-179';
 const SHELL_ASSETS = [
   './',
   './index.html',
-  './styles.css',
-  './app.js',
-  './importView.js',
   './accountsView.js',
-  './parse.js',
-  './paypal.js',
-  './amazon.js',
-  './myprotein.js',
-  './bahn.js',
-  './booking.js',
-  './detailProviders.js',
-  './rules.js',
-  './suggest.js',
   './aiSuggest.js',
-  './chatView.js',
-  './timeline.js',
-  './profile.js',
+  './amazon.js',
+  './app.js',
   './assets.js',
   './assetsView.js',
+  './bahn.js',
+  './booking.js',
   './carbon.js',
-  './carbonView.js',
   './carbonCards.js',
-  './ledger.js',
-  './importer.js',
-  './journalView.js',
-  './journalDetailMatcher.js',
-  './journalRulesPanel.js',
-  './journalDedupeModal.js',
-  './journalMassPanel.js',
-  './journalSplitModal.js',
-  './dashboard.js',
-  './statements.js',
-  './drilldown.js',
-  './costObjects.js',
+  './carbonView.js',
+  './closingWizard.js',
   './confirmDialog.js',
+  './costObjects.js',
+  './dashboard.js',
+  './deposit.js',
+  './depositModal.js',
+  './detailProviders.js',
+  './drilldown.js',
+  './importView.js',
+  './importer.js',
+  './journalDedupeModal.js',
+  './journalDetailMatcher.js',
+  './journalMassPanel.js',
+  './journalOpenItemsModal.js',
+  './journalRulesPanel.js',
+  './journalSplitModal.js',
+  './journalView.js',
+  './ledger.js',
+  './myprotein.js',
+  './parse.js',
+  './paypal.js',
+  './payslip.js',
+  './payslipView.js',
   './picker.js',
+  './profile.js',
   './report.js',
+  './rules.js',
+  './statements.js',
+  './suggest.js',
+  './timeline.js',
+  './chatView.js',
   './manifest.webmanifest',
   './icon-192.png',
-  './icon-512.png'
+  './icon-512.png',
+  './icon-maskable-192.png',
+  './icon-maskable-512.png',
+  './apple-touch-icon.png'
 ];
 const CDN_ASSETS = [
   'https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js',
@@ -81,10 +89,27 @@ self.addEventListener('fetch', (event) => {
   // Nur App-Shell und CDN-Bibliotheken – Supabase-Aufrufe (Bankdaten!) werden nie gecacht.
   if (!isCdn && url.origin !== self.location.origin) return;
 
+  // Versionierte lokale Assets (?v=...) und gepinnte CDN-Bibliotheken sind unveränderlich -> Cache-First.
+  if (isCdn || url.searchParams.has('v')) {
+    event.respondWith(
+      caches.match(req).then((cached) => {
+        if (cached) return cached;
+        return fetch(req).then((res) => {
+          if (isCdn ? cacheable(res) : (res && res.ok && res.type === 'basic')) {
+            const clone = res.clone();
+            caches.open(SHELL_CACHE).then((c) => c.put(req, clone)).catch(() => {});
+          }
+          return res;
+        });
+      })
+    );
+    return;
+  }
+
   event.respondWith(
     fetch(req, { cache: 'no-cache' })
       .then((res) => {
-        if (isCdn ? cacheable(res) : (res && res.ok && res.type === 'basic')) {
+        if (res && res.ok && res.type === 'basic') {
           const clone = res.clone();
           caches.open(SHELL_CACHE).then((c) => c.put(req, clone)).catch(() => {});
         }

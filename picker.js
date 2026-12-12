@@ -110,9 +110,9 @@ export function makePicker({
             ? `<span class="flex-1 min-w-0 text-xs font-semibold text-zinc-200 truncate px-1">${esc(placeholder)}</span>`
             : `<input type="text" placeholder="Suchen…" class="flex-1 min-w-[10rem] bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-1.5 text-sm text-white placeholder-zinc-500">`
           }
-          ${multi ? `<button type="button" data-select-all class="shrink-0 px-2.5 py-1.5 text-xs rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white">${compact ? 'Alle' : 'Alle Treffer'}</button>
+          ${multi ? `<button type="button" data-select-all class="shrink-0 px-2.5 py-1.5 text-xs rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700">${compact ? 'Alle' : 'Alle Treffer'}</button>
           <button type="button" data-clear class="shrink-0 px-2.5 py-1.5 text-xs rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300">Leeren</button>` : ''}
-          <button type="button" data-close class="shrink-0 px-3 py-1.5 text-xs sm:text-sm rounded-lg ${multi ? 'bg-sky-700 hover:bg-sky-600 text-white font-medium' : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-300'}">${multi ? 'Fertig' : 'Schließen'}</button>
+          <button type="button" data-close class="shrink-0 px-3 py-1.5 text-xs sm:text-sm rounded-lg ${multi ? 'stash-brand-grad font-semibold transition hover:opacity-90' : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-300'}">${multi ? 'Fertig' : 'Schließen'}</button>
         </div>
         ${filterBarHtml}
         <div data-list class="overflow-y-auto overscroll-contain p-2.5 sm:p-3 grid ${gridCls} content-start"></div>

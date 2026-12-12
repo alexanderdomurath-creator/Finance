@@ -1,7 +1,7 @@
 // journalSplitModal.js – Split- & Kategorisierungs-Modal inkl. KI-/Historien-Vorschläge, Bon-Positionen und Storno
-import { confirmDialog } from './confirmDialog.js?v=20261206-169';
-import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261206-169';
-import { makePicker, closePicker } from './picker.js?v=20261206-171';
+import { confirmDialog } from './confirmDialog.js?v=20261208-245';
+import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261208-245';
+import { makePicker, closePicker } from './picker.js?v=20261208-245';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -12,11 +12,14 @@ export function openModal(ctx, doc, paypalPayment = null) {
     if (ctx.returnTo) {
       retBtn.textContent = `← Zurück zu ${ctx.returnTo.label}`;
       retBtn.classList.remove('hidden');
+    } else if (ctx.returnToOpenItems) {
+      retBtn.textContent = '← Zurück zu Offene Posten';
+      retBtn.classList.remove('hidden');
     } else {
       retBtn.classList.add('hidden');
     }
   }
-  ctx.ppPending = paypalPayment ? { code: paypalPayment.code, date: paypalPayment.date, docId: doc.id } : null;
+  ctx.ppPending = paypalPayment ? { code: paypalPayment.code, date: paypalPayment.date, docId: doc.id, orderId: paypalPayment.orderId || null } : null;
   const bankItem = ctx.findBankItem(doc);
   const counterItems = (doc.fin_document_items || []).filter(i => i.id !== bankItem.id);
 
@@ -27,8 +30,9 @@ export function openModal(ctx, doc, paypalPayment = null) {
   const dateMeta = displayDate && doc.posting_date && displayDate !== doc.posting_date
     ? `${displayDate} (gebucht ${doc.posting_date})`
     : (displayDate || doc.posting_date);
+  const createdTime = ctx.formatCreatedTime ? ctx.formatCreatedTime(doc) : '';
   document.getElementById('modal-merchant').textContent = doc.fin_merchants?.name || 'Beleg aufteilen / kategorisieren';
-  document.getElementById('modal-meta').textContent = `${dateMeta} · ${ctx.getAccountName(bankItem.account_id)} · Quelle: ${doc.source}`;
+  document.getElementById('modal-meta').textContent = `${dateMeta}${createdTime ? ` · ${createdTime} Uhr` : ''} · ${ctx.getAccountName(bankItem.account_id)} · Quelle: ${doc.source}`;
   document.getElementById('modal-total').textContent = `${bankAmt >= 0 ? '+' : ''}${bankAmt.toFixed(2).replace('.', ',')} €`;
   const dbLookupEl = document.getElementById('modal-db-lookup');
   if (dbLookupEl) {
@@ -43,6 +47,13 @@ export function openModal(ctx, doc, paypalPayment = null) {
     }
     if (amznUrl) {
       parts.push(`<a href="${esc(amznUrl)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-lg border bg-amber-500/10 text-amber-300 border-amber-500/30 hover:bg-amber-500/20 transition">Amazon-Bestellung <span class="font-mono font-semibold">${esc(amznOrder)}</span> öffnen ↗</a>`);
+    }
+    const rawBankDesc = String(bankItem.description || '').trim();
+    const sepIdx = rawBankDesc.indexOf(' – ');
+    const bankRef = sepIdx > 0 ? rawBankDesc.slice(sepIdx + 3).trim() : rawBankDesc;
+    const counterText = counterItems.map(i => i.description).filter(Boolean).join(' · ');
+    if (bankRef && bankRef !== 'Split-Buchung Bankseite' && (paypalPayment || bankRef !== counterText)) {
+      parts.push(`<span class="inline-flex items-center text-[11px] text-zinc-400 bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-1">Bankreferenz: ${esc(bankRef)}</span>`);
     }
     if (parts.length) {
       dbLookupEl.innerHTML = `<div class="flex flex-wrap gap-2">${parts.join('')}</div>`;
@@ -76,6 +87,7 @@ export function openModal(ctx, doc, paypalPayment = null) {
 
   if (paypalPayment) {
     let hits = 0;
+    const fallbackDesc = counterItems.find(i => i.account_id === '4990')?.description || bankItem.description || '';
     paypalPayment.positions.forEach(p => {
       const sg = window.FinRules && ctx.hasRules
         ? window.FinRules.suggest(`${merchantName} ${p.description || ''}`, ctx.rules)
@@ -83,7 +95,7 @@ export function openModal(ctx, doc, paypalPayment = null) {
       const acc = pickValidAcc(sg);
       if (acc) hits++;
       const rowAmt = p.amount ? Math.abs(p.amount) : (paypalPayment.positions.length === 1 ? Math.abs(bankAmt) : 0);
-      appendSplitRow(ctx, acc, rowAmt, p.description || '');
+      appendSplitRow(ctx, acc, rowAmt, (p.description || '').trim() || fallbackDesc);
     });
     const isPartialBank = paypalPayment.bankAmount != null && Math.abs(paypalPayment.bankAmount - paypalPayment.amount) > 0.01;
     document.getElementById('modal-meta').textContent += ` · ${ctx.ppResult?.label || 'Händler'}-Vorschlag` +
@@ -219,7 +231,7 @@ export async function showModalSuggestion(ctx, doc, counterItems) {
         </div>
         <div class="flex items-center gap-1.5 shrink-0">
           ${hasAiKey && sg.source !== 'ai' ? '<button type="button" id="btn-ask-ai" class="px-2 py-1 rounded border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-sky-300">KI fragen</button>' : ''}
-          <button type="button" id="btn-apply-suggestion" class="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium">Übernehmen</button>
+          <button type="button" id="btn-apply-suggestion" class="px-2.5 py-1 rounded-lg stash-brand-grad font-semibold transition hover:opacity-90">Übernehmen</button>
         </div>`;
       host.querySelector('#btn-apply-suggestion').addEventListener('click', () => {
         const rowsEl = document.getElementById('split-rows');
@@ -304,35 +316,76 @@ export async function loadReceiptLines(ctx, doc) {
   if (!el) return;
   el.classList.add('hidden');
   el.innerHTML = '';
-  if (doc.source !== 'ember_receipt' || ctx.hasReceiptLines === false) return;
-  el.innerHTML = '<p class="text-xs text-zinc-500">Lade Bon-Positionen …</p>';
-  el.classList.remove('hidden');
-  const { data, error } = await ctx.sb.from('fin_receipt_lines')
-    .select('line_no, raw_name, name, quantity, unit, total_price, category')
-    .eq('document_id', doc.id).order('line_no');
-  if (ctx.activeDoc !== doc) return;
-  if (error) {
-    if (/fin_receipt_lines|relation|schema cache/i.test(error.message || '')) ctx.hasReceiptLines = false;
-    el.classList.add('hidden');
-    return;
-  }
-  if (!data.length) {
-    el.innerHTML = '<p class="text-xs text-zinc-500">Keine Bon-Positionen vorhanden (in Amber unter „Ins Finance-Modul buchen“ nachtragen).</p>';
-    return;
-  }
+
   const num = v => Number(v).toFixed(2).replace('.', ',');
-  const sum = data.reduce((s, l) => s + (Number(l.total_price) || 0), 0);
+
+  if (doc.source === 'ember_receipt' && ctx.hasReceiptLines !== false) {
+    el.innerHTML = '<p class="text-xs text-zinc-500">Lade Bon-Positionen …</p>';
+    el.classList.remove('hidden');
+    const { data, error } = await ctx.sb.from('fin_receipt_lines')
+      .select('line_no, raw_name, name, quantity, unit, total_price, category')
+      .eq('document_id', doc.id).order('line_no');
+    if (ctx.activeDoc !== doc) return;
+    if (error) {
+      if (/fin_receipt_lines|relation|schema cache/i.test(error.message || '')) ctx.hasReceiptLines = false;
+      el.classList.add('hidden');
+      return;
+    }
+    if (!data.length) {
+      el.innerHTML = '<p class="text-xs text-zinc-500">Keine Bon-Positionen vorhanden (in Amber unter „Ins Finance-Modul buchen“ nachtragen).</p>';
+      return;
+    }
+    const sum = data.reduce((s, l) => s + (Number(l.total_price) || 0), 0);
+    el.innerHTML = `
+      <div class="mb-2 flex justify-between items-center">
+        <span class="text-xs font-medium uppercase tracking-wider text-zinc-400">Kassenbon (${data.length} Positionen)</span>
+        <span class="text-xs font-mono text-zinc-400">${num(sum)} €</span>
+      </div>
+      <div class="rounded-lg border border-zinc-800 divide-y divide-zinc-800 max-h-56 overflow-y-auto">
+        ${data.map(l => `
+          <div class="flex items-baseline justify-between gap-3 px-2 py-1.5 text-xs">
+            <span class="min-w-0 truncate text-zinc-200" title="${esc(l.raw_name || '')}">${esc(l.name || l.raw_name || '–')}${l.category ? ` <span class="text-zinc-500">· ${esc(l.category)}</span>` : ''}</span>
+            <span class="shrink-0 font-mono ${Number(l.total_price) < 0 ? 'text-emerald-400' : 'text-zinc-300'}">${l.quantity && Number(l.quantity) !== 1 ? `${esc(String(Number(l.quantity)))}${l.unit ? ' ' + esc(l.unit) : ''} · ` : ''}${num(l.total_price)} €</span>
+          </div>`).join('')}
+      </div>`;
+    return;
+  }
+
+  if (ctx.hasPayslips === false) return;
+  const { data: ps, error: psErr } = await ctx.sb.from('fin_payslips')
+    .select('period, employer, gross_total, net_statutory, net_payout, line_items')
+    .eq('matched_document_id', doc.id)
+    .maybeSingle();
+  if (ctx.activeDoc !== doc) return;
+  if (psErr) {
+    if (/fin_payslips|does not exist|42P01|PGRST205|relation|schema cache/i.test(psErr.message || '')) ctx.hasPayslips = false;
+    return;
+  }
+  if (!ps) return;
+
+  const items = Array.isArray(ps.line_items) && ps.line_items.length
+    ? ps.line_items
+    : [
+        { label: 'Gesamt-Brutto', amount: Number(ps.gross_total) || 0 },
+        ...(Number(ps.net_statutory) ? [{ label: 'Gesetzliches Netto', amount: Number(ps.net_statutory) }] : []),
+        { label: 'Auszahlungsbetrag', amount: Number(ps.net_payout) || 0 }
+      ];
+  el.classList.remove('hidden');
   el.innerHTML = `
-    <div class="mb-2 flex justify-between items-center">
-      <span class="text-xs font-medium uppercase tracking-wider text-zinc-400">Kassenbon (${data.length} Positionen)</span>
-      <span class="text-xs font-mono text-zinc-400">${num(sum)} €</span>
+    <div class="mb-2 flex flex-wrap justify-between items-center gap-2">
+      <span class="text-xs font-medium uppercase tracking-wider text-zinc-400">Gehaltsabrechnung ${esc(ps.period)}${ps.employer ? ` · ${esc(ps.employer)}` : ''} (${items.length} Positionen)</span>
+      <span class="text-xs font-mono text-zinc-400">Brutto ${num(ps.gross_total)} € → Netto ${num(ps.net_payout)} €</span>
     </div>
     <div class="rounded-lg border border-zinc-800 divide-y divide-zinc-800 max-h-56 overflow-y-auto">
-      ${data.map(l => `
-        <div class="flex items-baseline justify-between gap-3 px-2 py-1.5 text-xs">
-          <span class="min-w-0 truncate text-zinc-200" title="${esc(l.raw_name || '')}">${esc(l.name || l.raw_name || '–')}${l.category ? ` <span class="text-zinc-500">· ${esc(l.category)}</span>` : ''}</span>
-          <span class="shrink-0 font-mono ${Number(l.total_price) < 0 ? 'text-emerald-400' : 'text-zinc-300'}">${l.quantity && Number(l.quantity) !== 1 ? `${esc(String(Number(l.quantity)))}${l.unit ? ' ' + esc(l.unit) : ''} · ` : ''}${num(l.total_price)} €</span>
-        </div>`).join('')}
+      ${items.map(l => {
+        const amt = Number(l.amount) || 0;
+        const cleanLabel = String(l.label || 'Position').replace(/\s+-?(?:\d{1,3}(?:\.\d{3})+|\d+),\d{2}(?:\s*-)?\s*$/, '').trim() || l.label || 'Position';
+        return `
+          <div class="flex items-baseline justify-between gap-3 px-2 py-1.5 text-xs">
+            <span class="min-w-0 truncate text-zinc-200">${esc(cleanLabel)}${l.category ? ` <span class="text-zinc-500">· ${esc(l.category)}</span>` : ''}</span>
+            <span class="shrink-0 font-mono ${amt < 0 ? 'text-amber-300' : 'text-emerald-300'}">${amt >= 0 ? '+' : ''}${num(amt)} €</span>
+          </div>`;
+      }).join('')}
     </div>`;
 }
 
@@ -349,7 +402,7 @@ export function appendSplitRow(ctx, selectedAccountId = '4100', absAmount = 0, n
 
   row.innerHTML = `
     <div class="acc-slot col-span-12 sm:col-span-5"></div>
-    <input type="text" placeholder="Notiz (optional)" value="${esc(note)}" class="split-note col-span-7 sm:col-span-4 min-w-0 w-full bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs text-zinc-200">
+    <input type="text" placeholder="Belegtext / Artikelname" value="${esc(note)}" class="split-note col-span-7 sm:col-span-4 min-w-0 w-full bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs text-zinc-200">
     <input type="number" step="0.01" min="0.01" value="${absAmount ? absAmount.toFixed(2) : ''}" placeholder="0.00" class="split-amount col-span-4 sm:col-span-2 min-w-0 w-full bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs font-mono text-right text-white">
     <button type="button" class="btn-remove-row col-span-1 min-w-0 text-zinc-500 hover:text-red-400 text-center text-sm">✕</button>
     ${withCo ? `<div class="co-slot col-span-12 sm:col-span-9 flex flex-col sm:flex-row sm:flex-wrap gap-1.5 min-w-0"><button type="button" class="btn-new-co order-last shrink-0 px-2.5 py-1.5 text-xs rounded border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-emerald-400" title="Kostenstelle, Innenauftrag oder Profit Center neu anlegen">+ Neu</button></div>
@@ -367,7 +420,7 @@ export function appendSplitRow(ctx, selectedAccountId = '4100', absAmount = 0, n
       <input type="number" min="2000" max="2100" class="nc-year ${newCoCls} col-span-3 sm:col-span-1 font-mono" placeholder="Jahr" value="${refYm ? esc(refYm[1]) : ''}">
       <div class="col-span-6 flex justify-end gap-1.5">
         <button type="button" class="nc-cancel px-2.5 py-1.5 text-xs rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300">Abbrechen</button>
-        <button type="button" class="nc-save px-2.5 py-1.5 text-xs rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium">Anlegen &amp; wählen</button>
+        <button type="button" class="nc-save px-2.5 py-1.5 text-xs rounded-lg stash-brand-grad font-semibold transition hover:opacity-90">Anlegen &amp; wählen</button>
       </div>
     </div>` : ''}
   `;
@@ -562,11 +615,29 @@ export function setModalProgress(pct, label = '') {
   if (bar) bar.style.width = `${p}%`;
 }
 
+function restoreOpenItemsIfPending(ctx, { force = true } = {}) {
+  const saved = ctx.returnToOpenItems;
+  if (!saved) return false;
+  ctx.returnToOpenItems = null;
+  if (ctx.openOpenItemsModal) {
+    ctx.openOpenItemsModal({ force, state: saved }).catch(err =>
+      ctx.onNotify('Offene Posten konnten nicht geladen werden: ' + (err.message || err))
+    );
+  }
+  return true;
+}
+
 export function triggerReturn(ctx) {
   const info = ctx.returnTo;
-  ctx.returnTo = null;
+  if (info) {
+    ctx.returnTo = null;
+    ctx.returnToOpenItems = null;
+    document.getElementById('doc-modal')?.classList.add('hidden');
+    if (info.onReturn) info.onReturn();
+    return;
+  }
   document.getElementById('doc-modal')?.classList.add('hidden');
-  if (info?.onReturn) info.onReturn();
+  restoreOpenItemsIfPending(ctx, { force: false });
 }
 
 export function bindModalEvents(ctx) {
@@ -581,6 +652,7 @@ export function bindModalEvents(ctx) {
   });
   document.getElementById('btn-close-modal')?.addEventListener('click', () => {
     document.getElementById('doc-modal').classList.add('hidden');
+    restoreOpenItemsIfPending(ctx, { force: false });
   });
 
   document.getElementById('btn-add-split')?.addEventListener('click', () => {
@@ -636,6 +708,7 @@ export function bindModalEvents(ctx) {
       document.getElementById('doc-modal').classList.add('hidden');
       setModalProgress(null);
       ctx.onNotify('Beleg storniert.');
+      restoreOpenItemsIfPending(ctx, { force: true });
     } catch (e) {
       setModalProgress(null);
       if (revBtn) revBtn.disabled = false;
@@ -708,12 +781,19 @@ export async function saveModalSplits(ctx, goNext = false) {
     const docNotes = document.getElementById('modal-doc-notes')?.value.trim() || '';
     const snap = ctx.snapshotDoc(ctx.activeDoc, bookedDocId);
     setModalProgress(35, 'Beleg wird umgebucht…');
+    const preserveOpen = (ctx.activeDoc?.source === 'ember_receipt' && ctx.activeDoc?.status === 'open') || splits.some(sp => sp.account_id === '4990');
+    const origBankDesc = String(ctx.activeBankItem?.description || '').trim();
+    const baseBankDesc = (origBankDesc && origBankDesc !== 'Split-Buchung Bankseite') ? origBankDesc : '';
+    const pendingOid = ctx.ppPending?.orderId ? String(ctx.ppPending.orderId).trim() : '';
+    const bankDescription = pendingOid && !baseBankDesc.toUpperCase().includes(pendingOid.toUpperCase())
+      ? (baseBankDesc ? `${baseBankDesc} · ${pendingOid}` : pendingOid)
+      : (baseBankDesc || 'Split-Buchung Bankseite');
     const newDocId = await ctx.ledger.reclassifyOrSplitDocument(
       bookedDocId,
       ctx.activeBankItem.account_id,
       bankAmt,
       splits,
-      { notes: docNotes }
+      { notes: docNotes, preserveOpen, bankDescription }
     );
     ctx.recordRecentInternalOrders(splits.map(sp => sp.cost_object_id));
     if (snap) {
@@ -756,6 +836,7 @@ export async function saveModalSplits(ctx, goNext = false) {
     document.getElementById('doc-modal').classList.add('hidden');
     setModalProgress(null);
     ctx.onNotify('Beleg umgebucht.');
+    restoreOpenItemsIfPending(ctx, { force: true });
   } catch (e) {
     setModalProgress(null);
     if (/^Beleg gebucht|^Beleg wurde bereits storniert|^Beleg wird bereits umgebucht/i.test(e.message || '')) {
@@ -768,6 +849,7 @@ export async function saveModalSplits(ctx, goNext = false) {
       }
       ctx.onNotify(e.message);
       await ctx.refresh();
+      restoreOpenItemsIfPending(ctx, { force: true });
       return;
     }
     ctx.onNotify('Buchen fehlgeschlagen: ' + (e.message || e));

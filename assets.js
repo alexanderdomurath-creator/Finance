@@ -12,18 +12,18 @@
     OTHER:           { id: 'OTHER',           label: 'Sonstiges',             icon: '📦' }
   };
 
-  /** Standard-Abstimmkonto (14xx) im Hauptbuch je Sachwert-Kategorie. */
+  /** Standard-Abstimmkonto (15xx) im Hauptbuch je Sachwert-Kategorie. */
   const CATEGORY_TO_ACCOUNT = {
-    MOBILITY:        '1410', // Fahrräder & Fahrzeuge
-    ELECTRONICS:     '1420', // Elektronik & Geräte
-    HOME_KITCHEN:    '1430', // Möbel & Einrichtung
-    MUSIC_ART:       '1490', // Sonstige Sachanlagen
-    JEWELRY_WATCHES: '1490',
-    OTHER:           '1490'
+    MOBILITY:        '1510', // Fahrräder & Fahrzeuge
+    ELECTRONICS:     '1520', // Elektronik & Geräte
+    HOME_KITCHEN:    '1530', // Möbel & Einrichtung
+    MUSIC_ART:       '1590', // Sonstige Sachanlagen
+    JEWELRY_WATCHES: '1590',
+    OTHER:           '1590'
   };
 
   function defaultAccountForCategory(category) {
-    return CATEGORY_TO_ACCOUNT[category] || '1490';
+    return CATEGORY_TO_ACCOUNT[category] || '1590';
   }
 
   const VALUATION_MODELS = {
@@ -201,19 +201,19 @@
   }
 
   /**
-   * Gleiche das Anlagen-Nebenbuch (`assets`) mit den Hauptbuch-Abstimmkonten (`14xx`) ab.
+   * Gleiche das Anlagen-Nebenbuch (`assets`) mit den Hauptbuch-Abstimmkonten (`15xx`) ab.
    * `ledgerInput`: Map<accountId, balance> oder Array von { account_id, amount }.
    */
   function reconcileSubledger(assets, ledgerInput, targetDate = new Date()) {
     const ledgerByAcc = new Map();
     if (ledgerInput instanceof Map) {
       for (const [id, v] of ledgerInput.entries()) {
-        if (/^14\d{2}$/.test(String(id))) ledgerByAcc.set(String(id), round2((ledgerByAcc.get(String(id)) || 0) + (Number(v) || 0)));
+        if (/^15\d{2}$/.test(String(id))) ledgerByAcc.set(String(id), round2((ledgerByAcc.get(String(id)) || 0) + (Number(v) || 0)));
       }
     } else if (Array.isArray(ledgerInput)) {
       for (const row of ledgerInput) {
         const id = String(row?.account_id || '');
-        if (/^14\d{2}$/.test(id)) ledgerByAcc.set(id, round2((ledgerByAcc.get(id) || 0) + (Number(row.amount) || 0)));
+        if (/^15\d{2}$/.test(id)) ledgerByAcc.set(id, round2((ledgerByAcc.get(id) || 0) + (Number(row.amount) || 0)));
       }
     }
 
@@ -249,12 +249,86 @@
     return { ledgerTotal, subledgerTotal, diff, status, byAccount };
   }
 
+  /** Gibt den letzten Tag des Monats YYYY-MM als ISO-Datum (YYYY-MM-DD) zurück. */
+  function periodEndDate(period) {
+    const m = /^(\d{4})-(\d{2})$/.exec(String(period || ''));
+    if (!m) return null;
+    const year = Number(m[1]);
+    const month = Number(m[2]);
+    const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    return `${m[1]}-${m[2]}-${String(lastDay).padStart(2, '0')}`;
+  }
+
+  /**
+   * Berechnet die planmäßige lineare Monats-AfA für alle aktiven Assets im Monat `period` (YYYY-MM).
+   * Berücksichtigt Kaufdatum <= Monatsende, laufende Nutzungsdauer und Restwert-Deckelung im letzten Monat.
+   */
+  function calculateMonthlyAfaForPeriod(assets, period) {
+    const monthEnd = periodEndDate(period);
+    if (!monthEnd) return { period, monthEnd: null, rows: [], total: 0 };
+
+    const [pYear, pMonth] = period.split('-').map(Number);
+    const rows = [];
+
+    for (const raw of Array.isArray(assets) ? assets : []) {
+      const status = raw?.status || 'ACTIVE';
+      if (status !== 'ACTIVE') continue;
+
+      const purchaseDate = String(raw.purchase_date || raw.purchaseDate || '').slice(0, 10);
+      if (!purchaseDate || purchaseDate > monthEnd) continue;
+
+      const lifeMonthsRaw = raw.useful_life_months ?? (raw.useful_life_years != null ? Number(raw.useful_life_years) * 12 : 0);
+      const usefulLifeMonths = Math.floor(Number(lifeMonthsRaw) || 0);
+      if (usefulLifeMonths <= 0) continue;
+
+      const purchasePrice = Math.max(0, Number(raw.purchase_price ?? raw.purchasePrice) || 0);
+      const residualValue = Math.max(0, Number(raw.residual_value ?? raw.residualValue) || 0);
+      const depreciableBase = round2(Math.max(0, purchasePrice - residualValue));
+      if (depreciableBase <= 0) continue;
+
+      const pYmd = toYmd(purchaseDate);
+      if (!pYmd) continue;
+
+      const monthIndex = (pYear - pYmd.y) * 12 + (pMonth - pYmd.m);
+      if (monthIndex < 0 || monthIndex >= usefulLifeMonths) continue;
+
+      const regularMonthly = round2(depreciableBase / usefulLifeMonths);
+      const accruedBefore = round2(regularMonthly * monthIndex);
+      const remaining = round2(Math.max(0, depreciableBase - accruedBefore));
+      if (remaining <= 0) continue;
+
+      const isLastMonth = monthIndex === usefulLifeMonths - 1;
+      const amount = isLastMonth ? remaining : round2(Math.min(regularMonthly, remaining));
+      if (amount <= 0) continue;
+
+      const assetAccount = String(raw.asset_account || defaultAccountForCategory(raw.category) || '1590');
+      const depAccount = String(raw.depreciation_account || '4800');
+
+      rows.push({
+        assetId: raw.id,
+        name: String(raw.name || 'Sachanlage'),
+        assetAccount,
+        depreciationAccount: depAccount,
+        purchaseDate,
+        monthNumber: monthIndex + 1,
+        usefulLifeMonths,
+        amount,
+        remainingAfter: round2(Math.max(0, depreciableBase - accruedBefore - amount))
+      });
+    }
+
+    const total = round2(rows.reduce((s, r) => s + r.amount, 0));
+    return { period, monthEnd, rows, total };
+  }
+
   const api = {
     ASSETS_STORAGE_KEY,
     ASSET_CATEGORIES,
     CATEGORY_TO_ACCOUNT,
     VALUATION_MODELS,
     defaultAccountForCategory,
+    periodEndDate,
+    calculateMonthlyAfaForPeriod,
     monthsBetween,
     calculateAssetValue,
     getTotalAssetsValue,

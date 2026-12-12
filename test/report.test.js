@@ -310,14 +310,14 @@ assert.strictEqual(ceRep.rows[0].coded, 200);
 assert.strictEqual(ceRep.rows[0].uncoded, 50);
 assert.deepStrictEqual(ceRep.rows[0].objects.map(o => [o.code, o.ist]), [['MOBIL', 120], ['10001', 80]]);
 
-// Sachanlagen-Abstimmkonto (14xx): kein liquides Vermögen und keine Doppelzählung mit Nebenbuch (realAssets)
+// Sachanlagen-Abstimmkonto (15xx): kein liquides Vermögen und keine Doppelzählung mit Nebenbuch (realAssets)
 const faAccs = [
   { id: '1010', name: 'DKB Giro', account_class: 'asset' },
-  { id: '1410', name: 'Fahrräder & Fahrzeuge', account_class: 'asset', parent_id: '1400' }
+  { id: '1510', name: 'Fahrräder & Fahrzeuge', account_class: 'asset', parent_id: '1500' }
 ];
 const faDocs = [
   doc('2026-01-01', null, [['1010', 5000], ['2000', -5000]]),
-  doc('2026-02-01', 'Radladen', [['1410', 2000], ['1010', -2000]])
+  doc('2026-02-01', 'Radladen', [['1510', 2000], ['1010', -2000]])
 ];
 const faNw = R.netWorth(faDocs, faAccs, [{ purchasePrice: 2000, valuationModel: 'MANUAL_CONSTANT', manualCurrentValue: 1800 }]);
 assert.strictEqual(faNw.liquidAssets, 3000);
@@ -338,17 +338,17 @@ assert.deepStrictEqual(pnl.expenseGroups.map(g => [g.id, g.amount]), [['4100', 7
 const bsAccs = [
   ...accounts,
   { id: '2000', name: 'Eigenkapital / Eröffnungsbilanz', account_class: 'equity' },
-  { id: '1410', name: 'Fahrräder & Fahrzeuge', account_class: 'asset', parent_id: '1400' }
+  { id: '1510', name: 'Fahrräder & Fahrzeuge', account_class: 'asset', parent_id: '1500' }
 ];
 const bsDocs = [
   doc('2025-12-31', null, [['1010', 1000], ['2000', -1000]]),                // Eröffnungsbestand
   doc('2025-12-31', 'Arbeitgeber', [['1010', 500], ['3000', -500]]),          // Vorjahres-Ertrag
-  doc('2026-01-15', 'Radladen', [['1410', 400], ['1010', -400]]),             // Sachanlage
+  doc('2026-01-15', 'Radladen', [['1510', 400], ['1010', -400]]),             // Sachanlage
   doc('2026-02-01', 'REWE', [['4100', 80], ['2110', -80]]),                   // Kreditkarten-Verbindlichkeit
   doc('2026-03-01', 'Zukunft', [['4100', 999], ['1010', -999]])               // Nach Stichtag -> ignoriert
 ];
 const bs = R.balanceSheet(bsDocs, bsAccs, '2026-02-28');
-assert.strictEqual(bs.assetsTotal, 1500);                                     // 1010: 1100 + 1410: 400
+assert.strictEqual(bs.assetsTotal, 1500);                                     // 1010: 1100 + 1510: 400
 assert.strictEqual(bs.liabilitiesTotal, 80);                                  // 2110: 80
 assert.strictEqual(bs.equityBaseTotal, 1000);                                 // 2000: 1000
 assert.strictEqual(bs.priorYearsResult, 500);                                 // 2025: +500

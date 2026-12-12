@@ -34,14 +34,15 @@ export const carbonCardMixins = {
     </div>`;
   },
 
-  renderChart(series, range) {
+  renderChart(series, range, rel = null) {
     const R = window.FinReport;
     const C = window.FinCarbon;
     const total = series.reduce((a, s) => a + s.grossKg, 0);
     if (!series.length || total === 0) {
       return '<p class="text-sm text-zinc-500 py-6 text-center">Noch keine CO₂e-Buchungen im Zeitraum.</p>';
     }
-    const max = Math.max(10, ...series.map(s => s.grossKg));
+    const avgMonthlyKg = rel && Number.isFinite(Number(rel.avgMonthlyKg)) ? Number(rel.avgMonthlyKg) : null;
+    const max = Math.max(10, ...series.map(s => s.grossKg), avgMonthlyKg > 0 ? avgMonthlyKg : 0);
     const W = 640, H = 195, pl = 8, pr = 8, pt = 10, pb = 24;
     const bw = (W - pl - pr) / series.length;
     const y = v => pt + (H - pt - pb) * (1 - Math.max(0, v) / max);
@@ -95,7 +96,15 @@ export const carbonCardMixins = {
          <text x="${pl + 2}" y="${(y(monthlyBudget) - 3).toFixed(1)}" font-size="9" fill="#10b981" paint-order="stroke" stroke="#18181b" stroke-width="3" stroke-linejoin="round" pointer-events="none">1,5°-Ziel (~${monthlyBudget} kg/M)</text>`
       : '';
 
-    return `<svg viewBox="0 0 ${W} ${H}" class="w-full h-auto" role="img" aria-label="Balkendiagramm CO₂e je Monat">${gridV}<line x1="${pl}" x2="${W - pr}" y1="${H - pb}" y2="${H - pb}" stroke="#3f3f46"/>${bars}${budgetLine}</svg>`;
+    const avgY = avgMonthlyKg != null ? y(avgMonthlyKg) : 0;
+    const avgLabelY = avgY < pt + 12 ? avgY + 10 : avgY - 3;
+    const avgColor = avgMonthlyKg != null && avgMonthlyKg <= monthlyBudget ? '#38bdf8' : '#f59e0b';
+    const avgLine = avgMonthlyKg != null && avgMonthlyKg > 0 && avgMonthlyKg <= max
+      ? `<line x1="${pl}" x2="${W - pr}" y1="${avgY.toFixed(1)}" y2="${avgY.toFixed(1)}" stroke="${avgColor}" stroke-opacity="0.75" stroke-dasharray="6 3" pointer-events="none"/>
+         <text x="${W - pr - 2}" y="${avgLabelY.toFixed(1)}" text-anchor="end" font-size="9" fill="${avgColor}" paint-order="stroke" stroke="#18181b" stroke-width="3" stroke-linejoin="round" pointer-events="none">Ø Verbrauch (~${numFmt(avgMonthlyKg, 0)} kg/M)</text>`
+      : '';
+
+    return `<svg viewBox="0 0 ${W} ${H}" class="w-full h-auto" role="img" aria-label="Balkendiagramm CO₂e je Monat">${gridV}<line x1="${pl}" x2="${W - pr}" y1="${H - pb}" y2="${H - pb}" stroke="#3f3f46"/>${bars}${budgetLine}${avgLine}</svg>`;
   },
 
   renderSectorCard(sum) {
@@ -182,8 +191,9 @@ export const carbonCardMixins = {
       ${top.map(a => {
         const share = sum.grossKg > 0 ? Math.round((a.grossKg / sum.grossKg) * 100) : 0;
         const col = SECTOR_COLORS[a.sector] || SECTOR_COLORS.consumption;
+        const active = this.filterActivity === a.activityType;
         return `
-          <div class="py-1.5 flex items-center justify-between gap-2">
+          <button type="button" data-c-pick-act="${esc(a.activityType)}" class="w-full text-left py-1.5 px-1.5 -mx-1.5 rounded flex items-center justify-between gap-2 ${active ? 'bg-zinc-800/80 ring-1 ring-emerald-500/40' : 'hover:bg-zinc-800/40'}">
             <div class="min-w-0 flex items-center gap-2">
               <i class="inline-block w-2 h-2 rounded-full shrink-0 ${col.bg}"></i>
               <div class="min-w-0">
@@ -195,7 +205,7 @@ export const carbonCardMixins = {
               <span class="text-zinc-100">${numFmt(a.netKg, 1)} kg</span>
               <span class="text-zinc-500 ml-1">(${share}%)</span>
             </div>
-          </div>`;
+          </button>`;
       }).join('')}
     </div>`;
   }

@@ -1,5 +1,5 @@
 // journalRulesPanel.js – Verwaltung der Stichwortregeln (fin_category_rules) im Buchungsjournal
-import { makePicker } from './picker.js?v=20261206-171';
+import { makePicker } from './picker.js?v=20261208-245';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -50,7 +50,7 @@ export function renderRulesPanel(ctx) {
     <div class="mt-3 pt-3 border-t border-zinc-800 grid grid-cols-12 gap-2 items-center">
       <input id="rule-keyword" type="text" placeholder="Stichwort, z. B. db vertrieb gmbh" class="col-span-12 sm:col-span-5 bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs text-zinc-200">
       <div class="rule-acc-slot col-span-8 sm:col-span-5"></div>
-      <button type="button" id="rule-add" class="col-span-4 sm:col-span-2 text-xs bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-1.5 rounded-lg">Hinzufügen</button>
+      <button type="button" id="rule-add" class="col-span-4 sm:col-span-2 text-xs stash-brand-grad font-semibold px-3 py-1.5 rounded-xl transition hover:opacity-90">Hinzufügen</button>
       <label class="col-span-12 flex items-center gap-2 text-xs text-zinc-400 cursor-pointer pt-0.5">
         <input id="rule-manual-co" type="checkbox" class="rounded bg-zinc-900 border-zinc-700 text-emerald-500">
         <span>Kontierungsobjekt manuell (nie automatisch zuordnen/vorschlagen)</span>

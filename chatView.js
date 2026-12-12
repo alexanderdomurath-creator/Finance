@@ -1,6 +1,6 @@
 // chatView.js – Schwebender Stash-Chat mit Live-Zugriff auf public.timeline_visits & Hauptbuch
-import { getAiConfig, AI_DEFAULTS } from './aiSuggest.js?v=20261206-169';
-import { saveTimelineSyncKeyToProfile } from './profile.js?v=20261206-169';
+import { getAiConfig, AI_DEFAULTS } from './aiSuggest.js?v=20261208-245';
+import { saveTimelineSyncKeyToProfile } from './profile.js?v=20261208-245';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -76,6 +76,9 @@ const TOOL_SPECS = [
   }
 ];
 
+const MIC_ICON_SVG = `<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>`;
+const STOP_ICON_SVG = `<svg class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>`;
+
 export class ChatController {
   constructor(sb, toast, getAccounts) {
     this.sb = sb;
@@ -86,6 +89,15 @@ export class ChatController {
     this.settingsOpen = false;
     this.busy = false;
     this.statusText = '';
+    this.listening = false;
+    this.voiceMode = '';
+    this.voiceStatusText = '';
+    this.voiceAutoSend = false;
+    this.voiceCancelled = false;
+    this.speechRec = null;
+    this.mediaRecorder = null;
+    this.mediaStream = null;
+    this.audioChunks = [];
     this.messages = []; // [{ role: 'user'|'assistant', text: string }]
     this.mounted = false;
   }
@@ -98,9 +110,9 @@ export class ChatController {
     wrap.id = 'stash-chat-root';
     wrap.innerHTML = `
       <button type="button" id="stash-chat-fab" aria-label="Stash-Chat öffnen" title="Stash-Chat"
-        class="hidden fixed bottom-5 right-5 z-[60] w-14 h-14 rounded-2xl bg-gradient-to-br from-emerald-400 to-teal-500 hover:from-emerald-300 hover:to-teal-400 text-zinc-950 shadow-xl shadow-emerald-500/25 transition transform hover:scale-105 active:scale-95 flex items-center justify-center">
-        <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true">
-          <path d="M12 5v14M5 12h14"/>
+        class="hidden fixed bottom-20 right-4 z-[60] w-11 h-11 rounded-2xl stash-brand-grad transition transform hover:scale-105 active:scale-95 flex items-center justify-center">
+        <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
         </svg>
       </button>
 
@@ -132,7 +144,7 @@ export class ChatController {
           <div class="flex gap-2">
             <input id="chat-sync-key" type="text" placeholder="sync_key aus Ember einfügen…" autocomplete="off"
               class="flex-1 min-w-0 bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-100 font-mono">
-            <button type="button" id="chat-sync-save" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-medium shrink-0">Speichern</button>
+            <button type="button" id="chat-sync-save" class="px-3 py-1.5 rounded-xl stash-brand-grad font-semibold transition hover:opacity-90 shrink-0">Speichern</button>
           </div>
           <p id="chat-ai-hint" class="text-[11px] text-zinc-500"></p>
         </div>
@@ -144,8 +156,12 @@ export class ChatController {
         <form id="chat-form" class="p-3 bg-zinc-950/90 border-t border-zinc-800 flex items-end gap-2 shrink-0">
           <textarea id="chat-input" rows="1" placeholder="Frage stellen (z. B. Wo war ich gestern?)…"
             class="flex-1 min-w-0 resize-none bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-2 text-sm text-zinc-100 placeholder-zinc-500 max-h-28"></textarea>
+          <button type="button" id="chat-mic" aria-label="Spracheingabe starten" title="Spracheingabe"
+            class="p-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 hover:text-emerald-400 disabled:opacity-40 disabled:cursor-not-allowed transition shrink-0 flex items-center justify-center">
+            ${MIC_ICON_SVG}
+          </button>
           <button type="submit" id="chat-send"
-            class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium disabled:opacity-40 disabled:cursor-not-allowed shrink-0">
+            class="px-3.5 py-2 rounded-xl stash-brand-grad text-sm font-semibold transition hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed shrink-0">
             Senden
           </button>
         </form>
@@ -154,6 +170,7 @@ export class ChatController {
     document.body.appendChild(wrap);
 
     document.getElementById('stash-chat-fab').onclick = () => this.toggleOpen();
+    document.getElementById('chat-mic').onclick = () => this.toggleVoiceInput({ autoSend: true });
     document.getElementById('chat-btn-close').onclick = () => this.toggleOpen(false);
     document.getElementById('chat-btn-settings').onclick = () => {
       this.settingsOpen = !this.settingsOpen;
@@ -173,6 +190,7 @@ export class ChatController {
         const where = res.synced ? 'im Profil' : 'lokal';
         this.toast(res.value ? `Timeline sync_key ${where} gespeichert` : `Timeline sync_key ${res.synced ? 'aus dem Profil' : 'lokal'} entfernt`);
         this.renderSettings();
+        window.FinProfileUI?.refreshAvatar?.();
         this.renderMessages();
       } catch (e) {
         this.toast('Timeline sync_key speichern fehlgeschlagen: ' + (e?.message || e));
@@ -203,6 +221,7 @@ export class ChatController {
     const fab = document.getElementById('stash-chat-fab');
     const drawer = document.getElementById('stash-chat-drawer');
     if (!this.visible) {
+      this.stopVoiceInput(true);
       this.open = false;
       fab?.classList.add('hidden');
       drawer?.classList.add('hidden');
@@ -218,11 +237,13 @@ export class ChatController {
     this.open = typeof force === 'boolean' ? force : !this.open;
     const drawer = document.getElementById('stash-chat-drawer');
     drawer?.classList.toggle('hidden', !this.open);
-    if (this.open) {
-      this.renderSettings();
-      this.renderMessages();
-      setTimeout(() => document.getElementById('chat-input')?.focus(), 30);
+    if (!this.open) {
+      this.stopVoiceInput(true);
+      return;
     }
+    this.renderSettings();
+    this.renderMessages();
+    setTimeout(() => document.getElementById('chat-input')?.focus(), 30);
   }
 
   renderSettings() {
@@ -296,16 +317,288 @@ export class ChatController {
     box.scrollTop = box.scrollHeight;
   }
 
+  updateStatusBar() {
+    const bar = document.getElementById('chat-status-bar');
+    if (!bar) return;
+    if (this.busy && this.statusText) {
+      bar.textContent = this.statusText;
+      bar.classList.remove('hidden');
+    } else if (this.listening && this.voiceStatusText) {
+      bar.textContent = this.voiceStatusText;
+      bar.classList.remove('hidden');
+    } else {
+      bar.textContent = '';
+      bar.classList.add('hidden');
+    }
+  }
+
   setBusy(busy, statusText = '') {
     this.busy = busy;
     this.statusText = statusText;
     const sendBtn = document.getElementById('chat-send');
-    const bar = document.getElementById('chat-status-bar');
+    const micBtn = document.getElementById('chat-mic');
     if (sendBtn) sendBtn.disabled = busy;
-    if (bar) {
-      bar.textContent = statusText;
-      bar.classList.toggle('hidden', !busy || !statusText);
+    if (micBtn) micBtn.disabled = busy;
+    this.updateStatusBar();
+  }
+
+  updateVoiceUi() {
+    const micBtn = document.getElementById('chat-mic');
+    if (micBtn) {
+      micBtn.innerHTML = this.listening ? STOP_ICON_SVG : MIC_ICON_SVG;
+      micBtn.setAttribute('aria-label', this.listening ? 'Spracheingabe stoppen' : 'Spracheingabe starten');
+      micBtn.title = this.listening ? 'Aufnahme stoppen' : 'Spracheingabe';
+      micBtn.className = this.listening
+        ? 'p-2 rounded-xl bg-rose-600 hover:bg-rose-500 border border-rose-400 text-white animate-pulse transition shrink-0 flex items-center justify-center'
+        : 'p-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 hover:text-emerald-400 disabled:opacity-40 disabled:cursor-not-allowed transition shrink-0 flex items-center justify-center';
     }
+    this.updateStatusBar();
+  }
+
+  toggleVoiceInput(opts = {}) {
+    if (this.listening) {
+      this.stopVoiceInput(false);
+    } else {
+      this.startVoiceInput(opts);
+    }
+  }
+
+  startVoiceInput({ autoSend = true } = {}) {
+    if (this.busy || this.listening) return;
+    const input = document.getElementById('chat-input');
+    const baseText = input ? input.value.trim() : '';
+    this.voiceAutoSend = autoSend && !baseText;
+    this.voiceCancelled = false;
+
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (SpeechRec) {
+      this.startSpeechRecognition(SpeechRec, baseText);
+      return;
+    }
+    if (navigator.mediaDevices?.getUserMedia && window.MediaRecorder) {
+      this.startMediaRecorder(baseText);
+      return;
+    }
+    this.toast('Spracheingabe wird von diesem Browser nicht unterstützt.');
+  }
+
+  startSpeechRecognition(SpeechRec, baseText) {
+    const input = document.getElementById('chat-input');
+    const rec = new SpeechRec();
+    rec.lang = 'de-DE';
+    rec.interimResults = true;
+    rec.continuous = false;
+    rec.maxAlternatives = 1;
+
+    this.speechRec = rec;
+    this.voiceMode = 'speech';
+    this.listening = true;
+    this.voiceStatusText = '🎙️ Höre zu… (Tippen zum Stoppen)';
+    this.updateVoiceUi();
+
+    rec.onresult = (ev) => {
+      if (this.voiceCancelled || !input) return;
+      let transcript = '';
+      for (let i = 0; i < ev.results.length; i++) {
+        transcript += ev.results[i][0]?.transcript || '';
+      }
+      const clean = transcript.trim();
+      input.value = baseText ? (clean ? `${baseText} ${clean}` : baseText) : clean;
+    };
+
+    rec.onerror = (ev) => {
+      const code = ev?.error || '';
+      if (code === 'aborted' || this.voiceCancelled) return;
+      if (code === 'no-speech') {
+        this.toast('Keine Sprache erkannt.');
+      } else if (code === 'not-allowed' || code === 'service-not-allowed') {
+        this.toast('Mikrofon-Zugriff wurde verweigert.');
+      } else {
+        this.toast(`Spracherkennung fehlgeschlagen (${code || 'Fehler'}).`);
+      }
+    };
+
+    rec.onend = () => {
+      this.listening = false;
+      this.speechRec = null;
+      this.voiceStatusText = '';
+      this.updateVoiceUi();
+      if (this.voiceCancelled || !input) return;
+      const text = input.value.trim();
+      if (text && this.voiceAutoSend && !this.busy) {
+        input.value = '';
+        this.sendMessage(text);
+      } else if (text) {
+        input.focus();
+      }
+    };
+
+    try {
+      rec.start();
+    } catch (e) {
+      this.listening = false;
+      this.speechRec = null;
+      this.voiceStatusText = '';
+      this.updateVoiceUi();
+      this.toast('Spracherkennung konnte nicht gestartet werden: ' + (e?.message || e));
+    }
+  }
+
+  async startMediaRecorder(baseText) {
+    const cfg = getAiConfig();
+    if (!cfg.apiKey) {
+      this.toast('Bitte zuerst unter „Konten → KI-Vorschläge“ einen API-Key speichern.');
+      this.settingsOpen = true;
+      this.renderSettings();
+      return;
+    }
+
+    const input = document.getElementById('chat-input');
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mimeType = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg']
+        .find(t => window.MediaRecorder.isTypeSupported?.(t)) || '';
+      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+
+      this.mediaStream = stream;
+      this.mediaRecorder = recorder;
+      this.audioChunks = [];
+      this.voiceMode = 'recorder';
+      this.listening = true;
+      this.voiceStatusText = '🎙️ Aufnahme läuft… (Tippen zum Stoppen)';
+      this.updateVoiceUi();
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) this.audioChunks.push(ev.data);
+      };
+
+      recorder.onstop = async () => {
+        const chunks = this.audioChunks;
+        const type = recorder.mimeType || mimeType || 'audio/webm';
+        this.cleanupMediaStream();
+        this.listening = false;
+        this.mediaRecorder = null;
+        this.audioChunks = [];
+        this.voiceStatusText = '';
+        this.updateVoiceUi();
+
+        if (this.voiceCancelled || !chunks.length) return;
+        const blob = new Blob(chunks, { type });
+        this.setBusy(true, '🎙️ Sprache wird transkribiert…');
+        try {
+          const text = (await this.transcribeAudioBlob(blob, type)).trim();
+          this.setBusy(false, '');
+          if (!text) {
+            this.toast('Keine Sprache erkannt.');
+            return;
+          }
+          if (this.voiceAutoSend && !baseText) {
+            this.sendMessage(text);
+          } else if (input) {
+            input.value = baseText ? `${baseText} ${text}` : text;
+            input.focus();
+          }
+        } catch (err) {
+          this.setBusy(false, '');
+          this.toast('Transkription fehlgeschlagen: ' + (err?.message || err));
+        }
+      };
+
+      recorder.start();
+    } catch (e) {
+      this.cleanupMediaStream();
+      this.listening = false;
+      this.mediaRecorder = null;
+      this.voiceStatusText = '';
+      this.updateVoiceUi();
+      this.toast('Mikrofon-Zugriff fehlgeschlagen: ' + (e?.message || e));
+    }
+  }
+
+  cleanupMediaStream() {
+    if (this.mediaStream) {
+      this.mediaStream.getTracks().forEach(t => t.stop());
+      this.mediaStream = null;
+    }
+  }
+
+  stopVoiceInput(cancel = false) {
+    this.voiceCancelled = !!cancel;
+    if (this.speechRec) {
+      try {
+        if (cancel) this.speechRec.abort();
+        else this.speechRec.stop();
+      } catch { /* ignore */ }
+    }
+    if (this.mediaRecorder && this.mediaRecorder.state !== 'inactive') {
+      try {
+        this.mediaRecorder.stop();
+      } catch {
+        this.cleanupMediaStream();
+      }
+    } else if (cancel) {
+      this.cleanupMediaStream();
+    }
+    if (cancel) {
+      this.listening = false;
+      this.voiceStatusText = '';
+      this.updateVoiceUi();
+    }
+  }
+
+  async transcribeAudioBlob(blob, mimeType) {
+    const cfg = getAiConfig();
+    if (cfg.provider === 'openai') {
+      const form = new FormData();
+      const ext = mimeType.includes('mp4') ? 'm4a' : mimeType.includes('ogg') ? 'ogg' : 'webm';
+      form.append('file', blob, `voice.${ext}`);
+      form.append('model', 'whisper-1');
+      form.append('language', 'de');
+      const res = await fetch('https://api.openai.com/v1/audio/transcriptions', {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${cfg.apiKey}` },
+        body: form
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err?.error?.message || `OpenAI HTTP ${res.status}`);
+      }
+      const data = await res.json();
+      return String(data?.text || '');
+    }
+
+    const base64 = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const res = String(reader.result || '');
+        const idx = res.indexOf(',');
+        resolve(idx >= 0 ? res.slice(idx + 1) : res);
+      };
+      reader.onerror = () => reject(reader.error || new Error('Audio konnte nicht gelesen werden.'));
+      reader.readAsDataURL(blob);
+    });
+
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cfg.model)}:generateContent?key=${encodeURIComponent(cfg.apiKey)}`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{
+          role: 'user',
+          parts: [
+            { text: 'Transkribiere diese deutsche Sprachnachricht wortgetreu als reinen Text ohne Kommentare oder Anführungszeichen.' },
+            { inlineData: { mimeType: mimeType.split(';')[0] || 'audio/webm', data: base64 } }
+          ]
+        }],
+        generationConfig: { temperature: 0 }
+      })
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err?.error?.message || `Gemini HTTP ${res.status}`);
+    }
+    const data = await res.json();
+    return (data?.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('');
   }
 
   async runTool(name, args) {
@@ -345,23 +638,42 @@ export class ChatController {
     const maxRows = Math.max(1, Math.min(60, Number(limit) || 25));
     const needle = String(query || '').trim().toLowerCase();
     const accFilter = String(account_id || '').trim();
+    if (accFilter && window.FinPrivacy?.isVapeHidden() && window.FinPrivacy?.isVapeAccount(accFilter, accMap.get(accFilter) || '')) {
+      return { totalMatched: 0, truncated: false, documents: [] };
+    }
 
-    let q = this.sb
-      .from('fin_documents')
-      .select('id, posting_date, total_amount, status, source, fin_merchants ( name ), fin_document_items ( account_id, amount, description )')
-      .neq('status', 'reversed')
-      .order('posting_date', { ascending: false })
-      .order('id');
+    const buildQuery = () => {
+      let q = this.sb
+        .from('fin_documents')
+        .select('id, posting_date, total_amount, status, source, fin_merchants ( name ), fin_document_items ( account_id, amount, description )')
+        .neq('status', 'reversed')
+        .order('posting_date', { ascending: false })
+        .order('id');
 
-    if (/^\d{4}-\d{2}-\d{2}$/.test(from_date)) q = q.gte('posting_date', from_date);
-    if (/^\d{4}-\d{2}-\d{2}$/.test(to_date)) q = q.lte('posting_date', to_date);
-    if (status === 'open' || status === 'cleared') q = q.eq('status', status);
-    q = q.limit(needle || accFilter ? 300 : maxRows);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(from_date)) q = q.gte('posting_date', from_date);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(to_date)) q = q.lte('posting_date', to_date);
+      if (status === 'open' || status === 'cleared') q = q.eq('status', status);
+      return q;
+    };
 
-    const { data, error } = await q;
-    if (error) throw error;
+    let data;
+    if (!needle && !accFilter) {
+      const res = await buildQuery().limit(maxRows);
+      if (res.error) throw res.error;
+      data = res.data || [];
+    } else {
+      data = [];
+      for (let from = 0; from < 10000; from += 1000) {
+        const res = await buildQuery().range(from, from + 999);
+        if (res.error) throw res.error;
+        const page = res.data || [];
+        data.push(...page);
+        if (page.length < 1000) break;
+      }
+    }
 
-    const filtered = (data || []).filter(doc => {
+    const visibleData = window.FinPrivacy?.filterDocs ? window.FinPrivacy.filterDocs(data || []) : (data || []);
+    const filtered = visibleData.filter(doc => {
       const merchant = doc.fin_merchants?.name || '';
       const items = doc.fin_document_items || [];
       if (accFilter && !items.some(it => String(it.account_id) === accFilter)) return false;
@@ -393,24 +705,34 @@ export class ChatController {
   async queryLedgerSummary({ from_date, to_date }) {
     const accounts = this.getAccounts() || [];
     const accMap = new Map(accounts.map(a => [String(a.id), a]));
-    let q = this.sb
-      .from('fin_documents')
-      .select('id, posting_date, status, fin_merchants ( name ), fin_document_items ( account_id, amount )')
-      .neq('status', 'reversed')
-      .order('posting_date', { ascending: false })
-      .limit(1000);
-    if (/^\d{4}-\d{2}-\d{2}$/.test(from_date)) q = q.gte('posting_date', from_date);
-    if (/^\d{4}-\d{2}-\d{2}$/.test(to_date)) q = q.lte('posting_date', to_date);
+    const buildQuery = () => {
+      let q = this.sb
+        .from('fin_documents')
+        .select('id, posting_date, status, fin_merchants ( name ), fin_document_items ( account_id, amount )')
+        .neq('status', 'reversed')
+        .order('posting_date', { ascending: false })
+        .order('id');
+      if (/^\d{4}-\d{2}-\d{2}$/.test(from_date)) q = q.gte('posting_date', from_date);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(to_date)) q = q.lte('posting_date', to_date);
+      return q;
+    };
 
-    const { data, error } = await q;
-    if (error) throw error;
+    const data = [];
+    for (let from = 0; from < 10000; from += 1000) {
+      const res = await buildQuery().range(from, from + 999);
+      if (res.error) throw res.error;
+      const page = res.data || [];
+      data.push(...page);
+      if (page.length < 1000) break;
+    }
 
     let income = 0;
     let expense = 0;
     const byAcc = new Map();
     const byMerchant = new Map();
 
-    for (const doc of data || []) {
+    const visibleData = window.FinPrivacy?.filterDocs ? window.FinPrivacy.filterDocs(data || []) : (data || []);
+    for (const doc of visibleData) {
       const merchant = doc.fin_merchants?.name || '(ohne Händler)';
       for (const it of doc.fin_document_items || []) {
         const id = String(it.account_id || '');
@@ -462,6 +784,7 @@ export class ChatController {
       '- Rufe bei Fragen nach Orten, Besuchen, Daten oder Ausgaben immer zuerst die passenden Live-Tools auf und erfinde niemals Orte, Uhrzeiten oder Beträge.',
       '- Timeline-Einträge enthalten oft ein automatisch aufgelöstes Feld `address` (Straße/Ort). Nenne immer diese Adresse/den Ortsnamen statt roher Koordinaten (Koordinaten nur falls `address` leer ist).',
       '- Kombiniere bei Bedarf beide Quellen (z. B. erst Belegdatum per `ledger_search_documents` finden, dann `timeline_by_date` für dieses Datum abrufen).',
+      '- Bei Häufigkeits- oder Besuchsfragen zu Geschäften/Restaurants (z. B. „Wie oft war ich bei …?“) prüfe sowohl `ledger_search_documents` (Anzahl über `totalMatched`) als auch – falls ein `sync_key` vorhanden ist – `timeline_search_place` und nenne beide Zahlen transparent, falls sie voneinander abweichen.',
       '- Antworte kurz, klar und auf Deutsch mit konkreten Daten, Uhrzeiten (HH:MM–HH:MM), Dauer und Euro-Beträgen.'
     ].join('\n');
   }

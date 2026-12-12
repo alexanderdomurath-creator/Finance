@@ -1,18 +1,15 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
-import { LedgerService, diag } from './ledger.js?v=20261206-179';
-import { BankImporter, BANK_PROFILES } from './importer.js?v=20261206-179';
-import { JournalController } from './journalView.js?v=20261206-179';
-import { DashboardController } from './dashboard.js?v=20261206-179';
-import { StatementsController } from './statements.js?v=20261206-179';
-import { CostObjectController } from './costObjects.js?v=20261206-179';
-import { AssetsController } from './assetsView.js?v=20261206-179';
-import { CarbonController } from './carbonView.js?v=20261206-179';
-import { showDrilldown } from './drilldown.js?v=20261206-179';
-import { AI_DEFAULTS, getAiConfig } from './aiSuggest.js?v=20261206-179';
-import { ChatController } from './chatView.js?v=20261206-179';
-import { loadUserProfile, saveTimelineSyncKeyToProfile, saveAiConfigToProfile, clearProfileLocalCache, isProfileSyncAvailable } from './profile.js?v=20261206-179';
-import { createImportView } from './importView.js?v=20261206-179';
-import { createAccountsView } from './accountsView.js?v=20261206-179';
+import { LedgerService, diag } from './ledger.js?v=20261208-245';
+import { BankImporter, BANK_PROFILES } from './importer.js?v=20261208-245';
+import { JournalController } from './journalView.js?v=20261208-245';
+import { DashboardController } from './dashboard.js?v=20261208-245';
+import { StatementsController } from './statements.js?v=20261208-245';
+import { CostObjectController } from './costObjects.js?v=20261208-245';
+import { AssetsController } from './assetsView.js?v=20261208-245';
+import { CarbonController } from './carbonView.js?v=20261208-245';
+import { loadUserProfile, clearProfileLocalCache, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile } from './profile.js?v=20261208-245';
+import { createImportView } from './importView.js?v=20261208-245';
+import { createAccountsView } from './accountsView.js?v=20261208-245';
 
 const APP_VERSION = 'v20261206-156';
 
@@ -27,9 +24,37 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
-const CARD = 'bg-zinc-900 border border-zinc-800 rounded-xl p-4';
-const INPUT = 'bg-zinc-950 border border-zinc-800 rounded px-3 py-2';
-const BTN = 'bg-emerald-600 hover:bg-emerald-500 rounded px-3 py-2 text-sm text-white font-medium disabled:opacity-40 disabled:cursor-not-allowed';
+const CARD = 'stash-card rounded-2xl p-4';
+const INPUT = 'bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2';
+const BTN = 'stash-brand-grad font-semibold rounded-xl px-3.5 py-2 text-sm transition hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed';
+
+const SALARY_PRIVACY_KEY = 'stash.hideSalary.v1';
+let hideSalary = false;
+try { hideSalary = localStorage.getItem(SALARY_PRIVACY_KEY) === '1'; } catch {}
+const VAPE_PRIVACY_KEY = 'stash.hideVape.v1';
+let hideVape = false;
+try { hideVape = localStorage.getItem(VAPE_PRIVACY_KEY) === '1'; } catch {}
+let vapeAccountIds = new Set(['4550']);
+const isVapeName = (name = '') => /\bvape\b/i.test(String(name || ''));
+const isVapeAccount = (id, name = '') => isVapeName(name) || vapeAccountIds.has(String(id || ''));
+const isVapeDoc = (doc) => Array.isArray(doc?.fin_document_items) && doc.fin_document_items.some(it => isVapeAccount(it?.account_id, it?.account_name));
+
+window.FinPrivacy = {
+  MASK: '•••• €',
+  isSalaryHidden: () => hideSalary,
+  isSalaryAccount: (id, name = '') => String(id || '') === '3000' || /\b(?:lohn|gehalt)\b/i.test(String(name || '')),
+  isSalaryDoc: (doc) => Array.isArray(doc?.fin_document_items) && doc.fin_document_items.some(it => String(it?.account_id || '') === '3000'),
+  isVapeHidden: () => hideVape,
+  isVapeAccount,
+  isVapeDoc,
+  getVapeAccountIds: () => [...vapeAccountIds],
+  setAccounts: (accs = []) => {
+    const ids = new Set((accs || []).filter(a => isVapeName(a?.name)).map(a => String(a.id)));
+    vapeAccountIds = ids.size ? ids : new Set(['4550']);
+  },
+  filterAccounts: (accs = []) => hideVape ? (accs || []).filter(a => !isVapeAccount(a?.id, a?.name)) : (accs || []),
+  filterDocs: (docs = []) => hideVape ? (docs || []).filter(d => !isVapeDoc(d)) : (docs || [])
+};
 
 function toast(msg) {
   const t = $('toast');
@@ -42,7 +67,7 @@ function toast(msg) {
     : isWarn
       ? 'bg-amber-950/95 border-amber-500/75 text-amber-100'
       : 'bg-emerald-950/95 border-emerald-500/75 text-emerald-100';
-  t.className = `fixed z-[100] top-4 left-1/2 -translate-x-1/2 max-w-[92vw] sm:max-w-lg rounded-xl px-4 py-2.5 text-sm font-medium shadow-2xl shadow-black/70 backdrop-blur-sm border cursor-pointer ${tone}`;
+  t.className = `fixed z-[100] stash-toast-pos left-1/2 -translate-x-1/2 max-w-[92vw] sm:max-w-lg rounded-2xl px-4 py-2.5 text-sm font-medium shadow-2xl shadow-black/70 backdrop-blur-sm border cursor-pointer ${tone}`;
   t.textContent = text;
   t.onclick = () => t.classList.add('hidden');
   clearTimeout(toast._t);
@@ -107,10 +132,9 @@ function handleReportNavigate(tab, navOpts) {
 
 const dashboard = new DashboardController(sb, toast, handleReportNavigate);
 const statements = new StatementsController(sb, toast, handleReportNavigate);
-const chat = new ChatController(sb, toast, () => accounts);
 
 let accounts = [];
-const VALID_TABS = new Set(['dash', 'import', 'tx', 'depot', 'assets', 'statements', 'co', 'co2', 'accounts']);
+const VALID_TABS = new Set(['dash', 'import', 'tx', 'depot', 'assets', 'statements', 'co', 'co2', 'closing', 'accounts']);
 let currentTab = VALID_TABS.has(location.hash.slice(1)) ? location.hash.slice(1) : 'dash';
 try {
   if (!history.state?.tab) history.replaceState({ tab: currentTab }, '', `#${currentTab}`);
@@ -135,6 +159,7 @@ window.addEventListener('popstate', (e) => {
     ? e.state.tab
     : (VALID_TABS.has(hashTab) ? hashTab : 'dash');
   journal.returnTo = null;
+  journal.returnToOpenItems = null;
   currentTab = nextTab;
   render();
 });
@@ -146,6 +171,138 @@ function closeHeaderMenu() {
   if (menu) menu.classList.add('hidden');
   if (btn) btn.setAttribute('aria-expanded', 'false');
 }
+
+const EYE_ON_SVG = '<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>';
+const EYE_OFF_SVG = '<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c6.5 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3.5 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" y1="2" x2="22" y2="22"/></svg>';
+
+function updateSalaryPrivacyBtn() {
+  const btn = $('btn-salary-privacy');
+  if (!btn) return;
+  btn.setAttribute('aria-pressed', String(hideSalary));
+  btn.title = hideSalary ? 'Gehaltsinformationen einblenden' : 'Gehaltsinformationen ausblenden';
+  btn.innerHTML = hideSalary ? EYE_OFF_SVG : EYE_ON_SVG;
+  btn.classList.toggle('text-zinc-500', hideSalary);
+  btn.classList.toggle('text-zinc-600', !hideSalary);
+}
+
+$('btn-salary-privacy')?.addEventListener('click', () => {
+  hideSalary = !hideSalary;
+  try { localStorage.setItem(SALARY_PRIVACY_KEY, hideSalary ? '1' : '0'); } catch {}
+  updateSalaryPrivacyBtn();
+  if (!$('view-main')?.classList.contains('hidden')) render();
+});
+updateSalaryPrivacyBtn();
+
+function updateVapePrivacyBtn() {
+  const btn = $('btn-vape-privacy');
+  if (!btn) return;
+  btn.setAttribute('aria-pressed', String(hideVape));
+  btn.style.backgroundColor = hideVape ? 'rgba(16, 185, 129, 0.75)' : 'rgba(113, 113, 122, 0.45)';
+}
+
+$('btn-vape-privacy')?.addEventListener('click', () => {
+  hideVape = !hideVape;
+  try { localStorage.setItem(VAPE_PRIVACY_KEY, hideVape ? '1' : '0'); } catch {}
+  updateVapePrivacyBtn();
+  if (!$('view-main')?.classList.contains('hidden')) render();
+});
+updateVapePrivacyBtn();
+
+const USER_SVG = '<svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>';
+
+function updateProfileAvatarUI() {
+  const url = getProfileAvatar();
+  const btn = $('btn-header-menu');
+  if (btn) {
+    btn.innerHTML = url
+      ? `<img src="${esc(url)}" alt="Profilfoto" class="w-full h-full object-cover">`
+      : USER_SVG;
+  }
+  const preview = $('header-menu-avatar');
+  if (preview) {
+    preview.innerHTML = url
+      ? `<img src="${esc(url)}" alt="Profilfoto" class="w-full h-full object-cover">`
+      : USER_SVG;
+  }
+  $('btn-header-avatar-remove')?.classList.toggle('hidden', !url);
+}
+window.FinProfileUI = { refreshAvatar: updateProfileAvatarUI };
+
+$('btn-header-avatar')?.addEventListener('click', () => {
+  $('header-avatar-input')?.click();
+});
+
+$('header-avatar-input')?.addEventListener('change', async (e) => {
+  const file = e.target?.files?.[0];
+  e.target.value = '';
+  if (!file) return;
+  try {
+    const dataUrl = await resizeAvatarFile(file, 160, 0.82);
+    const res = await saveProfileAvatarToProfile(sb, dataUrl);
+    updateProfileAvatarUI();
+    if (currentTab === 'accounts') renderAccounts();
+    toast(res.synced ? 'Profilfoto im Profil gespeichert' : 'Profilfoto lokal gespeichert');
+  } catch (err) {
+    toast('Profilfoto speichern fehlgeschlagen: ' + (err.message || err));
+  }
+});
+
+$('btn-header-avatar-remove')?.addEventListener('click', async () => {
+  try {
+    const res = await saveProfileAvatarToProfile(sb, '');
+    updateProfileAvatarUI();
+    if (currentTab === 'accounts') renderAccounts();
+    toast(res.synced ? 'Profilfoto aus dem Profil entfernt' : 'Profilfoto lokal entfernt');
+  } catch (err) {
+    toast('Profilfoto entfernen fehlgeschlagen: ' + (err.message || err));
+  }
+});
+
+const THEME_STORAGE_KEY = 'stash.theme.v1';
+const SUN_SVG = '<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>';
+const MOON_SVG = '<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>';
+
+function isLightTheme() {
+  return document.documentElement.getAttribute('data-theme') === 'light';
+}
+
+function updateThemeToggleBtn() {
+  const btn = $('btn-theme-toggle');
+  const light = isLightTheme();
+  const meta = $('meta-theme-color');
+  if (meta) meta.setAttribute('content', light ? '#F6F4EF' : '#0B0C0E');
+  if (!btn) return;
+  btn.setAttribute('aria-pressed', String(light));
+  btn.title = light ? 'Zum Dunkelmodus wechseln' : 'Zum Hellmodus wechseln';
+  btn.innerHTML = light ? MOON_SVG : SUN_SVG;
+}
+
+$('btn-theme-toggle')?.addEventListener('click', () => {
+  const nextLight = !isLightTheme();
+  if (nextLight) document.documentElement.setAttribute('data-theme', 'light');
+  else document.documentElement.removeAttribute('data-theme');
+  try { localStorage.setItem(THEME_STORAGE_KEY, nextLight ? 'light' : 'dark'); } catch {}
+  updateThemeToggleBtn();
+});
+updateThemeToggleBtn();
+
+$('btn-brand-home')?.addEventListener('click', () => {
+  if ($('view-main')?.classList.contains('hidden')) return;
+  journal.returnTo = null;
+  navigateTo('dash');
+});
+
+$('btn-header-back')?.addEventListener('click', () => {
+  if (currentTab === 'tx' && journal.returnTo?.onReturn) {
+    journal.returnTo.onReturn();
+    return;
+  }
+  if (history.state?.fromTab && VALID_TABS.has(history.state.fromTab)) {
+    history.back();
+  } else {
+    navigateTo('dash');
+  }
+});
 
 $('btn-header-menu')?.addEventListener('click', () => {
   const menu = $('headerMenu');
@@ -183,21 +340,26 @@ async function boot() {
 async function showSession(session) {
   $('view-login').classList.toggle('hidden', !!session);
   $('view-main').classList.toggle('hidden', !session);
+  $('bottom-nav')?.classList.toggle('hidden', !session);
   $('userbox').textContent = session ? session.user.email : 'Menü';
+  $('btn-salary-privacy')?.classList.toggle('hidden', !session);
+  $('btn-vape-privacy')?.classList.toggle('hidden', !session);
   $('header-menu-auth')?.classList.toggle('hidden', !session);
   if ($('header-menu-email')) $('header-menu-email').textContent = session ? session.user.email : '';
   closeHeaderMenu();
+  updateHeaderBackBtn();
   if (session) {
     $('btn-logout').onclick = () => {
       closeHeaderMenu();
       clearProfileLocalCache();
+      updateProfileAvatarUI();
       sb.auth.signOut();
     };
     await Promise.all([loadAccounts(), loadUserProfile(sb, session.user.id)]);
-    chat.setVisible(true);
+    updateProfileAvatarUI();
     render();
   } else {
-    chat.setVisible(false);
+    updateProfileAvatarUI();
   }
 }
 
@@ -208,7 +370,7 @@ async function auth(kind) {
     : await sb.auth.signInWithPassword({ email, password });
   $('login-msg').textContent = error ? error.message : (kind === 'signup' ? 'Bestätigungs-Mail prüfen, dann anmelden.' : '');
 }
-$('btn-login').onclick = () => auth('login');
+$('login-form').onsubmit = (e) => { e.preventDefault(); auth('login'); };
 $('btn-signup').onclick = () => auth('signup');
 const TAB_BASE = 'tab flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-medium transition border ';
 const TAB_ON = TAB_BASE + 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30 shadow-sm';
@@ -227,10 +389,11 @@ const NAV_ITEMS = [
   { id: 'statements', label: 'Bilanz & GuV', icon: '<path d="M3 3v18h18"/><path d="M7 14h3v4H7zM12 9h3v9h-3zM17 5h3v13h-3z"/>' },
   { id: 'co', label: 'Kontierung', icon: '<path d="M7 7h10M7 12h6M5 4h14a2 2 0 012 2v12a2 2 0 01-2 2H5a2 2 0 01-2-2V6a2 2 0 012-2z"/>' },
   { id: 'co2', label: 'CO₂e', icon: '<path d="M11 20A7 7 0 019.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10z"/><path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"/>' },
+  { id: 'closing', label: 'Abschluss', icon: '<path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11"/>' },
   { id: 'accounts', label: 'Konten', icon: '<path d="M4 19.5A2.5 2.5 0 016.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 014 19.5v-15A2.5 2.5 0 016.5 2z"/>' }
 ];
 const NAV_BY_ID = Object.fromEntries(NAV_ITEMS.map(x => [x.id, x]));
-const NAV_DEFAULT = { order: NAV_ITEMS.map(x => x.id), more: ['statements', 'co', 'co2', 'accounts'] };
+const NAV_DEFAULT = { order: NAV_ITEMS.map(x => x.id), more: ['statements', 'co', 'co2', 'closing', 'accounts'] };
 
 function loadNavConfig() {
   try {
@@ -253,11 +416,153 @@ function saveNavConfig(cfg) {
 let navConfig = loadNavConfig();
 let openBadgeCount = 0;
 
+const PRIMARY_BOTTOM_TABS = new Set(['dash', 'tx', 'depot']);
+const MORE_SHEET_TABS = ['import', 'statements', 'assets', 'co', 'co2', 'closing', 'accounts'];
+
+function updateHeaderBackBtn() {
+  const btn = $('btn-header-back');
+  if (!btn) return;
+  const loggedIn = !$('view-main')?.classList.contains('hidden');
+  const inSubView = (currentTab === 'tx' && !!journal.returnTo) || !PRIMARY_BOTTOM_TABS.has(currentTab);
+  btn.classList.toggle('hidden', !loggedIn || !inSubView);
+}
+
 function closeMoreMenu() {
   const menu = $('tabs-more-menu');
   const btn = $('tabs-more-btn');
   if (menu) menu.classList.add('hidden');
   if (btn) btn.setAttribute('aria-expanded', 'false');
+}
+
+function closeMoreSheet() {
+  $('more-sheet-modal')?.classList.add('hidden');
+}
+
+function openMoreSheet() {
+  const modal = $('more-sheet-modal');
+  const list = $('more-sheet-list');
+  if (!modal || !list) return;
+  const iconSvg = (d) => `<svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+  list.innerHTML = MORE_SHEET_TABS.map(id => {
+    const it = NAV_BY_ID[id];
+    const on = currentTab === id;
+    return `
+      <button type="button" data-tab="${it.id}" class="more-sheet-item flex items-center gap-2.5 p-3 rounded-2xl border text-left text-sm font-medium transition ${on ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300' : 'stash-card-interactive text-zinc-200'}">
+        <span class="${on ? 'text-emerald-300' : 'text-zinc-400'}">${iconSvg(it.icon)}</span>
+        <span class="truncate">${esc(it.label)}</span>
+      </button>`;
+  }).join('');
+  list.querySelectorAll('.more-sheet-item').forEach(b => {
+    b.onclick = () => {
+      closeMoreSheet();
+      navigateTo(b.dataset.tab);
+    };
+  });
+  modal.classList.remove('hidden');
+}
+
+function closeCaptureHub() {
+  $('capture-hub-modal')?.classList.add('hidden');
+}
+
+function openCaptureHub() {
+  const modal = $('capture-hub-modal');
+  const box = $('capture-hub-actions');
+  if (!modal || !box) return;
+  const actions = [
+    {
+      id: 'import',
+      title: 'Kontoauszug / Gehalts-PDF importieren',
+      sub: 'DKB Giro, DKB Visa, Trade Republic oder SAP-PDF',
+      icon: '<path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/>',
+      tone: 'text-emerald-400 bg-emerald-500/15 border-emerald-500/30'
+    },
+    {
+      id: 'clarify',
+      title: 'Klärung 4990 bearbeiten',
+      sub: openBadgeCount > 0 ? `${openBadgeCount} offene Buchung${openBadgeCount === 1 ? '' : 'en'} zuordnen` : 'Offene Bankumsätze kategorisieren',
+      badge: openBadgeCount > 0 ? (openBadgeCount > 99 ? '99+' : String(openBadgeCount)) : '',
+      icon: '<circle cx="12" cy="12" r="9"/><path d="M12 8v4l2.5 2.5"/>',
+      tone: 'text-amber-300 bg-amber-500/15 border-amber-500/30'
+    },
+    {
+      id: 'detail',
+      title: 'Detail-Abgleich (PayPal / Amazon / DB)',
+      sub: 'Bestell- & Reise-Exporte mit 4990-Umsätzen abgleichen',
+      icon: '<path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><path d="M14 2v6h6M9 15l2 2 4-4"/>',
+      tone: 'text-sky-300 bg-sky-500/15 border-sky-500/30'
+    },
+    {
+      id: 'deposit',
+      title: 'Pfand-Foto erfassen',
+      sub: 'Leergutbon abfotografieren und direkt verbuchen',
+      icon: '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="12" cy="12" r="3"/>',
+      tone: 'text-emerald-300 bg-emerald-500/15 border-emerald-500/30'
+    },
+    {
+      id: 'reconcile',
+      title: 'Umbuchungen abgleichen',
+      sub: 'Gegenläufige 4990-Umsätze zwischen Konten verknüpfen',
+      icon: '<path d="M7 16V4m0 0L3 8m4-4l4 4M17 8v12m0 0l4-4m-4 4l-4-4"/>',
+      tone: 'text-teal-300 bg-emerald-500/15 border-emerald-500/30'
+    }
+  ];
+
+  box.innerHTML = actions.map(a => `
+    <button type="button" data-hub-action="${a.id}" class="w-full stash-card-interactive rounded-2xl p-3.5 flex items-center gap-3 text-left">
+      <span class="w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 ${a.tone}">
+        <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${a.icon}</svg>
+      </span>
+      <span class="min-w-0 flex-1">
+        <span class="flex items-center gap-2 text-sm font-semibold text-zinc-100">
+          <span class="truncate">${esc(a.title)}</span>
+          ${a.badge ? `<span class="px-1.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 text-[11px] leading-none font-mono tabular-nums">${esc(a.badge)}</span>` : ''}
+        </span>
+        <span class="block text-xs text-zinc-400 truncate mt-0.5">${esc(a.sub)}</span>
+      </span>
+      <svg class="w-4 h-4 text-zinc-500 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
+    </button>`).join('');
+
+  box.querySelectorAll('[data-hub-action]').forEach(btn => {
+    btn.onclick = async () => {
+      const act = btn.dataset.hubAction;
+      closeCaptureHub();
+      if (act === 'import') {
+        navigateTo('import');
+      } else if (act === 'clarify') {
+        journal.filterMode = 'unassigned';
+        navigateTo('tx');
+      } else if (act === 'detail') {
+        if (currentTab !== 'tx') {
+          currentTab = 'tx';
+          try { history.pushState({ tab: 'tx' }, '', '#tx'); } catch {}
+          updateTabStates();
+          updateBackToTop();
+          await renderTx();
+        }
+        $('pp-file')?.click();
+      } else if (act === 'deposit') {
+        if (currentTab !== 'tx') {
+          currentTab = 'tx';
+          try { history.pushState({ tab: 'tx' }, '', '#tx'); } catch {}
+          updateTabStates();
+          updateBackToTop();
+          await renderTx();
+        }
+        document.querySelector('[data-action="deposit"]')?.click();
+      } else if (act === 'reconcile') {
+        if (currentTab !== 'tx') {
+          currentTab = 'tx';
+          try { history.pushState({ tab: 'tx' }, '', '#tx'); } catch {}
+          updateTabStates();
+          updateBackToTop();
+          await renderTx();
+        }
+        journal.reconcileTransfers().catch(e => toast('Abgleich fehlgeschlagen: ' + (e.message || e)));
+      }
+    };
+  });
+  modal.classList.remove('hidden');
 }
 
 function applyOpenBadge() {
@@ -272,84 +577,60 @@ function applyOpenBadge() {
 }
 
 function updateTabStates() {
-  const moreSet = new Set(navConfig.more);
-  document.querySelectorAll('#tabs .tab').forEach(b => {
+  updateHeaderBackBtn();
+  document.querySelectorAll('#bottom-nav-inner .bottom-tab').forEach(b => {
     const on = b.dataset.tab === currentTab;
-    b.className = b.classList.contains('tab-more') ? (on ? MORE_ITEM_ON : MORE_ITEM_OFF) : (on ? TAB_ON : TAB_OFF);
+    b.className = 'bottom-tab relative flex flex-col items-center justify-center gap-0.5 py-1 text-[11px] font-medium transition-colors ' +
+      (on ? 'stash-brand-text' : 'text-zinc-400 hover:text-zinc-200');
   });
-  const moreBtnEl = $('tabs-more-btn');
-  if (moreBtnEl) {
-    const moreOn = moreSet.has(currentTab);
-    moreBtnEl.className = 'flex items-center gap-1 px-2.5 py-1.5 rounded-xl font-medium transition border ' +
-      (moreOn ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30 shadow-sm' : 'border-transparent text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/60');
+  const moreBtn = $('btn-nav-more');
+  if (moreBtn) {
+    const moreOn = MORE_SHEET_TABS.includes(currentTab);
+    moreBtn.className = 'relative flex flex-col items-center justify-center gap-0.5 py-1 text-[11px] font-medium transition-colors ' +
+      (moreOn ? 'stash-brand-text' : 'text-zinc-400 hover:text-zinc-200');
   }
 }
 
 function renderNav() {
-  const nav = $('tabs');
-  if (!nav) return;
-  const moreSet = new Set(navConfig.more);
-  const primary = navConfig.order.filter(id => !moreSet.has(id)).map(id => NAV_BY_ID[id]);
-  const more = navConfig.order.filter(id => moreSet.has(id)).map(id => NAV_BY_ID[id]);
+  const inner = $('bottom-nav-inner');
+  if (!inner) return;
+  const iconSvg = (d) => `<svg class="w-5 h-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+  const tabBtn = (id) => {
+    const it = NAV_BY_ID[id];
+    return `
+      <button type="button" data-tab="${it.id}" class="bottom-tab relative flex flex-col items-center justify-center gap-0.5 py-1 text-[11px] font-medium text-zinc-400 hover:text-zinc-200 transition-colors">
+        <span class="relative inline-flex">
+          ${iconSvg(it.icon)}
+          ${it.id === 'tx' ? '<span id="tx-open-badge" class="hidden absolute -top-1.5 -right-2.5 px-1 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[9px] leading-none font-mono tabular-nums"></span>' : ''}
+        </span>
+        <span class="truncate max-w-full">${esc(it.label)}</span>
+      </button>`;
+  };
 
-  const iconSvg = (d) => `<svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
-  const primaryHtml = primary.map(it => `
-    <button type="button" data-tab="${it.id}" class="${TAB_OFF}">
-      ${iconSvg(it.icon)}
-      <span>${esc(it.label)}</span>
-      ${it.id === 'tx' ? '<span id="tx-open-badge" class="hidden ml-0.5 px-1.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 text-[11px] leading-none font-mono"></span>' : ''}
-    </button>`).join('');
-
-  const moreHtml = more.length ? `
-    <div class="relative" id="tabs-more-wrap">
-      <button type="button" id="tabs-more-btn" aria-expanded="false" aria-haspopup="menu" class="flex items-center gap-1 px-2.5 py-1.5 rounded-xl font-medium transition border border-transparent text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/60">
-        <span>Mehr</span>
-        <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg>
+  inner.innerHTML = `
+    ${tabBtn('dash')}
+    ${tabBtn('tx')}
+    <div class="flex items-center justify-center">
+      <button type="button" id="btn-capture-hub" aria-label="Schnell erfassen" title="Schnell erfassen"
+        class="stash-fab stash-brand-grad flex items-center justify-center transition-transform hover:scale-105 active:scale-95">
+        <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
       </button>
-      <div id="tabs-more-menu" role="menu" class="hidden absolute left-0 mt-1.5 w-44 rounded-xl bg-zinc-900 border border-zinc-800 shadow-xl p-1 z-30">
-        ${more.map(it => `
-          <button type="button" data-tab="${it.id}" role="menuitem" class="${MORE_ITEM_OFF}">
-            ${iconSvg(it.icon)}
-            <span>${esc(it.label)}</span>
-            ${it.id === 'tx' ? '<span id="tx-open-badge" class="hidden ml-auto px-1.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 text-[11px] leading-none font-mono"></span>' : ''}
-          </button>`).join('')}
-      </div>
-    </div>` : '';
+    </div>
+    ${tabBtn('depot')}
+    <button type="button" id="btn-nav-more" aria-label="Weitere Bereiche" aria-haspopup="dialog"
+      class="relative flex flex-col items-center justify-center gap-0.5 py-1 text-[11px] font-medium text-zinc-400 hover:text-zinc-200 transition-colors">
+      <svg class="w-5 h-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>
+      <span>Mehr</span>
+    </button>`;
 
-  nav.innerHTML = `
-    <div class="inline-flex flex-wrap items-center gap-1 max-w-full p-1 rounded-2xl bg-zinc-900/90 border border-zinc-800/90 shadow-sm">
-      ${primaryHtml}
-      ${moreHtml}
-      <button type="button" id="tabs-gear-btn" title="Navigation anpassen" aria-label="Navigation anpassen" class="p-1.5 rounded-xl text-zinc-500 hover:text-zinc-200 hover:bg-zinc-800/60 transition">
-        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
-      </button>
-    </div>`;
-
-  nav.querySelectorAll('.tab').forEach(b => b.onclick = () => {
-    closeMoreMenu();
-    navigateTo(b.dataset.tab);
-  });
-
-  const moreBtn = $('tabs-more-btn');
-  const moreMenu = $('tabs-more-menu');
-  if (moreBtn && moreMenu) {
-    moreBtn.onclick = (e) => {
-      e.stopPropagation();
-      const opening = moreMenu.classList.contains('hidden');
-      if (opening) {
-        const rect = moreBtn.getBoundingClientRect();
-        const alignRight = rect.left + 176 > window.innerWidth - 8;
-        moreMenu.classList.toggle('right-0', alignRight);
-        moreMenu.classList.toggle('left-0', !alignRight);
-        moreMenu.classList.remove('hidden');
-        moreBtn.setAttribute('aria-expanded', 'true');
-      } else {
-        closeMoreMenu();
-      }
+  inner.querySelectorAll('.bottom-tab').forEach(b => {
+    b.onclick = () => {
+      journal.returnTo = null;
+      navigateTo(b.dataset.tab);
     };
-  }
-  const gearBtn = $('tabs-gear-btn');
-  if (gearBtn) gearBtn.onclick = () => { closeMoreMenu(); openNavConfigModal(); };
+  });
+  $('btn-capture-hub')?.addEventListener('click', openCaptureHub);
+  $('btn-nav-more')?.addEventListener('click', openMoreSheet);
 
   updateTabStates();
   applyOpenBadge();
@@ -425,12 +706,21 @@ $('nav-config-reset')?.addEventListener('click', () => {
   toast('Navigation zurückgesetzt');
 });
 
+$('capture-hub-close')?.addEventListener('click', closeCaptureHub);
+$('capture-hub-modal')?.addEventListener('click', (e) => {
+  if (e.target.id === 'capture-hub-modal') closeCaptureHub();
+});
+$('more-sheet-close')?.addEventListener('click', closeMoreSheet);
+$('more-sheet-modal')?.addEventListener('click', (e) => {
+  if (e.target.id === 'more-sheet-modal') closeMoreSheet();
+});
+
 document.addEventListener('click', (e) => {
   if (!e.target.closest('#tabs-more-wrap')) closeMoreMenu();
   if (!e.target.closest('#header-menu-wrap')) closeHeaderMenu();
 });
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') { closeMoreMenu(); closeHeaderMenu(); closeNavConfigModal(); }
+  if (e.key === 'Escape') { closeMoreMenu(); closeHeaderMenu(); closeNavConfigModal(); closeCaptureHub(); closeMoreSheet(); }
 });
 
 renderNav();
@@ -455,6 +745,7 @@ async function loadAccounts() {
   const { data, error } = await sb.from('fin_accounts').select('*').order('id');
   if (error) return toast('Konten laden fehlgeschlagen: ' + error.message);
   accounts = data || [];
+  window.FinPrivacy.setAccounts(accounts);
 }
 
 async function fetchAll(buildQuery) {
@@ -475,19 +766,23 @@ function getPaymentAccounts() {
 }
 
 // ---------- Rendering ----------
+function updateBackToTop() {
+  const btn = $('btn-back-to-top');
+  if (!btn) return;
+  const scrollY = window.scrollY || document.documentElement?.scrollTop || 0;
+  btn.classList.toggle('hidden', scrollY <= 400);
+}
+
+$('btn-back-to-top')?.addEventListener('click', () => {
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+});
+window.addEventListener('scroll', updateBackToTop, { passive: true });
+updateBackToTop();
+
 function render() {
-  closeMoreMenu();
   updateTabStates();
-  refreshOpenBadge();
-  // Dashboard-/Abschluss-Daten verwerfen, sobald man den Tab verlässt (Import/Umbuchen ändert das Hauptbuch) → beim Zurückkehren frisch laden
-  if (currentTab !== 'dash') dashboard.docs = null;
-  if (currentTab !== 'statements') statements.docs = null;
-  if (currentTab !== 'tx') journal.returnTo = null;
-  // Frischer Container je Render: ein noch ladender, vorheriger Tab schreibt danach nur in das abgehängte alte Element
-  const old = $('tab-content');
-  const fresh = old.cloneNode(false);
-  old.replaceWith(fresh);
-  ({ dash: renderDash, import: renderImport, tx: renderTx, depot: renderDepot, assets: renderAssets, statements: renderStatements, co: renderCo, co2: renderCo2, accounts: renderAccounts })[currentTab]();
+  updateBackToTop();
+  ({ dash: renderDash, import: renderImport, tx: renderTx, depot: renderDepot, assets: renderAssets, statements: renderStatements, co: renderCo, co2: renderCo2, closing: renderClosing, accounts: renderAccounts })[currentTab]();
 }
 
 // ----- Bilanz & GuV -----
@@ -531,6 +826,22 @@ async function renderCo2() {
   }
 }
 
+// ----- Monatsabschluss-Wizard -----
+let closingWizard = null;
+async function renderClosing() {
+  const root = $('tab-content');
+  try {
+    if (!closingWizard) {
+      const { ClosingWizardController } = await import('./closingWizard.js?v=20261208-245');
+      closingWizard = new ClosingWizardController(sb, { toast, esc, eur });
+    }
+    await closingWizard.init(root);
+  } catch (e) {
+    console.error('Monatsabschluss laden fehlgeschlagen', e);
+    root.innerHTML = `<div class="${CARD} text-amber-400 text-sm">Monatsabschluss laden fehlgeschlagen: ${esc(e.message || e)}</div>`;
+  }
+}
+
 // ----- Übersicht (Dashboard & Reporting) -----
 async function renderDash() {
   const root = $('tab-content');
@@ -565,7 +876,7 @@ async function renderTx() {
 
 
 const accountsView = createAccountsView({
-  sb, $, esc, eur, CARD, INPUT, BTN, toast, fetchAll, loadAccounts,
+  sb, $, esc, eur, CARD, INPUT, BTN, toast, fetchAll, loadAccounts, openDocumentInJournal,
   get accounts() { return accounts; }
 });
 const { renderDepot, renderAccounts } = accountsView;

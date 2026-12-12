@@ -1,11 +1,11 @@
 // statements.js – Vollständige Bilanz & GuV für Stash (liest nur, bucht nichts). Rechenlogik: report.js (window.FinReport).
-import { showDrilldown } from './drilldown.js?v=20261206-178';
+import { showDrilldown } from './drilldown.js?v=20261208-245';
 const R = window.FinReport;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
 const dateDe = d => String(d || '').split('-').reverse().join('.');
 const CARD = 'bg-zinc-900 border border-zinc-800 rounded-xl p-4';
-const SEG_ON = 'bg-emerald-600 text-white', SEG_OFF = 'text-zinc-400 hover:text-white';
+const SEG_ON = 'stash-brand-grad font-semibold', SEG_OFF = 'text-zinc-400 hover:text-zinc-200';
 const KINDS = [['month', 'Monat'], ['quarter', 'Quartal'], ['year', 'Jahr'], ['all', 'Gesamt']];
 const VIEWS = [['both', 'Bilanz & GuV'], ['balance', 'Nur Bilanz'], ['pnl', 'Nur GuV']];
 
@@ -85,18 +85,21 @@ export class StatementsController {
         ${hasPrev ? '<span class="text-right w-24 hidden sm:block">Vorperiode</span><span class="text-right w-24 hidden md:block">Δ</span>' : ''}
       </div>` : '';
 
+    const hideSal = !!window.FinPrivacy?.isSalaryHidden();
+    const mask = window.FinPrivacy?.MASK || '•••• €';
     const rowsHtml = groups.map(g => {
       const prevSum = hasPrev ? g.children.reduce((s, c) => s + (prevMap.get(c.id) || 0), 0) : null;
       const multi = g.children.length > 1 || g.children[0]?.id !== g.id;
       if (!multi) {
         const c = g.children[0];
         const prev = hasPrev ? (prevMap.get(c.id) || 0) : null;
+        const isSal = hideSal && window.FinPrivacy?.isSalaryAccount(c.id, c.name);
         return `
           <button type="button" data-acc-id="${esc(c.id)}" data-credit="${creditNature ? '1' : '0'}"
             class="w-full text-left grid ${hasPrev ? 'grid-cols-[1fr_auto_auto_auto]' : 'grid-cols-[1fr_auto]'} gap-3 items-center py-1.5 px-1.5 -mx-1.5 rounded hover:bg-zinc-800/50 transition text-sm">
             <span class="truncate text-zinc-200"><span class="font-mono text-xs text-zinc-500 mr-1.5">${esc(c.id)}</span>${esc(c.name)}</span>
-            <span class="font-mono tabular-nums text-right w-24 text-zinc-100">${esc(eur(c.amount))}</span>
-            ${hasPrev ? `<span class="font-mono tabular-nums text-right w-24 text-zinc-400 hidden sm:block">${esc(eur(prev))}</span><span class="font-mono tabular-nums text-right w-24 hidden md:block">${deltaHtml(c.amount, prev, opts.invertDelta)}</span>` : ''}
+            <span class="font-mono tabular-nums text-right w-24 text-zinc-100">${esc(isSal ? mask : eur(c.amount))}</span>
+            ${hasPrev ? `<span class="font-mono tabular-nums text-right w-24 text-zinc-400 hidden sm:block">${esc(isSal ? mask : eur(prev))}</span><span class="font-mono tabular-nums text-right w-24 hidden md:block">${isSal ? '–' : deltaHtml(c.amount, prev, opts.invertDelta)}</span>` : ''}
           </button>`;
       }
       const childrenHtml = g.children.map(c => {
@@ -154,14 +157,16 @@ export class StatementsController {
   }
 
   render() {
-    const minDate = this.docs.reduce((m, d) => (!m || d.posting_date < m ? d.posting_date : m), null);
+    const docs = window.FinPrivacy?.filterDocs ? window.FinPrivacy.filterDocs(this.docs || []) : (this.docs || []);
+    const accounts = window.FinPrivacy?.filterAccounts ? window.FinPrivacy.filterAccounts(this.accounts || []) : (this.accounts || []);
+    const minDate = docs.reduce((m, d) => (!m || d.posting_date < m ? d.posting_date : m), null);
     const range = R.periodRange(this.kind, this.anchor, minDate);
     const prevRange = R.previousRange(range);
-    const pnl = R.incomeStatement(this.docs, this.accounts, range);
-    const prevPnl = prevRange ? R.incomeStatement(this.docs, this.accounts, prevRange) : null;
+    const pnl = R.incomeStatement(docs, accounts, range);
+    const prevPnl = prevRange ? R.incomeStatement(docs, accounts, prevRange) : null;
     const realParam = this.includeRealAssets ? this.realAssets : null;
-    const bs = R.balanceSheet(this.docs, this.accounts, range.to, realParam);
-    const prevBs = prevRange ? R.balanceSheet(this.docs, this.accounts, prevRange.to, realParam) : null;
+    const bs = R.balanceSheet(docs, accounts, range.to, realParam);
+    const prevBs = prevRange ? R.balanceSheet(docs, accounts, prevRange.to, realParam) : null;
 
     const prevIncMap = prevPnl ? new Map(prevPnl.incomeRows.map(r => [r.id, r.amount])) : null;
     const prevExpMap = prevPnl ? new Map(prevPnl.expenseRows.map(r => [r.id, r.amount])) : null;
@@ -246,7 +251,7 @@ export class StatementsController {
                 </div>
                 ${bs.revaluationReserve ? `
                   <div class="flex items-center justify-between py-1 text-zinc-400 text-xs">
-                    <span>Sachwert-Bewertungsdifferenz (Nebenbuch vs. 14xx)</span>
+                    <span>Sachwert-Bewertungsdifferenz (Nebenbuch vs. 15xx)</span>
                     <span class="font-mono tabular-nums">${esc(eur(bs.revaluationReserve))}</span>
                   </div>` : ''}
               </div>
@@ -335,7 +340,7 @@ export class StatementsController {
     const clrBtn = this.el.querySelector('#stmt-open-4990');
     if (clrBtn) clrBtn.onclick = () => this.onNavigate('tx', { filter: 'open' });
 
-    const accMap = R.accountMap(this.accounts);
+    const accMap = R.accountMap(accounts);
     this.el.querySelectorAll('[data-acc-id]').forEach(b => {
       b.onclick = () => {
         const id = b.dataset.accId;

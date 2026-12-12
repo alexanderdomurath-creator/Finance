@@ -1,6 +1,6 @@
 // journalDetailMatcher.js – Detail-Export-Abgleich (PayPal, Amazon, Myprotein, DB, Booking.com) & Sammelbuchung
-import { decodeFileSmart } from './importer.js?v=20261206-169';
-import { makePicker } from './picker.js?v=20261206-171';
+import { decodeFileSmart } from './importer.js?v=20261208-245';
+import { makePicker } from './picker.js?v=20261208-245';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -81,7 +81,7 @@ export function renderDetailPanel(ctx) {
       </div>
       <div class="flex items-center gap-3 shrink-0">
         <span class="font-mono text-sm ${displayAmt >= 0 ? 'text-emerald-400' : 'text-zinc-100'}">${eur(displayAmt)}</span>
-        <button type="button" data-code="${esc(p.code)}" data-date="${esc(p.date)}" class="pp-split text-xs bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-1.5 rounded-lg">Aufteilen</button>
+        <button type="button" data-code="${esc(p.code)}" data-date="${esc(p.date)}" class="pp-split text-xs stash-brand-grad font-semibold px-3 py-1.5 rounded-lg transition hover:opacity-90">Aufteilen</button>
       </div>
     </div>`;
   }).join('');
@@ -102,7 +102,10 @@ export function renderDetailPanel(ctx) {
     ${withCo ? ctx.newCoFormHtml('pp-new-co') : ''}
     <div class="flex flex-wrap items-center justify-between gap-2">
       <span id="pp-batch-hint" class="text-[11px] text-zinc-400"></span>
-      <button type="button" id="pp-batch-apply" class="text-xs bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-medium px-3 py-1.5 rounded-lg" disabled>Ausgewählte buchen (0)</button>
+      <div class="flex flex-wrap items-center gap-2">
+        <button type="button" id="pp-batch-enrich" class="text-xs bg-zinc-800 hover:bg-zinc-700 text-amber-300 border border-amber-500/30 font-medium disabled:opacity-40 disabled:cursor-not-allowed px-3 py-1.5 rounded-xl transition" disabled title="Übernimmt die Artikelnamen als Belegtext direkt auf das Klärungskonto 4990, ohne schon ein Zielkonto zu buchen">Artikelnamen auf 4990 übernehmen (0)</button>
+        <button type="button" id="pp-batch-apply" class="text-xs stash-brand-grad font-semibold disabled:opacity-40 disabled:cursor-not-allowed px-3 py-1.5 rounded-xl transition hover:opacity-90" disabled>Ausgewählte buchen (0)</button>
+      </div>
     </div>
     <div id="pp-progress" class="hidden space-y-1">
       <div class="flex justify-between text-[11px] text-zinc-400">
@@ -175,6 +178,7 @@ export function mountDetailBatchBar(ctx) {
   const selectAllEl = bar.querySelector('#pp-select-all');
   const selectLbl = bar.querySelector('#pp-select-label');
   const hintEl = bar.querySelector('#pp-batch-hint');
+  const enrichBtn = bar.querySelector('#pp-batch-enrich');
   const applyBtn = bar.querySelector('#pp-batch-apply');
   const eur = n => `${n >= 0 ? '+' : ''}${n.toFixed(2).replace('.', ',')} €`;
 
@@ -216,6 +220,10 @@ export function mountDetailBatchBar(ctx) {
       }
     }
 
+    if (enrichBtn) {
+      enrichBtn.textContent = ctx.ppBatch.busy ? 'Übernehme…' : `Artikelnamen auf 4990 übernehmen (${n})`;
+      enrichBtn.disabled = ctx.ppBatch.busy || n === 0;
+    }
     if (applyBtn) {
       applyBtn.textContent = ctx.ppBatch.busy ? 'Buche…' : `Ausgewählte buchen (${n})`;
       applyBtn.disabled = ctx.ppBatch.busy || n === 0 || (!ctx.ppBatch.accountId && missingRule > 0);
@@ -248,6 +256,14 @@ export function mountDetailBatchBar(ctx) {
     updateUi();
   }));
 
+  enrichBtn?.addEventListener('click', () => {
+    applyDetailBatch(ctx, suggestFor, { enrichOnly: true }).catch(e => {
+      ctx.ppBatch.busy = false;
+      ctx.onNotify('Übernahme auf 4990 fehlgeschlagen: ' + (e.message || e));
+      ctx.renderList();
+    });
+  });
+
   applyBtn?.addEventListener('click', () => {
     applyDetailBatch(ctx, suggestFor).catch(e => {
       ctx.ppBatch.busy = false;
@@ -259,12 +275,22 @@ export function mountDetailBatchBar(ctx) {
   updateUi();
 }
 
-export async function applyDetailBatch(ctx, suggestFor) {
+function buildBankDescription(bankItem, payment) {
+  const orig = String(bankItem?.description || '').trim();
+  const base = (orig && orig !== 'Split-Buchung Bankseite') ? orig : '';
+  const oid = payment?.orderId ? String(payment.orderId).trim() : '';
+  if (!oid) return base || 'Split-Buchung Bankseite';
+  if (base.toUpperCase().includes(oid.toUpperCase())) return base;
+  return base ? `${base} · ${oid}` : oid;
+}
+
+export async function applyDetailBatch(ctx, suggestFor, { enrichOnly = false } = {}) {
   if (ctx.ppBatch.busy || !ctx.ppResult?.matches.length) return;
   const selMatches = ctx.ppResult.matches.filter(m => ctx.ppBatch.selected.has(String(m.doc.id)));
   if (!selMatches.length) return;
 
   ctx.ppBatch.busy = true;
+  const enrichBtn = ctx.container?.querySelector('#pp-batch-enrich');
   const applyBtn = ctx.container?.querySelector('#pp-batch-apply');
   const progWrap = ctx.container?.querySelector('#pp-progress');
   const progLbl = ctx.container?.querySelector('#pp-progress-label');
@@ -277,15 +303,16 @@ export async function applyDetailBatch(ctx, suggestFor) {
     if (progLbl) progLbl.textContent = label;
     if (progPct) progPct.textContent = `${pct} %`;
     if (progBar) progBar.style.width = `${pct}%`;
+    if (enrichBtn) enrichBtn.disabled = true;
     if (applyBtn) {
       applyBtn.disabled = true;
       applyBtn.textContent = `Buche ${done}/${total}…`;
     }
   };
-  setProgress(0, `Buche ${total} Beleg(e)…`);
+  setProgress(0, enrichOnly ? `Übernehme Artikelnamen für ${total} Beleg(e)…` : `Buche ${total} Beleg(e)…`);
 
-  const coId = (ctx.coAvailable && ctx.hasCoColumn && ctx.ppBatch.coId) ? ctx.ppBatch.coId : null;
-  const accrual = (ctx.coAvailable && ctx.hasCoColumn) ? (Math.max(1, parseInt(ctx.ppBatch.accrual, 10) || 1)) : 1;
+  const coId = (!enrichOnly && ctx.coAvailable && ctx.hasCoColumn && ctx.ppBatch.coId) ? ctx.ppBatch.coId : null;
+  const accrual = (!enrichOnly && ctx.coAvailable && ctx.hasCoColumn) ? (Math.max(1, parseInt(ctx.ppBatch.accrual, 10) || 1)) : 1;
   let booked = 0, skipped = 0, done = 0;
   const learnRows = new Map();
   const batchNewDocIds = [];
@@ -305,12 +332,15 @@ export async function applyDetailBatch(ctx, suggestFor) {
     const bankAmt = Number(bankItem?.amount) || 0;
     const sign = bankAmt < 0 ? 1 : -1;
     const p = m.payment;
+    const fallbackDesc = (freshDoc.fin_document_items || []).find(i => i.account_id === '4990')?.description
+      || bankItem?.description || '';
+    const bankDescription = buildBankDescription(bankItem, p);
     let splits = [];
 
     if (p.positions.length > 1 && !p.unsplit) {
       splits = p.positions.map(pos => {
-        const desc = pos.description || '';
-        const acc = ctx.ppBatch.accountId || suggestFor(m, desc);
+        const desc = (pos.description || '').trim() || fallbackDesc;
+        const acc = enrichOnly ? '4990' : (ctx.ppBatch.accountId || suggestFor(m, desc));
         return {
           account_id: acc,
           amount: sign * Math.abs(Number(pos.amount) || 0),
@@ -320,15 +350,24 @@ export async function applyDetailBatch(ctx, suggestFor) {
         };
       });
       const sum = splits.reduce((s, x) => s + x.amount, 0);
-      if (splits.some(s => !s.account_id) || Math.abs(sum + bankAmt) > 0.01) {
+      if (enrichOnly && Math.abs(sum + bankAmt) > 0.01) {
+        const joined = p.positions.map(x => x.description).filter(Boolean).join(' · ') || p.description || fallbackDesc;
+        splits = [{
+          account_id: '4990',
+          amount: sign * Math.abs(bankAmt),
+          description: joined,
+          cost_object_id: null,
+          accrual_months: 1
+        }];
+      } else if (splits.some(s => !s.account_id) || Math.abs(sum + bankAmt) > 0.01) {
         skipped++;
         done++;
         setProgress(done, `Beleg ${done} / ${total} verarbeitet…`);
         continue;
       }
     } else {
-      const desc = p.positions.map(x => x.description).filter(Boolean).join(' · ') || p.name || '';
-      const acc = ctx.ppBatch.accountId || suggestFor(m, desc);
+      const desc = p.positions.map(x => x.description).filter(Boolean).join(' · ') || p.description || fallbackDesc;
+      const acc = enrichOnly ? '4990' : (ctx.ppBatch.accountId || suggestFor(m, desc));
       if (!acc) {
         skipped++;
         done++;
@@ -346,14 +385,20 @@ export async function applyDetailBatch(ctx, suggestFor) {
 
     try {
       const snap = ctx.snapshotDoc(freshDoc, freshDoc.id);
-      const newDocId = await ctx.ledger.reclassifyOrSplitDocument(freshDoc.id, bankItem.account_id, bankAmt, splits, { notes: freshDoc.notes });
+      const newDocId = await ctx.ledger.reclassifyOrSplitDocument(
+        freshDoc.id,
+        bankItem.account_id,
+        bankAmt,
+        splits,
+        { notes: freshDoc.notes, preserveOpen: enrichOnly, bankDescription }
+      );
       if (newDocId) batchNewDocIds.push(newDocId);
       if (snap) batchRevertedSnaps.push(snap);
-      ctx.recordRecentInternalOrders(splits.map(sp => sp.cost_object_id));
+      if (!enrichOnly) ctx.recordRecentInternalOrders(splits.map(sp => sp.cost_object_id));
       booked++;
       ctx.ppResult.matches = ctx.ppResult.matches.filter(x => x.doc.id !== freshDoc.id);
       ctx.ppBatch.selected.delete(String(freshDoc.id));
-      if (ctx.hasRules && window.FinRules) {
+      if (!enrichOnly && ctx.hasRules && window.FinRules) {
         for (const sp of splits) {
           if (!sp.account_id || sp.account_id === '4990') continue;
           for (const r of window.FinRules.learn(sp.description, sp.account_id, ctx.rules)) {
