@@ -1,6 +1,6 @@
 // Versionierte Assets (?v=...) & gepinnte CDNs: Cache-First; HTML/Shell: Network-First mit Offline-Fallback.
 // Bei Änderungen an app.js/parse.js/index.html: SHELL_CACHE hochzählen UND ?v= in index.html.
-const SHELL_CACHE = 'finance-shell-v20261213-006';
+const SHELL_CACHE = 'finance-shell-v20261213-007';
 const SHELL_ASSETS = [
   './',
   './index.html',
@@ -100,7 +100,7 @@ self.addEventListener('fetch', (event) => {
       caches.match(req).then((cached) => {
         if (cached) return cached;
         return fetch(req).then((res) => {
-          if (isCdn ? cacheable(res) : (res && res.ok && res.type === 'basic')) {
+          if (res.headers.get('content-length') !== '0' && (isCdn ? cacheable(res) : (res && res.ok && res.type === 'basic'))) {
             const clone = res.clone();
             caches.open(SHELL_CACHE).then((c) => c.put(req, clone)).catch(() => {});
           }
@@ -114,7 +114,7 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(
     fetch(req, { cache: 'no-cache' })
       .then((res) => {
-        if (res && res.ok && res.type === 'basic') {
+        if (res && res.ok && res.type === 'basic' && res.headers.get('content-length') !== '0') {
           const clone = res.clone();
           caches.open(SHELL_CACHE).then((c) => c.put(req, clone)).catch(() => {});
         }
