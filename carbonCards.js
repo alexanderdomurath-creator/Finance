@@ -26,7 +26,7 @@ export const carbonCardMixins = {
         <span class="flex items-center gap-1"><i class="inline-block w-2.5 h-2.5 rounded-sm bg-amber-500"></i>estimated</span>
       </div>`;
     }
-    return `<div class="flex flex-wrap gap-2.5 text-zinc-400">
+    return `<div class="flex flex-wrap gap-x-2.5 gap-y-1 text-[11px] sm:text-xs text-zinc-400">
       <span class="flex items-center gap-1"><i class="inline-block w-2.5 h-2.5 rounded-sm bg-sky-400"></i>Mobilität</span>
       <span class="flex items-center gap-1"><i class="inline-block w-2.5 h-2.5 rounded-sm bg-amber-500"></i>Wohnen</span>
       <span class="flex items-center gap-1"><i class="inline-block w-2.5 h-2.5 rounded-sm bg-emerald-500"></i>Ernährung</span>
@@ -43,7 +43,7 @@ export const carbonCardMixins = {
     }
     const avgMonthlyKg = rel && Number.isFinite(Number(rel.avgMonthlyKg)) ? Number(rel.avgMonthlyKg) : null;
     const max = Math.max(10, ...series.map(s => s.grossKg), avgMonthlyKg > 0 ? avgMonthlyKg : 0);
-    const W = 640, H = 195, pl = 8, pr = 8, pt = 10, pb = 24;
+    const W = 640, H = 225, pl = 10, pr = 10, pt = 14, pb = 28;
     const bw = (W - pl - pr) / series.length;
     const y = v => pt + (H - pt - pb) * (1 - Math.max(0, v) / max);
     const inRange = m => m >= range.fromMonth && m <= range.toMonth;
@@ -51,7 +51,7 @@ export const carbonCardMixins = {
 
     const bars = series.map((s, i) => {
       const x = pl + i * bw;
-      const w = Math.max(4, Math.min(34, bw * 0.56));
+      const w = Math.max(6, Math.min(36, bw * 0.6));
       const bx = x + (bw - w) / 2;
       const o = inRange(s.month) ? 1 : 0.35;
 
@@ -71,7 +71,7 @@ export const carbonCardMixins = {
       const rects = segments.filter(seg => seg.val > 0).map(seg => {
         const segH = (H - pt - pb) * (seg.val / max);
         curTop -= segH;
-        return `<rect x="${bx.toFixed(1)}" y="${curTop.toFixed(1)}" width="${w.toFixed(1)}" height="${Math.max(1, segH).toFixed(1)}" rx="1.5" fill="${seg.color}"/>`;
+        return `<rect x="${bx.toFixed(1)}" y="${curTop.toFixed(1)}" width="${w.toFixed(1)}" height="${Math.max(1.5, segH).toFixed(1)}" rx="2" fill="${seg.color}"/>`;
       }).join('');
 
       const tipLines = [
@@ -81,30 +81,37 @@ export const carbonCardMixins = {
         ...segments.filter(seg => seg.val > 0).map(seg => `${seg.label}: ${numFmt(seg.val, 1)} kg`)
       ].filter(Boolean).join('||');
 
-      return `<g opacity="${o}" class="group/bar cursor-default" data-c-tip-title="${esc(R.monthLabel(s.month))}" data-c-tip-lines="${esc(tipLines)}">
+      return `<g opacity="${o}" class="group/bar cursor-pointer sm:cursor-default" data-c-tip-title="${esc(R.monthLabel(s.month))}" data-c-tip-lines="${esc(tipLines)}">
         <rect x="${x.toFixed(1)}" y="${pt}" width="${bw.toFixed(1)}" height="${H - pt - pb}" rx="3" fill="#27272a" class="opacity-0 group-hover/bar:opacity-40 transition-opacity"/>
         ${rects}
-        <text x="${(x + bw / 2).toFixed(1)}" y="${H - 8}" text-anchor="middle" font-size="${series.length > 18 ? 8 : 10}" fill="#71717a">${R.monthShort(s.month)}${s.month.endsWith('-01') || i === 0 ? ' ' + s.month.slice(2, 4) : ''}</text>
+        <text x="${(x + bw / 2).toFixed(1)}" y="${H - 9}" text-anchor="middle" font-size="${series.length > 18 ? 9.5 : 11}" fill="#a1a1aa">${R.monthShort(s.month)}${s.month.endsWith('-01') || i === 0 ? ' ' + s.month.slice(2, 4) : ''}</text>
       </g>`;
     }).join('');
 
     const gridV = [0.5, 1].map(f => `<line x1="${pl}" x2="${W - pr}" y1="${y(max * f).toFixed(1)}" y2="${y(max * f).toFixed(1)}" stroke="#27272a" stroke-dasharray="3 3"/>
-      <text x="${W - pr}" y="${(y(max * f) - 3).toFixed(1)}" text-anchor="end" font-size="9" fill="#52525b">${numFmt(max * f, 0)} kg</text>`).join('');
+      <text x="${W - pr}" y="${(y(max * f) - 4).toFixed(1)}" text-anchor="end" font-size="10.5" fill="#71717a" paint-order="stroke" stroke="#18181b" stroke-width="3" stroke-linejoin="round">${numFmt(max * f, 0)} kg</text>`).join('');
 
     const budgetLine = monthlyBudget <= max
       ? `<line x1="${pl}" x2="${W - pr}" y1="${y(monthlyBudget).toFixed(1)}" y2="${y(monthlyBudget).toFixed(1)}" stroke="#10b981" stroke-opacity="0.55" stroke-dasharray="4 3" pointer-events="none"/>
-         <text x="${pl + 2}" y="${(y(monthlyBudget) - 3).toFixed(1)}" font-size="9" fill="#10b981" paint-order="stroke" stroke="#18181b" stroke-width="3" stroke-linejoin="round" pointer-events="none">1,5°-Ziel (~${monthlyBudget} kg/M)</text>`
+         <text x="${pl + 2}" y="${(y(monthlyBudget) - 4).toFixed(1)}" font-size="10.5" fill="#10b981" paint-order="stroke" stroke="#18181b" stroke-width="3.5" stroke-linejoin="round" pointer-events="none">1,5°-Ziel (~${monthlyBudget} kg/M)</text>`
       : '';
 
     const avgY = avgMonthlyKg != null ? y(avgMonthlyKg) : 0;
-    const avgLabelY = avgY < pt + 12 ? avgY + 10 : avgY - 3;
+    const avgLabelY = avgY < pt + 14 ? avgY + 12 : avgY - 4;
     const avgColor = avgMonthlyKg != null && avgMonthlyKg <= monthlyBudget ? '#38bdf8' : '#f59e0b';
     const avgLine = avgMonthlyKg != null && avgMonthlyKg > 0 && avgMonthlyKg <= max
       ? `<line x1="${pl}" x2="${W - pr}" y1="${avgY.toFixed(1)}" y2="${avgY.toFixed(1)}" stroke="${avgColor}" stroke-opacity="0.75" stroke-dasharray="6 3" pointer-events="none"/>
-         <text x="${W - pr - 2}" y="${avgLabelY.toFixed(1)}" text-anchor="end" font-size="9" fill="${avgColor}" paint-order="stroke" stroke="#18181b" stroke-width="3" stroke-linejoin="round" pointer-events="none">Ø Verbrauch (~${numFmt(avgMonthlyKg, 0)} kg/M)</text>`
+         <text x="${W - pr - 2}" y="${avgLabelY.toFixed(1)}" text-anchor="end" font-size="10.5" fill="${avgColor}" paint-order="stroke" stroke="#18181b" stroke-width="3.5" stroke-linejoin="round" pointer-events="none">Ø Verbrauch (~${numFmt(avgMonthlyKg, 0)} kg/M)</text>`
       : '';
 
-    return `<svg viewBox="0 0 ${W} ${H}" class="w-full h-auto" role="img" aria-label="Balkendiagramm CO₂e je Monat">${gridV}<line x1="${pl}" x2="${W - pr}" y1="${H - pb}" y2="${H - pb}" stroke="#3f3f46"/>${bars}${budgetLine}${avgLine}</svg>`;
+    const minW = series.length > 14 ? Math.max(580, series.length * 46) : 0;
+    const svgCls = minW ? 'w-full h-auto' : 'min-w-[580px] sm:min-w-0 w-full h-auto';
+    const svgStyle = minW ? ` style="min-width:${minW}px"` : '';
+
+    return `<div class="overflow-x-auto -mx-1 px-1 pb-1" style="-webkit-overflow-scrolling:touch">
+      <svg viewBox="0 0 ${W} ${H}" class="${svgCls}"${svgStyle} role="img" aria-label="Balkendiagramm CO₂e je Monat">${gridV}<line x1="${pl}" x2="${W - pr}" y1="${H - pb}" y2="${H - pb}" stroke="#3f3f46"/>${bars}${budgetLine}${avgLine}</svg>
+    </div>
+    <p class="sm:hidden text-[11px] text-zinc-500 mt-1 text-center">Wischen für alle Monate · Balken antippen für Details</p>`;
   },
 
   renderSectorCard(sum) {

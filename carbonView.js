@@ -1,7 +1,7 @@
 // carbonView.js – Tab „CO₂e“: CO₂-Cockpit (Sektor, Kostenträger, Status, Quelle, Verlauf), Rechner & Ledger
-import { confirmDialog } from './confirmDialog.js?v=20261213-002';
-import { makePicker, closePicker } from './picker.js?v=20261213-002';
-import { carbonCardMixins, SOURCE_BADGES } from './carbonCards.js?v=20261213-002';
+import { confirmDialog } from './confirmDialog.js?v=20261213-003';
+import { makePicker, closePicker } from './picker.js?v=20261213-003';
+import { carbonCardMixins, SOURCE_BADGES } from './carbonCards.js?v=20261213-003';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const numFmt = (n, d = 1) => Number(n || 0).toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -1023,6 +1023,11 @@ export class CarbonController {
   bindChartTooltips() {
     const tip = this.container.querySelector('#c-chart-tip');
     if (!tip) return;
+    let activeBar = null;
+    const hide = () => {
+      activeBar = null;
+      tip.classList.add('hidden');
+    };
     const place = (clientX, clientY) => {
       const pad = 12, rect = tip.getBoundingClientRect();
       const left = Math.min(window.innerWidth - rect.width - pad, Math.max(pad, clientX + pad));
@@ -1041,8 +1046,23 @@ export class CarbonController {
     this.container.querySelectorAll('[data-c-tip-title]').forEach(g => {
       g.addEventListener('mouseenter', e => show(g, e.clientX, e.clientY));
       g.addEventListener('mousemove', e => place(e.clientX, e.clientY));
-      g.addEventListener('mouseleave', () => tip.classList.add('hidden'));
+      g.addEventListener('mouseleave', hide);
+      g.addEventListener('click', e => {
+        e.stopPropagation();
+        if (activeBar === g && !tip.classList.contains('hidden')) return hide();
+        activeBar = g;
+        const r = g.getBoundingClientRect();
+        show(g, e.clientX || (r.left + r.width / 2), e.clientY || r.top);
+      });
     });
+    if (!this._chartTipOutsideBound) {
+      this._chartTipOutsideBound = true;
+      document.addEventListener('click', (e) => {
+        if (!e.target.closest?.('[data-c-tip-title]')) {
+          this.container?.querySelector('#c-chart-tip')?.classList.add('hidden');
+        }
+      });
+    }
   }
 
   mountEntryPickers() {
