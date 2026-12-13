@@ -82,6 +82,9 @@ import { LedgerService } from '../ledger.js';
             error: null
           })
         })
+      }),
+      update: () => ({
+        eq: async () => ({ error: null })
       })
     })
   };
