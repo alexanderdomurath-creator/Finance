@@ -1,26 +1,52 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
-import { LedgerService, diag } from './ledger.js?v=20261213-004';
-import { BankImporter, BANK_PROFILES } from './importer.js?v=20261213-004';
-import { JournalController } from './journalView.js?v=20261213-004';
-import { DashboardController } from './dashboard.js?v=20261213-004';
-import { StatementsController } from './statements.js?v=20261213-004';
-import { CostObjectController } from './costObjects.js?v=20261213-004';
-import { AssetsController } from './assetsView.js?v=20261213-004';
-import { CarbonController } from './carbonView.js?v=20261213-004';
-import { ChatController } from './chatView.js?v=20261213-004';
-import { loadUserProfile, clearProfileLocalCache, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile } from './profile.js?v=20261213-004';
-import { createImportView } from './importView.js?v=20261213-004';
-import { createAccountsView } from './accountsView.js?v=20261213-004';
+import { LedgerService, diag } from './ledger.js?v=20261213-005';
+import { BankImporter, BANK_PROFILES } from './importer.js?v=20261213-005';
+import { JournalController } from './journalView.js?v=20261213-005';
+import { DashboardController } from './dashboard.js?v=20261213-005';
+import { StatementsController } from './statements.js?v=20261213-005';
+import { CostObjectController } from './costObjects.js?v=20261213-005';
+import { AssetsController } from './assetsView.js?v=20261213-005';
+import { CarbonController } from './carbonView.js?v=20261213-005';
+import { ChatController } from './chatView.js?v=20261213-005';
+import { loadUserProfile, clearProfileLocalCache, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile } from './profile.js?v=20261213-005';
+import { createImportView } from './importView.js?v=20261213-005';
+import { createAccountsView } from './accountsView.js?v=20261213-005';
+import { DemoStorage, isDemoMode, DEMO_FLAG_KEY, DEMO_STATE_KEY } from './demoStorage.js?v=20261213-005';
 
-const APP_VERSION = 'v20261206-156';
+const APP_VERSION = 'v20261213-005';
+const CACHE_VER = '20261213-005';
 
 const SUPABASE_URL = 'https://odaxtofsxgzptrmwmpge.supabase.co';           // gleiches Projekt wie Fuel & Flow
 const SUPABASE_ANON_KEY = 'sb_publishable_g6QltrJ_o277vLibdAx8AQ_XY74jXcq'; // publishable Key, Schutz liegt in RLS
+
+let demoStorage = null;
+const demoMode = isDemoMode();
+if (demoMode) {
+  try { sessionStorage.setItem(DEMO_FLAG_KEY, '1'); } catch {}
+}
+
+function exitDemoMode() {
+  try {
+    sessionStorage.removeItem(DEMO_FLAG_KEY);
+    sessionStorage.removeItem(DEMO_STATE_KEY);
+  } catch {}
+  const url = new URL(location.href);
+  url.searchParams.delete('demo');
+  location.href = url.toString();
+}
+
 // Der Standard-Auth-Lock (navigator.locks) kann bei installierter App + offenem Browser-Tab hängen und
 // alle Abfragen blockieren. Für diese Ein-Nutzer-App reicht ein No-Op-Lock.
-const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
-  auth: { lock: async (_name, _timeout, fn) => await fn() }
-});
+// Im Demo-Modus fängt der DemoStorage-Adapter sämtliche Supabase-Abfragen lokal ab.
+const sb = demoMode
+  ? {
+      get auth() { return demoStorage.auth; },
+      from: (...args) => demoStorage.from(...args),
+      rpc: (...args) => demoStorage.rpc(...args)
+    }
+  : window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+      auth: { lock: async (_name, _timeout, fn) => await fn() }
+    });
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -86,7 +112,7 @@ journal.onOpenImportCoverage = () => {
 };
 const costObjects = new CostObjectController(sb, toast);
 const carbonView = new CarbonController(sb, toast);
-const appState = window.FinAssets.migrateAssetsState({ assets: window.FinAssets.readAssetsFromStorage() });
+const appState = demoMode ? { assets: [] } : window.FinAssets.migrateAssetsState({ assets: window.FinAssets.readAssetsFromStorage() });
 const realAssets = new AssetsController(sb, toast, (list) => {
   appState.assets = list;
   dashboard.realAssets = list;
@@ -321,9 +347,59 @@ $('btn-header-menu')?.addEventListener('click', () => {
   btn.setAttribute('aria-expanded', String(opening));
 });
 
+function renderSandboxBanner() {
+  const banner = $('demo-banner');
+  if (!banner || !demoStorage) return;
+  banner.classList.remove('hidden');
+  const verEl = $('demo-seed-version');
+  if (verEl) verEl.textContent = `(v${demoStorage.getSeedVersion()})`;
+  const btnReset = $('btn-demo-reset');
+  const btnExport = $('btn-demo-export');
+  const btnExit = $('btn-demo-exit');
+  if (btnReset) btnReset.onclick = resetDemoData;
+  if (btnExport) btnExport.onclick = exportDemoSeed;
+  if (btnExit) btnExit.onclick = exitDemoMode;
+}
+
+async function resetDemoData() {
+  if (!demoStorage) return;
+  demoStorage.reset(new Date());
+  await loadAccounts();
+  await refreshOpenBadge();
+  render();
+  toast('Demodaten zurückgesetzt');
+}
+
+function exportDemoSeed() {
+  if (!demoStorage) return;
+  const exported = demoStorage.exportTemplate(new Date());
+  const blob = new Blob([JSON.stringify(exported, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `demo-seed.v${exported.seedVersion}.json`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  toast(`Vorlage v${exported.seedVersion} exportiert`);
+}
+
 async function boot() {
   const versionBadge = $('appVersionBadge');
   if (versionBadge) versionBadge.textContent = APP_VERSION;
+  if (demoMode) {
+    try {
+      const res = await fetch(`./demo-seed.json?v=${CACHE_VER}`, { cache: 'no-cache' });
+      if (!res.ok) throw new Error(`Demodaten konnten nicht geladen werden (${res.status})`);
+      const seedData = await res.json();
+      demoStorage = new DemoStorage(seedData, { onExit: exitDemoMode });
+      renderSandboxBanner();
+    } catch (e) {
+      $('boot').classList.add('hidden');
+      $('login-msg').textContent = e.message || 'Demodaten konnten nicht geladen werden.';
+      return;
+    }
+  }
   let session = null;
   try {
     session = await Promise.race([
@@ -382,6 +458,12 @@ async function auth(kind) {
 }
 $('login-form').onsubmit = (e) => { e.preventDefault(); auth('login'); };
 $('btn-signup').onclick = () => auth('signup');
+$('btn-start-demo')?.addEventListener('click', () => {
+  try { sessionStorage.setItem(DEMO_FLAG_KEY, '1'); } catch {}
+  const url = new URL(location.href);
+  url.searchParams.set('demo', '1');
+  location.href = url.toString();
+});
 const TAB_BASE = 'tab flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-medium transition border ';
 const TAB_ON = TAB_BASE + 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30 shadow-sm';
 const TAB_OFF = TAB_BASE + 'border-transparent text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/60';
@@ -852,7 +934,7 @@ async function renderClosing() {
   const root = $('tab-content');
   try {
     if (!closingWizard) {
-      const { ClosingWizardController } = await import('./closingWizard.js?v=20261213-004');
+      const { ClosingWizardController } = await import('./closingWizard.js?v=20261213-005');
       closingWizard = new ClosingWizardController(sb, { toast, esc, eur });
     }
     await closingWizard.init(root);

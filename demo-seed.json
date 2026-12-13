@@ -1,0 +1,361 @@
+{
+  "seedVersion": 1,
+  "nextInternalOrderNo": 10002,
+  "tables": {
+    "fin_accounts": [
+      { "id": "1000", "name": "Bank & Kasse", "account_class": "asset", "parent_id": null, "is_active": true },
+      { "id": "1010", "name": "DKB Giro", "account_class": "asset", "parent_id": "1000", "is_active": true },
+      { "id": "1020", "name": "Tagesgeld", "account_class": "asset", "parent_id": "1000", "is_active": true },
+      { "id": "1030", "name": "Bargeld / Kasse", "account_class": "asset", "parent_id": "1000", "is_active": true },
+      { "id": "1040", "name": "Rücklagenkonto", "account_class": "asset", "parent_id": "1000", "is_active": true },
+      { "id": "1100", "name": "Depots & Verrechnung", "account_class": "asset", "parent_id": null, "is_active": true },
+      { "id": "1110", "name": "Trade Republic Verrechnung", "account_class": "asset", "parent_id": "1100", "is_active": true },
+      { "id": "1120", "name": "Depot ETF", "account_class": "asset", "parent_id": "1100", "is_active": true },
+      { "id": "1130", "name": "Einzelaktien & Anleihen", "account_class": "asset", "parent_id": "1100", "is_active": true },
+      { "id": "1200", "name": "Weitere Zahlungskonten", "account_class": "asset", "parent_id": null, "is_active": true },
+      { "id": "1210", "name": "Gemeinschaftskonto", "account_class": "asset", "parent_id": "1200", "is_active": true },
+      { "id": "1300", "name": "Forderungen & Pfandguthaben", "account_class": "asset", "parent_id": null, "is_active": true },
+      { "id": "1310", "name": "Forderungen (Auslagen / Splitwise)", "account_class": "asset", "parent_id": "1300", "is_active": true },
+      { "id": "1320", "name": "Pfandguthaben", "account_class": "asset", "parent_id": "1300", "is_active": true },
+      { "id": "1400", "name": "Vorräte (Amber Lagerbestand)", "account_class": "asset", "parent_id": null, "is_active": true },
+      { "id": "1500", "name": "Sachanlagen (Anlagevermögen)", "account_class": "asset", "parent_id": null, "is_active": true },
+      { "id": "1510", "name": "Fahrräder & Fahrzeuge", "account_class": "asset", "parent_id": "1500", "is_active": true },
+      { "id": "1520", "name": "Elektronik & Geräte", "account_class": "asset", "parent_id": "1500", "is_active": true },
+      { "id": "1530", "name": "Möbel & Einrichtung", "account_class": "asset", "parent_id": "1500", "is_active": true },
+      { "id": "1590", "name": "Sonstige Sachanlagen", "account_class": "asset", "parent_id": "1500", "is_active": true },
+      { "id": "1900", "name": "Verrechnungskonto Amber", "account_class": "asset", "parent_id": null, "is_active": true },
+      { "id": "2000", "name": "Eigenkapital / Eröffnungsbilanz", "account_class": "equity", "parent_id": null, "is_active": true },
+      { "id": "2100", "name": "Kreditkarten & Verbindlichkeiten", "account_class": "liability", "parent_id": null, "is_active": true },
+      { "id": "2110", "name": "DKB Visa", "account_class": "liability", "parent_id": "2100", "is_active": true },
+      { "id": "2120", "name": "Sonstige Verbindlichkeiten", "account_class": "liability", "parent_id": "2100", "is_active": true },
+      { "id": "3000", "name": "Gehalt & Lohn", "account_class": "income", "parent_id": null, "is_active": true },
+      { "id": "3100", "name": "Zinsen & Dividenden", "account_class": "income", "parent_id": null, "is_active": true },
+      { "id": "3200", "name": "Erstattungen & Nebeneinkünfte", "account_class": "income", "parent_id": null, "is_active": true },
+      { "id": "3900", "name": "Sonstige Erträge", "account_class": "income", "parent_id": null, "is_active": true },
+      { "id": "4100", "name": "Lebensmittel & Haushalt", "account_class": "expense", "parent_id": null, "is_active": true },
+      { "id": "4110", "name": "Supermarkt", "account_class": "expense", "parent_id": "4100", "is_active": true },
+      { "id": "4120", "name": "Drogerie & Haushalt", "account_class": "expense", "parent_id": "4100", "is_active": true },
+      { "id": "4200", "name": "Arbeit & Bildung", "account_class": "expense", "parent_id": null, "is_active": true },
+      { "id": "4210", "name": "Fachliteratur & Kurse", "account_class": "expense", "parent_id": "4200", "is_active": true },
+      { "id": "4220", "name": "Arbeitsmittel & Software", "account_class": "expense", "parent_id": "4200", "is_active": true },
+      { "id": "4300", "name": "Wohnen", "account_class": "expense", "parent_id": null, "is_active": true },
+      { "id": "4310", "name": "Miete", "account_class": "expense", "parent_id": "4300", "is_active": true },
+      { "id": "4320", "name": "Strom/Gas", "account_class": "expense", "parent_id": "4300", "is_active": true },
+      { "id": "4330", "name": "Handy/Internet", "account_class": "expense", "parent_id": "4300", "is_active": true },
+      { "id": "4340", "name": "GEZ", "account_class": "expense", "parent_id": "4300", "is_active": true },
+      { "id": "4350", "name": "Wohnung", "account_class": "expense", "parent_id": "4300", "is_active": true },
+      { "id": "4400", "name": "Mobilität", "account_class": "expense", "parent_id": null, "is_active": true },
+      { "id": "4410", "name": "Auto", "account_class": "expense", "parent_id": "4400", "is_active": true },
+      { "id": "4420", "name": "Transport", "account_class": "expense", "parent_id": "4400", "is_active": true },
+      { "id": "4430", "name": "Unterkunft / Hotels", "account_class": "expense", "parent_id": "4400", "is_active": true },
+      { "id": "4440", "name": "Bahn & ÖPNV", "account_class": "expense", "parent_id": "4400", "is_active": true },
+      { "id": "4500", "name": "Freizeit", "account_class": "expense", "parent_id": null, "is_active": true },
+      { "id": "4510", "name": "Essen", "account_class": "expense", "parent_id": "4500", "is_active": true },
+      { "id": "4520", "name": "Feiern", "account_class": "expense", "parent_id": "4500", "is_active": true },
+      { "id": "4530", "name": "Kultur & Kino", "account_class": "expense", "parent_id": "4500", "is_active": true },
+      { "id": "4540", "name": "Sport", "account_class": "expense", "parent_id": "4500", "is_active": true },
+      { "id": "4550", "name": "Vape", "account_class": "expense", "parent_id": "4500", "is_active": true },
+      { "id": "4560", "name": "Alkohol", "account_class": "expense", "parent_id": "4500", "is_active": true },
+      { "id": "4570", "name": "Events/Tickets", "account_class": "expense", "parent_id": "4500", "is_active": true },
+      { "id": "4600", "name": "Persönliches & Familie", "account_class": "expense", "parent_id": null, "is_active": true },
+      { "id": "4610", "name": "Shopping", "account_class": "expense", "parent_id": "4600", "is_active": true },
+      { "id": "4620", "name": "Abos", "account_class": "expense", "parent_id": "4600", "is_active": true },
+      { "id": "4630", "name": "Gesundheit", "account_class": "expense", "parent_id": "4600", "is_active": true },
+      { "id": "4640", "name": "Lily & Marli", "account_class": "expense", "parent_id": "4600", "is_active": true },
+      { "id": "4650", "name": "Spenden", "account_class": "expense", "parent_id": "4600", "is_active": true },
+      { "id": "4690", "name": "Sonstiges", "account_class": "expense", "parent_id": "4600", "is_active": true },
+      { "id": "4700", "name": "Versicherungen", "account_class": "expense", "parent_id": null, "is_active": true },
+      { "id": "4710", "name": "Versicherungen", "account_class": "expense", "parent_id": "4700", "is_active": true },
+      { "id": "4800", "name": "Abschreibungen", "account_class": "expense", "parent_id": null, "is_active": true },
+      { "id": "4810", "name": "AfA Sachanlagen", "account_class": "expense", "parent_id": "4800", "is_active": true },
+      { "id": "4900", "name": "Bankgebühren & Zinsen", "account_class": "expense", "parent_id": null, "is_active": true },
+      { "id": "4990", "name": "Klärungskonto", "account_class": "expense", "parent_id": null, "is_active": true }
+    ],
+    "fin_cost_objects": [
+      {
+        "id": "10000000-0000-4000-8000-000000000001",
+        "code": "1000-WOHNEN",
+        "name": "Wohnen & Fixkosten",
+        "type": "COST_CENTER",
+        "status": "ACTIVE",
+        "monthly_budget": 1250.00,
+        "annual_budget": null,
+        "total_budget": null,
+        "parent_cost_object_id": null
+      },
+      {
+        "id": "10000000-0000-4000-8000-000000000002",
+        "code": "1200-MOBILITAET",
+        "name": "Mobilität",
+        "type": "COST_CENTER",
+        "status": "ACTIVE",
+        "monthly_budget": 220.00,
+        "annual_budget": null,
+        "total_budget": null,
+        "parent_cost_object_id": null
+      },
+      {
+        "id": "10000000-0000-4000-8000-000000000003",
+        "code": "2000-REISEN",
+        "name": "Reisen & Urlaub",
+        "type": "COST_CENTER",
+        "status": "ACTIVE",
+        "monthly_budget": null,
+        "annual_budget": 2400.00,
+        "total_budget": null,
+        "parent_cost_object_id": null
+      },
+      {
+        "id": "10000000-0000-4000-8000-000000000004",
+        "code": "3000-SPORT",
+        "name": "Sport & Fitness",
+        "type": "COST_CENTER",
+        "status": "ACTIVE",
+        "monthly_budget": 110.00,
+        "annual_budget": null,
+        "total_budget": null,
+        "parent_cost_object_id": null
+      },
+      {
+        "id": "10000000-0000-4000-8000-000000000005",
+        "code": "4000-HOBBYS",
+        "name": "Entwicklung & Hobbys",
+        "type": "COST_CENTER",
+        "status": "ACTIVE",
+        "monthly_budget": 160.00,
+        "annual_budget": null,
+        "total_budget": null,
+        "parent_cost_object_id": null
+      },
+      {
+        "id": "10000000-0000-4000-8000-000000000101",
+        "code": "10001",
+        "name": "Wochenendtrip Hamburg",
+        "type": "INTERNAL_ORDER",
+        "status": "ACTIVE",
+        "monthly_budget": null,
+        "annual_budget": null,
+        "total_budget": 750.00,
+        "parent_cost_object_id": "10000000-0000-4000-8000-000000000003",
+        "valid_from_days_ago": 35,
+        "valid_to_days_ago": 0
+      }
+    ],
+    "fin_merchants": [
+      { "id": "20000000-0000-4000-8000-000000000001", "name": "Nordlicht Software GmbH", "default_account_id": "3000", "default_cost_object_id": null },
+      { "id": "20000000-0000-4000-8000-000000000002", "name": "Alster Wohnungsbau KG", "default_account_id": "4310", "default_cost_object_id": "10000000-0000-4000-8000-000000000001" },
+      { "id": "20000000-0000-4000-8000-000000000003", "name": "Stadtwerke Energie", "default_account_id": "4320", "default_cost_object_id": "10000000-0000-4000-8000-000000000001" },
+      { "id": "20000000-0000-4000-8000-000000000004", "name": "Telekom Deutschland", "default_account_id": "4330", "default_cost_object_id": "10000000-0000-4000-8000-000000000001" },
+      { "id": "20000000-0000-4000-8000-000000000005", "name": "ARD ZDF Beitragsservice", "default_account_id": "4340", "default_cost_object_id": "10000000-0000-4000-8000-000000000001" },
+      { "id": "20000000-0000-4000-8000-000000000006", "name": "HUK-COBURG Versicherung", "default_account_id": "4710", "default_cost_object_id": null },
+      { "id": "20000000-0000-4000-8000-000000000007", "name": "REWE Markt", "default_account_id": "4110", "default_cost_object_id": null },
+      { "id": "20000000-0000-4000-8000-000000000008", "name": "dm-drogerie markt", "default_account_id": "4120", "default_cost_object_id": null },
+      { "id": "20000000-0000-4000-8000-000000000009", "name": "DB Fernverkehr AG", "default_account_id": "4440", "default_cost_object_id": "10000000-0000-4000-8000-000000000002" },
+      { "id": "20000000-0000-4000-8000-000000000010", "name": "Urban Sports Club", "default_account_id": "4540", "default_cost_object_id": "10000000-0000-4000-8000-000000000004" },
+      { "id": "20000000-0000-4000-8000-000000000011", "name": "Spotify AB", "default_account_id": "4620", "default_cost_object_id": null },
+      { "id": "20000000-0000-4000-8000-000000000012", "name": "Amazon EU S.a.r.l.", "default_account_id": null, "default_cost_object_id": null },
+      { "id": "20000000-0000-4000-8000-000000000013", "name": "PayPal Europe", "default_account_id": null, "default_cost_object_id": null },
+      { "id": "20000000-0000-4000-8000-000000000014", "name": "Motel One Hamburg", "default_account_id": "4430", "default_cost_object_id": "10000000-0000-4000-8000-000000000101" },
+      { "id": "20000000-0000-4000-8000-000000000015", "name": "Elbphilharmonie / Bistro", "default_account_id": "4510", "default_cost_object_id": null },
+      { "id": "20000000-0000-4000-8000-000000000016", "name": "Trade Republic Bank", "default_account_id": "3100", "default_cost_object_id": null }
+    ],
+    "fin_documents": [
+      { "id": "30000000-0000-4000-8000-000000000001", "doc_date_days_ago": 92, "posting_date_days_ago": 92, "merchant_id": null, "total_amount": 20550.00, "status": "cleared", "source": "opening_balance", "raw_hash": "demo:eb:2000", "notes": "Eröffnungsbilanz zum Demostart" },
+
+      { "id": "30000000-0000-4000-8000-000000000002", "doc_date_days_ago": 88, "posting_date_days_ago": 88, "merchant_id": "20000000-0000-4000-8000-000000000001", "total_amount": 3450.00, "status": "cleared", "source": "bank_import", "raw_hash": "demo:m3:salary", "notes": null },
+      { "id": "30000000-0000-4000-8000-000000000003", "doc_date_days_ago": 86, "posting_date_days_ago": 86, "merchant_id": "20000000-0000-4000-8000-000000000002", "total_amount": 980.00, "status": "cleared", "source": "bank_import", "raw_hash": "demo:m3:rent", "notes": null },
+      { "id": "30000000-0000-4000-8000-000000000004", "doc_date_days_ago": 85, "posting_date_days_ago": 85, "merchant_id": "20000000-0000-4000-8000-000000000003", "total_amount": 92.00, "status": "cleared", "source": "bank_import", "raw_hash": "demo:m3:power", "notes": null },
+      { "id": "30000000-0000-4000-8000-000000000005", "doc_date_days_ago": 84, "posting_date_days_ago": 84, "merchant_id": "20000000-0000-4000-8000-000000000004", "total_amount": 44.95, "status": "cleared", "source": "bank_import", "raw_hash": "demo:m3:telco", "notes": null },
+      { "id": "30000000-0000-4000-8000-000000000006", "doc_date_days_ago": 82, "posting_date_days_ago": 82, "merchant_id": "20000000-0000-4000-8000-000000000006", "total_amount": 68.50, "status": "cleared", "source": "bank_import", "raw_hash": "demo:m3:ins", "notes": null },
+      { "id": "30000000-0000-4000-8000-000000000007", "doc_date_days_ago": 79, "posting_date_days_ago": 79, "merchant_id": "20000000-0000-4000-8000-000000000007", "total_amount": 134.80, "status": "cleared", "source": "bank_import", "raw_hash": "demo:m3:rewe1", "notes": "Wocheneinkauf inkl. Drogerie & Pfand" },
+      { "id": "30000000-0000-4000-8000-000000000008", "doc_date_days_ago": 75, "posting_date_days_ago": 75, "merchant_id": "20000000-0000-4000-8000-000000000010", "total_amount": 66.00, "status": "cleared", "source": "bank_import", "raw_hash": "demo:m3:sport", "notes": null },
+      { "id": "30000000-0000-4000-8000-000000000009", "doc_date_days_ago": 72, "posting_date_days_ago": 72, "merchant_id": "20000000-0000-4000-8000-000000000011", "total_amount": 11.99, "status": "cleared", "source": "bank_import", "raw_hash": "demo:m3:spotify", "notes": null },
+      { "id": "30000000-0000-4000-8000-000000000010", "doc_date_days_ago": 68, "posting_date_days_ago": 68, "merchant_id": null, "total_amount": 500.00, "status": "cleared", "source": "bank_import", "raw_hash": "demo:m3:save", "notes": "Monatlicher ETF-Sparplan" },
+      { "id": "30000000-0000-4000-8000-000000000011", "doc_date_days_ago": 64, "posting_date_days_ago": 64, "merchant_id": "20000000-0000-4000-8000-000000000007", "total_amount": 118.40, "status": "cleared", "source": "bank_import", "raw_hash": "demo:m3:rewe2", "notes": null },
+      { "id": "30000000-0000-4000-8000-000000000012", "doc_date_days_ago": 61, "posting_date_days_ago": 61, "merchant_id": "20000000-0000-4000-8000-000000000009", "total_amount": 49.00, "status": "cleared", "source": "bank_import", "raw_hash": "demo:m3:db", "notes": "Deutschlandticket" },
+
+      { "id": "30000000-0000-4000-8000-000000000013", "doc_date_days_ago": 58, "posting_date_days_ago": 58, "merchant_id": "20000000-0000-4000-8000-000000000001", "total_amount": 3450.00, "status": "cleared", "source": "bank_import", "raw_hash": "demo:m2:salary", "notes": null },
+      { "id": "30000000-0000-4000-8000-000000000014", "doc_date_days_ago": 56, "posting_date_days_ago": 56, "merchant_id": "20000000-0000-4000-8000-000000000002", "total_amount": 980.00, "status": "cleared", "source": "bank_import", "raw_hash": "demo:m2:rent", "notes": null },
+      { "id": "30000000-0000-4000-8000-000000000015", "doc_date_days_ago": 55, "posting_date_days_ago": 55, "merchant_id": "20000000-0000-4000-8000-000000000003", "total_amount": 92.00, "status": "cleared", "source": "bank_import", "raw_hash": "demo:m2:power", "notes": null },
+      { "id": "30000000-0000-4000-8000-000000000016", "doc_date_days_ago": 54, "posting_date_days_ago": 54, "merchant_id": "20000000-0000-4000-8000-000000000004", "total_amount": 44.95, "status": "cleared", "source": "bank_import", "raw_hash": "demo:m2:telco", "notes": null },
+      { "id": "30000000-0000-4000-8000-000000000017", "doc_date_days_ago": 52, "posting_date_days_ago": 52, "merchant_id": "20000000-0000-4000-8000-000000000005", "total_amount": 55.08, "status": "cleared", "source": "bank_import", "raw_hash": "demo:m2:gez", "notes": "Quartalsbeitrag" },
+      { "id": "30000000-0000-4000-8000-000000000018", "doc_date_days_ago": 49, "posting_date_days_ago": 49, "merchant_id": "20000000-0000-4000-8000-000000000012", "total_amount": 189.90, "status": "cleared", "source": "bank_import", "raw_hash": "demo:m2:amz", "notes": "Split: Arbeitsmittel + Haushalt" },
+      { "id": "30000000-0000-4000-8000-000000000019", "doc_date_days_ago": 45, "posting_date_days_ago": 45, "merchant_id": "20000000-0000-4000-8000-000000000010", "total_amount": 66.00, "status": "cleared", "source": "bank_import", "raw_hash": "demo:m2:sport", "notes": null },
+      { "id": "30000000-0000-4000-8000-000000000020", "doc_date_days_ago": 42, "posting_date_days_ago": 42, "merchant_id": "20000000-0000-4000-8000-000000000011", "total_amount": 11.99, "status": "cleared", "source": "bank_import", "raw_hash": "demo:m2:spotify", "notes": null },
+      { "id": "30000000-0000-4000-8000-000000000021", "doc_date_days_ago": 39, "posting_date_days_ago": 39, "merchant_id": "20000000-0000-4000-8000-000000000008", "total_amount": 38.45, "status": "cleared", "source": "bank_import", "raw_hash": "demo:m2:dm", "notes": null },
+      { "id": "30000000-0000-4000-8000-000000000022", "doc_date_days_ago": 37, "posting_date_days_ago": 37, "merchant_id": null, "total_amount": 500.00, "status": "cleared", "source": "bank_import", "raw_hash": "demo:m2:save", "notes": "Monatlicher ETF-Sparplan" },
+      { "id": "30000000-0000-4000-8000-000000000023", "doc_date_days_ago": 34, "posting_date_days_ago": 34, "merchant_id": "20000000-0000-4000-8000-000000000007", "total_amount": 142.20, "status": "cleared", "source": "bank_import", "raw_hash": "demo:m2:rewe", "notes": null },
+      { "id": "30000000-0000-4000-8000-000000000024", "doc_date_days_ago": 31, "posting_date_days_ago": 31, "merchant_id": "20000000-0000-4000-8000-000000000009", "total_amount": 49.00, "status": "cleared", "source": "bank_import", "raw_hash": "demo:m2:db", "notes": "Deutschlandticket" },
+
+      { "id": "30000000-0000-4000-8000-000000000025", "doc_date_days_ago": 28, "posting_date_days_ago": 28, "merchant_id": "20000000-0000-4000-8000-000000000001", "total_amount": 3450.00, "status": "cleared", "source": "bank_import", "raw_hash": "demo:m1:salary", "notes": null },
+      { "id": "30000000-0000-4000-8000-000000000026", "doc_date_days_ago": 26, "posting_date_days_ago": 26, "merchant_id": "20000000-0000-4000-8000-000000000002", "total_amount": 980.00, "status": "cleared", "source": "bank_import", "raw_hash": "demo:m1:rent", "notes": null },
+      { "id": "30000000-0000-4000-8000-000000000027", "doc_date_days_ago": 25, "posting_date_days_ago": 25, "merchant_id": "20000000-0000-4000-8000-000000000003", "total_amount": 92.00, "status": "cleared", "source": "bank_import", "raw_hash": "demo:m1:power", "notes": null },
+      { "id": "30000000-0000-4000-8000-000000000028", "doc_date_days_ago": 24, "posting_date_days_ago": 24, "merchant_id": "20000000-0000-4000-8000-000000000004", "total_amount": 44.95, "status": "cleared", "source": "bank_import", "raw_hash": "demo:m1:telco", "notes": null },
+      { "id": "30000000-0000-4000-8000-000000000029", "doc_date_days_ago": 22, "posting_date_days_ago": 22, "merchant_id": "20000000-0000-4000-8000-000000000006", "total_amount": 68.50, "status": "cleared", "source": "bank_import", "raw_hash": "demo:m1:ins", "notes": null },
+      { "id": "30000000-0000-4000-8000-000000000030", "doc_date_days_ago": 19, "posting_date_days_ago": 19, "merchant_id": "20000000-0000-4000-8000-000000000009", "total_amount": 119.80, "status": "cleared", "source": "bank_import", "raw_hash": "demo:m1:hh_ice", "notes": "ICE Hin- und Rückfahrt Hamburg (IO 10001)" },
+      { "id": "30000000-0000-4000-8000-000000000031", "doc_date_days_ago": 18, "posting_date_days_ago": 18, "merchant_id": "20000000-0000-4000-8000-000000000014", "total_amount": 258.00, "status": "cleared", "source": "bank_import", "raw_hash": "demo:m1:hh_hotel", "notes": "2 Nächte Motel One Hamburg (IO 10001)" },
+      { "id": "30000000-0000-4000-8000-000000000032", "doc_date_days_ago": 17, "posting_date_days_ago": 17, "merchant_id": "20000000-0000-4000-8000-000000000015", "total_amount": 74.50, "status": "cleared", "source": "bank_import", "raw_hash": "demo:m1:hh_food", "notes": "Abendessen & Hafenrundfahrt Hamburg (IO 10001)" },
+      { "id": "30000000-0000-4000-8000-000000000033", "doc_date_days_ago": 14, "posting_date_days_ago": 14, "merchant_id": "20000000-0000-4000-8000-000000000016", "total_amount": 28.40, "status": "cleared", "source": "bank_import", "raw_hash": "demo:m1:interest", "notes": "Zinsgutschrift" },
+      { "id": "30000000-0000-4000-8000-000000000034", "doc_date_days_ago": 11, "posting_date_days_ago": 11, "merchant_id": "20000000-0000-4000-8000-000000000007", "total_amount": 126.90, "status": "cleared", "source": "bank_import", "raw_hash": "demo:m1:rewe", "notes": null },
+      { "id": "30000000-0000-4000-8000-000000000035", "doc_date_days_ago": 9, "posting_date_days_ago": 9, "merchant_id": "20000000-0000-4000-8000-000000000010", "total_amount": 66.00, "status": "cleared", "source": "bank_import", "raw_hash": "demo:m1:sport", "notes": null },
+
+      { "id": "30000000-0000-4000-8000-000000000036", "doc_date_days_ago": 6, "posting_date_days_ago": 6, "merchant_id": "20000000-0000-4000-8000-000000000012", "total_amount": 64.90, "status": "open", "source": "bank_import", "raw_hash": "demo:open:amz", "notes": "Offener Verrechnungsposten 4990 – bitte aufteilen" },
+      { "id": "30000000-0000-4000-8000-000000000037", "doc_date_days_ago": 4, "posting_date_days_ago": 4, "merchant_id": "20000000-0000-4000-8000-000000000013", "total_amount": 32.50, "status": "open", "source": "bank_import", "raw_hash": "demo:open:pp", "notes": "Offener PayPal-Umsatz (4990)" },
+      { "id": "30000000-0000-4000-8000-000000000038", "doc_date_days_ago": 2, "posting_date_days_ago": 2, "merchant_id": "20000000-0000-4000-8000-000000000015", "total_amount": 24.80, "status": "open", "source": "bank_import", "raw_hash": "demo:open:visa", "notes": "Offener Visa-Umsatz (4990)" },
+      { "id": "30000000-0000-4000-8000-000000000039", "doc_date_days_ago": 1, "posting_date_days_ago": 1, "merchant_id": null, "total_amount": 420.00, "status": "open", "source": "bank_import", "raw_hash": "demo:open:visa_settle", "notes": "DKB Visa Abrechnung (offen 4990)" }
+    ],
+    "fin_document_items": [
+      { "id": "40000000-0000-4000-8000-000000000001", "document_id": "30000000-0000-4000-8000-000000000001", "line_no": 1, "account_id": "1010", "amount": 4850.00, "tax_amount": 0, "description": "EB DKB Giro", "cost_object_id": null, "accrual_months": 1 },
+      { "id": "40000000-0000-4000-8000-000000000002", "document_id": "30000000-0000-4000-8000-000000000001", "line_no": 2, "account_id": "1020", "amount": 12500.00, "tax_amount": 0, "description": "EB Tagesgeld", "cost_object_id": null, "accrual_months": 1 },
+      { "id": "40000000-0000-4000-8000-000000000003", "document_id": "30000000-0000-4000-8000-000000000001", "line_no": 3, "account_id": "1110", "amount": 1800.00, "tax_amount": 0, "description": "EB TR Verrechnung", "cost_object_id": null, "accrual_months": 1 },
+      { "id": "40000000-0000-4000-8000-000000000004", "document_id": "30000000-0000-4000-8000-000000000001", "line_no": 4, "account_id": "1520", "amount": 1400.00, "tax_amount": 0, "description": "EB Elektronik (MacBook Air)", "cost_object_id": null, "accrual_months": 1 },
+      { "id": "40000000-0000-4000-8000-000000000005", "document_id": "30000000-0000-4000-8000-000000000001", "line_no": 5, "account_id": "2110", "amount": -420.00, "tax_amount": 0, "description": "EB DKB Visa Saldo", "cost_object_id": null, "accrual_months": 1 },
+      { "id": "40000000-0000-4000-8000-000000000006", "document_id": "30000000-0000-4000-8000-000000000001", "line_no": 6, "account_id": "2000", "amount": -20130.00, "tax_amount": 0, "description": "Eröffnungsbilanz Eigenkapital", "cost_object_id": null, "accrual_months": 1 },
+
+      { "id": "40000000-0000-4000-8000-000000000011", "document_id": "30000000-0000-4000-8000-000000000002", "line_no": 1, "account_id": "1010", "amount": 3450.00, "tax_amount": 0, "description": "Gehalt Nordlicht Software GmbH", "cost_object_id": null, "accrual_months": 1 },
+      { "id": "40000000-0000-4000-8000-000000000012", "document_id": "30000000-0000-4000-8000-000000000002", "line_no": 2, "account_id": "3000", "amount": -3450.00, "tax_amount": 0, "description": "Monatsgehalt Netto", "cost_object_id": null, "accrual_months": 1 },
+
+      { "id": "40000000-0000-4000-8000-000000000013", "document_id": "30000000-0000-4000-8000-000000000003", "line_no": 1, "account_id": "1010", "amount": -980.00, "tax_amount": 0, "description": "Alster Wohnungsbau KG – Miete", "cost_object_id": null, "accrual_months": 1 },
+      { "id": "40000000-0000-4000-8000-000000000014", "document_id": "30000000-0000-4000-8000-000000000003", "line_no": 2, "account_id": "4310", "amount": 980.00, "tax_amount": 0, "description": "Warmmiete Wohnung", "cost_object_id": "10000000-0000-4000-8000-000000000001", "accrual_months": 1 },
+
+      { "id": "40000000-0000-4000-8000-000000000015", "document_id": "30000000-0000-4000-8000-000000000004", "line_no": 1, "account_id": "1010", "amount": -92.00, "tax_amount": 0, "description": "Stadtwerke Energie – Abschlag", "cost_object_id": null, "accrual_months": 1 },
+      { "id": "40000000-0000-4000-8000-000000000016", "document_id": "30000000-0000-4000-8000-000000000004", "line_no": 2, "account_id": "4320", "amount": 92.00, "tax_amount": 0, "description": "Strom & Gas Abschlag", "cost_object_id": "10000000-0000-4000-8000-000000000001", "accrual_months": 1 },
+
+      { "id": "40000000-0000-4000-8000-000000000017", "document_id": "30000000-0000-4000-8000-000000000005", "line_no": 1, "account_id": "1010", "amount": -44.95, "tax_amount": 0, "description": "Telekom Deutschland – Glasfaser", "cost_object_id": null, "accrual_months": 1 },
+      { "id": "40000000-0000-4000-8000-000000000018", "document_id": "30000000-0000-4000-8000-000000000005", "line_no": 2, "account_id": "4330", "amount": 44.95, "tax_amount": 0, "description": "Internet & Mobilfunk", "cost_object_id": "10000000-0000-4000-8000-000000000001", "accrual_months": 1 },
+
+      { "id": "40000000-0000-4000-8000-000000000019", "document_id": "30000000-0000-4000-8000-000000000006", "line_no": 1, "account_id": "1010", "amount": -68.50, "tax_amount": 0, "description": "HUK-COBURG Haftpflicht & Hausrat", "cost_object_id": null, "accrual_months": 1 },
+      { "id": "40000000-0000-4000-8000-000000000020", "document_id": "30000000-0000-4000-8000-000000000006", "line_no": 2, "account_id": "4710", "amount": 68.50, "tax_amount": 0, "description": "Haftpflicht & Hausrat", "cost_object_id": null, "accrual_months": 1 },
+
+      { "id": "40000000-0000-4000-8000-000000000021", "document_id": "30000000-0000-4000-8000-000000000007", "line_no": 1, "account_id": "1010", "amount": -134.80, "tax_amount": 0, "description": "REWE Markt – Einkauf", "cost_object_id": null, "accrual_months": 1 },
+      { "id": "40000000-0000-4000-8000-000000000022", "document_id": "30000000-0000-4000-8000-000000000007", "line_no": 2, "account_id": "4110", "amount": 106.30, "tax_amount": 0, "description": "Lebensmittel", "cost_object_id": null, "accrual_months": 1 },
+      { "id": "40000000-0000-4000-8000-000000000023", "document_id": "30000000-0000-4000-8000-000000000007", "line_no": 3, "account_id": "4120", "amount": 24.00, "tax_amount": 0, "description": "Haushaltsartikel", "cost_object_id": null, "accrual_months": 1 },
+      { "id": "40000000-0000-4000-8000-000000000024", "document_id": "30000000-0000-4000-8000-000000000007", "line_no": 4, "account_id": "1320", "amount": 4.50, "tax_amount": 0, "description": "Getränkepfand", "cost_object_id": null, "accrual_months": 1 },
+
+      { "id": "40000000-0000-4000-8000-000000000025", "document_id": "30000000-0000-4000-8000-000000000008", "line_no": 1, "account_id": "1010", "amount": -66.00, "tax_amount": 0, "description": "Urban Sports Club", "cost_object_id": null, "accrual_months": 1 },
+      { "id": "40000000-0000-4000-8000-000000000026", "document_id": "30000000-0000-4000-8000-000000000008", "line_no": 2, "account_id": "4540", "amount": 66.00, "tax_amount": 0, "description": "Mitgliedschaft Sport", "cost_object_id": "10000000-0000-4000-8000-000000000004", "accrual_months": 1 },
+
+      { "id": "40000000-0000-4000-8000-000000000027", "document_id": "30000000-0000-4000-8000-000000000009", "line_no": 1, "account_id": "2110", "amount": -11.99, "tax_amount": 0, "description": "Spotify AB", "cost_object_id": null, "accrual_months": 1 },
+      { "id": "40000000-0000-4000-8000-000000000028", "document_id": "30000000-0000-4000-8000-000000000009", "line_no": 2, "account_id": "4620", "amount": 11.99, "tax_amount": 0, "description": "Musik-Abo", "cost_object_id": null, "accrual_months": 1 },
+
+      { "id": "40000000-0000-4000-8000-000000000029", "document_id": "30000000-0000-4000-8000-000000000010", "line_no": 1, "account_id": "1010", "amount": -500.00, "tax_amount": 0, "description": "Umbuchung Trade Republic", "cost_object_id": null, "accrual_months": 1 },
+      { "id": "40000000-0000-4000-8000-000000000030", "document_id": "30000000-0000-4000-8000-000000000010", "line_no": 2, "account_id": "1110", "amount": 500.00, "tax_amount": 0, "description": "Eingang Sparplan TR", "cost_object_id": null, "accrual_months": 1 },
+
+      { "id": "40000000-0000-4000-8000-000000000031", "document_id": "30000000-0000-4000-8000-000000000011", "line_no": 1, "account_id": "1010", "amount": -118.40, "tax_amount": 0, "description": "REWE Markt", "cost_object_id": null, "accrual_months": 1 },
+      { "id": "40000000-0000-4000-8000-000000000032", "document_id": "30000000-0000-4000-8000-000000000011", "line_no": 2, "account_id": "4110", "amount": 118.40, "tax_amount": 0, "description": "Lebensmittel", "cost_object_id": null, "accrual_months": 1 },
+
+      { "id": "40000000-0000-4000-8000-000000000033", "document_id": "30000000-0000-4000-8000-000000000012", "line_no": 1, "account_id": "1010", "amount": -49.00, "tax_amount": 0, "description": "DB Fernverkehr AG – D-Ticket", "cost_object_id": null, "accrual_months": 1 },
+      { "id": "40000000-0000-4000-8000-000000000034", "document_id": "30000000-0000-4000-8000-000000000012", "line_no": 2, "account_id": "4440", "amount": 49.00, "tax_amount": 0, "description": "Deutschlandticket", "cost_object_id": "10000000-0000-4000-8000-000000000002", "accrual_months": 1 },
+
+      { "id": "40000000-0000-4000-8000-000000000035", "document_id": "30000000-0000-4000-8000-000000000013", "line_no": 1, "account_id": "1010", "amount": 3450.00, "tax_amount": 0, "description": "Gehalt Nordlicht Software GmbH", "cost_object_id": null, "accrual_months": 1 },
+      { "id": "40000000-0000-4000-8000-000000000036", "document_id": "30000000-0000-4000-8000-000000000013", "line_no": 2, "account_id": "3000", "amount": -3450.00, "tax_amount": 0, "description": "Monatsgehalt Netto", "cost_object_id": null, "accrual_months": 1 },
+
+      { "id": "40000000-0000-4000-8000-000000000037", "document_id": "30000000-0000-4000-8000-000000000014", "line_no": 1, "account_id": "1010", "amount": -980.00, "tax_amount": 0, "description": "Alster Wohnungsbau KG – Miete", "cost_object_id": null, "accrual_months": 1 },
+      { "id": "40000000-0000-4000-8000-000000000038", "document_id": "30000000-0000-4000-8000-000000000014", "line_no": 2, "account_id": "4310", "amount": 980.00, "tax_amount": 0, "description": "Warmmiete Wohnung", "cost_object_id": "10000000-0000-4000-8000-000000000001", "accrual_months": 1 },
+
+      { "id": "40000000-0000-4000-8000-000000000039", "document_id": "30000000-0000-4000-8000-000000000015", "line_no": 1, "account_id": "1010", "amount": -92.00, "tax_amount": 0, "description": "Stadtwerke Energie – Abschlag", "cost_object_id": null, "accrual_months": 1 },
+      { "id": "40000000-0000-4000-8000-000000000040", "document_id": "30000000-0000-4000-8000-000000000015", "line_no": 2, "account_id": "4320", "amount": 92.00, "tax_amount": 0, "description": "Strom & Gas Abschlag", "cost_object_id": "10000000-0000-4000-8000-000000000001", "accrual_months": 1 },
+
+      { "id": "40000000-0000-4000-8000-000000000041", "document_id": "30000000-0000-4000-8000-000000000016", "line_no": 1, "account_id": "1010", "amount": -44.95, "tax_amount": 0, "description": "Telekom Deutschland – Glasfaser", "cost_object_id": null, "accrual_months": 1 },
+      { "id": "40000000-0000-4000-8000-000000000042", "document_id": "30000000-0000-4000-8000-000000000016", "line_no": 2, "account_id": "4330", "amount": 44.95, "tax_amount": 0, "description": "Internet & Mobilfunk", "cost_object_id": "10000000-0000-4000-8000-000000000001", "accrual_months": 1 },
+
+      { "id": "40000000-0000-4000-8000-000000000043", "document_id": "30000000-0000-4000-8000-000000000017", "line_no": 1, "account_id": "1010", "amount": -55.08, "tax_amount": 0, "description": "ARD ZDF Beitragsservice", "cost_object_id": null, "accrual_months": 1 },
+      { "id": "40000000-0000-4000-8000-000000000044", "document_id": "30000000-0000-4000-8000-000000000017", "line_no": 2, "account_id": "4340", "amount": 55.08, "tax_amount": 0, "description": "Rundfunkbeitrag", "cost_object_id": "10000000-0000-4000-8000-000000000001", "accrual_months": 1 },
+
+      { "id": "40000000-0000-4000-8000-000000000045", "document_id": "30000000-0000-4000-8000-000000000018", "line_no": 1, "account_id": "2110", "amount": -189.90, "tax_amount": 0, "description": "Amazon EU – Bestellung", "cost_object_id": null, "accrual_months": 1 },
+      { "id": "40000000-0000-4000-8000-000000000046", "document_id": "30000000-0000-4000-8000-000000000018", "line_no": 2, "account_id": "4220", "amount": 129.90, "tax_amount": 0, "description": "USB-C Dock & Tastatur", "cost_object_id": "10000000-0000-4000-8000-000000000005", "accrual_months": 1 },
+      { "id": "40000000-0000-4000-8000-000000000047", "document_id": "30000000-0000-4000-8000-000000000018", "line_no": 3, "account_id": "4350", "amount": 60.00, "tax_amount": 0, "description": "Schreibtischlampe", "cost_object_id": "10000000-0000-4000-8000-000000000001", "accrual_months": 1 },
+
+      { "id": "40000000-0000-4000-8000-000000000048", "document_id": "30000000-0000-4000-8000-000000000019", "line_no": 1, "account_id": "1010", "amount": -66.00, "tax_amount": 0, "description": "Urban Sports Club", "cost_object_id": null, "accrual_months": 1 },
+      { "id": "40000000-0000-4000-8000-000000000049", "document_id": "30000000-0000-4000-8000-000000000019", "line_no": 2, "account_id": "4540", "amount": 66.00, "tax_amount": 0, "description": "Mitgliedschaft Sport", "cost_object_id": "10000000-0000-4000-8000-000000000004", "accrual_months": 1 },
+
+      { "id": "40000000-0000-4000-8000-000000000050", "document_id": "30000000-0000-4000-8000-000000000020", "line_no": 1, "account_id": "2110", "amount": -11.99, "tax_amount": 0, "description": "Spotify AB", "cost_object_id": null, "accrual_months": 1 },
+      { "id": "40000000-0000-4000-8000-000000000051", "document_id": "30000000-0000-4000-8000-000000000020", "line_no": 2, "account_id": "4620", "amount": 11.99, "tax_amount": 0, "description": "Musik-Abo", "cost_object_id": null, "accrual_months": 1 },
+
+      { "id": "40000000-0000-4000-8000-000000000052", "document_id": "30000000-0000-4000-8000-000000000021", "line_no": 1, "account_id": "1010", "amount": -38.45, "tax_amount": 0, "description": "dm-drogerie markt", "cost_object_id": null, "accrual_months": 1 },
+      { "id": "40000000-0000-4000-8000-000000000053", "document_id": "30000000-0000-4000-8000-000000000021", "line_no": 2, "account_id": "4120", "amount": 38.45, "tax_amount": 0, "description": "Drogerie & Haushalt", "cost_object_id": null, "accrual_months": 1 },
+
+      { "id": "40000000-0000-4000-8000-000000000054", "document_id": "30000000-0000-4000-8000-000000000022", "line_no": 1, "account_id": "1010", "amount": -500.00, "tax_amount": 0, "description": "Umbuchung Trade Republic", "cost_object_id": null, "accrual_months": 1 },
+      { "id": "40000000-0000-4000-8000-000000000055", "document_id": "30000000-0000-4000-8000-000000000022", "line_no": 2, "account_id": "1110", "amount": 500.00, "tax_amount": 0, "description": "Eingang Sparplan TR", "cost_object_id": null, "accrual_months": 1 },
+
+      { "id": "40000000-0000-4000-8000-000000000056", "document_id": "30000000-0000-4000-8000-000000000023", "line_no": 1, "account_id": "1010", "amount": -142.20, "tax_amount": 0, "description": "REWE Markt", "cost_object_id": null, "accrual_months": 1 },
+      { "id": "40000000-0000-4000-8000-000000000057", "document_id": "30000000-0000-4000-8000-000000000023", "line_no": 2, "account_id": "4110", "amount": 142.20, "tax_amount": 0, "description": "Lebensmittel", "cost_object_id": null, "accrual_months": 1 },
+
+      { "id": "40000000-0000-4000-8000-000000000058", "document_id": "30000000-0000-4000-8000-000000000024", "line_no": 1, "account_id": "1010", "amount": -49.00, "tax_amount": 0, "description": "DB Fernverkehr AG – D-Ticket", "cost_object_id": null, "accrual_months": 1 },
+      { "id": "40000000-0000-4000-8000-000000000059", "document_id": "30000000-0000-4000-8000-000000000024", "line_no": 2, "account_id": "4440", "amount": 49.00, "tax_amount": 0, "description": "Deutschlandticket", "cost_object_id": "10000000-0000-4000-8000-000000000002", "accrual_months": 1 },
+
+      { "id": "40000000-0000-4000-8000-000000000060", "document_id": "30000000-0000-4000-8000-000000000025", "line_no": 1, "account_id": "1010", "amount": 3450.00, "tax_amount": 0, "description": "Gehalt Nordlicht Software GmbH", "cost_object_id": null, "accrual_months": 1 },
+      { "id": "40000000-0000-4000-8000-000000000061", "document_id": "30000000-0000-4000-8000-000000000025", "line_no": 2, "account_id": "3000", "amount": -3450.00, "tax_amount": 0, "description": "Monatsgehalt Netto", "cost_object_id": null, "accrual_months": 1 },
+
+      { "id": "40000000-0000-4000-8000-000000000062", "document_id": "30000000-0000-4000-8000-000000000026", "line_no": 1, "account_id": "1010", "amount": -980.00, "tax_amount": 0, "description": "Alster Wohnungsbau KG – Miete", "cost_object_id": null, "accrual_months": 1 },
+      { "id": "40000000-0000-4000-8000-000000000063", "document_id": "30000000-0000-4000-8000-000000000026", "line_no": 2, "account_id": "4310", "amount": 980.00, "tax_amount": 0, "description": "Warmmiete Wohnung", "cost_object_id": "10000000-0000-4000-8000-000000000001", "accrual_months": 1 },
+
+      { "id": "40000000-0000-4000-8000-000000000064", "document_id": "30000000-0000-4000-8000-000000000027", "line_no": 1, "account_id": "1010", "amount": -92.00, "tax_amount": 0, "description": "Stadtwerke Energie – Abschlag", "cost_object_id": null, "accrual_months": 1 },
+      { "id": "40000000-0000-4000-8000-000000000065", "document_id": "30000000-0000-4000-8000-000000000027", "line_no": 2, "account_id": "4320", "amount": 92.00, "tax_amount": 0, "description": "Strom & Gas Abschlag", "cost_object_id": "10000000-0000-4000-8000-000000000001", "accrual_months": 1 },
+
+      { "id": "40000000-0000-4000-8000-000000000066", "document_id": "30000000-0000-4000-8000-000000000028", "line_no": 1, "account_id": "1010", "amount": -44.95, "tax_amount": 0, "description": "Telekom Deutschland – Glasfaser", "cost_object_id": null, "accrual_months": 1 },
+      { "id": "40000000-0000-4000-8000-000000000067", "document_id": "30000000-0000-4000-8000-000000000028", "line_no": 2, "account_id": "4330", "amount": 44.95, "tax_amount": 0, "description": "Internet & Mobilfunk", "cost_object_id": "10000000-0000-4000-8000-000000000001", "accrual_months": 1 },
+
+      { "id": "40000000-0000-4000-8000-000000000068", "document_id": "30000000-0000-4000-8000-000000000029", "line_no": 1, "account_id": "1010", "amount": -68.50, "tax_amount": 0, "description": "HUK-COBURG Haftpflicht & Hausrat", "cost_object_id": null, "accrual_months": 1 },
+      { "id": "40000000-0000-4000-8000-000000000069", "document_id": "30000000-0000-4000-8000-000000000029", "line_no": 2, "account_id": "4710", "amount": 68.50, "tax_amount": 0, "description": "Haftpflicht & Hausrat", "cost_object_id": null, "accrual_months": 1 },
+
+      { "id": "40000000-0000-4000-8000-000000000070", "document_id": "30000000-0000-4000-8000-000000000030", "line_no": 1, "account_id": "1010", "amount": -119.80, "tax_amount": 0, "description": "DB Fernverkehr AG – ICE Hamburg", "cost_object_id": null, "accrual_months": 1 },
+      { "id": "40000000-0000-4000-8000-000000000071", "document_id": "30000000-0000-4000-8000-000000000030", "line_no": 2, "account_id": "4440", "amount": 119.80, "tax_amount": 0, "description": "ICE Tickets Hamburg", "cost_object_id": "10000000-0000-4000-8000-000000000101", "accrual_months": 1 },
+
+      { "id": "40000000-0000-4000-8000-000000000072", "document_id": "30000000-0000-4000-8000-000000000031", "line_no": 1, "account_id": "2110", "amount": -258.00, "tax_amount": 0, "description": "Motel One Hamburg", "cost_object_id": null, "accrual_months": 1 },
+      { "id": "40000000-0000-4000-8000-000000000073", "document_id": "30000000-0000-4000-8000-000000000031", "line_no": 2, "account_id": "4430", "amount": 258.00, "tax_amount": 0, "description": "2 Übernachtungen Hamburg", "cost_object_id": "10000000-0000-4000-8000-000000000101", "accrual_months": 1 },
+
+      { "id": "40000000-0000-4000-8000-000000000074", "document_id": "30000000-0000-4000-8000-000000000032", "line_no": 1, "account_id": "2110", "amount": -74.50, "tax_amount": 0, "description": "Elbphilharmonie / Bistro", "cost_object_id": null, "accrual_months": 1 },
+      { "id": "40000000-0000-4000-8000-000000000075", "document_id": "30000000-0000-4000-8000-000000000032", "line_no": 2, "account_id": "4510", "amount": 52.50, "tax_amount": 0, "description": "Abendessen Speicherstadt", "cost_object_id": "10000000-0000-4000-8000-000000000101", "accrual_months": 1 },
+      { "id": "40000000-0000-4000-8000-000000000076", "document_id": "30000000-0000-4000-8000-000000000032", "line_no": 3, "account_id": "4570", "amount": 22.00, "tax_amount": 0, "description": "Hafenrundfahrt Tickets", "cost_object_id": "10000000-0000-4000-8000-000000000101", "accrual_months": 1 },
+
+      { "id": "40000000-0000-4000-8000-000000000077", "document_id": "30000000-0000-4000-8000-000000000033", "line_no": 1, "account_id": "1110", "amount": 28.40, "tax_amount": 0, "description": "Trade Republic – Zinsen", "cost_object_id": null, "accrual_months": 1 },
+      { "id": "40000000-0000-4000-8000-000000000078", "document_id": "30000000-0000-4000-8000-000000000033", "line_no": 2, "account_id": "3100", "amount": -28.40, "tax_amount": 0, "description": "Zinsertrag Verrechnungskonto", "cost_object_id": null, "accrual_months": 1 },
+
+      { "id": "40000000-0000-4000-8000-000000000079", "document_id": "30000000-0000-4000-8000-000000000034", "line_no": 1, "account_id": "1010", "amount": -126.90, "tax_amount": 0, "description": "REWE Markt", "cost_object_id": null, "accrual_months": 1 },
+      { "id": "40000000-0000-4000-8000-000000000080", "document_id": "30000000-0000-4000-8000-000000000034", "line_no": 2, "account_id": "4110", "amount": 126.90, "tax_amount": 0, "description": "Lebensmittel", "cost_object_id": null, "accrual_months": 1 },
+
+      { "id": "40000000-0000-4000-8000-000000000081", "document_id": "30000000-0000-4000-8000-000000000035", "line_no": 1, "account_id": "1010", "amount": -66.00, "tax_amount": 0, "description": "Urban Sports Club", "cost_object_id": null, "accrual_months": 1 },
+      { "id": "40000000-0000-4000-8000-000000000082", "document_id": "30000000-0000-4000-8000-000000000035", "line_no": 2, "account_id": "4540", "amount": 66.00, "tax_amount": 0, "description": "Mitgliedschaft Sport", "cost_object_id": "10000000-0000-4000-8000-000000000004", "accrual_months": 1 },
+
+      { "id": "40000000-0000-4000-8000-000000000083", "document_id": "30000000-0000-4000-8000-000000000036", "line_no": 1, "account_id": "1010", "amount": -64.90, "tax_amount": 0, "description": "Amazon EU S.a.r.l. – Bestellung 304-9182736", "cost_object_id": null, "accrual_months": 1 },
+      { "id": "40000000-0000-4000-8000-000000000084", "document_id": "30000000-0000-4000-8000-000000000036", "line_no": 2, "account_id": "4990", "amount": 64.90, "tax_amount": 0, "description": "Amazon Bestellung (zu klären)", "cost_object_id": null, "accrual_months": 1 },
+
+      { "id": "40000000-0000-4000-8000-000000000085", "document_id": "30000000-0000-4000-8000-000000000037", "line_no": 1, "account_id": "1010", "amount": -32.50, "tax_amount": 0, "description": "PayPal Europe – PP.8412.PP", "cost_object_id": null, "accrual_months": 1 },
+      { "id": "40000000-0000-4000-8000-000000000086", "document_id": "30000000-0000-4000-8000-000000000037", "line_no": 2, "account_id": "4990", "amount": 32.50, "tax_amount": 0, "description": "PayPal Zahlung (zu klären)", "cost_object_id": null, "accrual_months": 1 },
+
+      { "id": "40000000-0000-4000-8000-000000000087", "document_id": "30000000-0000-4000-8000-000000000038", "line_no": 1, "account_id": "2110", "amount": -24.80, "tax_amount": 0, "description": "Bistro am Hafen – Kartenzahlung", "cost_object_id": null, "accrual_months": 1 },
+      { "id": "40000000-0000-4000-8000-000000000088", "document_id": "30000000-0000-4000-8000-000000000038", "line_no": 2, "account_id": "4990", "amount": 24.80, "tax_amount": 0, "description": "Offene Kartenbuchung", "cost_object_id": null, "accrual_months": 1 },
+
+      { "id": "40000000-0000-4000-8000-000000000089", "document_id": "30000000-0000-4000-8000-000000000039", "line_no": 1, "account_id": "1010", "amount": -420.00, "tax_amount": 0, "description": "DKB Visa Monatsabrechnung", "cost_object_id": null, "accrual_months": 1 },
+      { "id": "40000000-0000-4000-8000-000000000090", "document_id": "30000000-0000-4000-8000-000000000039", "line_no": 2, "account_id": "4990", "amount": 420.00, "tax_amount": 0, "description": "Kartenausgleich (zu klären)", "cost_object_id": null, "accrual_months": 1 }
+    ],
+    "fin_assets": [
+      {
+        "id": "50000000-0000-4000-8000-000000000001",
+        "name": "MacBook Air M3 15 Zoll",
+        "category": "Elektronik & Geräte",
+        "account_id": "1520",
+        "purchase_date_days_ago": 240,
+        "purchase_price": 1400.00,
+        "useful_life_months": 36,
+        "residual_value": 0,
+        "notes": "Demo-Sachanlage (über Eröffnungsbilanz erfasst)"
+      }
+    ],
+    "fin_category_rules": [
+      { "id": "60000000-0000-4000-8000-000000000001", "keyword": "rewe", "account_id": "4110", "hits": 8, "source": "learned", "manual_cost_object": null },
+      { "id": "60000000-0000-4000-8000-000000000002", "keyword": "spotify", "account_id": "4620", "hits": 3, "source": "manual", "manual_cost_object": null },
+      { "id": "60000000-0000-4000-8000-000000000003", "keyword": "bahn", "account_id": "4440", "hits": 4, "source": "manual", "manual_cost_object": "10000000-0000-4000-8000-000000000002" },
+      { "id": "60000000-0000-4000-8000-000000000004", "keyword": "urban sports", "account_id": "4540", "hits": 3, "source": "learned", "manual_cost_object": null }
+    ],
+    "user_profiles": [
+      {
+        "user_id": "00000000-0000-4000-8000-00000000de00",
+        "display_name": "Demo-Nutzer",
+        "timeline_sync_key": null,
+        "ai_config": null
+      }
+    ]
+  }
+}

@@ -191,10 +191,25 @@
     * { scrollbar-width: thin; scrollbar-color: #3f3f46 transparent; }
   </style>
   <link rel="preconnect" href="https://odaxtofsxgzptrmwmpge.supabase.co" crossorigin>
-  <link rel="stylesheet" href="styles.css?v=20261213-004">
+  <link rel="stylesheet" href="styles.css?v=20261213-005">
 </head>
 <body class="bg-zinc-950 text-zinc-200 min-h-screen">
-  <header class="stash-header sticky top-0 z-40 border-b">
+  <div class="sticky top-0 z-40">
+    <div id="demo-banner" role="region" aria-label="Sandbox-Modus" class="hidden border-b border-amber-500/35 bg-amber-950/95 text-amber-100 backdrop-blur-md">
+      <div class="max-w-5xl mx-auto px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-200 font-semibold tracking-wide uppercase">Sandbox</span>
+          <span class="font-medium text-amber-100">Demomodus aktiv <span id="demo-seed-version" class="font-mono text-amber-300">(v1)</span></span>
+          <span class="hidden sm:inline text-amber-200/75">· Alle Änderungen bleiben lokal isoliert</span>
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button type="button" id="btn-demo-reset" class="px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/35 text-amber-100 font-medium transition">Zurücksetzen</button>
+          <button type="button" id="btn-demo-export" class="px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/35 text-amber-100 font-medium transition">Seed exportieren</button>
+          <button type="button" id="btn-demo-exit" class="px-2.5 py-1 rounded-lg bg-red-500/20 hover:bg-red-500/30 border border-red-400/40 text-red-100 font-medium transition">Beenden</button>
+        </div>
+      </div>
+    </div>
+    <header class="stash-header border-b">
     <div class="max-w-5xl mx-auto px-4 h-14 flex items-center justify-between gap-3">
       <div class="flex items-center gap-2 min-w-0">
         <button type="button" id="btn-header-back" aria-label="Zurück" title="Zurück" class="hidden stash-utility-btn shrink-0">
@@ -252,6 +267,7 @@
       </div>
     </div>
   </header>
+  </div>
 
   <div id="app" class="max-w-5xl mx-auto px-4 stash-app-pad">
     <div id="boot" class="text-sm text-zinc-400">Lade…</div>
@@ -264,6 +280,7 @@
           <button type="submit" id="btn-login" class="flex-1 stash-brand-grad font-semibold rounded-xl px-3 py-2.5 text-sm transition hover:opacity-90">Anmelden</button>
           <button type="button" id="btn-signup" class="flex-1 border border-zinc-700 hover:bg-zinc-800 rounded-xl px-3 py-2.5 text-sm transition">Registrieren</button>
         </div>
+        <button type="button" id="btn-start-demo" class="w-full border border-amber-500/35 bg-amber-500/10 hover:bg-amber-500/20 text-amber-200 rounded-xl px-3 py-2 text-xs font-medium transition">Demo-Modus mit Beispieldaten starten</button>
         <p id="login-msg" class="text-sm text-amber-400"></p>
       </form>
     </section>
@@ -285,21 +302,21 @@
   </nav>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
-  <script src="parse.js?v=20261213-004"></script>
-  <script src="report.js?v=20261213-004"></script>
-  <script src="paypal.js?v=20261213-004"></script>
-  <script src="amazon.js?v=20261213-004"></script>
-  <script src="myprotein.js?v=20261213-004"></script>
-  <script src="bahn.js?v=20261213-004"></script>
-  <script src="booking.js?v=20261213-004"></script>
-  <script src="detailProviders.js?v=20261213-004"></script>
-  <script src="rules.js?v=20261213-004"></script>
-  <script src="suggest.js?v=20261213-004"></script>
-  <script src="assets.js?v=20261213-004"></script>
-  <script src="carbon.js?v=20261213-004"></script>
-  <script src="timeline.js?v=20261213-004"></script>
-  <script src="payslip.js?v=20261213-004"></script>
-  <script type="module" src="app.js?v=20261213-004"></script>
+  <script src="parse.js?v=20261213-005"></script>
+  <script src="report.js?v=20261213-005"></script>
+  <script src="paypal.js?v=20261213-005"></script>
+  <script src="amazon.js?v=20261213-005"></script>
+  <script src="myprotein.js?v=20261213-005"></script>
+  <script src="bahn.js?v=20261213-005"></script>
+  <script src="booking.js?v=20261213-005"></script>
+  <script src="detailProviders.js?v=20261213-005"></script>
+  <script src="rules.js?v=20261213-005"></script>
+  <script src="suggest.js?v=20261213-005"></script>
+  <script src="assets.js?v=20261213-005"></script>
+  <script src="carbon.js?v=20261213-005"></script>
+  <script src="timeline.js?v=20261213-005"></script>
+  <script src="payslip.js?v=20261213-005"></script>
+  <script type="module" src="app.js?v=20261213-005"></script>
   
 <!-- Split- & Kategorisierungs-Modal -->
 <div id="doc-modal" class="fixed inset-0 z-50 hidden bg-black/80 backdrop-blur-sm flex stash-modal-backdrop justify-center">
@@ -338,6 +355,16 @@
         </button>
       </div>
       <textarea id="modal-doc-notes" rows="2" placeholder="Eigene Notiz zum Beleg (optional, bleibt beim Umbuchen erhalten)…" class="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 text-xs text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-emerald-500 resize-y"></textarea>
+    </div>
+
+    <!-- Originalbeleg (DMS: Foto/PDF) -->
+    <div id="modal-dms-wrap" class="mb-4">
+      <div class="flex items-center justify-between gap-2 mb-1.5">
+        <span class="text-xs font-medium uppercase tracking-wider text-zinc-400">Originalbeleg (DMS)</span>
+        <input type="file" id="modal-dms-file" accept="image/*,application/pdf" class="hidden" />
+        <div id="modal-dms-actions" class="flex items-center gap-1.5"></div>
+      </div>
+      <div id="modal-dms-info" class="text-xs text-zinc-500 bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2"></div>
     </div>
 
     <!-- Split-Positionen -->
