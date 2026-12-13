@@ -1,15 +1,16 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
-import { LedgerService, diag } from './ledger.js?v=20261208-245';
-import { BankImporter, BANK_PROFILES } from './importer.js?v=20261208-245';
-import { JournalController } from './journalView.js?v=20261208-245';
-import { DashboardController } from './dashboard.js?v=20261208-245';
-import { StatementsController } from './statements.js?v=20261208-245';
-import { CostObjectController } from './costObjects.js?v=20261208-245';
-import { AssetsController } from './assetsView.js?v=20261208-245';
-import { CarbonController } from './carbonView.js?v=20261208-245';
-import { loadUserProfile, clearProfileLocalCache, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile } from './profile.js?v=20261208-245';
-import { createImportView } from './importView.js?v=20261208-245';
-import { createAccountsView } from './accountsView.js?v=20261208-245';
+import { LedgerService, diag } from './ledger.js?v=20261213-001';
+import { BankImporter, BANK_PROFILES } from './importer.js?v=20261213-001';
+import { JournalController } from './journalView.js?v=20261213-001';
+import { DashboardController } from './dashboard.js?v=20261213-001';
+import { StatementsController } from './statements.js?v=20261213-001';
+import { CostObjectController } from './costObjects.js?v=20261213-001';
+import { AssetsController } from './assetsView.js?v=20261213-001';
+import { CarbonController } from './carbonView.js?v=20261213-001';
+import { ChatController } from './chatView.js?v=20261213-001';
+import { loadUserProfile, clearProfileLocalCache, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile } from './profile.js?v=20261213-001';
+import { createImportView } from './importView.js?v=20261213-001';
+import { createAccountsView } from './accountsView.js?v=20261213-001';
 
 const APP_VERSION = 'v20261206-156';
 
@@ -132,6 +133,7 @@ function handleReportNavigate(tab, navOpts) {
 
 const dashboard = new DashboardController(sb, toast, handleReportNavigate);
 const statements = new StatementsController(sb, toast, handleReportNavigate);
+const chat = new ChatController(sb, toast, () => window.FinPrivacy.filterAccounts(accounts));
 
 let accounts = [];
 const VALID_TABS = new Set(['dash', 'import', 'tx', 'depot', 'assets', 'statements', 'co', 'co2', 'closing', 'accounts']);
@@ -357,9 +359,11 @@ async function showSession(session) {
     };
     await Promise.all([loadAccounts(), loadUserProfile(sb, session.user.id)]);
     updateProfileAvatarUI();
+    chat.setVisible(true);
     render();
   } else {
     updateProfileAvatarUI();
+    chat.setVisible(false);
   }
 }
 
@@ -471,6 +475,13 @@ function openCaptureHub() {
   if (!modal || !box) return;
   const actions = [
     {
+      id: 'chat',
+      title: 'Stash KI-Assistent',
+      sub: 'Fragen zu Ausgaben, Innenaufträgen & Timeline (Text & Sprache)',
+      icon: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
+      tone: 'text-emerald-300 bg-emerald-500/15 border-emerald-500/30'
+    },
+    {
       id: 'import',
       title: 'Kontoauszug / Gehalts-PDF importieren',
       sub: 'DKB Giro, DKB Visa, Trade Republic oder SAP-PDF',
@@ -527,7 +538,10 @@ function openCaptureHub() {
     btn.onclick = async () => {
       const act = btn.dataset.hubAction;
       closeCaptureHub();
-      if (act === 'import') {
+      if (act === 'chat') {
+        chat.setVisible(true);
+        chat.toggleOpen(true);
+      } else if (act === 'import') {
         navigateTo('import');
       } else if (act === 'clarify') {
         journal.filterMode = 'unassigned';
@@ -832,7 +846,7 @@ async function renderClosing() {
   const root = $('tab-content');
   try {
     if (!closingWizard) {
-      const { ClosingWizardController } = await import('./closingWizard.js?v=20261208-245');
+      const { ClosingWizardController } = await import('./closingWizard.js?v=20261213-001');
       closingWizard = new ClosingWizardController(sb, { toast, esc, eur });
     }
     await closingWizard.init(root);

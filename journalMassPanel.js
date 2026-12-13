@@ -1,6 +1,6 @@
 // journalMassPanel.js – Massenzuordnung im Buchungsjournal nach Händler, Quellkonto, Zeitraum und Verwendungszweck
-import { confirmDialog } from './confirmDialog.js?v=20261208-245';
-import { makePicker } from './picker.js?v=20261208-245';
+import { confirmDialog } from './confirmDialog.js?v=20261213-001';
+import { makePicker } from './picker.js?v=20261213-001';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 

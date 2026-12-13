@@ -1,6 +1,6 @@
 // chatView.js – Schwebender Stash-Chat mit Live-Zugriff auf public.timeline_visits & Hauptbuch
-import { getAiConfig, AI_DEFAULTS } from './aiSuggest.js?v=20261208-245';
-import { saveTimelineSyncKeyToProfile } from './profile.js?v=20261208-245';
+import { getAiConfig, AI_DEFAULTS } from './aiSuggest.js?v=20261213-001';
+import { saveTimelineSyncKeyToProfile } from './profile.js?v=20261213-001';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -73,6 +73,31 @@ const TOOL_SPECS = [
       },
       required: ['from_date', 'to_date']
     }
+  },
+  {
+    name: 'ledger_list_cost_objects',
+    description: 'Listet Kostenstellen, Innenaufträge und Profit Center aus fin_cost_objects auf (inkl. abgeschlossener Objekte, Code, Name, Zeitraum und Budget).',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Optionaler Suchbegriff für Name, Code oder Zeitraum (z. B. Köln, Urlaub, 11/2025)' },
+        type: { type: 'string', description: 'Optional: INTERNAL_ORDER, COST_CENTER oder PROFIT_CENTER' },
+        include_closed: { type: 'boolean', description: 'Abgeschlossene (CLOSED) Objekte einschließen (Standard: true)' }
+      }
+    }
+  },
+  {
+    name: 'ledger_cost_object_summary',
+    description: 'Berechnet die Gesamtkosten und listet alle Buchungspositionen eines Innenauftrags oder einer Kostenstelle (inkl. zugeordneter Innenaufträge).',
+    parameters: {
+      type: 'object',
+      properties: {
+        cost_object_id: { type: 'string', description: 'UUID des Kontierungsobjekts aus ledger_list_cost_objects' },
+        query: { type: 'string', description: 'Alternativ Suchbegriff für Name oder Code des Innenauftrags / der Kostenstelle' },
+        from_date: { type: 'string', description: 'Optionales Startdatum YYYY-MM-DD (weglassen, um alle Buchungen inkl. Vorausbuchungen zu erfassen)' },
+        to_date: { type: 'string', description: 'Optionales Enddatum YYYY-MM-DD' }
+      }
+    }
   }
 ];
 
@@ -109,13 +134,6 @@ export class ChatController {
     const wrap = document.createElement('div');
     wrap.id = 'stash-chat-root';
     wrap.innerHTML = `
-      <button type="button" id="stash-chat-fab" aria-label="Stash-Chat öffnen" title="Stash-Chat"
-        class="hidden fixed bottom-20 right-4 z-[60] w-11 h-11 rounded-2xl stash-brand-grad transition transform hover:scale-105 active:scale-95 flex items-center justify-center">
-        <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
-        </svg>
-      </button>
-
       <section id="stash-chat-drawer" aria-label="Stash-Chat"
         class="hidden fixed bottom-20 right-3 sm:right-5 z-[60] w-[calc(100vw-1.5rem)] sm:w-[27rem] flex flex-col bg-zinc-900 border border-zinc-800 rounded-2xl shadow-2xl shadow-black/80 overflow-hidden"
         style="height: 34rem; max-height: 76vh; max-height: 76dvh;">
@@ -169,9 +187,11 @@ export class ChatController {
     `;
     document.body.appendChild(wrap);
 
-    document.getElementById('stash-chat-fab').onclick = () => this.toggleOpen();
     document.getElementById('chat-mic').onclick = () => this.toggleVoiceInput({ autoSend: true });
     document.getElementById('chat-btn-close').onclick = () => this.toggleOpen(false);
+    document.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape' && this.open) this.toggleOpen(false);
+    });
     document.getElementById('chat-btn-settings').onclick = () => {
       this.settingsOpen = !this.settingsOpen;
       this.renderSettings();
@@ -218,22 +238,21 @@ export class ChatController {
   setVisible(visible) {
     this.visible = !!visible;
     this.mount();
-    const fab = document.getElementById('stash-chat-fab');
     const drawer = document.getElementById('stash-chat-drawer');
     if (!this.visible) {
       this.stopVoiceInput(true);
       this.open = false;
-      fab?.classList.add('hidden');
       drawer?.classList.add('hidden');
       return;
     }
-    fab?.classList.remove('hidden');
     drawer?.classList.toggle('hidden', !this.open);
     this.renderSettings();
     this.renderMessages();
   }
 
   toggleOpen(force) {
+    this.mount();
+    if (!this.visible) this.visible = true;
     this.open = typeof force === 'boolean' ? force : !this.open;
     const drawer = document.getElementById('stash-chat-drawer');
     drawer?.classList.toggle('hidden', !this.open);
@@ -286,13 +305,13 @@ export class ChatController {
     if (!this.messages.length) {
       const chips = [
         'Wo war ich gestern?',
-        'Wann war ich zuletzt bei REWE?',
-        'Ausgaben der letzten 7 Tage'
+        'Ausgaben der letzten 7 Tage',
+        'Welche Innenaufträge gibt es?'
       ];
       box.innerHTML = `
         <div class="bg-zinc-950/70 border border-zinc-800/80 rounded-xl p-3 space-y-2 text-xs text-zinc-300">
-          <p class="font-medium text-zinc-100">Frag mich zu deiner Timeline oder deinen Finanzen.</p>
-          <p class="text-zinc-400">Live-Zugriff auf <code class="text-emerald-300">timeline_visits</code> (Datum &amp; Ortssuche) sowie deine Stash-Belege.</p>
+          <p class="font-medium text-zinc-100">Frag mich zu deiner Timeline, deinen Finanzen oder Innenaufträgen.</p>
+          <p class="text-zinc-400">Live-Zugriff auf <code class="text-emerald-300">timeline_visits</code>, Stash-Belege sowie Kostenstellen &amp; Innenaufträge – per Text oder Mikrofon.</p>
           ${!aiCfg.apiKey ? '<p class="text-amber-300">⚠ Bitte zuerst unter <strong>Konten → KI-Vorschläge</strong> einen Gemini- oder OpenAI-Key speichern.</p>' : ''}
           ${!syncKey ? '<p class="text-amber-300">⚠ Für Timeline-Abfragen oben über das Zahnrad deinen <code class="text-amber-200">sync_key</code> eintragen.</p>' : ''}
           <div class="flex flex-wrap gap-1.5 pt-1">
@@ -318,6 +337,7 @@ export class ChatController {
   }
 
   updateStatusBar() {
+    if (typeof document === 'undefined') return;
     const bar = document.getElementById('chat-status-bar');
     if (!bar) return;
     if (this.busy && this.statusText) {
@@ -335,6 +355,7 @@ export class ChatController {
   setBusy(busy, statusText = '') {
     this.busy = busy;
     this.statusText = statusText;
+    if (typeof document === 'undefined') return;
     const sendBtn = document.getElementById('chat-send');
     const micBtn = document.getElementById('chat-mic');
     if (sendBtn) sendBtn.disabled = busy;
@@ -409,9 +430,18 @@ export class ChatController {
     rec.onerror = (ev) => {
       const code = ev?.error || '';
       if (code === 'aborted' || this.voiceCancelled) return;
+      if ((code === 'network' || code === 'service-not-allowed') && navigator.mediaDevices?.getUserMedia && window.MediaRecorder && getAiConfig().apiKey) {
+        this.voiceCancelled = true;
+        try { rec.abort(); } catch { /* ignore */ }
+        this.listening = false;
+        this.speechRec = null;
+        this.voiceStatusText = '';
+        this.startMediaRecorder(baseText);
+        return;
+      }
       if (code === 'no-speech') {
         this.toast('Keine Sprache erkannt.');
-      } else if (code === 'not-allowed' || code === 'service-not-allowed') {
+      } else if (code === 'not-allowed') {
         this.toast('Mikrofon-Zugriff wurde verweigert.');
       } else {
         this.toast(`Spracherkennung fehlgeschlagen (${code || 'Fehler'}).`);
@@ -630,7 +660,241 @@ export class ChatController {
       this.setBusy(true, '📒 Ausgabenübersicht wird berechnet…');
       return await this.queryLedgerSummary(a);
     }
+    if (name === 'ledger_list_cost_objects') {
+      this.setBusy(true, '🏷️ Innenaufträge & Kostenstellen werden geladen…');
+      return await this.queryCostObjects(a);
+    }
+    if (name === 'ledger_cost_object_summary') {
+      this.setBusy(true, '🏷️ Kosten des Kontierungsobjekts werden berechnet…');
+      return await this.queryCostObjectSummary(a);
+    }
     return { error: `Unbekanntes Tool: ${name}` };
+  }
+
+  async loadCostObjectsList() {
+    const { data, error } = await this.sb.from('fin_cost_objects').select('*').order('code');
+    if (error) {
+      if (error.code === '42P01' || error.code === 'PGRST205' || /fin_cost_objects/i.test(error.message || '')) {
+        return { available: false, rows: [] };
+      }
+      throw error;
+    }
+    return { available: true, rows: data || [] };
+  }
+
+  async queryCostObjects({ query = '', type = '', include_closed = true } = {}) {
+    const { available, rows } = await this.loadCostObjectsList();
+    if (!available) return { error: 'Kontierungsobjekte (fin_cost_objects) sind in der Datenbank nicht eingerichtet.' };
+
+    const byId = new Map(rows.map(o => [o.id, o]));
+    const needle = String(query || '').trim().toLowerCase();
+    const typeFilter = String(type || '').trim().toUpperCase();
+    const showClosed = include_closed !== false;
+
+    const filtered = rows.filter(o => {
+      if (!showClosed && o.status === 'CLOSED') return false;
+      if (typeFilter && String(o.type || '').toUpperCase() !== typeFilter) return false;
+      if (needle) {
+        const parent = o.parent_cost_object_id ? byId.get(o.parent_cost_object_id) : null;
+        const period = o.period_year
+          ? (o.period_month ? `${String(o.period_month).padStart(2, '0')}/${o.period_year}` : String(o.period_year))
+          : '';
+        const hay = [o.code, o.name, parent?.code, parent?.name, period].filter(Boolean).join(' ').toLowerCase();
+        if (!hay.includes(needle)) return false;
+      }
+      return true;
+    });
+
+    return {
+      totalMatched: filtered.length,
+      cost_objects: filtered.map(o => {
+        const parent = o.parent_cost_object_id ? byId.get(o.parent_cost_object_id) : null;
+        return {
+          id: o.id,
+          code: o.code,
+          name: o.name,
+          type: o.type,
+          status: o.status,
+          parent_cost_object_id: o.parent_cost_object_id || null,
+          parent_code: parent?.code || null,
+          parent_name: parent?.name || null,
+          period_year: o.period_year ?? null,
+          period_month: o.period_month ?? null,
+          total_budget: o.total_budget != null ? Number(o.total_budget) : null,
+          monthly_budget: o.monthly_budget != null ? Number(o.monthly_budget) : null,
+          annual_budget: o.annual_budget != null ? Number(o.annual_budget) : null,
+          valid_from: o.valid_from || null,
+          valid_to: o.valid_to || null
+        };
+      })
+    };
+  }
+
+  async queryCostObjectSummary({ cost_object_id = '', query = '', from_date = '', to_date = '' } = {}) {
+    const { available, rows } = await this.loadCostObjectsList();
+    if (!available) return { error: 'Kontierungsobjekte (fin_cost_objects) sind in der Datenbank nicht eingerichtet.' };
+
+    const idInput = String(cost_object_id || '').trim();
+    const needle = String(query || '').trim().toLowerCase();
+    let target = idInput
+      ? rows.find(o => o.id === idInput || String(o.code || '').toLowerCase() === idInput.toLowerCase())
+      : null;
+
+    if (!target && needle) {
+      const matches = rows.filter(o =>
+        [o.code, o.name].filter(Boolean).join(' ').toLowerCase().includes(needle)
+      );
+      const exact = matches.find(o =>
+        String(o.name || '').toLowerCase() === needle || String(o.code || '').toLowerCase() === needle
+      );
+      if (exact) target = exact;
+      else if (matches.length === 1) target = matches[0];
+      else if (matches.length > 1) {
+        return {
+          ambiguous: true,
+          message: 'Mehrere passende Kontierungsobjekte gefunden. Bitte anhand von cost_object_id auswählen.',
+          matches: matches.map(o => ({
+            id: o.id, code: o.code, name: o.name, type: o.type, status: o.status,
+            period_year: o.period_year ?? null, period_month: o.period_month ?? null
+          }))
+        };
+      }
+    }
+
+    if (!target) {
+      return { found: false, cost_object: null, total_expense_eur: 0, item_count: 0, items: [] };
+    }
+
+    const childOrders = target.type === 'COST_CENTER'
+      ? rows.filter(o => o.type === 'INTERNAL_ORDER' && o.parent_cost_object_id === target.id)
+      : [];
+    const targetIds = [target.id, ...childOrders.map(c => c.id)];
+    const objMap = new Map(rows.map(o => [o.id, o]));
+
+    const allRows = [];
+    for (let from = 0; from < 10000; from += 1000) {
+      const res = await this.sb
+        .from('fin_document_items')
+        .select('id, account_id, amount, description, cost_object_id, accrual_months, fin_documents!inner ( id, posting_date, status, total_amount, fin_merchants ( name ) )')
+        .in('cost_object_id', targetIds)
+        .neq('fin_documents.status', 'reversed')
+        .range(from, from + 999);
+      if (res.error) throw res.error;
+      const page = res.data || [];
+      allRows.push(...page);
+      if (page.length < 1000) break;
+    }
+
+    const accounts = this.getAccounts() || [];
+    const accMap = new Map(accounts.map(a => [String(a.id), a]));
+    const finPrivacy = typeof window !== 'undefined' ? window.FinPrivacy : null;
+    const hideVape = !!finPrivacy?.isVapeHidden?.();
+    const hasFrom = /^\d{4}-\d{2}-\d{2}$/.test(from_date);
+    const hasTo = /^\d{4}-\d{2}-\d{2}$/.test(to_date);
+
+    const visibleItems = allRows.filter(it => {
+      const acc = accMap.get(String(it.account_id || ''));
+      if (hideVape && finPrivacy?.isVapeAccount?.(it.account_id, acc?.name || '')) return false;
+      return true;
+    });
+
+    const summarizeItems = (list) => {
+      let expense = 0;
+      let revenue = 0;
+      const byAcc = new Map();
+      const byChild = new Map();
+      for (const it of list) {
+        const accId = String(it.account_id || '');
+        const acc = accMap.get(accId);
+        const cls = acc?.account_class || '';
+        const amt = Number(it.amount || 0);
+        const isExpense = cls === 'EXPENSE' || cls === 'expense' || (!cls && /^4/.test(accId));
+        const isIncome = cls === 'REVENUE' || cls === 'INCOME' || cls === 'income' || (!cls && /^3/.test(accId));
+        if (isExpense) {
+          expense += amt;
+          byAcc.set(accId, (byAcc.get(accId) || 0) + amt);
+          if (childOrders.length) {
+            byChild.set(it.cost_object_id, (byChild.get(it.cost_object_id) || 0) + amt);
+          }
+        } else if (isIncome) {
+          revenue += -amt;
+        }
+      }
+      return {
+        expense: Number(expense.toFixed(2)),
+        revenue: Number(revenue.toFixed(2)),
+        byAcc: [...byAcc.entries()]
+          .sort((a, b) => b[1] - a[1])
+          .map(([id, sum]) => ({ account_id: id, account_name: accMap.get(id)?.name || id, amount_eur: Number(sum.toFixed(2)) })),
+        byChild: [...byChild.entries()]
+          .sort((a, b) => b[1] - a[1])
+          .map(([id, sum]) => {
+            const co = objMap.get(id);
+            return { id, code: co?.code || '', name: co?.name || id, amount_eur: Number(sum.toFixed(2)) };
+          })
+      };
+    };
+
+    const filteredItems = (hasFrom || hasTo)
+      ? visibleItems.filter(it => {
+          const d = it.fin_documents?.posting_date || '';
+          if (hasFrom && d < from_date) return false;
+          if (hasTo && d > to_date) return false;
+          return true;
+        })
+      : visibleItems;
+
+    filteredItems.sort((a, b) => {
+      const da = a.fin_documents?.posting_date || '';
+      const db = b.fin_documents?.posting_date || '';
+      return da !== db ? da.localeCompare(db) : String(a.id).localeCompare(String(b.id));
+    });
+
+    const summary = summarizeItems(filteredItems);
+    const allSummary = (hasFrom || hasTo) ? summarizeItems(visibleItems) : summary;
+    const maxItems = 60;
+
+    return {
+      found: true,
+      cost_object: {
+        id: target.id,
+        code: target.code,
+        name: target.name,
+        type: target.type,
+        status: target.status,
+        period_year: target.period_year ?? null,
+        period_month: target.period_month ?? null,
+        total_budget: target.total_budget != null ? Number(target.total_budget) : null,
+        monthly_budget: target.monthly_budget != null ? Number(target.monthly_budget) : null,
+        annual_budget: target.annual_budget != null ? Number(target.annual_budget) : null
+      },
+      includes_child_orders: childOrders.map(c => ({ id: c.id, code: c.code, name: c.name })),
+      date_filter: (hasFrom || hasTo) ? { from_date: from_date || null, to_date: to_date || null } : null,
+      item_count: filteredItems.length,
+      total_expense_eur: summary.expense,
+      total_revenue_eur: summary.revenue,
+      ...(hasFrom || hasTo ? {
+        all_dates_item_count: visibleItems.length,
+        all_dates_expense_eur: allSummary.expense
+      } : {}),
+      by_account: summary.byAcc,
+      ...(summary.byChild.length ? { by_child_order: summary.byChild } : {}),
+      truncated: filteredItems.length > maxItems,
+      items: filteredItems.slice(0, maxItems).map(it => {
+        const co = objMap.get(it.cost_object_id);
+        return {
+          date: it.fin_documents?.posting_date || '',
+          merchant: it.fin_documents?.fin_merchants?.name || '(ohne Händler)',
+          account_id: it.account_id,
+          account_name: accMap.get(String(it.account_id))?.name || it.account_id,
+          amount_eur: Number(it.amount || 0),
+          description: it.description || '',
+          cost_object_code: co?.code || '',
+          cost_object_name: co?.name || '',
+          accrual_months: it.accrual_months || 1
+        };
+      })
+    };
   }
 
   async queryLedgerDocuments({ query = '', from_date = '', to_date = '', account_id = '', status = '', limit = 25 }) {
@@ -780,8 +1044,10 @@ export class ChatController {
       'Du hast Live-Zugriff auf:',
       '1. Google-Timeline-Standortdaten (`public.timeline_visits`) über `timeline_by_date` und `timeline_search_place` (mit `sync_key`).',
       '2. Das Stash-Hauptbuch über `ledger_search_documents` und `ledger_summary`.',
+      '3. Kostenstellen, Innenaufträge & Profit Center (`fin_cost_objects`) über `ledger_list_cost_objects` und `ledger_cost_object_summary`.',
       'Regeln:',
-      '- Rufe bei Fragen nach Orten, Besuchen, Daten oder Ausgaben immer zuerst die passenden Live-Tools auf und erfinde niemals Orte, Uhrzeiten oder Beträge.',
+      '- Rufe bei Fragen nach Orten, Besuchen, Daten, Innenaufträgen oder Ausgaben immer zuerst die passenden Live-Tools auf und erfinde niemals Orte, Uhrzeiten oder Beträge.',
+      '- Bei Fragen zu Reisen, Projekten, Events oder Innenaufträgen (z. B. „Wie viel hat mich … gekostet?“) zuerst mit `ledger_list_cost_objects` das passende Objekt suchen (inkl. abgeschlossener Objekte) und dann mit `ledger_cost_object_summary` (zunächst ohne `from_date`/`to_date`, damit auch vorab bezahlte Buchungen wie Zug/Hotel erfasst werden) die Gesamtkosten und Einzelpositionen abrufen.',
       '- Timeline-Einträge enthalten oft ein automatisch aufgelöstes Feld `address` (Straße/Ort). Nenne immer diese Adresse/den Ortsnamen statt roher Koordinaten (Koordinaten nur falls `address` leer ist).',
       '- Kombiniere bei Bedarf beide Quellen (z. B. erst Belegdatum per `ledger_search_documents` finden, dann `timeline_by_date` für dieses Datum abrufen).',
       '- Bei Häufigkeits- oder Besuchsfragen zu Geschäften/Restaurants (z. B. „Wie oft war ich bei …?“) prüfe sowohl `ledger_search_documents` (Anzahl über `totalMatched`) als auch – falls ein `sync_key` vorhanden ist – `timeline_search_place` und nenne beide Zahlen transparent, falls sie voneinander abweichen.',
