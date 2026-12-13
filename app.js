@@ -1,20 +1,21 @@
-// Stash – Hauptbuch-UI & Supabase-Integration
-import { LedgerService, diag } from './ledger.js?v=20261213-005';
-import { BankImporter, BANK_PROFILES } from './importer.js?v=20261213-005';
-import { JournalController } from './journalView.js?v=20261213-005';
-import { DashboardController } from './dashboard.js?v=20261213-005';
-import { StatementsController } from './statements.js?v=20261213-005';
-import { CostObjectController } from './costObjects.js?v=20261213-005';
-import { AssetsController } from './assetsView.js?v=20261213-005';
-import { CarbonController } from './carbonView.js?v=20261213-005';
-import { ChatController } from './chatView.js?v=20261213-005';
-import { loadUserProfile, clearProfileLocalCache, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile } from './profile.js?v=20261213-005';
-import { createImportView } from './importView.js?v=20261213-005';
-import { createAccountsView } from './accountsView.js?v=20261213-005';
-import { DemoStorage, isDemoMode, DEMO_FLAG_KEY, DEMO_STATE_KEY } from './demoStorage.js?v=20261213-005';
+﻿// Stash – Hauptbuch-UI & Supabase-Integration
+import { LedgerService, diag } from './ledger.js?v=20261213-006';
+import { BankImporter, BANK_PROFILES } from './importer.js?v=20261213-006';
+import { JournalController } from './journalView.js?v=20261213-006';
+import { DashboardController } from './dashboard.js?v=20261213-006';
+import { StatementsController } from './statements.js?v=20261213-006';
+import { CostObjectController } from './costObjects.js?v=20261213-006';
+import { AssetsController } from './assetsView.js?v=20261213-006';
+import { CarbonController } from './carbonView.js?v=20261213-006';
+import { ChatController } from './chatView.js?v=20261213-006';
+import { loadUserProfile, clearProfileLocalCache, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile } from './profile.js?v=20261213-006';
+import { createImportView } from './importView.js?v=20261213-006';
+import { createAccountsView } from './accountsView.js?v=20261213-006';
+import { DemoStorage, isDemoMode, DEMO_FLAG_KEY, DEMO_STATE_KEY } from './demoStorage.js?v=20261213-006';
+import { confirmDialog } from './confirmDialog.js?v=20261213-006';
 
-const APP_VERSION = 'v20261213-005';
-const CACHE_VER = '20261213-005';
+const APP_VERSION = 'v20261213-006';
+const CACHE_VER = '20261213-006';
 
 const SUPABASE_URL = 'https://odaxtofsxgzptrmwmpge.supabase.co';           // gleiches Projekt wie Fuel & Flow
 const SUPABASE_ANON_KEY = 'sb_publishable_g6QltrJ_o277vLibdAx8AQ_XY74jXcq'; // publishable Key, Schutz liegt in RLS
@@ -384,9 +385,136 @@ function exportDemoSeed() {
   toast(`Vorlage v${exported.seedVersion} exportiert`);
 }
 
-async function boot() {
+const VERSION_CHECK_THROTTLE_MS = 60_000;
+let versionState = 'checking';
+let remoteAppVersion = null;
+let lastVersionCheckAt = 0;
+let versionCheckInFlight = null;
+
+function formatShortVersion(ver) {
+  return String(ver || '').replace(/^v\d{8}-(\d+)$/, 'v$1') || String(ver || '');
+}
+
+function renderVersionBadge() {
   const versionBadge = $('appVersionBadge');
   if (versionBadge) versionBadge.textContent = APP_VERSION;
+  const pill = $('btn-app-version');
+  const label = $('app-version-label');
+  if (!pill || !label) return;
+  const shortVer = formatShortVersion(APP_VERSION);
+  pill.dataset.state = versionState;
+  if (versionState === 'outdated') {
+    label.textContent = 'Update';
+    pill.title = `Update verfügbar: ${remoteAppVersion} (aktuell: ${APP_VERSION}) – Klicken zum Aktualisieren`;
+    pill.setAttribute('aria-label', `Update verfügbar: ${remoteAppVersion}`);
+  } else if (versionState === 'current') {
+    label.textContent = shortVer;
+    pill.title = `Version ${APP_VERSION} (aktuell) – Klicken zum Prüfen`;
+    pill.setAttribute('aria-label', `App-Version ${APP_VERSION}, aktuell`);
+  } else if (versionState === 'offline') {
+    label.textContent = shortVer;
+    pill.title = `Version ${APP_VERSION} (Offline / nicht prüfbar) – Klicken zum Prüfen`;
+    pill.setAttribute('aria-label', `App-Version ${APP_VERSION}, offline`);
+  } else {
+    label.textContent = shortVer;
+    pill.title = `Version ${APP_VERSION} – Prüfung läuft…`;
+    pill.setAttribute('aria-label', `App-Version ${APP_VERSION}, Prüfung läuft`);
+  }
+}
+
+async function fetchRemoteVersion() {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return null;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 5000);
+  try {
+    const res = await fetch('./sw.js', { cache: 'no-store', signal: ctrl.signal });
+    if (!res.ok) return null;
+    const text = await res.text();
+    const match = text.match(/SHELL_CACHE\s*=\s*['"]finance-shell-(v[^'"]+)['"]/);
+    return match ? match[1] : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function checkAppVersion({ force = false, manual = false } = {}) {
+  if (versionCheckInFlight) return versionCheckInFlight;
+  if (!force && !manual && (Date.now() - lastVersionCheckAt < VERSION_CHECK_THROTTLE_MS)) {
+    return versionState;
+  }
+  lastVersionCheckAt = Date.now();
+  versionState = 'checking';
+  renderVersionBadge();
+
+  versionCheckInFlight = (async () => {
+    const remote = await fetchRemoteVersion();
+    if (!remote) {
+      remoteAppVersion = null;
+      versionState = 'offline';
+    } else if (remote !== APP_VERSION) {
+      remoteAppVersion = remote;
+      versionState = 'outdated';
+    } else {
+      remoteAppVersion = remote;
+      versionState = 'current';
+    }
+    renderVersionBadge();
+    if (manual) {
+      if (versionState === 'outdated') toast(`Hinweis: Update verfügbar (${remoteAppVersion})`);
+      else if (versionState === 'current') toast(`App ist aktuell (${APP_VERSION})`);
+      else toast('Hinweis: Versionsprüfung offline nicht möglich');
+    }
+    return versionState;
+  })();
+
+  try {
+    return await versionCheckInFlight;
+  } finally {
+    versionCheckInFlight = null;
+  }
+}
+
+async function applyAppUpdate() {
+  const ok = await confirmDialog({
+    title: 'App aktualisieren?',
+    message: `Es ist eine neue Version verfügbar.\n\nAktuell: ${APP_VERSION}\nNeu: ${remoteAppVersion || 'unbekannt'}\n\nDie Seite wird neu geladen.`,
+    confirmLabel: 'Aktualisieren',
+    cancelLabel: 'Abbrechen'
+  });
+  if (!ok) return;
+  try {
+    if ('serviceWorker' in navigator) {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(regs.map(r => r.update().catch(() => {})));
+    }
+    if (window.caches) {
+      const keys = await caches.keys();
+      await Promise.all(keys.filter(k => k.startsWith('finance-shell-')).map(k => caches.delete(k)));
+    }
+  } catch {}
+  location.reload();
+}
+
+function initVersionMonitor() {
+  renderVersionBadge();
+  const pill = $('btn-app-version');
+  if (pill) {
+    pill.addEventListener('click', () => {
+      if (versionState === 'outdated') applyAppUpdate();
+      else checkAppVersion({ manual: true });
+    });
+  }
+  window.addEventListener('focus', () => { checkAppVersion(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') checkAppVersion();
+  });
+  checkAppVersion({ force: true });
+}
+
+async function boot() {
+  initVersionMonitor();
   if (demoMode) {
     try {
       const res = await fetch(`./demo-seed.json?v=${CACHE_VER}`, { cache: 'no-cache' });
@@ -934,7 +1062,7 @@ async function renderClosing() {
   const root = $('tab-content');
   try {
     if (!closingWizard) {
-      const { ClosingWizardController } = await import('./closingWizard.js?v=20261213-005');
+      const { ClosingWizardController } = await import('./closingWizard.js?v=20261213-006');
       closingWizard = new ClosingWizardController(sb, { toast, esc, eur });
     }
     await closingWizard.init(root);

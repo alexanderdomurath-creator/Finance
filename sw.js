@@ -1,6 +1,6 @@
 // Versionierte Assets (?v=...) & gepinnte CDNs: Cache-First; HTML/Shell: Network-First mit Offline-Fallback.
 // Bei Änderungen an app.js/parse.js/index.html: SHELL_CACHE hochzählen UND ?v= in index.html.
-const SHELL_CACHE = 'finance-shell-v20261213-005';
+const SHELL_CACHE = 'finance-shell-v20261213-006';
 const SHELL_ASSETS = [
   './',
   './index.html',
@@ -91,6 +91,8 @@ self.addEventListener('fetch', (event) => {
   const isCdn = CDN_HOSTS.includes(url.hostname);
   // Nur App-Shell und CDN-Bibliotheken – Supabase-Aufrufe (Bankdaten!) werden nie gecacht.
   if (!isCdn && url.origin !== self.location.origin) return;
+  // sw.js selbst nie aus dem Cache bedienen, damit Update-Checks echte Netzwerkergebnisse liefern.
+  if (url.origin === self.location.origin && url.pathname.endsWith('/sw.js')) return;
 
   // Versionierte lokale Assets (?v=...) und gepinnte CDN-Bibliotheken sind unveränderlich -> Cache-First.
   if (isCdn || url.searchParams.has('v')) {

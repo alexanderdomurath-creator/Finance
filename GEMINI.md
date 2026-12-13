@@ -18,11 +18,11 @@
   - `rules.js` (UMD / CommonJS) – Stichwortregeln (`window.FinRules`): `suggest` (Konto-Vorschlag je PayPal-/Amazon-Position; gelernte Wörter = ganzes Wort ≥ 4 Zeichen, manuelle Regeln = Teilstring mit 10-fachem Gewicht, Gleichstand → kein Vorschlag) und `learn` (Upsert-Zeilen aus bestätigten Splits). Tabelle `fin_category_rules` (Migration `supabase/category-rules.sql`; fehlt sie, bleibt das Konto wie bisher leer und der Button „Regeln“ ist ausgeblendet). Gelernt wird nur beim Buchen einer PayPal-/Amazon-Aufteilung, nie für 4990. Verwaltung im Journal über „Regeln (n)".
   - `sw.js` – Network-First Service Worker mit Offline-Fallback für App-Shell & CDN-Assets (**Supabase-Requests werden niemals gecacht**).
 - **Cache-Versionierung (ZWINGEND bei jeder Frontend-Änderung):**
-  Bei Änderungen an HTML/JS-Dateien immer **alle vier Stellen synchron hochzählen** (aktuell `v42`), sonst liefern Browser/PWA veraltete Module aus:
-  1. `index.html`: `parse.js?v=...`, `report.js?v=...` und `app.js?v=...`
-  2. `app.js`: Imports `./ledger.js?v=...`, `./importer.js?v=...`, `./journalView.js?v=...`, `./dashboard.js?v=...`
-  3. `importer.js`: Import `./ledger.js?v=...`
-  4. `sw.js`: `SHELL_CACHE = 'finance-shell-v...'` (neue lokale Dateien zusätzlich in `SHELL_ASSETS` eintragen)
+  Bei Änderungen an HTML/JS-Dateien immer **alle Versionsstellen synchron hochzählen** (Format `vYYYYMMDD-NNN`, aktuell `v20261213-006`), sonst liefern Browser/PWA veraltete Module aus und der Update-Check im Header bleibt dauerhaft auf `Update`:
+  1. `app.js`: `APP_VERSION` (`'v20261213-NNN'`) und `CACHE_VER` (`'20261213-NNN'`) sowie alle `?v=`-Imports
+  2. `sw.js`: `SHELL_CACHE = 'finance-shell-v20261213-NNN'` (neue lokale Dateien zusätzlich in `SHELL_ASSETS` eintragen)
+  3. `index.html`: `styles.css?v=...` sowie alle `<script src="...?v=...">`
+  4. Übrige ES-Module (`*.js`): alle `?v=`-Imports synchron auf `20261213-NNN` setzen
 - **UI & Sicherheit:**
   - UI-Texte sind durchgehend auf **Deutsch**, Farbschema ist Tailwind Dark (`zinc-950`/`zinc-900`, Akzent `emerald`, Klärung/Warnung `amber`).
   - Alle dynamischen Werte in HTML-Templates zwingend mit `esc(...)` escapen.
@@ -31,6 +31,7 @@
 ## Hosting, Git & Prüfung
 - **GitHub-Repository:** `alexanderdomurath-creator/Finance`, Branch `main`
 - **Deployment:** GitHub Pages (automatisches Deployment von `main`)
+- **Versionsangabe nach Commit & Push:** Nach jedem abgeschlossenen Commit und Push in der Abschlussantwort **immer die aktuellste Versionsnummer** (`APP_VERSION`, z. B. `v20261213-006`) explizit nennen, damit sie direkt mit der Anzeige im Header verglichen werden kann.
 - **Pflicht-Check vor jedem Commit:**
   ```powershell
   node --check app.js; node --check ledger.js; node --check importer.js; node --check journalView.js; node --check dashboard.js; node --check sw.js; node test/parse.test.js; node --check paypal.js; node --check amazon.js; node --check rules.js; node test/report.test.js; node test/paypal.test.js; node test/amazon.test.js; node test/rules.test.js

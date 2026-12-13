@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="de">
 <head>
   <meta charset="UTF-8">
@@ -114,6 +114,33 @@
     }
     .stash-utility-btn:hover { background-color: var(--card-hover); color: var(--text); border-color: var(--border-strong); }
 
+    .stash-version-pill {
+      display: inline-flex; align-items: center; gap: 0.375rem;
+      height: 1.5rem; padding: 0 0.5rem; border-radius: 9999px;
+      background-color: var(--card); border: 1px solid var(--border);
+      color: var(--text-muted); font-size: 11px; line-height: 1; font-weight: 500;
+      transition: background-color .15s, border-color .15s, color .15s;
+      cursor: pointer; flex-shrink: 0;
+    }
+    .stash-version-pill:hover { background-color: var(--card-hover); border-color: var(--border-strong); color: var(--text); }
+    .stash-version-dot { width: 0.4375rem; height: 0.4375rem; border-radius: 9999px; flex-shrink: 0; background-color: #71717a; }
+    .stash-version-pill[data-state="current"] .stash-version-dot { background-color: #10b981; }
+    .stash-version-pill[data-state="checking"] .stash-version-dot { background-color: #a1a1aa; animation: stash-ver-pulse 1.4s cubic-bezier(.4,0,.6,1) infinite; }
+    .stash-version-pill[data-state="offline"] { color: var(--text-dim); }
+    .stash-version-pill[data-state="offline"] .stash-version-dot { background-color: #71717a; }
+    .stash-version-pill[data-state="outdated"] {
+      background-color: rgba(245, 158, 11, 0.14);
+      border-color: rgba(245, 158, 11, 0.45);
+      color: #fbbf24;
+    }
+    .stash-version-pill[data-state="outdated"]:hover {
+      background-color: rgba(245, 158, 11, 0.22);
+      border-color: rgba(245, 158, 11, 0.65);
+    }
+    html[data-theme="light"] .stash-version-pill[data-state="outdated"] { color: #b45309; }
+    .stash-version-pill[data-state="outdated"] .stash-version-dot { background-color: #f59e0b; animation: stash-ver-pulse 1.4s cubic-bezier(.4,0,.6,1) infinite; }
+    @keyframes stash-ver-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+
     /* Harmonize existing Tailwind dark classes with Stash Design System */
     body.bg-zinc-950 { background-color: var(--bg) !important; color: var(--text) !important; }
     .bg-zinc-900, .bg-zinc-900\/90, .bg-zinc-900\/95 { background-color: var(--card) !important; }
@@ -191,7 +218,7 @@
     * { scrollbar-width: thin; scrollbar-color: #3f3f46 transparent; }
   </style>
   <link rel="preconnect" href="https://odaxtofsxgzptrmwmpge.supabase.co" crossorigin>
-  <link rel="stylesheet" href="styles.css?v=20261213-005">
+  <link rel="stylesheet" href="styles.css?v=20261213-006">
 </head>
 <body class="bg-zinc-950 text-zinc-200 min-h-screen">
   <div class="sticky top-0 z-40">
@@ -220,6 +247,10 @@
             <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4h10l4 5.5L12 21 3 9.5z"/></svg>
           </span>
           <span class="text-lg font-semibold tracking-tight group-hover:text-emerald-400 transition-colors">Stash</span>
+        </button>
+        <button type="button" id="btn-app-version" class="stash-version-pill" data-state="checking" title="Version wird geprüft…" aria-label="App-Version">
+          <span class="stash-version-dot" aria-hidden="true"></span>
+          <span id="app-version-label" class="font-mono"></span>
         </button>
       </div>
       <div class="flex items-center gap-2 shrink-0">
@@ -302,21 +333,21 @@
   </nav>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
-  <script src="parse.js?v=20261213-005"></script>
-  <script src="report.js?v=20261213-005"></script>
-  <script src="paypal.js?v=20261213-005"></script>
-  <script src="amazon.js?v=20261213-005"></script>
-  <script src="myprotein.js?v=20261213-005"></script>
-  <script src="bahn.js?v=20261213-005"></script>
-  <script src="booking.js?v=20261213-005"></script>
-  <script src="detailProviders.js?v=20261213-005"></script>
-  <script src="rules.js?v=20261213-005"></script>
-  <script src="suggest.js?v=20261213-005"></script>
-  <script src="assets.js?v=20261213-005"></script>
-  <script src="carbon.js?v=20261213-005"></script>
-  <script src="timeline.js?v=20261213-005"></script>
-  <script src="payslip.js?v=20261213-005"></script>
-  <script type="module" src="app.js?v=20261213-005"></script>
+  <script src="parse.js?v=20261213-006"></script>
+  <script src="report.js?v=20261213-006"></script>
+  <script src="paypal.js?v=20261213-006"></script>
+  <script src="amazon.js?v=20261213-006"></script>
+  <script src="myprotein.js?v=20261213-006"></script>
+  <script src="bahn.js?v=20261213-006"></script>
+  <script src="booking.js?v=20261213-006"></script>
+  <script src="detailProviders.js?v=20261213-006"></script>
+  <script src="rules.js?v=20261213-006"></script>
+  <script src="suggest.js?v=20261213-006"></script>
+  <script src="assets.js?v=20261213-006"></script>
+  <script src="carbon.js?v=20261213-006"></script>
+  <script src="timeline.js?v=20261213-006"></script>
+  <script src="payslip.js?v=20261213-006"></script>
+  <script type="module" src="app.js?v=20261213-006"></script>
   
 <!-- Split- & Kategorisierungs-Modal -->
 <div id="doc-modal" class="fixed inset-0 z-50 hidden bg-black/80 backdrop-blur-sm flex stash-modal-backdrop justify-center">

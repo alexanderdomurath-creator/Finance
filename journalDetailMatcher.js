@@ -1,6 +1,6 @@
-// journalDetailMatcher.js – Detail-Export-Abgleich (PayPal, Amazon, Myprotein, DB, Booking.com) & Sammelbuchung
-import { decodeFileSmart } from './importer.js?v=20261213-005';
-import { makePicker } from './picker.js?v=20261213-005';
+﻿// journalDetailMatcher.js – Detail-Export-Abgleich (PayPal, Amazon, Myprotein, DB, Booking.com) & Sammelbuchung
+import { decodeFileSmart } from './importer.js?v=20261213-006';
+import { makePicker } from './picker.js?v=20261213-006';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
