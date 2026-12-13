@@ -1,5 +1,5 @@
 // importView.js – CSV-Import-Tab, SAP-PDF-Gehaltsimport & Live-Verbuchungsmonitor für Stash
-import { createPayslipView } from './payslipView.js?v=20261213-003';
+import { createPayslipView } from './payslipView.js?v=20261213-004';
 
 export function createImportView(ctx) {
   const { sb, $, esc, eur, CARD, INPUT, BTN, toast, fetchAll, getPaymentAccounts, refreshOpenBadge, importer, ledger, diag, BANK_PROFILES, onImportDoneTx, openDocumentInJournal } = ctx;
@@ -100,7 +100,7 @@ function renderImport() {
       </div>
     </div>
     <div id="imp-preview" class="mt-4"></div>
-    <div id="imp-coverage" class="mt-4"></div>
+    <div id="imp-coverage" class="mt-4 scroll-mt-4"></div>
     <div id="imp-payslips" class="mt-4"></div>`;
 
   let selectedFile = null;

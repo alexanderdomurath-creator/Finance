@@ -1,13 +1,13 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { confirmDialog } from './confirmDialog.js?v=20261213-003';
-import { makePicker } from './picker.js?v=20261213-003';
-import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch } from './journalDetailMatcher.js?v=20261213-003';
-import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261213-003';
-import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261213-003';
-import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261213-003';
-import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl } from './journalSplitModal.js?v=20261213-003';
-import { openDepositModal } from './depositModal.js?v=20261213-003';
-import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261213-003';
+import { confirmDialog } from './confirmDialog.js?v=20261213-004';
+import { makePicker } from './picker.js?v=20261213-004';
+import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch } from './journalDetailMatcher.js?v=20261213-004';
+import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261213-004';
+import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261213-004';
+import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261213-004';
+import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl } from './journalSplitModal.js?v=20261213-004';
+import { openDepositModal } from './depositModal.js?v=20261213-004';
+import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261213-004';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v2';
@@ -78,6 +78,7 @@ export class JournalController {
     this._bulkReversing = false;
     this._bulkAssigning = false;
     this.bulkAccountId = '';
+    this.onOpenImportCoverage = null;
     this.bulkCoId = '';
     this.undoStack = [];
     this._undoing = false;
@@ -1440,6 +1441,7 @@ export class JournalController {
       this.selectedDocIds.clear();
       this.lastSelectedDocId = null;
       this.bulkAccountId = '';
+    this.onOpenImportCoverage = null;
       this.bulkCoId = '';
       this.container?.querySelectorAll('.doc-select').forEach(cb => {
         cb.checked = false;
@@ -1945,6 +1947,7 @@ export class JournalController {
                     <button type="button" data-action="mass" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs ${this.mass.open ? 'bg-zinc-800 text-emerald-300' : 'text-zinc-200 hover:bg-zinc-800'}">Massenzuordnung</button>
                     ${this.hasRules ? `<button type="button" data-action="rules" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs ${this.showRules ? 'bg-zinc-800 text-emerald-300' : 'text-zinc-200 hover:bg-zinc-800'} flex items-center justify-between"><span>Regeln</span><span class="text-zinc-400">${this.rules.length}</span></button>` : ''}
                     <button type="button" data-action="dedupe" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs ${this.dedupe ? 'bg-zinc-800 text-amber-300' : 'text-zinc-200 hover:bg-zinc-800'}">Dubletten prüfen</button>
+                    <button type="button" data-action="import-coverage" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs text-zinc-300 hover:bg-zinc-800 flex items-center justify-between"><span>Import-Vollständigkeit</span><span aria-hidden="true" class="text-zinc-500">↗</span></button>
                     <button type="button" data-action="reconcile" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs text-emerald-400 hover:bg-zinc-800 font-medium">Umbuchungen abgleichen</button>
                   </div>
                 </div>
@@ -1987,6 +1990,7 @@ export class JournalController {
             <button data-action="mass" id="btn-mass" type="button" class="${this.mass.open ? toolActive : toolIdle}">Massenzuordnung</button>
             ${this.hasRules ? `<button data-action="rules" id="btn-rules" type="button" class="${this.showRules ? toolActive : toolIdle}">Regeln (${this.rules.length})</button>` : ''}
             <button data-action="dedupe" id="btn-dedupe" type="button" class="${this.dedupe ? `${toolBtn} bg-zinc-800 border-amber-500/60 text-amber-300` : toolIdle}">Dubletten prüfen</button>
+            <button data-action="import-coverage" id="btn-import-coverage" type="button" title="Import-Vollständigkeit im Import-Tab öffnen" class="journal-action-btn ml-auto px-2.5 py-1.5 rounded-lg text-xs text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/70 border border-transparent hover:border-zinc-800 transition inline-flex items-center gap-1 whitespace-nowrap"><span>Import-Vollständigkeit</span><span aria-hidden="true" class="text-[11px] opacity-75">↗</span></button>
           </div>
           <input id="pp-file" type="file" accept=".csv,.json,text/csv,application/json" class="hidden">
         </div>
@@ -2085,6 +2089,7 @@ export class JournalController {
             break;
           case 'mass': this.mass.open = !this.mass.open; this.renderList(); break;
           case 'dedupe': this.checkDuplicates().catch(e => this.onNotify('Dublettenprüfung fehlgeschlagen: ' + (e.message || e))); break;
+          case 'import-coverage': this.onOpenImportCoverage?.(); break;
           case 'reconcile': this.reconcileTransfers().catch(e => this.onNotify('Abgleich fehlgeschlagen: ' + (e.message || e))); break;
         }
       });
