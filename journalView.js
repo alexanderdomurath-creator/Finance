@@ -1,13 +1,13 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { confirmDialog } from './confirmDialog.js?v=20261213-001';
-import { makePicker } from './picker.js?v=20261213-001';
-import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch } from './journalDetailMatcher.js?v=20261213-001';
-import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261213-001';
-import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261213-001';
-import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261213-001';
-import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl } from './journalSplitModal.js?v=20261213-001';
-import { openDepositModal } from './depositModal.js?v=20261213-001';
-import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261213-001';
+import { confirmDialog } from './confirmDialog.js?v=20261213-002';
+import { makePicker } from './picker.js?v=20261213-002';
+import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch } from './journalDetailMatcher.js?v=20261213-002';
+import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261213-002';
+import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261213-002';
+import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261213-002';
+import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl } from './journalSplitModal.js?v=20261213-002';
+import { openDepositModal } from './depositModal.js?v=20261213-002';
+import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261213-002';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v2';
@@ -389,6 +389,13 @@ export class JournalController {
     if (d === '3') return 'income';
     if (d >= '4' && d <= '9') return 'expense';
     return 'other';
+  }
+
+  isExpenseAccount(accountId) {
+    const id = String(accountId || '').trim();
+    if (!id || id === '4990') return false;
+    const acc = this.accounts.find(a => String(a.id) === id);
+    return this.classifyAccount(acc || { id }) === 'expense';
   }
 
   accountGroup(acc) {
@@ -2386,16 +2393,20 @@ export class JournalController {
       const amtStr = isSalary ? mask : Math.abs(Number(ci.amount)).toFixed(2).replace('.', ',') + ' €';
       const amtLabel = counterItems.length > 1 ? ` (${amtStr})` : '';
       const co = ci.cost_object_id ? this.costObjectLabel(ci.cost_object_id) : '';
+      const coOpen = !isReversed && this.coAvailable && this.hasCoColumn
+        && doc.source === 'ember_receipt'
+        && this.isExpenseAccount(ci.account_id)
+        && !ci.cost_object_id;
       const detailParts = [
         `${accName}${counterItems.length > 1 ? ` · ${amtStr}` : ''}`,
-        co ? `Kontierung: ${co}` : '',
+        co ? `Kontierung: ${co}` : (coOpen ? 'Kontierung offen' : ''),
         ci.description ? ci.description : ''
       ].filter(Boolean);
       const badgeTitle = detailParts.join('\n');
       counterDetails.push(detailParts.join(' · '));
       return `<span title="${esc(badgeTitle)}" class="inline-flex items-center max-w-full min-w-0 px-2 py-0.5 rounded text-xs border ${badgeStyle}">
         <span class="truncate">${esc(accName)}${esc(amtLabel)}</span>
-      </span>${co ? `<span title="${esc(co)}" class="inline-flex items-center max-w-[8rem] min-w-0 px-2 py-0.5 rounded text-xs border bg-sky-500/10 text-sky-300 border-sky-500/30"><span class="truncate">${esc(co)}</span></span>` : ''}`;
+      </span>${co ? `<span title="${esc(co)}" class="inline-flex items-center max-w-[8rem] min-w-0 px-2 py-0.5 rounded text-xs border bg-sky-500/10 text-sky-300 border-sky-500/30"><span class="truncate">${esc(co)}</span></span>` : (coOpen ? `<span title="Kostenstelle / Innenauftrag noch offen – zum Nachkontieren klicken" class="inline-flex items-center px-2 py-0.5 rounded text-xs border bg-amber-500/15 text-amber-300 border-amber-500/30">Kontierung offen</span>` : '')}`;
     }).join(' ');
     const counterTooltip = counterDetails.join('\n');
 
@@ -2438,9 +2449,13 @@ export class JournalController {
         ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
         : 'bg-zinc-800 text-zinc-300 border-zinc-700';
       const co = ci.cost_object_id ? this.costObjectLabel(ci.cost_object_id) : '';
+      const coOpen = !isReversed && this.coAvailable && this.hasCoColumn
+        && doc.source === 'ember_receipt'
+        && this.isExpenseAccount(ci.account_id)
+        && !ci.cost_object_id;
       return `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] leading-tight border ${badgeStyle}">
         ${esc(this.getAccountName(ci.account_id))}${counterItems.length > 1 ? ` (${isSalary ? mask : `${Math.abs(Number(ci.amount)).toFixed(2)} €`})` : ''}
-      </span>${co ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] leading-tight border bg-sky-500/10 text-sky-300 border-sky-500/30">${esc(co)}</span>` : ''}`;
+      </span>${co ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] leading-tight border bg-sky-500/10 text-sky-300 border-sky-500/30">${esc(co)}</span>` : (coOpen ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] leading-tight border bg-amber-500/15 text-amber-300 border-amber-500/30">Kontierung offen</span>` : '')}`;
     }).join('');
 
     return `

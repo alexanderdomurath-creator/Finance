@@ -1,7 +1,7 @@
 // journalSplitModal.js – Split- & Kategorisierungs-Modal inkl. KI-/Historien-Vorschläge, Bon-Positionen und Storno
-import { confirmDialog } from './confirmDialog.js?v=20261213-001';
-import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261213-001';
-import { makePicker, closePicker } from './picker.js?v=20261213-001';
+import { confirmDialog } from './confirmDialog.js?v=20261213-002';
+import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261213-002';
+import { makePicker, closePicker } from './picker.js?v=20261213-002';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -437,6 +437,7 @@ export function appendSplitRow(ctx, selectedAccountId = '4100', absAmount = 0, n
       slot.querySelector('.cc-wrap')?.remove();
       slot.querySelector('.io-wrap')?.remove();
       slot.querySelector('.pc-wrap')?.remove();
+      slot.querySelector('.co-open-hint')?.remove();
       const closedTag = c => c.status === 'CLOSED' ? ' (abgeschlossen)' : '';
       const ccOpts = [{ value: '', label: 'Keine Kostenstelle' }].concat(ctx.costObjects
         .filter(c => c.type === 'COST_CENTER' && (c.status !== 'CLOSED' || c.id === state.cc))
@@ -471,6 +472,14 @@ export function appendSplitRow(ctx, selectedAccountId = '4100', absAmount = 0, n
       slot.prepend(pcP);
       slot.prepend(ioP);
       slot.prepend(ccP);
+      const curAccId = row.querySelector('.split-account')?.value || selectedAccountId;
+      if (ctx.activeDoc?.source === 'ember_receipt' && ctx.isExpenseAccount?.(curAccId) && !state.cc && !state.io && !state.pc) {
+        const hint = document.createElement('span');
+        hint.className = 'co-open-hint inline-flex items-center px-2 py-1 rounded text-[11px] border bg-amber-500/15 text-amber-300 border-amber-500/30 shrink-0';
+        hint.textContent = 'Kontierung offen';
+        hint.title = 'Bitte Kostenstelle oder Innenauftrag wählen';
+        slot.append(hint);
+      }
       const sugEl = row.querySelector('.io-suggest');
       if (sugEl) {
         const nearby = !state.io && refDate && window.FinReport?.suggestNearbyInternalOrders

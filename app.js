@@ -1,16 +1,16 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
-import { LedgerService, diag } from './ledger.js?v=20261213-001';
-import { BankImporter, BANK_PROFILES } from './importer.js?v=20261213-001';
-import { JournalController } from './journalView.js?v=20261213-001';
-import { DashboardController } from './dashboard.js?v=20261213-001';
-import { StatementsController } from './statements.js?v=20261213-001';
-import { CostObjectController } from './costObjects.js?v=20261213-001';
-import { AssetsController } from './assetsView.js?v=20261213-001';
-import { CarbonController } from './carbonView.js?v=20261213-001';
-import { ChatController } from './chatView.js?v=20261213-001';
-import { loadUserProfile, clearProfileLocalCache, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile } from './profile.js?v=20261213-001';
-import { createImportView } from './importView.js?v=20261213-001';
-import { createAccountsView } from './accountsView.js?v=20261213-001';
+import { LedgerService, diag } from './ledger.js?v=20261213-002';
+import { BankImporter, BANK_PROFILES } from './importer.js?v=20261213-002';
+import { JournalController } from './journalView.js?v=20261213-002';
+import { DashboardController } from './dashboard.js?v=20261213-002';
+import { StatementsController } from './statements.js?v=20261213-002';
+import { CostObjectController } from './costObjects.js?v=20261213-002';
+import { AssetsController } from './assetsView.js?v=20261213-002';
+import { CarbonController } from './carbonView.js?v=20261213-002';
+import { ChatController } from './chatView.js?v=20261213-002';
+import { loadUserProfile, clearProfileLocalCache, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile } from './profile.js?v=20261213-002';
+import { createImportView } from './importView.js?v=20261213-002';
+import { createAccountsView } from './accountsView.js?v=20261213-002';
 
 const APP_VERSION = 'v20261206-156';
 
@@ -846,7 +846,7 @@ async function renderClosing() {
   const root = $('tab-content');
   try {
     if (!closingWizard) {
-      const { ClosingWizardController } = await import('./closingWizard.js?v=20261213-001');
+      const { ClosingWizardController } = await import('./closingWizard.js?v=20261213-002');
       closingWizard = new ClosingWizardController(sb, { toast, esc, eur });
     }
     await closingWizard.init(root);
@@ -870,9 +870,9 @@ async function renderDash() {
 
 const importView = createImportView({
   sb, $, esc, eur, CARD, INPUT, BTN, toast, fetchAll, getPaymentAccounts, refreshOpenBadge,
-  importer, ledger, diag, BANK_PROFILES,
+  importer, ledger, diag, BANK_PROFILES, openDocumentInJournal,
   get accounts() { return accounts; },
-  onImportDoneTx: () => { currentTab = 'tx'; render(); }
+  onImportDoneTx: (filterMode = 'active') => { journal.filterMode = filterMode; navigateTo('tx'); }
 });
 const { renderImport } = importView;
 

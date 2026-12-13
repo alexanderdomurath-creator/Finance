@@ -1,8 +1,8 @@
 // importView.js – CSV-Import-Tab, SAP-PDF-Gehaltsimport & Live-Verbuchungsmonitor für Stash
-import { createPayslipView } from './payslipView.js?v=20261213-001';
+import { createPayslipView } from './payslipView.js?v=20261213-002';
 
 export function createImportView(ctx) {
-  const { sb, $, esc, eur, CARD, INPUT, BTN, toast, fetchAll, getPaymentAccounts, refreshOpenBadge, importer, ledger, diag, BANK_PROFILES, onImportDoneTx } = ctx;
+  const { sb, $, esc, eur, CARD, INPUT, BTN, toast, fetchAll, getPaymentAccounts, refreshOpenBadge, importer, ledger, diag, BANK_PROFILES, onImportDoneTx, openDocumentInJournal } = ctx;
   const payslipView = createPayslipView(ctx);
   let pendingImport = null;
   let coverageAccountFilter = 'all';
@@ -608,7 +608,7 @@ async function refreshPreviewDuplicates(rows, bankAccountId) {
 function outcomeBadgeHtml(item) {
   switch (item.outcome) {
     case 'cleared_ember':
-      return `<span class="px-2 py-0.5 rounded text-[11px] bg-sky-500/15 text-sky-300 border border-sky-500/30 shrink-0">⚡ Bon 1900</span>`;
+      return `<span class="px-2 py-0.5 rounded text-[11px] bg-sky-500/15 text-sky-300 border border-sky-500/30 shrink-0">⚡ Bon 1900</span>${item.emberCoOpen ? ` <span class="px-2 py-0.5 rounded text-[11px] bg-amber-500/15 text-amber-300 border border-amber-500/30 shrink-0">Kontierung offen</span>` : ''}`;
     case 'booked_rule':
       return `<span class="px-2 py-0.5 rounded text-[11px] bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 shrink-0">✓ Konto ${esc(item.targetAccount)}</span>`;
     case 'booked_4990':
@@ -834,7 +834,9 @@ async function runImport() {
           if ($('cnt-booked')) $('cnt-booked').textContent = String(ev.stats.booked);
           if ($('cnt-booked-sub')) $('cnt-booked-sub').textContent = `${ev.stats.autoCategorized} Regel · ${ev.stats.unassigned4990} auf 4990`;
           if ($('cnt-ember')) $('cnt-ember').textContent = String(ev.stats.clearedEmber);
-          if ($('cnt-ember-sub')) $('cnt-ember-sub').textContent = `von ${ev.stats.openEmberCandidates} offenen Bons`;
+          if ($('cnt-ember-sub')) $('cnt-ember-sub').textContent = ev.stats.clearedEmberCoOpen > 0
+            ? `von ${ev.stats.openEmberCandidates} offenen Bons · ${ev.stats.clearedEmberCoOpen} Kontierung offen`
+            : `von ${ev.stats.openEmberCandidates} offenen Bons`;
           if ($('cnt-dup')) $('cnt-dup').textContent = String(ev.stats.skippedDuplicates);
         }
 
@@ -902,26 +904,56 @@ async function runImport() {
     const act = $('prog-actions');
     if (act) {
       act.classList.remove('hidden');
+      const coOpenDocs = Array.isArray(stats.clearedEmberCoOpenDocs) ? stats.clearedEmberCoOpenDocs : [];
+      const coOpenBox = coOpenDocs.length ? `
+        <div class="mb-3 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <div class="text-xs font-medium text-amber-200">
+              ${coOpenDocs.length} abgeglichene${coOpenDocs.length === 1 ? 'r' : ''} Ember-Bon${coOpenDocs.length === 1 ? '' : 's'} mit offener Kontierung (Kostenstelle / Innenauftrag)
+            </div>
+            <span class="px-2 py-0.5 rounded text-[11px] bg-amber-500/15 text-amber-300 border border-amber-500/30 shrink-0">Kontierung offen</span>
+          </div>
+          <div class="divide-y divide-amber-500/15 max-h-48 overflow-y-auto">
+            ${coOpenDocs.map(d => `
+              <div class="py-1.5 flex items-center justify-between gap-2 text-xs">
+                <div class="min-w-0 flex items-center gap-2">
+                  <span class="font-mono text-zinc-400 shrink-0">${esc(d.date)}</span>
+                  <span class="text-zinc-100 truncate">${esc(d.merchant)}</span>
+                </div>
+                <div class="flex items-center gap-2 shrink-0">
+                  <span class="font-mono text-zinc-300">${eur(-Math.abs(d.amount))}</span>
+                  <button type="button" data-ember-co-doc="${esc(d.id)}" class="px-2 py-1 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-[11px] font-medium transition">Nachkontieren →</button>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        </div>` : '';
       act.innerHTML = `
+        ${coOpenBox}
         <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-zinc-800">
           <div class="flex flex-wrap gap-2">
             ${stats.aborted ? `<button id="btn-resume-import" class="${BTN}">Restliche Umsätze weiterbuchen</button>` : ''}
             <button id="btn-goto-journal" class="${stats.aborted ? 'px-3 py-2 text-sm rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200' : BTN}">Zum Buchungsjournal →</button>
+            ${coOpenDocs.length > 0 ? `<button id="btn-goto-ember-co" class="bg-amber-600 hover:bg-amber-500 rounded px-3 py-2 text-sm text-white font-medium">${coOpenDocs.length} Ember-Bon${coOpenDocs.length === 1 ? '' : 's'} nachkontieren →</button>` : ''}
             ${stats.unassigned4990 > 0 ? `<button id="btn-goto-4990" class="bg-amber-600 hover:bg-amber-500 rounded px-3 py-2 text-sm text-white font-medium">${stats.unassigned4990} offene Belege (4990) klären →</button>` : ''}
           </div>
           <button id="btn-import-more" class="px-3 py-2 text-sm rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300">Weitere CSV importieren</button>
         </div>`;
 
-      if ($('btn-resume-import')) $('btn-resume-import').onclick = () => runImport();
-      $('btn-goto-journal').onclick = () => {
-        journal.filterMode = 'active';
-        onImportDoneTx();
+      const openEmberCoDoc = (docId) => {
+        if (typeof openDocumentInJournal === 'function') openDocumentInJournal(docId);
+        else onImportDoneTx('active');
       };
+      act.querySelectorAll('[data-ember-co-doc]').forEach(btn => {
+        btn.onclick = () => openEmberCoDoc(btn.dataset.emberCoDoc);
+      });
+      if ($('btn-goto-ember-co') && coOpenDocs.length) {
+        $('btn-goto-ember-co').onclick = () => openEmberCoDoc(coOpenDocs[0].id);
+      }
+      if ($('btn-resume-import')) $('btn-resume-import').onclick = () => runImport();
+      $('btn-goto-journal').onclick = () => onImportDoneTx('active');
       if ($('btn-goto-4990')) {
-        $('btn-goto-4990').onclick = () => {
-          journal.filterMode = 'unassigned';
-          onImportDoneTx();
-        };
+        $('btn-goto-4990').onclick = () => onImportDoneTx('unassigned');
       }
       $('btn-import-more').onclick = () => renderImport();
     }

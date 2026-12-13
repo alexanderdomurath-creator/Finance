@@ -1,5 +1,5 @@
 // importer.js – CSV-Parser & Hauptbuch-Belegbuchung
-import { callWithRetry } from './ledger.js?v=20261213-001';
+import { callWithRetry } from './ledger.js?v=20261213-002';
 
 export const BANK_PROFILES = {
   dkb_giro: {
@@ -205,6 +205,8 @@ export class BankImporter {
       autoCategorized: 0,
       unassigned4990: 0,
       clearedEmber: 0,
+      clearedEmberCoOpen: 0,
+      clearedEmberCoOpenDocs: [],
       carbonBooked: 0,
       skippedDuplicates: 0,
       ignoredZero: preview.ignoredZero,
@@ -308,6 +310,8 @@ export class BankImporter {
 
         let outcome = 'booked_4990';
         let targetAccount = '4990';
+        const receiptItems = Array.isArray(matchedReceipt?.fin_document_items) ? matchedReceipt.fin_document_items : [];
+        const emberCoOpen = Boolean(matchedReceipt && receiptItems.some(it => isExpenseAccountId(it.account_id) && !it.cost_object_id));
 
         if (matchedReceipt) {
           try {
@@ -320,6 +324,15 @@ export class BankImporter {
               onRetry: notifyRetry
             });
             stats.clearedEmber++;
+            if (emberCoOpen) {
+              stats.clearedEmberCoOpen++;
+              stats.clearedEmberCoOpenDocs.push({
+                id: matchedReceipt.id,
+                date: matchedReceipt.doc_date || tx.postingDate,
+                merchant: matchedReceipt.fin_merchants?.name || tx.counterparty || 'Ember-Bon',
+                amount: Number(matchedReceipt.total_amount) || Math.abs(tx.amount)
+              });
+            }
             outcome = 'cleared_ember';
             targetAccount = '1900';
           } catch (err) {
@@ -383,7 +396,9 @@ export class BankImporter {
             purpose: tx.purpose || '',
             amount: tx.amount,
             outcome,
-            targetAccount
+            targetAccount,
+            emberDocId: outcome === 'cleared_ember' ? (matchedReceipt?.id || null) : null,
+            emberCoOpen: outcome === 'cleared_ember' ? emberCoOpen : false
           }
         });
       }
@@ -518,12 +533,25 @@ export class BankImporter {
       const { data, error } = await callWithRetry(
         () => this.sb
           .from('fin_documents')
-          .select('id, doc_date, total_amount, fin_merchants(name)')
+          .select('id, doc_date, total_amount, fin_merchants(name), fin_document_items(id, account_id, cost_object_id)')
           .eq('source', 'ember_receipt')
           .eq('status', 'open')
           .limit(2000),
         { timeoutMs: 25000, retries: 2, label: 'Offene Ember-Bons laden', onRetry }
       );
+      if (error && /cost_object_id/.test(error.message || '')) {
+        const fallback = await callWithRetry(
+          () => this.sb
+            .from('fin_documents')
+            .select('id, doc_date, total_amount, fin_merchants(name)')
+            .eq('source', 'ember_receipt')
+            .eq('status', 'open')
+            .limit(2000),
+          { timeoutMs: 25000, retries: 2, label: 'Offene Ember-Bons laden', onRetry }
+        );
+        if (fallback.error) throw fallback.error;
+        return fallback.data || [];
+      }
       if (error) throw error;
       return data || [];
     } catch (e) {
@@ -568,6 +596,11 @@ export async function decodeFileSmart(file) {
   } catch {
     return new TextDecoder('windows-1252').decode(buffer);
   }
+}
+
+function isExpenseAccountId(accountId) {
+  const id = String(accountId || '').trim();
+  return /^[4-9]/.test(id) && id !== '4990';
 }
 
 function sanitizePurpose(raw) {

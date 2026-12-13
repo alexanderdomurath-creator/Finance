@@ -170,6 +170,10 @@ function classifyOpenItems(ctx, docs) {
         ? items1900.reduce((s, i) => s + (Number(i.amount) || 0), 0)
         : (Number(doc.total_amount) || 0);
       const cat1900 = isEmberDoc ? '1900' : 'clearing1900';
+      const coOpen = Boolean(
+        ctx.coAvailable && ctx.hasCoColumn && isEmberDoc &&
+        items.some(i => ctx.isExpenseAccount?.(i.account_id) && !i.cost_object_id)
+      );
       entries.push({
         id: `${doc.id}:${cat1900}`,
         docId: String(doc.id),
@@ -183,7 +187,8 @@ function classifyOpenItems(ctx, docs) {
         rawAmount: amt1900,
         isOpen: doc.status === 'open',
         status: doc.status,
-        source: doc.source || ''
+        source: doc.source || '',
+        coOpen
       });
     }
 
@@ -472,6 +477,7 @@ function renderSingleRowHtml(e, { inGroup = false } = {}) {
         </div>
         ${stateBadge}
         <span class="px-2 py-0.5 rounded-md border text-[11px] font-medium shrink-0" style="${badgeStyle}">${esc(catLabel)}</span>
+        ${e.coOpen ? `<span class="px-2 py-0.5 rounded-md border text-[11px] font-medium shrink-0 bg-amber-500/15 text-amber-300 border-amber-500/35" title="Kostenstelle / Innenauftrag noch nicht zugeordnet">Kontierung offen</span>` : ''}
         <div class="min-w-0 flex-1">
           <div class="text-sm font-medium text-zinc-100 truncate">${esc(e.merchant)}</div>
           <div class="text-xs text-zinc-400 truncate">${esc(e.description || '—')}${e.notes ? ` · <span class="text-zinc-500">${esc(e.notes)}</span>` : ''}</div>
