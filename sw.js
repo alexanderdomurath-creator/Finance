@@ -24,6 +24,7 @@ const SHELL_ASSETS = [
   './deposit.js',
   './depositModal.js',
   './detailProviders.js',
+  './dms.js',
   './drilldown.js',
   './importView.js',
   './importer.js',

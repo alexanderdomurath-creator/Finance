@@ -300,6 +300,20 @@ export class LedgerService {
     return true;
   }
 
+  async updateDocumentDmsRef(docId, dmsRef) {
+    if (!docId) return false;
+    const val = dmsRef && typeof dmsRef === 'object' ? dmsRef : null;
+    const { error } = await callWithRetry(
+      () => this.sb.from('fin_documents').update({ dms_ref: val }).eq('id', docId),
+      { timeoutMs: 12000, retries: 1, label: 'DMS-Belegreferenz speichern' }
+    );
+    if (error) {
+      if (/\bdms_ref\b/i.test(error.message || '')) return false;
+      throw error;
+    }
+    return true;
+  }
+
   /**
    * 2. Beleg neu kategorisieren oder splitten (Storno-Prinzip, atomar über fin_reclassify_document)
    */
@@ -530,6 +544,9 @@ export class LedgerService {
     if (options.notes && String(options.notes).trim()) {
       await this.updateDocumentNotes(data, options.notes);
     }
+    if (options.dmsRef || origDoc.dms_ref) {
+      await this.updateDocumentDmsRef(data, options.dmsRef || origDoc.dms_ref);
+    }
     return data;
   }
 
@@ -592,6 +609,9 @@ export class LedgerService {
     }
     if (snapshot.notes && String(snapshot.notes).trim()) {
       await this.updateDocumentNotes(data, snapshot.notes);
+    }
+    if (snapshot.dms_ref) {
+      await this.updateDocumentDmsRef(data, snapshot.dms_ref);
     }
     return data;
   }

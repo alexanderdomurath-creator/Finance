@@ -1,13 +1,14 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { confirmDialog } from './confirmDialog.js?v=20261213-004';
-import { makePicker } from './picker.js?v=20261213-004';
-import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch } from './journalDetailMatcher.js?v=20261213-004';
-import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261213-004';
-import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261213-004';
-import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261213-004';
-import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl } from './journalSplitModal.js?v=20261213-004';
-import { openDepositModal } from './depositModal.js?v=20261213-004';
-import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261213-004';
+import { confirmDialog } from './confirmDialog.js?v=20261213-005';
+import { makePicker } from './picker.js?v=20261213-005';
+import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch } from './journalDetailMatcher.js?v=20261213-005';
+import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261213-005';
+import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261213-005';
+import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261213-005';
+import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl } from './journalSplitModal.js?v=20261213-005';
+import { openDepositModal } from './depositModal.js?v=20261213-005';
+import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261213-005';
+import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261213-005';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v2';
@@ -63,6 +64,7 @@ export class JournalController {
     this.coAvailable = false;       // true, sobald fin_cost_objects lesbar ist (auch ohne Einträge)
     this.hasCoColumn = true;        // false, falls fin_document_items.cost_object_id noch nicht existiert
     this.hasNotesColumn = true;     // false, falls fin_documents.notes noch nicht existiert
+    this.hasDmsColumn = true;       // false, falls fin_documents.dms_ref noch nicht existiert
     this.ppResult = null;           // PayPal-/Amazon-Abgleich: { label, matches: [{ payment, doc, ambiguous }], unmatched, skipped, foreignCurrency }
     this.ppBatch = { selected: new Set(), accountId: '', coId: '', accrual: 1, busy: false };
     this.dedupe = null;             // Dublettenprüfung: { groups, keepByGroup, reversing } | null
@@ -635,11 +637,12 @@ export class JournalController {
   async fetchDocuments(loadAll = false) {
     const coCol = this.hasCoColumn && this.coAvailable ? ', cost_object_id, accrual_months' : '';
     const notesCol = this.hasNotesColumn ? ', notes' : '';
+    const dmsCol = this.hasDmsColumn ? ', dms_ref' : '';
     const buildQuery = () => {
       let q = this.sb
         .from('fin_documents')
         .select(`
-          id, created_at, doc_date, posting_date, total_amount, status, source, ember_receipt_id${notesCol},
+          id, created_at, doc_date, posting_date, total_amount, status, source, ember_receipt_id${notesCol}${dmsCol},
           fin_merchants ( id, name, default_account_id ),
           fin_document_items ( id, line_no, account_id, amount, description${coCol} )
         `)
@@ -658,6 +661,11 @@ export class JournalController {
       if (error && notesCol && /\bnotes\b/.test(error.message || '')) {
         // Migration supabase/doc-notes.sql noch nicht eingespielt: ohne notes weiterarbeiten
         this.hasNotesColumn = false;
+        return true;
+      }
+      if (error && dmsCol && /\bdms_ref\b/.test(error.message || '')) {
+        // Migration supabase/dms-receipts.sql noch nicht eingespielt: ohne dms_ref weiterarbeiten
+        this.hasDmsColumn = false;
         return true;
       }
       return false;
@@ -704,6 +712,11 @@ export class JournalController {
     }
     this.applyFilters(false);
     this.renderList();
+    if (this.hasDmsColumn) {
+      flushDmsQueue(this.sb, this.ledger).then(r => {
+        if (r && r.ok > 0) this.onNotify(`✓ ${r.ok} vorgemerkte(r) DMS-Beleg(e) hochgeladen.`);
+      }).catch(() => {});
+    }
   }
 
   async ensureAllDocumentsLoaded() {
@@ -1319,6 +1332,13 @@ export class JournalController {
           this.openDbLookup(dbBtn.dataset.order);
           return;
         }
+        const dmsBtn = e.target.closest('.dms-open-btn');
+        if (dmsBtn) {
+          e.stopPropagation();
+          const dmsDoc = this.documents.find(d => String(d.id) === dmsBtn.dataset.docId);
+          if (dmsDoc?.dms_ref) openDmsPreviewModal(dmsDoc.dms_ref, { sb: this.sb, title: dmsDoc.fin_merchants?.name || dmsDoc.dms_ref.fileName });
+          return;
+        }
         const doc = this.documents.find(d => String(d.id) === row.dataset.docId);
         if (doc && doc.status !== 'reversed') this.openModal(doc);
       });
@@ -1573,7 +1593,7 @@ export class JournalController {
               bankItem.account_id,
               Number(bankItem.amount),
               newSplits,
-              { notes: doc.notes }
+              { notes: doc.notes, dmsRef: doc.dms_ref || null }
             );
             this.selectedDocIds.delete(docId);
             if (newDocId) newDocIds.push(newDocId);
@@ -1806,6 +1826,7 @@ export class JournalController {
       source: doc.source || 'csv',
       ember_receipt_id: doc.ember_receipt_id || null,
       notes: doc.notes || null,
+      dms_ref: doc.dms_ref || null,
       replaced_doc_id: replacedDocId || null,
       items
     };
@@ -2447,6 +2468,13 @@ export class JournalController {
     const amznBtnDesktop = amznUrl
       ? `<a href="${esc(amznUrl)}" target="_blank" rel="noopener noreferrer" class="amzn-link inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs border bg-amber-500/10 text-amber-300 border-amber-500/30 hover:bg-amber-500/20 transition whitespace-nowrap shrink-0" title="Amazon-Bestellung ${esc(amznOrder)} öffnen">Amazon ↗</a>`
       : '';
+    const dmsRef = doc.dms_ref && typeof doc.dms_ref === 'object' ? doc.dms_ref : null;
+    const dmsBtnMobile = dmsRef
+      ? `<button type="button" data-doc-id="${esc(doc.id)}" class="dms-open-btn inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] leading-tight border bg-sky-500/10 text-sky-300 border-sky-500/30 hover:bg-sky-500/20 transition whitespace-nowrap shrink-0" title="Originalbeleg öffnen: ${esc(dmsRef.fileName || '')}">📄 Beleg</button>`
+      : '';
+    const dmsBtnDesktop = dmsRef
+      ? `<button type="button" data-doc-id="${esc(doc.id)}" class="dms-open-btn inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs border bg-sky-500/10 text-sky-300 border-sky-500/30 hover:bg-sky-500/20 transition whitespace-nowrap shrink-0" title="Originalbeleg öffnen: ${esc(dmsRef.fileName || '')}">📄 Beleg</button>`
+      : '';
     const roundedDisplayAmt = Math.round(displayAmount * 100) / 100 || 0;
     const amountText = isSalary ? mask : `${roundedDisplayAmt >= 0 ? '+' : '-'}${Math.abs(roundedDisplayAmt).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
     const mobileBadges = counterItems.map(ci => {
@@ -2491,6 +2519,7 @@ export class JournalController {
             ${isReversed ? '<span class="text-[10px] uppercase bg-red-950 text-red-400 px-1.5 py-0.5 rounded">Storniert</span>' : ''}
             ${dbBtnMobile}
             ${amznBtnMobile}
+            ${dmsBtnMobile}
             ${mobileBadges}
           </div>
         </div>
@@ -2517,6 +2546,7 @@ export class JournalController {
                 ${descPurpose ? `<div class="text-xs text-zinc-400 truncate" title="${esc(descTitle)}">${esc(descPurpose)}</div>` : ''}
                 ${amznBtnDesktop}
                 ${dbBtnDesktop}
+                ${dmsBtnDesktop}
                 ${isReversed ? '<span class="text-[10px] uppercase bg-red-950 text-red-400 px-1.5 py-0.5 rounded shrink-0">Storniert</span>' : ''}
               </div>
               ${docNote ? `<div class="text-xs text-sky-300/90 truncate mt-0.5" title="${esc(docNote)}"><span class="text-[10px] uppercase tracking-wide text-sky-400/80 mr-1">Notiz:</span>${esc(docNote)}</div>` : ''}

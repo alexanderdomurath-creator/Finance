@@ -1,7 +1,8 @@
 // journalSplitModal.js – Split- & Kategorisierungs-Modal inkl. KI-/Historien-Vorschläge, Bon-Positionen und Storno
-import { confirmDialog } from './confirmDialog.js?v=20261213-004';
-import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261213-004';
-import { makePicker, closePicker } from './picker.js?v=20261213-004';
+import { confirmDialog } from './confirmDialog.js?v=20261213-005';
+import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261213-005';
+import { makePicker, closePicker } from './picker.js?v=20261213-005';
+import { uploadDmsFile, openDmsPreviewModal, enqueueOfflineDms, hasPendingDmsForDoc, normalizeDmsRef } from './dms.js?v=20261213-005';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -76,6 +77,7 @@ export function openModal(ctx, doc, paypalPayment = null) {
     notesEl.value = doc.notes || '';
   }
   if (saveNotesBtn) saveNotesBtn.disabled = false;
+  renderModalDms(ctx, doc);
 
   const rowsEl = document.getElementById('split-rows');
   rowsEl.innerHTML = '';
@@ -699,6 +701,38 @@ export function bindModalEvents(ctx) {
     }
   });
 
+  document.getElementById('modal-dms-file')?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !ctx.activeDoc) return;
+    const doc = ctx.activeDoc;
+    const infoEl = document.getElementById('modal-dms-info');
+    if (infoEl) infoEl.textContent = 'Originalbeleg wird ins DMS hochgeladen…';
+    try {
+      const ref = await uploadDmsFile(ctx.sb, file, { docId: doc.id, dateStr: doc.doc_date || doc.posting_date });
+      const ok = await ctx.ledger.updateDocumentDmsRef(doc.id, ref);
+      if (!ok) {
+        ctx.hasDmsColumn = false;
+        renderModalDms(ctx, doc);
+        ctx.onNotify('DMS-Referenz nicht gespeichert (Migration supabase/dms-receipts.sql noch nicht eingespielt).');
+        return;
+      }
+      doc.dms_ref = ref;
+      renderModalDms(ctx, doc);
+      ctx.renderRowsOnly();
+      ctx.onNotify('📄 Originalbeleg im DMS archiviert.');
+    } catch (err) {
+      try {
+        await enqueueOfflineDms(doc.id, file, { dateStr: doc.doc_date || doc.posting_date, error: err?.message });
+        renderModalDms(ctx, doc);
+        ctx.onNotify('⏳ Offline / Upload fehlgeschlagen – Beleg lokal für späteren DMS-Upload vorgemerkt.');
+      } catch (qErr) {
+        renderModalDms(ctx, doc);
+        ctx.onNotify('DMS-Upload fehlgeschlagen: ' + (err?.message || err));
+      }
+    }
+  });
+
   document.getElementById('btn-reverse-only')?.addEventListener('click', async () => {
     if (!await confirmDialog({ title: 'Beleg stornieren?', message: 'Der Beleg wird storniert und zählt danach in keiner Auswertung mehr. Der Vorgang bleibt als Storno nachvollziehbar.', confirmLabel: 'Stornieren', danger: true })) return;
     const revBtn = document.getElementById('btn-reverse-only');
@@ -802,7 +836,7 @@ export async function saveModalSplits(ctx, goNext = false) {
       ctx.activeBankItem.account_id,
       bankAmt,
       splits,
-      { notes: docNotes, preserveOpen, bankDescription }
+      { notes: docNotes, dmsRef: ctx.activeDoc?.dms_ref || null, preserveOpen, bankDescription }
     );
     ctx.recordRecentInternalOrders(splits.map(sp => sp.cost_object_id));
     if (snap) {
@@ -866,4 +900,58 @@ export async function saveModalSplits(ctx, goNext = false) {
   } finally {
     ctx._savingModal = false;
   }
+}
+
+export function renderModalDms(ctx, doc) {
+  const wrap = document.getElementById('modal-dms-wrap');
+  const actionsEl = document.getElementById('modal-dms-actions');
+  const infoEl = document.getElementById('modal-dms-info');
+  const fileInput = document.getElementById('modal-dms-file');
+  if (!wrap || !actionsEl || !infoEl) return;
+
+  const ref = normalizeDmsRef(doc?.dms_ref);
+  const queued = !ref && hasPendingDmsForDoc(doc?.id);
+  actionsEl.innerHTML = '';
+
+  if (ref) {
+    const isPdf = ref.mimeType === 'application/pdf' || /\.pdf$/i.test(ref.fileName);
+    const sizeKb = ref.size ? `${Math.max(1, Math.round(ref.size / 1024))} KB` : '';
+    infoEl.innerHTML = `<div class="flex items-center justify-between gap-2">
+      <div class="flex items-center gap-2 min-w-0">
+        <span class="px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0 ${isPdf ? 'bg-rose-500/20 text-rose-300 border border-rose-500/30' : 'bg-sky-500/20 text-sky-300 border border-sky-500/30'}">${isPdf ? 'PDF' : 'IMG'}</span>
+        <span class="text-zinc-200 truncate">${esc(ref.fileName)}</span>
+        ${sizeKb ? `<span class="text-[10px] text-zinc-500 shrink-0">${esc(sizeKb)}</span>` : ''}
+      </div>
+      <span class="text-[10px] text-emerald-400 shrink-0">✓ im DMS</span>
+    </div>`;
+    actionsEl.innerHTML = `
+      <button type="button" id="btn-dms-open" class="text-xs bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 px-2.5 py-1 rounded-md border border-sky-500/40 font-semibold">📄 Originalbeleg öffnen</button>
+      <button type="button" id="btn-dms-attach" class="text-xs bg-zinc-800 hover:bg-zinc-700 text-zinc-300 px-2 py-1 rounded-md border border-zinc-700">Ersetzen</button>
+      <button type="button" id="btn-dms-remove" class="text-xs bg-zinc-800 hover:bg-zinc-700 text-rose-300 px-2 py-1 rounded-md border border-zinc-700" title="Verknüpfung entfernen">✕</button>
+    `;
+    actionsEl.querySelector('#btn-dms-open')?.addEventListener('click', () => {
+      openDmsPreviewModal(ref, { sb: ctx.sb, title: doc?.fin_merchants?.name || ref.fileName });
+    });
+    actionsEl.querySelector('#btn-dms-attach')?.addEventListener('click', () => fileInput?.click());
+    actionsEl.querySelector('#btn-dms-remove')?.addEventListener('click', async () => {
+      const ok = await ctx.ledger.updateDocumentDmsRef(doc.id, null);
+      if (ok) {
+        doc.dms_ref = null;
+        renderModalDms(ctx, doc);
+        ctx.renderRowsOnly();
+        ctx.onNotify('DMS-Verknüpfung entfernt.');
+      }
+    });
+    return;
+  }
+
+  if (queued) {
+    infoEl.innerHTML = '<span class="text-amber-300">⏳ Originalbeleg lokal vorgemerkt (wird hochgeladen, sobald wieder online).</span>';
+  } else {
+    infoEl.textContent = ctx.hasDmsColumn
+      ? 'Noch kein Originalbeleg verknüpft (Foto oder PDF anhängen).'
+      : 'Hinweis: DMS-Spalte (supabase/dms-receipts.sql) in Supabase noch nicht angelegt.';
+  }
+  actionsEl.innerHTML = `<button type="button" id="btn-dms-attach" class="text-xs bg-zinc-800 hover:bg-zinc-700 text-emerald-400 px-2.5 py-1 rounded-md border border-zinc-700">📎 Originalbeleg anhängen</button>`;
+  actionsEl.querySelector('#btn-dms-attach')?.addEventListener('click', () => fileInput?.click());
 }
