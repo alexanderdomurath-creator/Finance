@@ -35,6 +35,7 @@ export class CarbonTimelineModal {
     this.renderLimit = 250;
     this.expandedTripId = null;
     this.routeCache = new Map();
+    this.prevBodyOverflow = '';
     this.container = null;
   }
 
@@ -47,6 +48,8 @@ export class CarbonTimelineModal {
     this.trips = [];
     this.expandedTripId = null;
     this.routeCache = new Map();
+    this.prevBodyOverflow = document.body.style.overflow || '';
+    document.body.style.overflow = 'hidden';
     this.showZeroEmission = false;
     this.renderLimit = 250;
     this.costObjects = costObjects;
@@ -81,6 +84,7 @@ export class CarbonTimelineModal {
 
   close() {
     this.isOpen = false;
+    document.body.style.overflow = this.prevBodyOverflow || '';
     if (this.container) {
       this.container.remove();
       this.container = null;
@@ -356,7 +360,7 @@ export class CarbonTimelineModal {
 
     this.container.innerHTML = `
       <div id="tl-backdrop" class="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5">
-        <div role="dialog" aria-modal="true" aria-label="Google Timeline JSON-Importer" class="bg-zinc-900 border border-zinc-800 rounded-2xl shadow-2xl w-full max-w-5xl max-h-[92vh] flex flex-col overflow-hidden">
+        <div role="dialog" aria-modal="true" aria-label="Google Timeline JSON-Importer" class="relative bg-zinc-900 border border-zinc-800 rounded-2xl shadow-2xl w-full max-w-5xl max-h-[92vh] flex flex-col overflow-hidden">
           <div class="flex items-center justify-between gap-3 px-4 py-3 border-b border-zinc-800 bg-zinc-950/60">
             <div>
               <h3 class="text-base font-semibold text-zinc-100">Google Timeline JSON-Importer (CO₂e)</h3>
@@ -365,7 +369,7 @@ export class CarbonTimelineModal {
             <button type="button" id="tl-close" class="px-2.5 py-1 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 text-sm" ${this.busy ? 'disabled' : ''}>✕</button>
           </div>
 
-          <div id="tl-modal-body" class="p-4 space-y-3 overflow-y-auto flex-1">
+          <div id="tl-modal-body" class="p-4 space-y-3 overflow-y-auto flex-1 min-h-0">
             <!-- Datei-Upload & Kontierung -->
             <div class="grid grid-cols-1 lg:grid-cols-12 gap-3">
               <label id="tl-dropzone" class="lg:col-span-5 flex flex-col justify-center items-center gap-1.5 border border-dashed border-zinc-700 hover:border-emerald-500/70 rounded-xl p-3.5 bg-zinc-950/60 cursor-pointer transition text-center">
@@ -435,8 +439,8 @@ export class CarbonTimelineModal {
               ${sum.fallbackUsed ? `<div class="text-[11px] text-amber-300/90 px-1">Hinweis: Für mindestens ein Verkehrsmittel (z. B. Bus) wurde der hinterlegte UBA-Fallback-Faktor verwendet, da kein passender Eintrag in <span class="font-mono">emission_factors</span> gefunden wurde.</div>` : ''}
 
               <!-- Review-Liste -->
-              <div class="relative border border-zinc-800 rounded-xl overflow-hidden">
-                <div id="tl-table-scroll" class="overflow-x-auto max-h-[42vh] overflow-y-auto">
+              <div class="border border-zinc-800 rounded-xl overflow-hidden">
+                <div id="tl-table-scroll" class="overflow-x-auto">
                   <table class="w-full text-xs text-left">
                     <thead class="bg-zinc-950 text-zinc-400 sticky top-0 z-10 border-b border-zinc-800">
                       <tr>
@@ -516,7 +520,6 @@ export class CarbonTimelineModal {
                     </tbody>
                   </table>
                 </div>
-                <button type="button" id="tl-float-top" title="Nach oben scrollen" class="hidden absolute bottom-3 right-3 z-20 px-2.5 py-1 rounded-full bg-zinc-900/95 hover:bg-zinc-800 text-zinc-200 border border-zinc-700 shadow-lg text-[11px] backdrop-blur-sm">↑ Nach oben</button>
                 ${visible.length > shown.length ? `
                   <div class="px-3 py-2 bg-zinc-950 border-t border-zinc-800 flex items-center justify-between text-xs text-zinc-400">
                     <span>Zeige ${shown.length} von ${visible.length} Fahrten</span>
@@ -531,6 +534,7 @@ export class CarbonTimelineModal {
             ` : '')}
           </div>
 
+          <button type="button" id="tl-float-top" title="Nach oben scrollen" class="hidden absolute bottom-16 right-5 z-20 px-2.5 py-1 rounded-full bg-zinc-900/95 hover:bg-zinc-800 text-zinc-200 border border-zinc-700 shadow-lg text-[11px] backdrop-blur-sm">↑ Nach oben</button>
           <div class="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-t border-zinc-800 bg-zinc-950/60">
             <span class="text-[11px] text-zinc-500">${this.parseStats ? `Segmente gesamt: ${this.parseStats.totalSegments} · erkannt: ${this.parseStats.parsedCount}` : 'Sektor: Mobilität · Quelle: manual_travel'}</span>
             <div class="flex items-center gap-2">
@@ -643,17 +647,16 @@ export class CarbonTimelineModal {
     });
 
     const scrollToTop = () => {
-      q('#tl-table-scroll')?.scrollTo({ top: 0, behavior: 'smooth' });
       q('#tl-modal-body')?.scrollTo({ top: 0, behavior: 'smooth' });
     };
     q('#tl-back-to-top')?.addEventListener('click', scrollToTop);
     q('#tl-float-top')?.addEventListener('click', scrollToTop);
 
-    const tblScroll = q('#tl-table-scroll');
+    const bodyScroll = q('#tl-modal-body');
     const floatTop = q('#tl-float-top');
-    if (tblScroll && floatTop) {
-      const syncFloat = () => floatTop.classList.toggle('hidden', tblScroll.scrollTop < 100);
-      tblScroll.addEventListener('scroll', syncFloat, { passive: true });
+    if (bodyScroll && floatTop) {
+      const syncFloat = () => floatTop.classList.toggle('hidden', bodyScroll.scrollTop < 120);
+      bodyScroll.addEventListener('scroll', syncFloat, { passive: true });
       syncFloat();
     }
 
