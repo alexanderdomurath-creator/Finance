@@ -1,21 +1,21 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
-import { LedgerService, diag } from './ledger.js?v=20261214-006';
-import { BankImporter, BANK_PROFILES } from './importer.js?v=20261214-006';
-import { JournalController } from './journalView.js?v=20261214-006';
-import { DashboardController } from './dashboard.js?v=20261214-006';
-import { StatementsController } from './statements.js?v=20261214-006';
-import { CostObjectController } from './costObjects.js?v=20261214-006';
-import { AssetsController } from './assetsView.js?v=20261214-006';
-import { CarbonController } from './carbonView.js?v=20261214-006';
-import { ChatController } from './chatView.js?v=20261214-006';
-import { loadUserProfile, clearProfileLocalCache, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile } from './profile.js?v=20261214-006';
-import { createImportView } from './importView.js?v=20261214-006';
-import { createAccountsView } from './accountsView.js?v=20261214-006';
-import { DemoStorage, isDemoMode, DEMO_FLAG_KEY, DEMO_STATE_KEY } from './demoStorage.js?v=20261214-006';
-import { confirmDialog } from './confirmDialog.js?v=20261214-006';
+import { LedgerService, diag } from './ledger.js?v=20261214-007';
+import { BankImporter, BANK_PROFILES } from './importer.js?v=20261214-007';
+import { JournalController } from './journalView.js?v=20261214-007';
+import { DashboardController } from './dashboard.js?v=20261214-007';
+import { StatementsController } from './statements.js?v=20261214-007';
+import { CostObjectController } from './costObjects.js?v=20261214-007';
+import { AssetsController } from './assetsView.js?v=20261214-007';
+import { CarbonController } from './carbonView.js?v=20261214-007';
+import { ChatController } from './chatView.js?v=20261214-007';
+import { loadUserProfile, clearProfileLocalCache, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile } from './profile.js?v=20261214-007';
+import { createImportView } from './importView.js?v=20261214-007';
+import { createAccountsView } from './accountsView.js?v=20261214-007';
+import { DemoStorage, isDemoMode, DEMO_FLAG_KEY, DEMO_STATE_KEY } from './demoStorage.js?v=20261214-007';
+import { confirmDialog } from './confirmDialog.js?v=20261214-007';
 
-const APP_VERSION = 'v20261214-006';
-const CACHE_VER = '20261214-006';
+const APP_VERSION = 'v20261214-007';
+const CACHE_VER = '20261214-007';
 
 const SUPABASE_URL = 'https://odaxtofsxgzptrmwmpge.supabase.co';           // gleiches Projekt wie Fuel & Flow
 const SUPABASE_ANON_KEY = 'sb_publishable_g6QltrJ_o277vLibdAx8AQ_XY74jXcq'; // publishable Key, Schutz liegt in RLS
@@ -1062,7 +1062,7 @@ async function renderClosing() {
   const root = $('tab-content');
   try {
     if (!closingWizard) {
-      const { ClosingWizardController } = await import('./closingWizard.js?v=20261214-006');
+      const { ClosingWizardController } = await import('./closingWizard.js?v=20261214-007');
       closingWizard = new ClosingWizardController(sb, { toast, esc, eur });
     }
     await closingWizard.init(root);

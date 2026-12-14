@@ -15,6 +15,31 @@ function fmtDateDe(isoDate) {
   return m ? `${m[3]}.${m[2]}.${m[1]}` : String(isoDate || '–');
 }
 
+let leafletPromise = null;
+function loadLeaflet() {
+  if (window.L) return Promise.resolve(window.L);
+  if (leafletPromise) return leafletPromise;
+  leafletPromise = new Promise((resolve, reject) => {
+    if (!document.getElementById('tl-leaflet-css')) {
+      const link = document.createElement('link');
+      link.id = 'tl-leaflet-css';
+      link.rel = 'stylesheet';
+      link.href = 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css';
+      document.head.appendChild(link);
+    }
+    const script = document.createElement('script');
+    script.src = 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js';
+    script.async = true;
+    script.onload = () => (window.L ? resolve(window.L) : reject(new Error('Leaflet nicht verfügbar')));
+    script.onerror = () => {
+      leafletPromise = null;
+      reject(new Error('Kartenbibliothek konnte nicht geladen werden'));
+    };
+    document.head.appendChild(script);
+  });
+  return leafletPromise;
+}
+
 export class CarbonTimelineModal {
   constructor({ sb, onNotify, onBooked }) {
     this.sb = sb;
@@ -36,6 +61,7 @@ export class CarbonTimelineModal {
     this.expandedTripId = null;
     this.routeCache = new Map();
     this.prevBodyOverflow = '';
+    this.miniMap = null;
     this.container = null;
   }
 
@@ -48,6 +74,7 @@ export class CarbonTimelineModal {
     this.trips = [];
     this.expandedTripId = null;
     this.routeCache = new Map();
+    this.destroyMiniMap();
     this.prevBodyOverflow = document.body.style.overflow || '';
     document.body.style.overflow = 'hidden';
     this.showZeroEmission = false;
@@ -82,8 +109,16 @@ export class CarbonTimelineModal {
     this.render();
   }
 
+  destroyMiniMap() {
+    if (this.miniMap) {
+      try { this.miniMap.remove(); } catch {}
+      this.miniMap = null;
+    }
+  }
+
   close() {
     this.isOpen = false;
+    this.destroyMiniMap();
     document.body.style.overflow = this.prevBodyOverflow || '';
     if (this.container) {
       this.container.remove();
@@ -344,8 +379,64 @@ export class CarbonTimelineModal {
     }
   }
 
+  async mountMiniMap(trip) {
+    this.destroyMiniMap();
+    if (!trip || (!trip.startCoord && !trip.endCoord)) return;
+    const host = this.container?.querySelector('#tl-mini-map');
+    if (!host) return;
+    try {
+      const L = await loadLeaflet();
+      if (!this.isOpen || this.expandedTripId !== trip.id) return;
+      const el = this.container?.querySelector('#tl-mini-map');
+      if (!el) return;
+      el.innerHTML = '';
+
+      const map = L.map(el, { zoomControl: true, attributionControl: true });
+      this.miniMap = map;
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 18,
+        attribution: '&copy; OpenStreetMap'
+      }).addTo(map);
+
+      const pts = [];
+      if (trip.startCoord) {
+        const p = [trip.startCoord.lat, trip.startCoord.lng];
+        pts.push(p);
+        L.circleMarker(p, { radius: 6, color: '#10b981', fillColor: '#34d399', fillOpacity: 0.95, weight: 2 })
+          .bindTooltip('Start', { direction: 'top' })
+          .addTo(map);
+      }
+      if (trip.endCoord) {
+        const p = [trip.endCoord.lat, trip.endCoord.lng];
+        pts.push(p);
+        L.circleMarker(p, { radius: 6, color: '#f59e0b', fillColor: '#fbbf24', fillOpacity: 0.95, weight: 2 })
+          .bindTooltip('Ziel', { direction: 'top' })
+          .addTo(map);
+      }
+      if (trip.startCoord && trip.endCoord) {
+        L.polyline(pts, {
+          color: trip.mode === 'flight' ? '#fb7185' : '#34d399',
+          weight: 3,
+          opacity: 0.85,
+          dashArray: trip.mode === 'flight' ? '6 6' : null
+        }).addTo(map);
+      }
+
+      if (pts.length === 2 && (pts[0][0] !== pts[1][0] || pts[0][1] !== pts[1][1])) {
+        map.fitBounds(pts, { padding: [26, 26], maxZoom: 14 });
+      } else if (pts.length >= 1) {
+        map.setView(pts[0], 13);
+      }
+      setTimeout(() => { try { map.invalidateSize(); } catch {} }, 60);
+    } catch {
+      const el = this.container?.querySelector('#tl-mini-map');
+      if (el) el.innerHTML = '<div class="h-full flex items-center justify-center text-xs text-zinc-500 px-3 text-center">Karte konnte nicht geladen werden (Offline?).</div>';
+    }
+  }
+
   render() {
     if (!this.isOpen || !this.container) return;
+    this.destroyMiniMap();
     const prevTableScroll = this.container.querySelector('#tl-table-scroll')?.scrollTop || 0;
     const prevBodyScroll = this.container.querySelector('#tl-modal-body')?.scrollTop || 0;
     const TC = window.FinTimelineCarbon;
@@ -512,6 +603,11 @@ export class CarbonTimelineModal {
                                     <div class="text-zinc-500 truncate" title="${esc(t.dedupeKey)}">Referenz: <span class="font-mono">${esc(t.dedupeKey)}</span> · ${esc(t.startTime)} → ${esc(t.endTime)}</div>
                                   </div>
                                 </div>
+                                ${(t.startCoord || t.endCoord) ? `
+                                  <div id="tl-mini-map" style="height:180px" class="w-full rounded-lg border border-zinc-800 bg-zinc-900 overflow-hidden mt-2.5 flex items-center justify-center text-xs text-zinc-500">
+                                    Lade OpenStreetMap-Vorschau…
+                                  </div>
+                                ` : ''}
                               </td>
                             </tr>
                           ` : ''}
@@ -554,6 +650,10 @@ export class CarbonTimelineModal {
     const body = this.container.querySelector('#tl-modal-body');
     if (tbl && prevTableScroll) tbl.scrollTop = prevTableScroll;
     if (body && prevBodyScroll) body.scrollTop = prevBodyScroll;
+    if (this.expandedTripId) {
+      const expTrip = this.trips.find(x => x.id === this.expandedTripId);
+      if (expTrip) this.mountMiniMap(expTrip);
+    }
   }
 
   bind() {
