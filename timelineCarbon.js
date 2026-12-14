@@ -108,6 +108,50 @@
     return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
   }
 
+  function parseLatLng(val) {
+    if (!val) return null;
+    if (typeof val === 'string') {
+      var m = val.match(/(-?\d+(?:\.\d+)?)\s*°?\s*,\s*(-?\d+(?:\.\d+)?)\s*°?/);
+      if (m) {
+        var lat = Number(m[1]);
+        var lng = Number(m[2]);
+        if (Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) {
+          return { lat: lat, lng: lng };
+        }
+      }
+      return null;
+    }
+    if (typeof val === 'object') {
+      if (val.latLng) return parseLatLng(val.latLng);
+      if (val.point) return parseLatLng(val.point);
+      if (Number.isFinite(Number(val.latitudeE7)) && Number.isFinite(Number(val.longitudeE7))) {
+        return { lat: Number(val.latitudeE7) / 1e7, lng: Number(val.longitudeE7) / 1e7 };
+      }
+      if (Number.isFinite(Number(val.lat)) && Number.isFinite(Number(val.lng))) {
+        return { lat: Number(val.lat), lng: Number(val.lng) };
+      }
+      if (Number.isFinite(Number(val.latitude)) && Number.isFinite(Number(val.longitude))) {
+        return { lat: Number(val.latitude), lng: Number(val.longitude) };
+      }
+    }
+    return null;
+  }
+
+  function semanticVisitHint(seg) {
+    if (!seg || typeof seg !== 'object' || !seg.visit || typeof seg.visit !== 'object') return '';
+    var tc = seg.visit.topCandidate || {};
+    var st = String(tc.semanticType || '').toUpperCase();
+    if (st === 'HOME' || st === 'INFERRED_HOME') return 'Zuhause';
+    if (st === 'WORK' || st === 'INFERRED_WORK') return 'Arbeit';
+    return '';
+  }
+
+  function visitCoord(seg) {
+    if (!seg || typeof seg !== 'object' || !seg.visit || typeof seg.visit !== 'object') return null;
+    var tc = seg.visit.topCandidate || {};
+    return parseLatLng(tc.placeLocation) || parseLatLng(seg.visit.placeLocation) || null;
+  }
+
   /**
    * Parst eine Google-Timeline-JSON-Datei (File/Blob, JSON-String oder bereits geparstes Objekt).
    */
@@ -182,6 +226,13 @@
         distanceMeters: distMeters
       });
 
+      var prevSeg = i > 0 ? segments[i - 1] : null;
+      var nextSeg = i + 1 < segments.length ? segments[i + 1] : null;
+      var startCoord = parseLatLng(seg.activity.start) || visitCoord(prevSeg);
+      var endCoord = parseLatLng(seg.activity.end) || visitCoord(nextSeg);
+      var startHint = semanticVisitHint(prevSeg);
+      var endHint = semanticVisitHint(nextSeg);
+
       trips.push({
         id: dedupeKey + '_' + i,
         dedupeKey: dedupeKey,
@@ -198,7 +249,11 @@
         occupants: 1,
         distanceMeters: distMeters,
         distanceKmExact: distKmExact,
-        distanceKm: distKm
+        distanceKm: distKm,
+        startCoord: startCoord,
+        endCoord: endCoord,
+        startHint: startHint,
+        endHint: endHint
       });
       stats.parsedCount++;
     }
@@ -340,6 +395,7 @@
   return {
     FALLBACK_FACTORS: FALLBACK_FACTORS,
     MODE_LABELS: MODE_LABELS,
+    parseLatLng: parseLatLng,
     buildTimelineDedupeKey: buildTimelineDedupeKey,
     mapTimelineActivityType: mapTimelineActivityType,
     parseGoogleTimelineJson: parseGoogleTimelineJson,

@@ -181,7 +181,40 @@ async function run() {
   assert.strictEqual(row.source_ref_id, car.dedupeKey);
   assert.ok(row.notes.includes('2 Pers.'));
 
-  // 7. Invalid JSON / missing semanticSegments
+  // 7. Coordinate & visit-hint parsing for drilldown
+  assert.deepStrictEqual(TC.parseLatLng('52.3759°, 9.7320°'), { lat: 52.3759, lng: 9.732 });
+  assert.deepStrictEqual(TC.parseLatLng({ latitudeE7: 523759000, longitudeE7: 97320000 }), { lat: 52.3759, lng: 9.732 });
+  const routeRes = await TC.parseGoogleTimelineJson({
+    semanticSegments: [
+      {
+        startTime: '2026-12-05T07:30:00.000+01:00',
+        endTime: '2026-12-05T08:00:00.000+01:00',
+        visit: { topCandidate: { semanticType: 'HOME', placeLocation: { latLng: '52.3759°, 9.7320°' } } }
+      },
+      {
+        startTime: '2026-12-05T08:00:00.000+01:00',
+        endTime: '2026-12-05T08:30:00.000+01:00',
+        activity: {
+          distanceMeters: 15000,
+          start: { latLng: '52.3759°, 9.7320°' },
+          end: { latLng: '52.4611°, 9.6850°' },
+          topCandidate: { type: 'IN_PASSENGER_VEHICLE' }
+        }
+      },
+      {
+        startTime: '2026-12-05T08:30:00.000+01:00',
+        endTime: '2026-12-05T12:00:00.000+01:00',
+        visit: { topCandidate: { semanticType: 'WORK', placeLocation: { latLng: '52.4611°, 9.6850°' } } }
+      }
+    ]
+  });
+  assert.strictEqual(routeRes.trips.length, 1);
+  assert.deepStrictEqual(routeRes.trips[0].startCoord, { lat: 52.3759, lng: 9.732 });
+  assert.deepStrictEqual(routeRes.trips[0].endCoord, { lat: 52.4611, lng: 9.685 });
+  assert.strictEqual(routeRes.trips[0].startHint, 'Zuhause');
+  assert.strictEqual(routeRes.trips[0].endHint, 'Arbeit');
+
+  // 8. Invalid JSON / missing semanticSegments
   await assert.rejects(() => TC.parseGoogleTimelineJson('{bad json'), /Ungültiges JSON-Format/);
   await assert.rejects(() => TC.parseGoogleTimelineJson({ foo: [] }), /semanticSegments/);
 

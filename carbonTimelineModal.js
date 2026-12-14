@@ -33,6 +33,8 @@ export class CarbonTimelineModal {
     this.internalOrderId = '';
     this.showZeroEmission = false;
     this.renderLimit = 250;
+    this.expandedTripId = null;
+    this.routeCache = new Map();
     this.container = null;
   }
 
@@ -43,6 +45,8 @@ export class CarbonTimelineModal {
     this.fileName = '';
     this.parseStats = null;
     this.trips = [];
+    this.expandedTripId = null;
+    this.routeCache = new Map();
     this.showZeroEmission = false;
     this.renderLimit = 250;
     this.costObjects = costObjects;
@@ -99,6 +103,77 @@ export class CarbonTimelineModal {
     return this.showZeroEmission
       ? this.trips
       : this.trips.filter(t => !t.isZeroEmission);
+  }
+
+  findNearestAirportLabel(coord) {
+    const C = window.FinCarbon;
+    if (!coord || !C?.AIRPORTS || !C?.haversineKm) return '';
+    let best = null;
+    for (const [code, [lat, lon, city]] of Object.entries(C.AIRPORTS)) {
+      const d = C.haversineKm(coord.lat, coord.lng, lat, lon);
+      if (d <= 45 && (!best || d < best.d)) best = { code, city, d };
+    }
+    return best ? `${best.city} (${best.code})` : '';
+  }
+
+  formatEndpoint(trip, side) {
+    const coord = side === 'start' ? trip.startCoord : trip.endCoord;
+    const hint = side === 'start' ? trip.startHint : trip.endHint;
+    if (!coord) {
+      return { label: hint || 'Keine Koordinaten im Export', coordText: '', pending: false };
+    }
+    const coordText = `${coord.lat.toFixed(5)}, ${coord.lng.toFixed(5)}`;
+    if (trip.mode === 'flight') {
+      const ap = this.findNearestAirportLabel(coord);
+      if (ap) return { label: ap, coordText, pending: false };
+    }
+    const key = `${coord.lat.toFixed(4)},${coord.lng.toFixed(4)}`;
+    if (this.routeCache.has(key)) {
+      const addr = this.routeCache.get(key);
+      return { label: addr || hint || coordText, coordText, pending: false };
+    }
+    const cached = window.FinTimeline?.getCachedAddress?.(coord.lat, coord.lng);
+    if (cached) {
+      this.routeCache.set(key, cached);
+      return { label: cached, coordText, pending: false };
+    }
+    return {
+      label: hint ? `${hint} (Adresse wird geladen…)` : 'Adresse wird geladen…',
+      coordText,
+      pending: Boolean(window.FinTimeline?.reverseGeocode)
+    };
+  }
+
+  buildMapsUrl(trip) {
+    if (trip.startCoord && trip.endCoord) {
+      const o = `${trip.startCoord.lat},${trip.startCoord.lng}`;
+      const d = `${trip.endCoord.lat},${trip.endCoord.lng}`;
+      return `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(o)}&destination=${encodeURIComponent(d)}`;
+    }
+    const c = trip.startCoord || trip.endCoord;
+    if (!c) return '';
+    return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${c.lat},${c.lng}`)}`;
+  }
+
+  async resolveTripRoute(trip) {
+    const rev = window.FinTimeline?.reverseGeocode;
+    if (!rev || !trip) return;
+    const tasks = [];
+    for (const coord of [trip.startCoord, trip.endCoord]) {
+      if (!coord) continue;
+      const key = `${coord.lat.toFixed(4)},${coord.lng.toFixed(4)}`;
+      if (this.routeCache.has(key)) continue;
+      tasks.push(
+        rev(coord.lat, coord.lng)
+          .then(addr => this.routeCache.set(key, addr || ''))
+          .catch(() => this.routeCache.set(key, ''))
+      );
+    }
+    if (!tasks.length) return;
+    await Promise.all(tasks);
+    if (this.isOpen && this.expandedTripId === trip.id) {
+      this.render();
+    }
   }
 
   calcSummary() {
@@ -267,6 +342,8 @@ export class CarbonTimelineModal {
 
   render() {
     if (!this.isOpen || !this.container) return;
+    const prevTableScroll = this.container.querySelector('#tl-table-scroll')?.scrollTop || 0;
+    const prevBodyScroll = this.container.querySelector('#tl-modal-body')?.scrollTop || 0;
     const TC = window.FinTimelineCarbon;
     const picked = TC.pickMobilityCostObjects(this.costObjects);
     const visible = this.getVisibleTrips();
@@ -288,7 +365,7 @@ export class CarbonTimelineModal {
             <button type="button" id="tl-close" class="px-2.5 py-1 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 text-sm" ${this.busy ? 'disabled' : ''}>✕</button>
           </div>
 
-          <div class="p-4 space-y-3 overflow-y-auto flex-1">
+          <div id="tl-modal-body" class="p-4 space-y-3 overflow-y-auto flex-1">
             <!-- Datei-Upload & Kontierung -->
             <div class="grid grid-cols-1 lg:grid-cols-12 gap-3">
               <label id="tl-dropzone" class="lg:col-span-5 flex flex-col justify-center items-center gap-1.5 border border-dashed border-zinc-700 hover:border-emerald-500/70 rounded-xl p-3.5 bg-zinc-950/60 cursor-pointer transition text-center">
@@ -358,8 +435,8 @@ export class CarbonTimelineModal {
               ${sum.fallbackUsed ? `<div class="text-[11px] text-amber-300/90 px-1">Hinweis: Für mindestens ein Verkehrsmittel (z. B. Bus) wurde der hinterlegte UBA-Fallback-Faktor verwendet, da kein passender Eintrag in <span class="font-mono">emission_factors</span> gefunden wurde.</div>` : ''}
 
               <!-- Review-Liste -->
-              <div class="border border-zinc-800 rounded-xl overflow-hidden">
-                <div class="overflow-x-auto max-h-[42vh] overflow-y-auto">
+              <div class="relative border border-zinc-800 rounded-xl overflow-hidden">
+                <div id="tl-table-scroll" class="overflow-x-auto max-h-[42vh] overflow-y-auto">
                   <table class="w-full text-xs text-left">
                     <thead class="bg-zinc-950 text-zinc-400 sticky top-0 z-10 border-b border-zinc-800">
                       <tr>
@@ -367,13 +444,17 @@ export class CarbonTimelineModal {
                         <th class="py-2 px-2.5">Datum &amp; Fahrt</th>
                         <th class="py-2 px-2.5">Modus &amp; Kontierung</th>
                         <th class="py-2 px-2.5">Personen (PKW)</th>
-                        <th class="py-2 px-2.5 text-right">CO₂e</th>
+                        <th class="py-2 px-2.5 text-right">CO₂e / Details</th>
                       </tr>
                     </thead>
                     <tbody class="divide-y divide-zinc-800/80">
                       ${shown.map(t => {
                         const calc = TC.calcTimelineTripCo2e(t, { factors: this.factors, occupants: t.occupants });
                         const badgeCls = MODE_BADGES[t.mode] || MODE_BADGES.zero;
+                        const isExp = this.expandedTripId === t.id;
+                        const startEp = isExp ? this.formatEndpoint(t, 'start') : null;
+                        const endEp = isExp ? this.formatEndpoint(t, 'end') : null;
+                        const mapsUrl = isExp ? this.buildMapsUrl(t) : '';
                         return `
                           <tr data-tl-row="${esc(t.id)}" class="hover:bg-zinc-800/35 ${t.isDuplicate ? 'opacity-70' : ''}">
                             <td class="py-2 px-2.5 align-top">
@@ -403,15 +484,39 @@ export class CarbonTimelineModal {
                                 </div>
                               ` : '<span class="text-zinc-600">—</span>'}
                             </td>
-                            <td data-tl-co2 class="py-2 px-2.5 align-top text-right font-mono font-medium text-zinc-100 whitespace-nowrap">
-                              ${numFmt(calc.co2eKg, 2)} kg
+                            <td class="py-2 px-2.5 align-top text-right whitespace-nowrap">
+                              <div data-tl-co2 class="font-mono font-medium text-zinc-100">${numFmt(calc.co2eKg, 2)} kg</div>
+                              <button type="button" data-tl-detail="${esc(t.id)}" class="text-[11px] text-sky-400 hover:text-sky-300 underline decoration-sky-400/40 underline-offset-2 mt-0.5">
+                                ${isExp ? 'Details ▴' : 'Details ▾'}
+                              </button>
                             </td>
                           </tr>
+                          ${isExp ? `
+                            <tr data-tl-detail-row="${esc(t.id)}" class="bg-zinc-950/80">
+                              <td colspan="5" class="px-3 py-2.5 text-[11px] text-zinc-300 border-t border-zinc-800/70">
+                                <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                                  <div class="space-y-1">
+                                    <div class="text-zinc-400 font-medium">Strecke (Drilldown)</div>
+                                    <div><span class="text-zinc-500">Von:</span> <span class="text-zinc-100">${esc(startEp.label)}</span>${startEp.coordText ? ` <span class="text-zinc-500 font-mono">(${esc(startEp.coordText)})</span>` : ''}</div>
+                                    <div><span class="text-zinc-500">Nach:</span> <span class="text-zinc-100">${esc(endEp.label)}</span>${endEp.coordText ? ` <span class="text-zinc-500 font-mono">(${esc(endEp.coordText)})</span>` : ''}</div>
+                                    ${mapsUrl ? `<div><a href="${esc(mapsUrl)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 text-emerald-400 hover:text-emerald-300 underline underline-offset-2">Route in Google Maps öffnen ↗</a></div>` : ''}
+                                  </div>
+                                  <div class="space-y-1">
+                                    <div class="text-zinc-400 font-medium">Messwerte &amp; CO₂e-Berechnung</div>
+                                    <div><span class="text-zinc-500">Distanz:</span> ${numFmt(t.distanceMeters, 0)} m (${numFmt(t.distanceKmExact, 3)} km) · <span class="text-zinc-500">Typ:</span> <span class="font-mono">${esc(t.rawType)}</span></div>
+                                    <div><span class="text-zinc-500">Faktor:</span> ${numFmt(calc.factor, 3)} kg/km (${calc.isFallback ? 'UBA-Fallback' : esc(calc.sourceCategory)})${t.occupantsActive ? ` ÷ ${calc.occupants} Pers.` : ''} = <span class="font-mono text-zinc-100">${numFmt(calc.co2eKg, 4)} kg</span></div>
+                                    <div class="text-zinc-500 truncate" title="${esc(t.dedupeKey)}">Referenz: <span class="font-mono">${esc(t.dedupeKey)}</span> · ${esc(t.startTime)} → ${esc(t.endTime)}</div>
+                                  </div>
+                                </div>
+                              </td>
+                            </tr>
+                          ` : ''}
                         `;
                       }).join('')}
                     </tbody>
                   </table>
                 </div>
+                <button type="button" id="tl-float-top" title="Nach oben scrollen" class="hidden absolute bottom-3 right-3 z-20 px-2.5 py-1 rounded-full bg-zinc-900/95 hover:bg-zinc-800 text-zinc-200 border border-zinc-700 shadow-lg text-[11px] backdrop-blur-sm">↑ Nach oben</button>
                 ${visible.length > shown.length ? `
                   <div class="px-3 py-2 bg-zinc-950 border-t border-zinc-800 flex items-center justify-between text-xs text-zinc-400">
                     <span>Zeige ${shown.length} von ${visible.length} Fahrten</span>
@@ -429,6 +534,7 @@ export class CarbonTimelineModal {
           <div class="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-t border-zinc-800 bg-zinc-950/60">
             <span class="text-[11px] text-zinc-500">${this.parseStats ? `Segmente gesamt: ${this.parseStats.totalSegments} · erkannt: ${this.parseStats.parsedCount}` : 'Sektor: Mobilität · Quelle: manual_travel'}</span>
             <div class="flex items-center gap-2">
+              ${this.trips.length ? '<button type="button" id="tl-back-to-top" class="px-2.5 py-1.5 rounded-xl text-xs bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700" title="Zurück zum Anfang der Vorschau">↑ Nach oben</button>' : ''}
               <button type="button" id="tl-cancel" class="px-3 py-1.5 rounded-xl text-xs bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700" ${this.busy ? 'disabled' : ''}>Abbrechen</button>
               <button type="button" id="tl-book-btn" class="stash-brand-grad font-semibold rounded-xl px-3.5 py-1.5 text-xs transition hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed" ${this.busy || sum.selectedCount === 0 || !activeCoId ? 'disabled' : ''}>
                 ${sum.selectedCount > 0 ? `${sum.selectedCount} Fahrt${sum.selectedCount === 1 ? '' : 'en'} in Carbon Ledger buchen (${numFmt(sum.totalCo2eKg, 1)} kg)` : 'Ausgewählte Fahrten in Carbon Ledger buchen'}
@@ -440,6 +546,10 @@ export class CarbonTimelineModal {
     `;
 
     this.bind();
+    const tbl = this.container.querySelector('#tl-table-scroll');
+    const body = this.container.querySelector('#tl-modal-body');
+    if (tbl && prevTableScroll) tbl.scrollTop = prevTableScroll;
+    if (body && prevBodyScroll) body.scrollTop = prevBodyScroll;
   }
 
   bind() {
@@ -519,6 +629,33 @@ export class CarbonTimelineModal {
         this.setCarOccupants(e.target.dataset.tlOccInp, Number(e.target.value));
       });
     });
+
+    this.container.querySelectorAll('[data-tl-detail]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.tlDetail;
+        this.expandedTripId = this.expandedTripId === id ? null : id;
+        this.render();
+        if (this.expandedTripId === id) {
+          const trip = this.trips.find(x => x.id === id);
+          if (trip) this.resolveTripRoute(trip);
+        }
+      });
+    });
+
+    const scrollToTop = () => {
+      q('#tl-table-scroll')?.scrollTo({ top: 0, behavior: 'smooth' });
+      q('#tl-modal-body')?.scrollTo({ top: 0, behavior: 'smooth' });
+    };
+    q('#tl-back-to-top')?.addEventListener('click', scrollToTop);
+    q('#tl-float-top')?.addEventListener('click', scrollToTop);
+
+    const tblScroll = q('#tl-table-scroll');
+    const floatTop = q('#tl-float-top');
+    if (tblScroll && floatTop) {
+      const syncFloat = () => floatTop.classList.toggle('hidden', tblScroll.scrollTop < 100);
+      tblScroll.addEventListener('scroll', syncFloat, { passive: true });
+      syncFloat();
+    }
 
     q('#tl-book-btn')?.addEventListener('click', () => this.bookSelected());
   }
