@@ -1,7 +1,8 @@
 // carbonView.js – Tab „CO₂e“: CO₂-Cockpit (Sektor, Kostenträger, Status, Quelle, Verlauf), Rechner & Ledger
-import { confirmDialog } from './confirmDialog.js?v=20261213-007';
-import { makePicker, closePicker } from './picker.js?v=20261213-007';
-import { carbonCardMixins, SOURCE_BADGES } from './carbonCards.js?v=20261213-007';
+import { confirmDialog } from './confirmDialog.js?v=20261214-001';
+import { makePicker, closePicker } from './picker.js?v=20261214-001';
+import { carbonCardMixins, SOURCE_BADGES } from './carbonCards.js?v=20261214-001';
+import { CarbonTimelineModal } from './carbonTimelineModal.js?v=20261214-001';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const numFmt = (n, d = 1) => Number(n || 0).toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -85,6 +86,14 @@ export class CarbonController {
     this.editId = null;
     this.budgetInfoOpen = false;
     this.openKpiInfo = null;
+    this.timelineModal = new CarbonTimelineModal({
+      sb: supabase,
+      onNotify: this.onNotify,
+      onBooked: async () => {
+        await this.load();
+        this.render();
+      }
+    });
     document.addEventListener('click', (e) => {
       if (!this.container) return;
       if (this.budgetInfoOpen && !e.target.closest('#c-budget-info-wrap')) {
@@ -107,6 +116,14 @@ export class CarbonController {
     this.container = containerEl;
     this.budgetInfoOpen = false;
     this.openKpiInfo = null;
+    this.timelineModal = new CarbonTimelineModal({
+      sb: supabase,
+      onNotify: this.onNotify,
+      onBooked: async () => {
+        await this.load();
+        this.render();
+      }
+    });
     containerEl.innerHTML = `<div class="text-sm text-zinc-400">Lade CO₂e-Daten…</div>`;
     await this.load();
     this.render();
@@ -533,6 +550,7 @@ export class CarbonController {
           this.renderJournalBody(filteredEntries, periodEstCount, coById, range, sum, wasteFinMap),
           {
             rightHtml: `<div class="flex flex-wrap items-center gap-2" onclick="event.stopPropagation()">
+              <button type="button" id="c-timeline-import" class="px-2.5 py-1 rounded text-xs bg-emerald-950/60 hover:bg-emerald-900/70 text-emerald-300 border border-emerald-800/70">Timeline-Import (JSON)</button>
               <button type="button" id="c-backfill" class="px-2.5 py-1 rounded text-xs bg-zinc-800 hover:bg-zinc-700 text-sky-300 border border-zinc-700">Bankumsätze nachbuchen</button>
               <button type="button" id="c-csv-export" class="px-2.5 py-1 rounded text-xs bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700">CSV-Export</button>
               <button type="button" id="c-json-export" class="px-2.5 py-1 rounded text-xs bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700">JSON-Export</button>
@@ -1275,6 +1293,14 @@ export class CarbonController {
       });
       a.click();
       URL.revokeObjectURL(url);
+    });
+
+    this.container.querySelector('#c-timeline-import')?.addEventListener('click', () => {
+      this.timelineModal.open({
+        factors: this.factors,
+        costObjects: this.costObjects,
+        entries: this.entries
+      }).catch(e => this.onNotify('Timeline-Importer konnte nicht geöffnet werden: ' + (e.message || e)));
     });
 
     this.container.querySelector('#c-backfill')?.addEventListener('click', () => {
