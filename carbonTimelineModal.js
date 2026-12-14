@@ -360,7 +360,7 @@ export class CarbonTimelineModal {
 
     this.container.innerHTML = `
       <div id="tl-backdrop" class="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5">
-        <div role="dialog" aria-modal="true" aria-label="Google Timeline JSON-Importer" class="relative bg-zinc-900 border border-zinc-800 rounded-2xl shadow-2xl w-full max-w-5xl max-h-[92vh] flex flex-col overflow-hidden">
+        <div role="dialog" aria-modal="true" aria-label="Google Timeline JSON-Importer" style="max-height:92vh;max-height:92dvh" class="relative bg-zinc-900 border border-zinc-800 rounded-2xl shadow-2xl w-full max-w-5xl flex flex-col overflow-hidden">
           <div class="flex items-center justify-between gap-3 px-4 py-3 border-b border-zinc-800 bg-zinc-950/60">
             <div>
               <h3 class="text-base font-semibold text-zinc-100">Google Timeline JSON-Importer (CO₂e)</h3>
@@ -369,16 +369,16 @@ export class CarbonTimelineModal {
             <button type="button" id="tl-close" class="px-2.5 py-1 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 text-sm" ${this.busy ? 'disabled' : ''}>✕</button>
           </div>
 
-          <div id="tl-modal-body" class="p-4 space-y-3 overflow-y-auto flex-1 min-h-0">
+          <div id="tl-modal-body" style="min-height:0" class="p-4 space-y-3 overflow-y-auto overscroll-contain flex-1">
             <!-- Datei-Upload & Kontierung -->
-            <div class="grid grid-cols-1 lg:grid-cols-12 gap-3">
-              <label id="tl-dropzone" class="lg:col-span-5 flex flex-col justify-center items-center gap-1.5 border border-dashed border-zinc-700 hover:border-emerald-500/70 rounded-xl p-3.5 bg-zinc-950/60 cursor-pointer transition text-center">
+            <div class="grid grid-cols-1 sm:grid-cols-12 gap-3">
+              <label id="tl-dropzone" class="sm:col-span-5 flex flex-col justify-center items-center gap-1.5 border border-dashed border-zinc-700 hover:border-emerald-500/70 rounded-xl p-3.5 bg-zinc-950/60 cursor-pointer transition text-center">
                 <input id="tl-file" type="file" accept=".json,application/json" class="hidden" ${this.busy ? 'disabled' : ''}>
                 <span class="text-xs font-medium text-zinc-200">${this.busy ? 'Verarbeite Timeline…' : this.fileName ? `Geladen: ${esc(this.fileName)}` : 'Timeline.json auswählen oder hier ablegen'}</span>
-                <span class="text-[11px] text-zinc-500">Nur lokale Verarbeitung im Browser · kein Datei-Upload</span>
+                <span class="text-xs text-zinc-500">Nur lokale Verarbeitung im Browser · kein Datei-Upload</span>
               </label>
 
-              <div class="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-2.5 bg-zinc-950/50 border border-zinc-800 rounded-xl p-3">
+              <div class="sm:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-2.5 bg-zinc-950/50 border border-zinc-800 rounded-xl p-3">
                 <label class="text-xs text-zinc-400">Kostenstelle (Primär)
                   <select id="tl-cc" class="mt-1 bg-zinc-950 border border-zinc-800 rounded px-2.5 py-1.5 text-xs text-white w-full">
                     ${picked.costCenters.length
@@ -472,7 +472,7 @@ export class CarbonTimelineModal {
                             </td>
                             <td class="py-2 px-2.5 align-top">
                               <span class="inline-block px-1.5 py-0.5 rounded border text-[11px] ${badgeCls}">${esc(t.modeLabel)}</span>
-                              <div class="text-[11px] text-zinc-500 mt-0.5 truncate max-w-[13rem]" title="${esc(coLabel)}">${esc(coLabel)}</div>
+                              <div class="text-xs text-zinc-500 mt-0.5 truncate" style="max-width:13rem" title="${esc(coLabel)}">${esc(coLabel)}</div>
                             </td>
                             <td class="py-2 px-2.5 align-top">
                               ${t.occupantsActive ? `
@@ -534,7 +534,7 @@ export class CarbonTimelineModal {
             ` : '')}
           </div>
 
-          <button type="button" id="tl-float-top" title="Nach oben scrollen" class="hidden absolute bottom-16 right-5 z-20 px-2.5 py-1 rounded-full bg-zinc-900/95 hover:bg-zinc-800 text-zinc-200 border border-zinc-700 shadow-lg text-[11px] backdrop-blur-sm">↑ Nach oben</button>
+          <button type="button" id="tl-float-top" title="Nach oben scrollen" style="bottom:4.25rem;right:1.25rem" class="hidden absolute z-20 px-2.5 py-1 rounded-full bg-zinc-900/95 hover:bg-zinc-800 text-zinc-200 border border-zinc-700 shadow-lg text-xs backdrop-blur-sm">↑ Nach oben</button>
           <div class="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-t border-zinc-800 bg-zinc-950/60">
             <span class="text-[11px] text-zinc-500">${this.parseStats ? `Segmente gesamt: ${this.parseStats.totalSegments} · erkannt: ${this.parseStats.parsedCount}` : 'Sektor: Mobilität · Quelle: manual_travel'}</span>
             <div class="flex items-center gap-2">
