@@ -214,7 +214,17 @@ async function run() {
   assert.strictEqual(routeRes.trips[0].startHint, 'Zuhause');
   assert.strictEqual(routeRes.trips[0].endHint, 'Arbeit');
 
-  // 8. Invalid JSON / missing semanticSegments
+  // 8. Occupants notes helper
+  assert.strictEqual(TC.parseOccupantsFromNotes('Google Timeline: PKW · 42,50 km · 3 Pers. · 08:00–08:45'), 3);
+  assert.strictEqual(TC.parseOccupantsFromNotes('Manuelle Fahrt'), 1);
+  assert.strictEqual(
+    TC.updateNotesOccupants('Google Timeline: PKW · 42,50 km · 1 Pers. · 08:00–08:45', 2),
+    'Google Timeline: PKW · 42,50 km · 2 Pers. · 08:00–08:45'
+  );
+  assert.strictEqual(TC.updateNotesOccupants('PKW Fahrt', 3), 'PKW Fahrt · 3 Pers.');
+  assert.strictEqual(TC.updateNotesOccupants('', 2), '2 Pers.');
+
+  // 9. Invalid JSON / missing semanticSegments
   await assert.rejects(() => TC.parseGoogleTimelineJson('{bad json'), /Ungültiges JSON-Format/);
   await assert.rejects(() => TC.parseGoogleTimelineJson({ foo: [] }), /semanticSegments/);
 

@@ -392,10 +392,32 @@
     };
   }
 
+  function parseOccupantsFromNotes(notes) {
+    var m = String(notes || '').match(/(?:^|\b)(\d+)\s*Pers\./i);
+    if (!m) return 1;
+    var n = Math.floor(Number(m[1]) || 1);
+    return n >= 1 ? n : 1;
+  }
+
+  function updateNotesOccupants(notes, occupants) {
+    var occ = Math.max(1, Math.floor(Number(occupants) || 1));
+    var s = String(notes || '').trim();
+    if (!s) return occ > 1 ? occ + ' Pers.' : '';
+    if (/(?:^|\b)\d+\s*Pers\./i.test(s)) {
+      return s.replace(/(?:^|\b)\d+\s*Pers\./i, function (match) {
+        var prefix = /^\s/.test(match) ? match.charAt(0) : '';
+        return prefix + occ + ' Pers.';
+      });
+    }
+    return occ > 1 ? s + ' · ' + occ + ' Pers.' : s;
+  }
+
   return {
     FALLBACK_FACTORS: FALLBACK_FACTORS,
     MODE_LABELS: MODE_LABELS,
     parseLatLng: parseLatLng,
+    parseOccupantsFromNotes: parseOccupantsFromNotes,
+    updateNotesOccupants: updateNotesOccupants,
     buildTimelineDedupeKey: buildTimelineDedupeKey,
     mapTimelineActivityType: mapTimelineActivityType,
     parseGoogleTimelineJson: parseGoogleTimelineJson,

@@ -1,8 +1,8 @@
 // carbonView.js – Tab „CO₂e“: CO₂-Cockpit (Sektor, Kostenträger, Status, Quelle, Verlauf), Rechner & Ledger
-import { confirmDialog } from './confirmDialog.js?v=20261214-005';
-import { makePicker, closePicker } from './picker.js?v=20261214-005';
-import { carbonCardMixins, SOURCE_BADGES } from './carbonCards.js?v=20261214-005';
-import { CarbonTimelineModal } from './carbonTimelineModal.js?v=20261214-005';
+import { confirmDialog } from './confirmDialog.js?v=20261214-006';
+import { makePicker, closePicker } from './picker.js?v=20261214-006';
+import { carbonCardMixins, SOURCE_BADGES } from './carbonCards.js?v=20261214-006';
+import { CarbonTimelineModal } from './carbonTimelineModal.js?v=20261214-006';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const numFmt = (n, d = 1) => Number(n || 0).toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -788,6 +788,8 @@ export class CarbonController {
     const actOpts = [...actSet].sort((a, b) => C.activityLabel(a).localeCompare(C.activityLabel(b), 'de'));
     const cos = this.costObjects.filter(o => o.type !== 'PROFIT_CENTER' && (o.status !== 'CLOSED' || o.id === e.cost_object_id));
     const units = ['km', 'liter', 'kwh', 'eur', 'kg'];
+    const isCar = ['car', 'car_petrol', 'car_diesel'].includes(e.activity_type);
+    const occ = window.FinTimelineCarbon?.parseOccupantsFromNotes?.(e.notes) || 1;
     return `
       <div id="c-edit-modal" class="fixed inset-0 z-[80] bg-black/80 backdrop-blur-sm flex items-center justify-center p-3">
         <div class="bg-zinc-900 border border-zinc-800 rounded-xl w-full max-w-lg p-4 sm:p-5 text-zinc-100 shadow-2xl max-h-[90vh] overflow-y-auto">
@@ -818,6 +820,20 @@ export class CarbonController {
                 ${actOpts.map(k => `<option value="${esc(k)}" ${e.activity_type === k ? 'selected' : ''}>${esc(C.activityLabel(k))} (${esc(k)})</option>`).join('')}
               </select>
             </label>
+            <div id="c-ed-occ-wrap" class="sm:col-span-2 ${isCar ? '' : 'hidden'}">
+              <div class="text-zinc-400 mb-1">Personen-Teiler (PKW)</div>
+              <div class="flex flex-wrap items-center gap-1.5">
+                ${[1, 2, 3, 4].map(n => `
+                  <button type="button" data-c-ed-occ="${n}" class="px-2.5 py-1 rounded text-xs border transition ${
+                    occ === n
+                      ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/60 font-semibold'
+                      : 'bg-zinc-950 text-zinc-400 border-zinc-800 hover:text-zinc-200'
+                  }">${n}</button>
+                `).join('')}
+                <input id="c-ed-occ" type="number" min="1" max="99" step="1" value="${occ}" title="Anzahl Personen (>= 1)" class="w-16 bg-zinc-950 border border-zinc-800 rounded px-2 py-1 text-xs text-center text-white">
+                <span class="text-zinc-500">Pers. (teilt CO₂e automatisch)</span>
+              </div>
+            </div>
             <label class="text-zinc-400">Menge
               <input id="c-ed-qty" inputmode="decimal" class="${INPUT} mt-1" value="${esc(e.quantity)}">
             </label>
@@ -1352,21 +1368,56 @@ export class CarbonController {
       editModal.addEventListener('click', ev => { if (ev.target === editModal) closeEdit(); });
       this.container.querySelector('#c-ed-close')?.addEventListener('click', closeEdit);
       this.container.querySelector('#c-ed-cancel')?.addEventListener('click', closeEdit);
-      this.container.querySelector('#c-ed-recalc')?.addEventListener('click', () => {
+      const recalcEdit = ({ notify = false } = {}) => {
         try {
           const act = this.container.querySelector('#c-ed-act')?.value;
           const unit = this.container.querySelector('#c-ed-unit')?.value;
           const date = this.container.querySelector('#c-ed-date')?.value;
           const qty = parseFloat(String(this.container.querySelector('#c-ed-qty')?.value || '').replace(',', '.'));
           const isOffset = Boolean(this.container.querySelector('#c-ed-offset')?.checked);
+          const isCarAct = ['car', 'car_petrol', 'car_diesel'].includes(act);
+          const occ = isCarAct ? Math.max(1, Math.floor(Number(this.container.querySelector('#c-ed-occ')?.value) || 1)) : 1;
           const res = C.calcActivity({ category: act, unit, quantity: qty, date, factors: this.factors, isOffset });
+          const finalKg = Math.round((res.co2eKg / occ) * 10000) / 10000;
           const kgEl = this.container.querySelector('#c-ed-kg');
-          if (kgEl) kgEl.value = String(res.co2eKg);
-          this.onNotify(`Neu berechnet: ${numFmt(res.co2eKg, 2)} kg (Faktor ${numFmt(res.factor, 4)})`);
+          if (kgEl) kgEl.value = String(finalKg);
+          if (notify) {
+            const occInfo = occ > 1 ? ` ÷ ${occ} Pers.` : '';
+            this.onNotify(`Neu berechnet: ${numFmt(finalKg, 2)} kg (Faktor ${numFmt(res.factor, 4)}${occInfo})`);
+          }
         } catch (err) {
-          this.onNotify(err.message || 'Neuberechnung nicht möglich');
+          if (notify) this.onNotify(err.message || 'Neuberechnung nicht möglich');
         }
+      };
+      const setEditOccupants = (rawOcc) => {
+        const occ = Math.max(1, Math.floor(Number(rawOcc) || 1));
+        const occEl = this.container.querySelector('#c-ed-occ');
+        if (occEl && Number(occEl.value) !== occ) occEl.value = String(occ);
+        this.container.querySelectorAll('[data-c-ed-occ]').forEach(b => {
+          const on = Number(b.dataset.cEdOcc) === occ;
+          b.className = `px-2.5 py-1 rounded text-xs border transition ${
+            on
+              ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/60 font-semibold'
+              : 'bg-zinc-950 text-zinc-400 border-zinc-800 hover:text-zinc-200'
+          }`;
+        });
+        const notesEl = this.container.querySelector('#c-ed-notes');
+        if (notesEl && window.FinTimelineCarbon?.updateNotesOccupants) {
+          notesEl.value = window.FinTimelineCarbon.updateNotesOccupants(notesEl.value, occ);
+        }
+        recalcEdit({ notify: false });
+      };
+      this.container.querySelector('#c-ed-act')?.addEventListener('change', e => {
+        const isCarAct = ['car', 'car_petrol', 'car_diesel'].includes(e.target.value);
+        this.container.querySelector('#c-ed-occ-wrap')?.classList.toggle('hidden', !isCarAct);
       });
+      this.container.querySelectorAll('[data-c-ed-occ]').forEach(btn => {
+        btn.addEventListener('click', () => setEditOccupants(Number(btn.dataset.cEdOcc)));
+      });
+      this.container.querySelector('#c-ed-occ')?.addEventListener('input', e => {
+        setEditOccupants(Number(e.target.value));
+      });
+      this.container.querySelector('#c-ed-recalc')?.addEventListener('click', () => recalcEdit({ notify: true }));
       this.container.querySelector('#c-ed-save')?.addEventListener('click', () => {
         this.saveEdit().catch(e => this.onNotify('Speichern fehlgeschlagen: ' + (e.message || e)));
       });
