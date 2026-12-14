@@ -1,8 +1,8 @@
 // carbonView.js – Tab „CO₂e“: CO₂-Cockpit (Sektor, Kostenträger, Status, Quelle, Verlauf), Rechner & Ledger
-import { confirmDialog } from './confirmDialog.js?v=20261214-001';
-import { makePicker, closePicker } from './picker.js?v=20261214-001';
-import { carbonCardMixins, SOURCE_BADGES } from './carbonCards.js?v=20261214-001';
-import { CarbonTimelineModal } from './carbonTimelineModal.js?v=20261214-001';
+import { confirmDialog } from './confirmDialog.js?v=20261214-002';
+import { makePicker, closePicker } from './picker.js?v=20261214-002';
+import { carbonCardMixins, SOURCE_BADGES } from './carbonCards.js?v=20261214-002';
+import { CarbonTimelineModal } from './carbonTimelineModal.js?v=20261214-002';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const numFmt = (n, d = 1) => Number(n || 0).toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -116,14 +116,6 @@ export class CarbonController {
     this.container = containerEl;
     this.budgetInfoOpen = false;
     this.openKpiInfo = null;
-    this.timelineModal = new CarbonTimelineModal({
-      sb: supabase,
-      onNotify: this.onNotify,
-      onBooked: async () => {
-        await this.load();
-        this.render();
-      }
-    });
     containerEl.innerHTML = `<div class="text-sm text-zinc-400">Lade CO₂e-Daten…</div>`;
     await this.load();
     this.render();
