@@ -1,8 +1,8 @@
 // invoiceView.js – Eingangsrechnungen erfassen (Foto/PDF + Gemini Vision), prüfen, buchen & ausgleichen.
-import { callWithRetry } from './ledger.js?v=20261215-002';
-import { getAiConfig } from './aiSuggest.js?v=20261215-002';
-import { confirmDialog } from './confirmDialog.js?v=20261215-002';
-import { uploadDmsFile, openDmsPreviewModal, isValidDmsRef } from './dms.js?v=20261215-002';
+import { callWithRetry } from './ledger.js?v=20261215-003';
+import { getAiConfig } from './aiSuggest.js?v=20261215-003';
+import { confirmDialog } from './confirmDialog.js?v=20261215-003';
+import { uploadDmsFile, openDmsPreviewModal, isValidDmsRef } from './dms.js?v=20261215-003';
 
 const PDFJS_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
 const PDFJS_WORKER_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
@@ -494,9 +494,21 @@ export function createInvoiceView(ctx) {
 
   function bindEvents() {
     const dz = $('inv-dropzone');
-    const inp = $('inv-file');
-    if (dz && inp) {
-      dz.onclick = () => inp.click();
+    const inpFiles = $('inv-file');
+    const inpCam = $('inv-file-camera');
+    const inpGal = $('inv-file-gallery');
+
+    const onFileChange = async (e) => {
+      const f = e.target.files?.[0];
+      e.target.value = '';
+      if (f) await handleInvoiceFile(f);
+    };
+
+    if (dz && inpFiles) {
+      dz.onclick = (e) => {
+        if (e.target.closest('button')) return;
+        inpFiles.click();
+      };
       dz.ondragover = (e) => { e.preventDefault(); dz.classList.add('border-emerald-500'); };
       dz.ondragleave = () => dz.classList.remove('border-emerald-500');
       dz.ondrop = async (e) => {
@@ -505,11 +517,13 @@ export function createInvoiceView(ctx) {
         const f = e.dataTransfer?.files?.[0];
         if (f) await handleInvoiceFile(f);
       };
-      inp.onchange = async (e) => {
-        const f = e.target.files?.[0];
-        if (f) await handleInvoiceFile(f);
-      };
+      inpFiles.onchange = onFileChange;
     }
+    if (inpCam) inpCam.onchange = onFileChange;
+    if (inpGal) inpGal.onchange = onFileChange;
+    if ($('inv-btn-camera') && inpCam) $('inv-btn-camera').onclick = () => inpCam.click();
+    if ($('inv-btn-gallery') && inpGal) $('inv-btn-gallery').onclick = () => inpGal.click();
+    if ($('inv-btn-files') && inpFiles) $('inv-btn-files').onclick = () => inpFiles.click();
 
     if ($('inv-manual-btn')) {
       $('inv-manual-btn').onclick = () => {
@@ -709,10 +723,19 @@ export function createInvoiceView(ctx) {
             </div>
             <button type="button" id="inv-manual-btn" class="text-xs px-3 py-1.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700">Manuell erfassen</button>
           </div>
-          <div id="inv-dropzone" class="border-2 border-dashed border-zinc-700 hover:border-emerald-500/70 bg-zinc-950/60 rounded-xl p-5 text-center cursor-pointer transition">
-            <input id="inv-file" type="file" accept="image/jpeg,image/png,image/webp,.pdf,application/pdf" class="hidden">
-            <div class="text-sm font-medium text-zinc-200">Rechnungsfoto oder PDF hier ablegen oder <span class="text-emerald-400 underline">auswählen</span></div>
-            <div class="text-xs text-zinc-500 mt-1">JPEG, PNG, WebP oder PDF (ein- &amp; mehrseitig) · Strukturierte KI-Extraktion</div>
+          <input id="inv-file" type="file" accept=".pdf,application/pdf,image/jpeg,image/png,image/webp,image/heic" class="hidden">
+          <input id="inv-file-camera" type="file" accept="image/*" capture="environment" class="hidden">
+          <input id="inv-file-gallery" type="file" accept="image/*" class="hidden">
+          <div id="inv-dropzone" class="border-2 border-dashed border-zinc-700 hover:border-emerald-500/70 bg-zinc-950/60 rounded-xl p-5 text-center cursor-pointer transition space-y-3">
+            <div>
+              <div class="text-sm font-medium text-zinc-200">Rechnungsfoto oder PDF hier ablegen oder Quelle wählen</div>
+              <div class="text-xs text-zinc-500 mt-1">Kamera, Galerie/Fotos, Dateien oder Google Drive (JPEG, PNG, WebP, PDF)</div>
+            </div>
+            <div class="flex flex-wrap justify-center gap-2">
+              <button type="button" id="inv-btn-camera" class="px-3 py-1.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-zinc-700 text-xs font-medium">📷 Kamera</button>
+              <button type="button" id="inv-btn-gallery" class="px-3 py-1.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-zinc-700 text-xs font-medium">🖼 Galerie / Fotos</button>
+              <button type="button" id="inv-btn-files" class="px-3 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 text-xs font-medium">📁 Dateien / Drive</button>
+            </div>
           </div>
           <div id="inv-extract-status" class="hidden text-xs text-zinc-300 flex items-center"></div>
         </div>
