@@ -794,7 +794,7 @@ export class LedgerService {
         p_ember_receipt_id: null,
         p_items: items
       }),
-      { timeoutMs: 15000, retries: 2, label: 'Eingangsrechnung buchen', onRetry }
+      { timeoutMs: 25000, retries: 0, label: 'Eingangsrechnung buchen', onRetry }
     );
     if (error) throw error;
 
@@ -993,5 +993,33 @@ export class LedgerService {
     if (invUpErr) throw invUpErr;
 
     return { openAmount: restoredOpen, clearingStatus: nextStatus };
+  }
+
+  /**
+   * 7. Offene Eingangsrechnung inkl. Hauptbuch-Beleg stornieren.
+   */
+  async reverseInvoice({ invoice, onRetry = null }) {
+    if (!invoice?.id) throw new Error('Ungültiger Rechnungsbeleg.');
+    if (invoice.clearing_status === 'reversed') return;
+
+    if (invoice.document_id) {
+      const { error: revErr } = await callWithRetry(
+        () => this.sb.rpc('fin_reverse_document', { p_doc_id: invoice.document_id }),
+        { timeoutMs: 15000, retries: 1, label: 'Rechnungsbeleg stornieren', onRetry }
+      );
+      if (revErr && !/bereits storniert|already reversed/i.test(String(revErr.message || ''))) {
+        throw revErr;
+      }
+    }
+
+    const { error: upErr } = await callWithRetry(
+      () => this.sb.from('fin_invoices').update({
+        clearing_status: 'reversed',
+        open_amount: 0,
+        updated_at: new Date().toISOString()
+      }).eq('id', invoice.id),
+      { timeoutMs: 12000, retries: 1, label: 'Rechnungsstatus auf storniert setzen', onRetry }
+    );
+    if (upErr) throw upErr;
   }
 }

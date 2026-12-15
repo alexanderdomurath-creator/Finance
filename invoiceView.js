@@ -1,8 +1,8 @@
 // invoiceView.js – Eingangsrechnungen erfassen (Foto/PDF + Gemini Vision), prüfen, buchen & ausgleichen.
-import { callWithRetry } from './ledger.js?v=20261215-005';
-import { getAiConfig } from './aiSuggest.js?v=20261215-005';
-import { confirmDialog } from './confirmDialog.js?v=20261215-005';
-import { uploadDmsFile, openDmsPreviewModal, isValidDmsRef } from './dms.js?v=20261215-005';
+import { callWithRetry } from './ledger.js?v=20261215-006';
+import { getAiConfig } from './aiSuggest.js?v=20261215-006';
+import { confirmDialog } from './confirmDialog.js?v=20261215-006';
+import { uploadDmsFile, openDmsPreviewModal, isValidDmsRef } from './dms.js?v=20261215-006';
 
 const PDFJS_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
 const PDFJS_WORKER_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
@@ -327,11 +327,12 @@ export function createInvoiceView(ctx) {
     const overdueCount = openList.filter((i) => i.due_date && i.due_date < todayIso).length;
     const openSum = openList.reduce((s, i) => s + Number(i.open_amount || 0), 0);
 
+    const activeInvoices = invoices.filter((i) => i.clearing_status !== 'reversed');
     const shown = statusFilter === 'open'
       ? openList
       : statusFilter === 'cleared'
         ? clearedList
-        : invoices;
+        : activeInvoices;
 
     const pillCls = (active) => active
       ? 'stash-brand-grad font-semibold border-transparent'
@@ -347,7 +348,7 @@ export function createInvoiceView(ctx) {
           <div class="flex gap-1.5 text-xs">
             <button type="button" data-inv-filter="open" class="px-2.5 py-1 rounded-lg border transition ${pillCls(statusFilter === 'open')}">Offen (${openList.length})</button>
             <button type="button" data-inv-filter="cleared" class="px-2.5 py-1 rounded-lg border transition ${pillCls(statusFilter === 'cleared')}">Ausgeglichen (${clearedList.length})</button>
-            <button type="button" data-inv-filter="all" class="px-2.5 py-1 rounded-lg border transition ${pillCls(statusFilter === 'all')}">Alle (${invoices.length})</button>
+            <button type="button" data-inv-filter="all" class="px-2.5 py-1 rounded-lg border transition ${pillCls(statusFilter === 'all')}">Alle (${activeInvoices.length})</button>
           </div>
         </div>
 
@@ -372,11 +373,11 @@ export function createInvoiceView(ctx) {
                         ${statusBadge}
                         ${isOverdue ? '<span class="px-2 py-0.5 rounded-full text-[11px] bg-rose-500/15 text-rose-300 border border-rose-500/30">Überfällig</span>' : ''}
                       </div>
-                      <div class="text-xs text-zinc-400 flex flex-wrap gap-x-3 gap-y-0.5">
+                      <div class="text-xs text-zinc-400 flex flex-wrap gap-2">
                         <span>Datum: ${esc(inv.invoice_date)}</span>
-                        ${inv.due_date ? `<span>Fällig: ${esc(inv.due_date)}</span>` : ''}
-                        <span>Konto: <code class="text-zinc-300">${esc(inv.gl_account_id)}</code> → <code class="text-zinc-300">${esc(inv.payable_account_id)}</code></span>
-                        ${inv.vendor_iban ? `<span class="font-mono">IBAN: ${esc(inv.vendor_iban)}</span>` : ''}
+                        ${inv.due_date ? `<span>· Fällig: ${esc(inv.due_date)}</span>` : ''}
+                        <span>· Konto: <code class="text-zinc-300">${esc(inv.gl_account_id)}</code> → <code class="text-zinc-300">${esc(inv.payable_account_id)}</code></span>
+                        ${inv.vendor_iban ? `<span class="font-mono">· IBAN: ${esc(inv.vendor_iban)}</span>` : ''}
                       </div>
                     </div>
                     <div class="text-right shrink-0">
@@ -391,6 +392,7 @@ export function createInvoiceView(ctx) {
                     <div class="flex flex-wrap gap-1.5 text-xs">
                       ${isValidDmsRef(inv.dms_ref) ? `<button type="button" data-inv-dms="${esc(inv.id)}" class="px-2.5 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-zinc-800">Beleg öffnen</button>` : ''}
                       ${isOpen ? `<button type="button" data-inv-clear="${esc(inv.id)}" class="px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 font-medium">Ausgleichen</button>` : ''}
+                      ${inv.clearing_status === 'open' && clrs.length === 0 ? `<button type="button" data-inv-rev="${esc(inv.id)}" class="px-2.5 py-1 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/30">Stornieren</button>` : ''}
                     </div>
                     ${clrs.length ? `
                       <div class="flex flex-wrap gap-1.5 text-[11px] text-zinc-400">
@@ -576,6 +578,25 @@ export function createInvoiceView(ctx) {
         if (!(totalAmount > 0)) return toast('Bitte einen gültigen Gesamtbetrag > 0 angeben.');
         if (!invoiceDate) return toast('Bitte ein Rechnungsdatum angeben.');
 
+        const invNumber = $('inv-f-number').value.trim() || null;
+        const dup = invoices.find((i) =>
+          i.clearing_status !== 'reversed' &&
+          Math.abs(Number(i.total_amount) - totalAmount) <= 0.01 &&
+          (
+            (invNumber && i.invoice_number && String(i.invoice_number).trim().toLowerCase() === invNumber.toLowerCase()) ||
+            (String(i.vendor_name || '').trim().toLowerCase() === vendorName.toLowerCase() && i.invoice_date === invoiceDate)
+          )
+        );
+        if (dup) {
+          const proceed = await confirmDialog({
+            title: 'Mögliche doppelte Rechnung',
+            message: `Eine Rechnung von „${dup.vendor_name}“${dup.invoice_number ? ` (#${dup.invoice_number})` : ''} über ${eur(dup.total_amount)} wurde bereits gebucht. Trotzdem erneut buchen?`,
+            confirmLabel: 'Trotzdem buchen',
+            danger: true
+          });
+          if (!proceed) return;
+        }
+
         btn.disabled = true;
         btn.textContent = 'Buche…';
         try {
@@ -643,6 +664,28 @@ export function createInvoiceView(ctx) {
       };
     });
 
+    document.querySelectorAll('[data-inv-rev]').forEach((btn) => {
+      btn.onclick = async () => {
+        const inv = invoices.find((i) => i.id === btn.dataset.invRev);
+        if (!inv) return;
+        const ok = await confirmDialog({
+          title: 'Rechnung stornieren?',
+          message: `Die offene Rechnung „${inv.vendor_name}“${inv.invoice_number ? ` (#${inv.invoice_number})` : ''} über ${eur(inv.total_amount)} wird inkl. Hauptbuch-Beleg storniert.`,
+          confirmLabel: 'Stornieren',
+          danger: true
+        });
+        if (!ok) return;
+        try {
+          await ledger.reverseInvoice({ invoice: inv });
+          toast('Eingangsrechnung storniert.');
+          await loadInvoicesAndCostObjects();
+          render();
+        } catch (e) {
+          toast(`Fehler beim Stornieren: ${e.message || e}`);
+        }
+      };
+    });
+
     document.querySelectorAll('[data-inv-unclr]').forEach((btn) => {
       btn.onclick = async () => {
         const inv = invoices.find((i) => i.id === btn.dataset.invId);
@@ -679,6 +722,25 @@ export function createInvoiceView(ctx) {
         if (!bankAccountId) return toast('Bitte ein Zahlungskonto wählen.');
         if (!clearingDate) return toast('Bitte ein Zahlungsdatum angeben.');
         if (!(amount > 0)) return toast('Bitte einen Betrag > 0 eingeben.');
+        const invNumber = $('inv-f-number').value.trim() || null;
+        const dup = invoices.find((i) =>
+          i.clearing_status !== 'reversed' &&
+          Math.abs(Number(i.total_amount) - totalAmount) <= 0.01 &&
+          (
+            (invNumber && i.invoice_number && String(i.invoice_number).trim().toLowerCase() === invNumber.toLowerCase()) ||
+            (String(i.vendor_name || '').trim().toLowerCase() === vendorName.toLowerCase() && i.invoice_date === invoiceDate)
+          )
+        );
+        if (dup) {
+          const proceed = await confirmDialog({
+            title: 'Mögliche doppelte Rechnung',
+            message: `Eine Rechnung von „${dup.vendor_name}“${dup.invoice_number ? ` (#${dup.invoice_number})` : ''} über ${eur(dup.total_amount)} wurde bereits gebucht. Trotzdem erneut buchen?`,
+            confirmLabel: 'Trotzdem buchen',
+            danger: true
+          });
+          if (!proceed) return;
+        }
+
         btn.disabled = true;
         btn.textContent = 'Buche…';
         try {
