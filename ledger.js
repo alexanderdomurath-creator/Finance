@@ -789,7 +789,7 @@ export class LedgerService {
         p_merchant_id: merchant ? merchant.id : null,
         p_total_amount: amt,
         p_status: 'cleared',
-        p_source: 'invoice_ap',
+        p_source: 'manual',
         p_raw_hash: null,
         p_ember_receipt_id: null,
         p_items: items
@@ -902,7 +902,7 @@ export class LedgerService {
           p_merchant_id: merchant ? merchant.id : null,
           p_total_amount: payAmt,
           p_status: 'cleared',
-          p_source: rawHash ? 'bank_import' : 'invoice_clearing',
+          p_source: rawHash ? 'bank_import' : 'manual',
           p_raw_hash: rawHash,
           p_ember_receipt_id: null,
           p_items: items
