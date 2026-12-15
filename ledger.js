@@ -792,12 +792,15 @@ export class LedgerService {
         p_source: 'invoice_ap',
         p_raw_hash: null,
         p_ember_receipt_id: null,
-        p_notes: notes || null,
         p_items: items
       }),
       { timeoutMs: 15000, retries: 2, label: 'Eingangsrechnung buchen', onRetry }
     );
     if (error) throw error;
+
+    if (notes && String(notes).trim()) {
+      await this.updateDocumentNotes(docId, notes);
+    }
 
     if (costObjectId || (accrualMonths || 1) > 1) {
       await this.applyCostObjects(docId, [{ cost_object_id: costObjectId || null, accrual_months: accrualMonths || 1 }]);
@@ -902,12 +905,14 @@ export class LedgerService {
           p_source: rawHash ? 'bank_import' : 'invoice_clearing',
           p_raw_hash: rawHash,
           p_ember_receipt_id: null,
-          p_notes: notes || null,
           p_items: items
         }),
         { timeoutMs: 15000, retries: 2, label: 'Rechnungsausgleich buchen', onRetry }
       );
       if (error) throw error;
+      if (notes && String(notes).trim()) {
+        await this.updateDocumentNotes(docId, notes);
+      }
       clearingDocId = docId;
     }
 
