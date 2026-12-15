@@ -1,0 +1,238 @@
+// Tests für invoices.js, LedgerService (Rechnung + Ausgleich + Storno) & Doppelzählungs-Schutz
+const assert = require('assert');
+const FinInvoices = require('../invoices.js');
+const FinReport = require('../report.js');
+
+const ACCOUNTS = [
+  { id: '1000', name: 'Bank & Kasse', account_class: 'asset', parent_id: null, is_active: true },
+  { id: '1010', name: 'DKB Giro', account_class: 'asset', parent_id: '1000', is_active: true },
+  { id: '2100', name: 'Kreditkarten & Verbindlichkeiten', account_class: 'liability', parent_id: null, is_active: true },
+  { id: '2110', name: 'DKB Visa', account_class: 'liability', parent_id: '2100', is_active: true },
+  { id: '2120', name: 'Sonstige Verbindlichkeiten', account_class: 'liability', parent_id: '2100', is_active: true },
+  { id: '4200', name: 'Arbeit & Bildung', account_class: 'expense', parent_id: null, is_active: true },
+  { id: '4220', name: 'Arbeitsmittel & Software', account_class: 'expense', parent_id: '4200', is_active: true },
+  { id: '4300', name: 'Wohnen', account_class: 'expense', parent_id: null, is_active: true },
+  { id: '4320', name: 'Strom/Gas', account_class: 'expense', parent_id: '4300', is_active: true },
+  { id: '4990', name: 'Klärungskonto', account_class: 'expense', parent_id: null, is_active: true }
+];
+
+const COST_OBJECTS = [
+  { id: 'co-1', code: '1000-WOHNEN', name: 'Wohnen & Fixkosten', type: 'COST_CENTER', status: 'ACTIVE' },
+  { id: 'co-2', code: 'IO-2026-DEV', name: 'Entwicklung', type: 'INTERNAL_ORDER', status: 'ACTIVE' }
+];
+
+// 1. PDF-Seitenauswahl & Gemini-Request
+const pages12 = FinInvoices.selectPdfPagesForVision(12, 8);
+assert.deepStrictEqual(pages12.pages, [1, 2, 3, 4, 5, 6, 11, 12]);
+assert.strictEqual(pages12.truncated, true);
+
+const geminiReq = FinInvoices.buildGeminiInvoiceRequest({
+  images: [{ mimeType: 'image/jpeg', base64Data: 'AAAA' }, { mimeType: 'image/jpeg', base64Data: 'BBBB' }],
+  accounts: ACCOUNTS,
+  costObjects: COST_OBJECTS,
+  pageInfo: pages12
+});
+assert.strictEqual(geminiReq.contents[0].parts.length, 3);
+assert.strictEqual(geminiReq.generationConfig.responseSchema, FinInvoices.INVOICE_GEMINI_SCHEMA);
+assert.ok(!geminiReq.contents[0].parts[0].text.includes('4300 (Wohnen)'), 'Sammelkonto 4300 darf nicht als Sachkonto vorgeschlagen werden');
+
+// 2. JSON-Validierung, Normalisierung & Sammelkonto-Filter
+const rawAi = '```json\n{\n  "vendor_name": "Stadtwerke GmbH",\n  "vendor_iban": "de89 3704 0044 0532 0130 00",\n  "payment_reference": "KD-998811",\n  "invoice_number": "RE-2026-042",\n  "invoice_date": "01.12.2026",\n  "due_date": "15.12.2026",\n  "total_amount": "1.234,56 €",\n  "currency": "eur",\n  "tax_amount": "197,11",\n  "suggested_gl_account": "4300",\n  "suggested_cost_center": "1000-WOHNEN",\n  "suggested_internal_order": null,\n  "line_items": [{ "description": "Strom Abschlag", "quantity": "1", "unit_price": "1234,56", "total_price": "1234,56" }],\n  "confidence": 1.4,\n  "notes": "Mehrseitig geprüft",\n}\n```';
+const parsed = FinInvoices.parseAndValidateInvoiceJson(rawAi, { accounts: ACCOUNTS, costObjects: COST_OBJECTS });
+assert.strictEqual(parsed.vendor_name, 'Stadtwerke GmbH');
+assert.strictEqual(parsed.vendor_iban, 'DE89370400440532013000');
+assert.strictEqual(parsed.invoice_date, '2026-12-01');
+assert.strictEqual(parsed.due_date, '2026-12-15');
+assert.strictEqual(parsed.total_amount, 1234.56);
+assert.strictEqual(parsed.tax_amount, 197.11);
+assert.strictEqual(parsed.currency, 'EUR');
+assert.strictEqual(parsed.suggested_gl_account, null, 'Sammelkonto 4300 muss herausgefiltert werden');
+assert.strictEqual(parsed.confidence, 1);
+
+const parsedLeaf = FinInvoices.parseAndValidateInvoiceJson({
+  vendor_name: 'Hetzner',
+  total_amount: 19.99,
+  currency: 'EUR',
+  suggested_gl_account: '4220',
+  line_items: [],
+  confidence: 0.91
+}, { accounts: ACCOUNTS });
+assert.strictEqual(parsedLeaf.suggested_gl_account, '4220');
+assert.strictEqual(FinInvoices.resolvePayableAccountId(ACCOUNTS), '2120');
+
+// 3. CSV-Matching & Score-Gewichtungen
+const inv1 = {
+  id: 'inv-1',
+  vendor_name: 'Stadtwerke GmbH',
+  vendor_iban: 'DE89370400440532013000',
+  invoice_number: 'RE-2026-042',
+  payment_reference: 'KD-998811',
+  invoice_date: '2026-12-01',
+  due_date: '2026-12-15',
+  total_amount: 120.00,
+  open_amount: 120.00,
+  clearing_status: 'open'
+};
+
+// Exakter Treffer: 45 + 20 + 15 + 20 = 100
+const mExact = FinInvoices.matchCsvRowToInvoices({
+  postingDate: '2026-12-14',
+  amount: -120.00,
+  counterparty: 'Stadtwerke GmbH',
+  counterpartyIban: 'DE89 3704 0044 0532 0130 00',
+  purpose: 'Abschlag RE-2026-042'
+}, [inv1]);
+assert.strictEqual(mExact.tier, 'strong');
+assert.strictEqual(mExact.preselect, true);
+assert.strictEqual(mExact.best.score, 100);
+
+// Teilzahlung: 30 + 20 + 15 + 20 = 85
+const mPartial = FinInvoices.matchCsvRowToInvoices({
+  postingDate: '2026-12-14',
+  amount: -50.00,
+  counterparty: 'Stadtwerke GmbH',
+  rawPurpose: 'Teilzahlung DE89370400440532013000 KD-998811',
+  purpose: 'Teilzahlung [IBAN] KD-998811'
+}, [inv1]);
+assert.strictEqual(mPartial.tier, 'strong');
+assert.strictEqual(mPartial.best.score, 85);
+assert.strictEqual(mPartial.best.isPartial, true);
+assert.strictEqual(mPartial.best.remainingAfter, 70);
+
+// Mehrdeutiger Treffer (Abstand < 15 Punkte)
+const inv2 = { ...inv1, id: 'inv-2', invoice_number: 'RE-2026-043', payment_reference: 'KD-000' };
+const mAmbig = FinInvoices.matchCsvRowToInvoices({
+  postingDate: '2026-12-14',
+  amount: -120.00,
+  counterparty: 'Stadtwerke GmbH',
+  counterpartyIban: 'DE89370400440532013000',
+  purpose: 'Abschlag RE-2026-042'
+}, [inv1, inv2]);
+// inv1 = 100, inv2 = 45 + 20 + 0 + 20 = 85 -> Differenz = 15 -> genau stark!
+assert.strictEqual(mAmbig.tier, 'strong');
+
+const inv3 = { ...inv2, invoice_number: 'RE-2026-042' }; // identische Referenz -> Gleichstand 100 vs 100
+const mTie = FinInvoices.matchCsvRowToInvoices({
+  postingDate: '2026-12-14',
+  amount: -120.00,
+  counterparty: 'Stadtwerke GmbH',
+  counterpartyIban: 'DE89370400440532013000',
+  purpose: 'Abschlag RE-2026-042'
+}, [inv1, inv3]);
+assert.strictEqual(mTie.tier, 'possible');
+assert.strictEqual(mTie.ambiguous, true);
+assert.strictEqual(mTie.preselect, false);
+
+// Zufluss (positiv) -> 0 Punkte Betrag -> none
+const mInflow = FinInvoices.matchCsvRowToInvoices({
+  postingDate: '2026-12-14',
+  amount: 120.00,
+  counterparty: 'Stadtwerke GmbH',
+  purpose: 'Erstattung RE-2026-042'
+}, [inv1]);
+assert.strictEqual(mInflow.tier, 'none');
+
+// 4. End-to-End Buchungsfluss (Rechnung -> Teilzahlung -> Vollzahlung -> Storno) ohne Doppelzählung
+(async () => {
+  const { DemoStorage } = await import('../demoStorage.js');
+  const { LedgerService } = await import('../ledger.js');
+  const seed = {
+    seedVersion: 1,
+    tables: {
+      fin_accounts: ACCOUNTS,
+      fin_cost_objects: COST_OBJECTS,
+      fin_merchants: [],
+      fin_documents: [],
+      fin_document_items: [],
+      fin_invoices: [],
+      fin_invoice_clearings: []
+    }
+  };
+  const demo = new DemoStorage(seed);
+  const sb = {
+    from: (...a) => demo.from(...a),
+    rpc: (...a) => demo.rpc(...a)
+  };
+  const ledger = new LedgerService(sb);
+
+  const booked = await ledger.postInvoiceDocument({
+    vendorName: 'Hetzner Online GmbH',
+    vendorIban: 'DE89370400440532013000',
+    invoiceNumber: 'RE-100',
+    invoiceDate: '2026-12-01',
+    dueDate: '2026-12-15',
+    totalAmount: 120,
+    glAccountId: '4220',
+    payableAccountId: '2120',
+    costObjectId: 'co-1'
+  });
+  assert.strictEqual(booked.invoice.clearing_status, 'open');
+  assert.strictEqual(booked.invoice.open_amount, 120);
+
+  const loadDocs = () => {
+    const docs = demo.getTable('fin_documents');
+    const items = demo.getTable('fin_document_items');
+    return docs.map((d) => ({
+      ...d,
+      fin_document_items: items.filter((it) => it.document_id === d.id)
+    }));
+  };
+
+  const range = FinReport.periodRange('month', '2026-12');
+  let guv = FinReport.summarize(loadDocs(), ACCOUNTS, range);
+  let nw = FinReport.netWorth(loadDocs(), ACCOUNTS);
+  let co = FinReport.costObjectReport(loadDocs(), ACCOUNTS, COST_OBJECTS, range);
+  assert.strictEqual(guv.expense, 120);
+  assert.strictEqual(nw.liabilities, -120);
+  assert.strictEqual(co.rows[0].ist, 120);
+
+  // Teilzahlung 50 EUR
+  const clr1 = await ledger.clearInvoiceWithPayment({
+    invoice: booked.invoice,
+    bankAccountId: '1010',
+    amount: 50,
+    clearingDate: '2026-12-10'
+  });
+  assert.strictEqual(clr1.openAmount, 70);
+  assert.strictEqual(clr1.clearingStatus, 'partially_cleared');
+
+  guv = FinReport.summarize(loadDocs(), ACCOUNTS, range);
+  nw = FinReport.netWorth(loadDocs(), ACCOUNTS);
+  co = FinReport.costObjectReport(loadDocs(), ACCOUNTS, COST_OBJECTS, range);
+  assert.strictEqual(guv.expense, 120, 'Keine Doppelzählung in GuV bei Teilzahlung');
+  assert.strictEqual(co.rows[0].ist, 120, 'Keine Doppelzählung in Kostenstelle bei Teilzahlung');
+  assert.strictEqual(nw.liabilities, -70);
+  assert.strictEqual(nw.assets, -50);
+  assert.strictEqual(nw.net, -120);
+
+  // Restzahlung 70 EUR
+  const invUpdated = demo.getTable('fin_invoices').find((i) => i.id === booked.invoice.id);
+  const clr2 = await ledger.clearInvoiceWithPayment({
+    invoice: invUpdated,
+    bankAccountId: '1010',
+    amount: 70,
+    clearingDate: '2026-12-14'
+  });
+  assert.strictEqual(clr2.openAmount, 0);
+  assert.strictEqual(clr2.clearingStatus, 'cleared');
+
+  guv = FinReport.summarize(loadDocs(), ACCOUNTS, range);
+  nw = FinReport.netWorth(loadDocs(), ACCOUNTS);
+  assert.strictEqual(guv.expense, 120, 'Keine Doppelzählung in GuV bei Vollausgleich');
+  assert.strictEqual(nw.liabilities, 0);
+  assert.strictEqual(nw.assets, -120);
+  assert.strictEqual(nw.net, -120);
+
+  // Ausgleich lösen (Storno der zweiten Zahlung)
+  const invAfter = demo.getTable('fin_invoices').find((i) => i.id === booked.invoice.id);
+  const rev = await ledger.reverseInvoiceClearing({ clearing: clr2.clearing, invoice: invAfter });
+  assert.strictEqual(rev.openAmount, 70);
+  assert.strictEqual(rev.clearingStatus, 'partially_cleared');
+  nw = FinReport.netWorth(loadDocs(), ACCOUNTS);
+  assert.strictEqual(nw.liabilities, -70);
+
+  console.log('invoices.test.js OK');
+})().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

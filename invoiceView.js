@@ -1,0 +1,736 @@
+// invoiceView.js – Eingangsrechnungen erfassen (Foto/PDF + Gemini Vision), prüfen, buchen & ausgleichen.
+import { callWithRetry } from './ledger.js?v=20261215-001';
+import { getAiConfig } from './aiSuggest.js?v=20261215-001';
+import { confirmDialog } from './confirmDialog.js?v=20261215-001';
+import { uploadDmsFile, openDmsFile, isValidDmsRef } from './dms.js?v=20261215-001';
+
+const PDFJS_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+const PDFJS_WORKER_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+let pdfJsPromise = null;
+
+function loadPdfJs() {
+  if (window.pdfjsLib) {
+    window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER_CDN;
+    return Promise.resolve(window.pdfjsLib);
+  }
+  if (pdfJsPromise) return pdfJsPromise;
+  pdfJsPromise = new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = PDFJS_CDN;
+    s.async = true;
+    s.onload = () => {
+      if (!window.pdfjsLib) {
+        pdfJsPromise = null;
+        reject(new Error('pdf.js konnte nicht initialisiert werden.'));
+        return;
+      }
+      window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER_CDN;
+      resolve(window.pdfjsLib);
+    };
+    s.onerror = () => {
+      pdfJsPromise = null;
+      reject(new Error('pdf.js konnte nicht vom CDN geladen werden.'));
+    };
+    document.head.appendChild(s);
+  });
+  return pdfJsPromise;
+}
+
+function fileToBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const res = String(reader.result || '');
+      const idx = res.indexOf(',');
+      resolve({
+        dataUrl: res,
+        base64Data: idx >= 0 ? res.slice(idx + 1) : res,
+        mimeType: file.type || 'image/jpeg'
+      });
+    };
+    reader.onerror = () => reject(new Error('Datei konnte nicht gelesen werden.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function renderPdfPagesForVision(file, onProgress) {
+  const pdfjs = await loadPdfJs();
+  const buf = await file.arrayBuffer();
+  const pdf = await pdfjs.getDocument({ data: buf }).promise;
+  const totalPages = pdf.numPages || 0;
+  const pageInfo = window.FinInvoices.selectPdfPagesForVision(totalPages, 8);
+  const images = [];
+
+  for (let i = 0; i < pageInfo.pages.length; i++) {
+    const pageNum = pageInfo.pages[i];
+    if (onProgress) onProgress({ step: i + 1, total: pageInfo.pages.length, pageNum, totalPages });
+    const page = await pdf.getPage(pageNum);
+    const viewport = page.getViewport({ scale: 1.5 });
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(viewport.width);
+    canvas.height = Math.round(viewport.height);
+    const ctx2d = canvas.getContext('2d');
+    await page.render({ canvasContext: ctx2d, viewport }).promise;
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+    images.push({
+      pageNum,
+      mimeType: 'image/jpeg',
+      dataUrl,
+      base64Data: dataUrl.split(',')[1]
+    });
+  }
+  return { images, pageInfo };
+}
+
+async function callGeminiInvoiceVision({ images, accounts, costObjects, pageInfo }) {
+  const cfg = getAiConfig();
+  if (!cfg.apiKey) throw new Error('Kein Gemini-API-Key unter „Konten → KI-Einstellungen“ hinterlegt.');
+  if (cfg.provider && cfg.provider !== 'gemini') {
+    throw new Error('Für die Rechnungs-Extraktion per Vision wird Google Gemini benötigt (bitte unter Konten → KI auf Gemini umstellen).');
+  }
+  const model = cfg.model || 'gemini-3.5-flash-lite';
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(cfg.apiKey)}`;
+  const body = window.FinInvoices.buildGeminiInvoiceRequest({ images, accounts, costObjects, pageInfo });
+
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 45000);
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        signal: ctrl.signal,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        const msg = errBody?.error?.message || `Gemini HTTP ${res.status}`;
+        const transient = res.status === 429 || res.status === 503 || res.status === 500 || /overloaded|exhausted|unavailable/i.test(msg);
+        if (transient && attempt < 3) {
+          await new Promise((r) => setTimeout(r, 1500 * attempt));
+          continue;
+        }
+        throw new Error(msg);
+      }
+      const data = await res.json();
+      const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+      return window.FinInvoices.parseAndValidateInvoiceJson(rawText, { accounts, costObjects });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  throw new Error('Gemini Vision konnte keine Antwort liefern.');
+}
+
+export function createInvoiceView(ctx) {
+  const { sb, $, esc, eur, CARD, INPUT, BTN, toast, fetchAll, getPaymentAccounts, ledger, refreshOpenBadge } = ctx;
+
+  let invoices = [];
+  let clearingsByInvoice = new Map();
+  let costObjects = [];
+  let tableMissing = false;
+  let statusFilter = 'open'; // 'open' | 'cleared' | 'all'
+  let reviewDraft = null; // { file, images, pageInfo, previewIdx, data }
+  let clearingModalInvoice = null;
+
+  async function loadInvoicesAndCostObjects() {
+    tableMissing = false;
+    try {
+      const [invRes, clrRes, coRes] = await Promise.all([
+        callWithRetry(
+          () => sb.from('fin_invoices').select('*').order('invoice_date', { ascending: false }).order('created_at', { ascending: false }),
+          { label: 'Eingangsrechnungen laden' }
+        ),
+        callWithRetry(
+          () => sb.from('fin_invoice_clearings').select('*').order('created_at', { ascending: false }),
+          { label: 'Rechnungsausgleiche laden' }
+        ),
+        sb.from('fin_cost_objects').select('id, code, name, type, status, parent_cost_object_id').order('code')
+      ]);
+      if (invRes.error) throw invRes.error;
+      if (clrRes.error) throw clrRes.error;
+      invoices = invRes.data || [];
+      clearingsByInvoice = new Map();
+      for (const c of (clrRes.data || [])) {
+        if (!clearingsByInvoice.has(c.invoice_id)) clearingsByInvoice.set(c.invoice_id, []);
+        clearingsByInvoice.get(c.invoice_id).push(c);
+      }
+      costObjects = coRes.error ? [] : (coRes.data || []);
+    } catch (e) {
+      const msg = String(e?.message || e || '');
+      if (/fin_invoices|does not exist|42P01|PGRST205/i.test(msg)) {
+        tableMissing = true;
+        invoices = [];
+        clearingsByInvoice = new Map();
+      } else {
+        throw e;
+      }
+    }
+  }
+
+  function getBookableGlAccounts() {
+    const accounts = ctx.accounts || [];
+    const sumIds = window.FinInvoices.getSummaryAccountIds(accounts);
+    return accounts.filter((a) =>
+      a &&
+      a.is_active !== false &&
+      /^[14]\d{3}$/.test(String(a.id)) &&
+      String(a.id) !== '4990' &&
+      !sumIds.has(String(a.id)) &&
+      !window.FinInvoices.FALLBACK_SUMMARY_ACCOUNTS.has(String(a.id))
+    );
+  }
+
+  function findCostObjectId(ccCode, ioCode) {
+    if (ioCode) {
+      const io = costObjects.find((c) => c.type === 'INTERNAL_ORDER' && c.status !== 'CLOSED' && c.code === ioCode);
+      if (io) return io.id;
+    }
+    if (ccCode) {
+      const cc = costObjects.find((c) => c.type === 'COST_CENTER' && c.status !== 'CLOSED' && c.code === ccCode);
+      if (cc) return cc.id;
+    }
+    return null;
+  }
+
+  function renderReviewCard() {
+    if (!reviewDraft) return '';
+    const { images, pageInfo, previewIdx, data } = reviewDraft;
+    const glAccounts = getBookableGlAccounts();
+    const payableId = window.FinInvoices.resolvePayableAccountId(ctx.accounts || []);
+    const payableAcc = (ctx.accounts || []).find((a) => String(a.id) === payableId);
+    const activeCCs = costObjects.filter((c) => c.type === 'COST_CENTER' && c.status !== 'CLOSED');
+    const activeIOs = costObjects.filter((c) => c.type === 'INTERNAL_ORDER' && c.status !== 'CLOSED');
+    const curImg = images[previewIdx] || null;
+    const confPct = Math.round((Number(data.confidence) || 0) * 100);
+    const confTone = confPct >= 80 ? 'text-emerald-300 bg-emerald-500/15 border-emerald-500/30' : 'text-amber-300 bg-amber-500/15 border-amber-500/30';
+
+    return `
+      <div class="${CARD} border-emerald-500/30 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 class="font-medium text-zinc-100">Rechnung prüfen &amp; als Verbindlichkeit buchen</h3>
+            <p class="text-xs text-zinc-400">Gegenkonto: <span class="font-mono text-zinc-200">${esc(payableId)} · ${esc(payableAcc?.name || 'Sonstige Verbindlichkeiten')}</span></p>
+          </div>
+          <div class="flex items-center gap-2">
+            <span class="text-[11px] px-2.5 py-0.5 rounded-full border ${confTone}">KI-Sicherheit: ${confPct} %</span>
+            <button type="button" id="inv-review-cancel" class="text-xs px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700">Abbrechen</button>
+          </div>
+        </div>
+
+        ${pageInfo?.truncated ? `<div class="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">Mehrseitiges PDF (${pageInfo.totalPages} Seiten): Es wurden die priorisierten Seiten ${esc(pageInfo.pages.join(', '))} (Anfang &amp; Gesamtsumme) analysiert.</div>` : ''}
+
+        <div class="grid lg:grid-cols-12 gap-4">
+          <!-- Vorschau -->
+          <div class="lg:col-span-5 space-y-2">
+            ${curImg ? `
+              <div class="rounded-xl border border-zinc-800 bg-zinc-950 overflow-hidden">
+                <img src="${curImg.dataUrl}" alt="Rechnungsvorschau" class="w-full max-h-[440px] object-contain mx-auto">
+              </div>
+              ${images.length > 1 ? `
+                <div class="flex items-center justify-between text-xs text-zinc-400">
+                  <button type="button" id="inv-page-prev" class="px-2.5 py-1 rounded-lg bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 disabled:opacity-40" ${previewIdx <= 0 ? 'disabled' : ''}>‹ Vorherige</button>
+                  <span>Seite ${curImg.pageNum || previewIdx + 1} (${previewIdx + 1}/${images.length})</span>
+                  <button type="button" id="inv-page-next" class="px-2.5 py-1 rounded-lg bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 disabled:opacity-40" ${previewIdx >= images.length - 1 ? 'disabled' : ''}>Nächste ›</button>
+                </div>` : ''}
+            ` : '<div class="rounded-xl border border-zinc-800 bg-zinc-950 p-6 text-center text-xs text-zinc-500">Manuelle Erfassung ohne Belegbild</div>'}
+          </div>
+
+          <!-- Editierbare JSON-Felder -->
+          <div class="lg:col-span-7 space-y-3">
+            <div class="grid sm:grid-cols-2 gap-2.5">
+              <label class="text-xs text-zinc-400">Lieferant *
+                <input id="inv-f-vendor" type="text" value="${esc(data.vendor_name || '')}" class="${INPUT} w-full mt-1 text-sm text-zinc-100">
+              </label>
+              <label class="text-xs text-zinc-400">Rechnungsnummer
+                <input id="inv-f-number" type="text" value="${esc(data.invoice_number || '')}" class="${INPUT} w-full mt-1 text-sm text-zinc-100 font-mono">
+              </label>
+              <label class="text-xs text-zinc-400">Lieferanten-IBAN
+                <input id="inv-f-iban" type="text" value="${esc(data.vendor_iban || '')}" placeholder="DE..." class="${INPUT} w-full mt-1 text-sm text-zinc-100 font-mono">
+              </label>
+              <label class="text-xs text-zinc-400">Verwendungszweck / Referenz
+                <input id="inv-f-ref" type="text" value="${esc(data.payment_reference || '')}" class="${INPUT} w-full mt-1 text-sm text-zinc-100">
+              </label>
+              <label class="text-xs text-zinc-400">Rechnungsdatum *
+                <input id="inv-f-date" type="date" value="${esc(data.invoice_date || new Date().toISOString().slice(0, 10))}" class="${INPUT} w-full mt-1 text-sm text-zinc-100">
+              </label>
+              <label class="text-xs text-zinc-400">Fälligkeitsdatum
+                <input id="inv-f-due" type="date" value="${esc(data.due_date || '')}" class="${INPUT} w-full mt-1 text-sm text-zinc-100">
+              </label>
+              <label class="text-xs text-zinc-400">Gesamtbetrag (Brutto) *
+                <input id="inv-f-total" type="number" step="0.01" min="0.01" value="${data.total_amount != null ? esc(data.total_amount) : ''}" class="${INPUT} w-full mt-1 text-sm text-zinc-100 font-mono">
+              </label>
+              <div class="grid grid-cols-2 gap-2">
+                <label class="text-xs text-zinc-400">MwSt.
+                  <input id="inv-f-tax" type="number" step="0.01" min="0" value="${data.tax_amount != null ? esc(data.tax_amount) : ''}" class="${INPUT} w-full mt-1 text-sm text-zinc-100 font-mono">
+                </label>
+                <label class="text-xs text-zinc-400">Währung
+                  <input id="inv-f-cur" type="text" value="${esc(data.currency || 'EUR')}" class="${INPUT} w-full mt-1 text-sm text-zinc-100 font-mono">
+                </label>
+              </div>
+            </div>
+
+            <div class="grid sm:grid-cols-3 gap-2.5">
+              <label class="text-xs text-zinc-400">Sachkonto (Aufwand/Bestand) *
+                <select id="inv-f-gl" class="${INPUT} w-full mt-1 text-sm text-zinc-100">
+                  <option value="">Bitte wählen…</option>
+                  ${glAccounts.map((a) => `<option value="${esc(a.id)}" ${String(data.suggested_gl_account) === String(a.id) ? 'selected' : ''}>${esc(a.id)} · ${esc(a.name)}</option>`).join('')}
+                </select>
+              </label>
+              <label class="text-xs text-zinc-400">Kostenstelle
+                <select id="inv-f-cc" class="${INPUT} w-full mt-1 text-sm text-zinc-100">
+                  <option value="">Keine</option>
+                  ${activeCCs.map((c) => `<option value="${esc(c.code)}" ${data.suggested_cost_center === c.code ? 'selected' : ''}>${esc(c.code)} · ${esc(c.name)}</option>`).join('')}
+                </select>
+              </label>
+              <label class="text-xs text-zinc-400">Innenauftrag (optional)
+                <select id="inv-f-io" class="${INPUT} w-full mt-1 text-sm text-zinc-100">
+                  <option value="">Keiner</option>
+                  ${activeIOs.map((c) => `<option value="${esc(c.code)}" ${data.suggested_internal_order === c.code ? 'selected' : ''}>${esc(c.code)} · ${esc(c.name)}</option>`).join('')}
+                </select>
+              </label>
+            </div>
+
+            <label class="block text-xs text-zinc-400">Hinweise / Notiz
+              <input id="inv-f-notes" type="text" value="${esc(data.notes || '')}" class="${INPUT} w-full mt-1 text-sm text-zinc-100">
+            </label>
+
+            ${Array.isArray(data.line_items) && data.line_items.length ? `
+              <div class="rounded-lg border border-zinc-800 overflow-hidden">
+                <div class="bg-zinc-950 px-3 py-1.5 text-[11px] font-medium text-zinc-400 border-b border-zinc-800">Erkannte Rechnungspositionen (${data.line_items.length})</div>
+                <div class="max-h-36 overflow-auto">
+                  <table class="w-full text-xs">
+                    <tbody class="divide-y divide-zinc-800/70">
+                      ${data.line_items.map((it) => `
+                        <tr>
+                          <td class="py-1.5 px-3 text-zinc-200">${esc(it.description)}</td>
+                          <td class="py-1.5 px-2 text-right text-zinc-400 font-mono">${it.quantity != null ? esc(it.quantity) : ''}</td>
+                          <td class="py-1.5 px-3 text-right text-zinc-200 font-mono">${it.total_price != null ? eur(it.total_price) : ''}</td>
+                        </tr>`).join('')}
+                    </tbody>
+                  </table>
+                </div>
+              </div>` : ''}
+
+            <div class="flex justify-end gap-2 pt-1">
+              <button type="button" id="inv-book-btn" class="${BTN}">Als Verbindlichkeit buchen</button>
+            </div>
+          </div>
+        </div>
+      </div>`;
+  }
+
+  function renderInvoiceList() {
+    const openList = invoices.filter((i) => i.clearing_status === 'open' || i.clearing_status === 'partially_cleared');
+    const clearedList = invoices.filter((i) => i.clearing_status === 'cleared');
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const overdueCount = openList.filter((i) => i.due_date && i.due_date < todayIso).length;
+    const openSum = openList.reduce((s, i) => s + Number(i.open_amount || 0), 0);
+
+    const shown = statusFilter === 'open'
+      ? openList
+      : statusFilter === 'cleared'
+        ? clearedList
+        : invoices;
+
+    const pillCls = (active) => active
+      ? 'stash-brand-grad font-semibold border-transparent'
+      : 'bg-zinc-950 border-zinc-800 text-zinc-300 hover:bg-zinc-800';
+
+    return `
+      <div class="${CARD} space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 class="font-medium text-zinc-100">Eingangsrechnungen &amp; Offene Posten</h3>
+            <p class="text-xs text-zinc-400">Offen: <b class="text-amber-300">${eur(openSum)}</b> (${openList.length}) · Überfällig: <b class="${overdueCount ? 'text-rose-400' : 'text-zinc-300'}">${overdueCount}</b></p>
+          </div>
+          <div class="flex gap-1.5 text-xs">
+            <button type="button" data-inv-filter="open" class="px-2.5 py-1 rounded-lg border transition ${pillCls(statusFilter === 'open')}">Offen (${openList.length})</button>
+            <button type="button" data-inv-filter="cleared" class="px-2.5 py-1 rounded-lg border transition ${pillCls(statusFilter === 'cleared')}">Ausgeglichen (${clearedList.length})</button>
+            <button type="button" data-inv-filter="all" class="px-2.5 py-1 rounded-lg border transition ${pillCls(statusFilter === 'all')}">Alle (${invoices.length})</button>
+          </div>
+        </div>
+
+        ${!shown.length ? `<div class="text-xs text-zinc-500 py-4 text-center">Keine Rechnungen in dieser Ansicht.</div>` : `
+          <div class="space-y-2.5">
+            ${shown.map((inv) => {
+              const isOpen = inv.clearing_status === 'open' || inv.clearing_status === 'partially_cleared';
+              const isOverdue = isOpen && inv.due_date && inv.due_date < todayIso;
+              const statusBadge = inv.clearing_status === 'cleared'
+                ? '<span class="px-2 py-0.5 rounded-full text-[11px] bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">Ausgeglichen</span>'
+                : inv.clearing_status === 'partially_cleared'
+                  ? '<span class="px-2 py-0.5 rounded-full text-[11px] bg-sky-500/15 text-sky-300 border border-sky-500/30">Teilbezahlt</span>'
+                  : '<span class="px-2 py-0.5 rounded-full text-[11px] bg-amber-500/15 text-amber-300 border border-amber-500/30">Offen</span>';
+              const clrs = (clearingsByInvoice.get(inv.id) || []).filter((c) => !c.is_reversed);
+              return `
+                <div class="rounded-xl border border-zinc-800 bg-zinc-950/70 p-3 space-y-2">
+                  <div class="flex flex-wrap items-start justify-between gap-2">
+                    <div class="space-y-0.5 min-w-0">
+                      <div class="flex flex-wrap items-center gap-2">
+                        <span class="font-medium text-sm text-zinc-100">${esc(inv.vendor_name)}</span>
+                        ${inv.invoice_number ? `<span class="text-xs font-mono text-zinc-400">#${esc(inv.invoice_number)}</span>` : ''}
+                        ${statusBadge}
+                        ${isOverdue ? '<span class="px-2 py-0.5 rounded-full text-[11px] bg-rose-500/15 text-rose-300 border border-rose-500/30">Überfällig</span>' : ''}
+                      </div>
+                      <div class="text-xs text-zinc-400 flex flex-wrap gap-x-3 gap-y-0.5">
+                        <span>Datum: ${esc(inv.invoice_date)}</span>
+                        ${inv.due_date ? `<span>Fällig: ${esc(inv.due_date)}</span>` : ''}
+                        <span>Konto: <code class="text-zinc-300">${esc(inv.gl_account_id)}</code> → <code class="text-zinc-300">${esc(inv.payable_account_id)}</code></span>
+                        ${inv.vendor_iban ? `<span class="font-mono">IBAN: ${esc(inv.vendor_iban)}</span>` : ''}
+                      </div>
+                    </div>
+                    <div class="text-right shrink-0">
+                      <div class="font-mono text-sm font-semibold ${isOpen ? 'text-amber-300' : 'text-emerald-400'}">
+                        ${isOpen ? `Offen: ${eur(inv.open_amount)}` : eur(inv.total_amount)}
+                      </div>
+                      ${inv.clearing_status === 'partially_cleared' ? `<div class="text-[11px] text-zinc-500">Gesamt: ${eur(inv.total_amount)}</div>` : ''}
+                    </div>
+                  </div>
+
+                  <div class="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-zinc-800/70">
+                    <div class="flex flex-wrap gap-1.5 text-xs">
+                      ${isValidDmsRef(inv.dms_ref) ? `<button type="button" data-inv-dms="${esc(inv.id)}" class="px-2.5 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-zinc-800">Beleg öffnen</button>` : ''}
+                      ${isOpen ? `<button type="button" data-inv-clear="${esc(inv.id)}" class="px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 font-medium">Ausgleichen</button>` : ''}
+                    </div>
+                    ${clrs.length ? `
+                      <div class="flex flex-wrap gap-1.5 text-[11px] text-zinc-400">
+                        ${clrs.map((c) => `
+                          <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-zinc-900 border border-zinc-800">
+                            <span>${esc(c.clearing_date)}: ${eur(c.amount)}${c.match_score != null ? ` · Score ${c.match_score}` : ''}</span>
+                            <button type="button" data-inv-unclr="${esc(c.id)}" data-inv-id="${esc(inv.id)}" class="text-rose-400 hover:text-rose-300 underline" title="Ausgleich lösen">Lösen</button>
+                          </span>`).join('')}
+                      </div>` : ''}
+                  </div>
+                </div>`;
+            }).join('')}
+          </div>`}
+      </div>`;
+  }
+
+  function renderClearingModal() {
+    if (!clearingModalInvoice) return '';
+    const inv = clearingModalInvoice;
+    const payAccs = getPaymentAccounts();
+    const todayIso = new Date().toISOString().slice(0, 10);
+    return `
+      <div id="inv-clr-modal" class="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="stash-card rounded-2xl max-w-md w-full p-5 space-y-4 border border-zinc-700">
+          <div class="flex items-start justify-between gap-2">
+            <div>
+              <h3 class="font-medium text-zinc-100">Rechnung ausgleichen</h3>
+              <p class="text-xs text-zinc-400">${esc(inv.vendor_name)}${inv.invoice_number ? ` · #${esc(inv.invoice_number)}` : ''} · Offen: <b class="text-amber-300">${eur(inv.open_amount)}</b></p>
+            </div>
+            <button type="button" id="inv-clr-close" class="text-zinc-400 hover:text-zinc-200 text-lg leading-none">×</button>
+          </div>
+          <div class="space-y-3">
+            <label class="block text-xs text-zinc-400">Zahlungskonto
+              <select id="inv-clr-acc" class="${INPUT} w-full mt-1 text-sm text-zinc-100">
+                ${payAccs.map((a) => `<option value="${esc(a.id)}">${esc(a.id)} · ${esc(a.name)}</option>`).join('')}
+              </select>
+            </label>
+            <div class="grid grid-cols-2 gap-2.5">
+              <label class="text-xs text-zinc-400">Zahlungsdatum
+                <input id="inv-clr-date" type="date" value="${todayIso}" class="${INPUT} w-full mt-1 text-sm text-zinc-100">
+              </label>
+              <label class="text-xs text-zinc-400">Betrag (Teilzahlung möglich)
+                <input id="inv-clr-amt" type="number" step="0.01" min="0.01" value="${esc(inv.open_amount)}" class="${INPUT} w-full mt-1 text-sm text-zinc-100 font-mono">
+              </label>
+            </div>
+            <label class="block text-xs text-zinc-400">Notiz (optional)
+              <input id="inv-clr-note" type="text" placeholder="z. B. Überweisung" class="${INPUT} w-full mt-1 text-sm text-zinc-100">
+            </label>
+          </div>
+          <div class="flex justify-end gap-2 pt-1">
+            <button type="button" id="inv-clr-cancel" class="px-3 py-1.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-xs text-zinc-300">Abbrechen</button>
+            <button type="button" id="inv-clr-submit" class="${BTN}">Zahlung buchen &amp; ausgleichen</button>
+          </div>
+        </div>
+      </div>`;
+  }
+
+  async function handleInvoiceFile(file) {
+    if (!file) return;
+    const statusBox = $('inv-extract-status');
+    const setStatus = (msg) => {
+      if (!statusBox) return;
+      statusBox.classList.remove('hidden');
+      statusBox.innerHTML = `<span class="inline-block w-2 h-2 rounded-full bg-emerald-400 animate-pulse mr-2"></span>${esc(msg)}`;
+    };
+
+    try {
+      let images = [];
+      let pageInfo = null;
+      if (/\.pdf$/i.test(file.name) || file.type === 'application/pdf') {
+        setStatus(`Lade PDF „${file.name}“…`);
+        const rendered = await renderPdfPagesForVision(file, ({ step, total, pageNum, totalPages }) => {
+          setStatus(`Rendere PDF-Seite ${pageNum}/${totalPages} (${step}/${total})…`);
+        });
+        images = rendered.images;
+        pageInfo = rendered.pageInfo;
+      } else {
+        setStatus(`Lese Foto „${file.name}“…`);
+        const img = await fileToBase64(file);
+        images = [{ pageNum: 1, ...img }];
+      }
+
+      setStatus(`Analysiere ${images.length} Seite(n) mit Gemini Vision…`);
+      const data = await callGeminiInvoiceVision({
+        images,
+        accounts: ctx.accounts || [],
+        costObjects,
+        pageInfo
+      });
+      reviewDraft = { file, images, pageInfo, previewIdx: 0, data };
+      render();
+    } catch (e) {
+      if (statusBox) {
+        statusBox.classList.remove('hidden');
+        statusBox.innerHTML = `<span class="text-amber-300">${esc(e.message || e)}</span>`;
+      } else {
+        toast(e.message || e);
+      }
+    }
+  }
+
+  function bindEvents() {
+    const dz = $('inv-dropzone');
+    const inp = $('inv-file');
+    if (dz && inp) {
+      dz.onclick = () => inp.click();
+      dz.ondragover = (e) => { e.preventDefault(); dz.classList.add('border-emerald-500'); };
+      dz.ondragleave = () => dz.classList.remove('border-emerald-500');
+      dz.ondrop = async (e) => {
+        e.preventDefault();
+        dz.classList.remove('border-emerald-500');
+        const f = e.dataTransfer?.files?.[0];
+        if (f) await handleInvoiceFile(f);
+      };
+      inp.onchange = async (e) => {
+        const f = e.target.files?.[0];
+        if (f) await handleInvoiceFile(f);
+      };
+    }
+
+    if ($('inv-manual-btn')) {
+      $('inv-manual-btn').onclick = () => {
+        reviewDraft = {
+          file: null,
+          images: [],
+          pageInfo: null,
+          previewIdx: 0,
+          data: {
+            vendor_name: '',
+            vendor_iban: '',
+            payment_reference: '',
+            invoice_number: '',
+            invoice_date: new Date().toISOString().slice(0, 10),
+            due_date: '',
+            total_amount: null,
+            currency: 'EUR',
+            tax_amount: null,
+            suggested_gl_account: '',
+            suggested_cost_center: '',
+            suggested_internal_order: '',
+            line_items: [],
+            confidence: 1,
+            notes: ''
+          }
+        };
+        render();
+      };
+    }
+
+    if ($('inv-review-cancel')) {
+      $('inv-review-cancel').onclick = () => { reviewDraft = null; render(); };
+    }
+    if ($('inv-page-prev')) {
+      $('inv-page-prev').onclick = () => { if (reviewDraft && reviewDraft.previewIdx > 0) { reviewDraft.previewIdx--; render(); } };
+    }
+    if ($('inv-page-next')) {
+      $('inv-page-next').onclick = () => { if (reviewDraft && reviewDraft.previewIdx < reviewDraft.images.length - 1) { reviewDraft.previewIdx++; render(); } };
+    }
+
+    if ($('inv-book-btn')) {
+      $('inv-book-btn').onclick = async () => {
+        const btn = $('inv-book-btn');
+        const vendorName = $('inv-f-vendor').value.trim();
+        const glAccountId = $('inv-f-gl').value;
+        const invoiceDate = $('inv-f-date').value;
+        const totalAmount = Number($('inv-f-total').value);
+        if (!vendorName) return toast('Bitte einen Lieferanten angeben.');
+        if (!glAccountId) return toast('Bitte ein bebuchbares Sachkonto wählen.');
+        if (!(totalAmount > 0)) return toast('Bitte einen gültigen Gesamtbetrag > 0 angeben.');
+        if (!invoiceDate) return toast('Bitte ein Rechnungsdatum angeben.');
+
+        btn.disabled = true;
+        btn.textContent = 'Buche…';
+        try {
+          let dmsRef = null;
+          if (reviewDraft?.file) {
+            try {
+              const up = await uploadDmsFile(sb, reviewDraft.file, { dateStr: invoiceDate });
+              dmsRef = up?.dmsRef || null;
+            } catch (dmsErr) {
+              toast(`Hinweis: Beleg-Anhang nicht hochgeladen (${dmsErr.message || dmsErr})`);
+            }
+          }
+          const payableAccountId = window.FinInvoices.resolvePayableAccountId(ctx.accounts || []);
+          const costObjectId = findCostObjectId($('inv-f-cc').value, $('inv-f-io').value);
+          await ledger.postInvoiceDocument({
+            vendorName,
+            vendorIban: window.FinInvoices.normalizeIban($('inv-f-iban').value),
+            paymentReference: $('inv-f-ref').value.trim() || null,
+            invoiceNumber: $('inv-f-number').value.trim() || null,
+            invoiceDate,
+            dueDate: $('inv-f-due').value || null,
+            totalAmount,
+            currency: $('inv-f-cur').value.trim() || 'EUR',
+            taxAmount: $('inv-f-tax').value ? Number($('inv-f-tax').value) : null,
+            glAccountId,
+            payableAccountId,
+            costObjectId,
+            lineItems: reviewDraft?.data?.line_items || [],
+            confidence: reviewDraft?.data?.confidence ?? null,
+            notes: $('inv-f-notes').value.trim() || null,
+            dmsRef
+          });
+          reviewDraft = null;
+          toast('Eingangsrechnung als Verbindlichkeit gebucht.');
+          await loadInvoicesAndCostObjects();
+          if (typeof refreshOpenBadge === 'function') refreshOpenBadge();
+          render();
+        } catch (e) {
+          toast(`Fehler beim Buchen: ${e.message || e}`);
+          btn.disabled = false;
+          btn.textContent = 'Als Verbindlichkeit buchen';
+        }
+      };
+    }
+
+    document.querySelectorAll('[data-inv-filter]').forEach((btn) => {
+      btn.onclick = () => { statusFilter = btn.dataset.invFilter; render(); };
+    });
+
+    document.querySelectorAll('[data-inv-dms]').forEach((btn) => {
+      btn.onclick = async () => {
+        const inv = invoices.find((i) => i.id === btn.dataset.invDms);
+        if (!inv?.dms_ref) return;
+        try {
+          await openDmsFile(sb, inv.dms_ref);
+        } catch (e) {
+          toast(e.message || e);
+        }
+      };
+    });
+
+    document.querySelectorAll('[data-inv-clear]').forEach((btn) => {
+      btn.onclick = () => {
+        clearingModalInvoice = invoices.find((i) => i.id === btn.dataset.invClear) || null;
+        render();
+      };
+    });
+
+    document.querySelectorAll('[data-inv-unclr]').forEach((btn) => {
+      btn.onclick = async () => {
+        const inv = invoices.find((i) => i.id === btn.dataset.invId);
+        const clrs = clearingsByInvoice.get(btn.dataset.invId) || [];
+        const clr = clrs.find((c) => c.id === btn.dataset.invUnclr);
+        if (!inv || !clr) return;
+        const ok = await confirmDialog({
+          title: 'Ausgleich lösen?',
+          message: `Der Zahlungsausgleich über ${eur(clr.amount)} wird storniert und der offene Rechnungsbetrag wiederhergestellt.`,
+          confirmLabel: 'Ausgleich lösen',
+          danger: true
+        });
+        if (!ok) return;
+        try {
+          await ledger.reverseInvoiceClearing({ clearing: clr, invoice: inv });
+          toast('Ausgleich storniert – Rechnung wieder offen.');
+          await loadInvoicesAndCostObjects();
+          render();
+        } catch (e) {
+          toast(`Fehler beim Lösen: ${e.message || e}`);
+        }
+      };
+    });
+
+    if ($('inv-clr-close')) $('inv-clr-close').onclick = () => { clearingModalInvoice = null; render(); };
+    if ($('inv-clr-cancel')) $('inv-clr-cancel').onclick = () => { clearingModalInvoice = null; render(); };
+    if ($('inv-clr-submit') && clearingModalInvoice) {
+      $('inv-clr-submit').onclick = async () => {
+        const btn = $('inv-clr-submit');
+        const bankAccountId = $('inv-clr-acc').value;
+        const clearingDate = $('inv-clr-date').value;
+        const amount = Number($('inv-clr-amt').value);
+        const notes = $('inv-clr-note').value.trim() || null;
+        if (!bankAccountId) return toast('Bitte ein Zahlungskonto wählen.');
+        if (!clearingDate) return toast('Bitte ein Zahlungsdatum angeben.');
+        if (!(amount > 0)) return toast('Bitte einen Betrag > 0 eingeben.');
+        btn.disabled = true;
+        btn.textContent = 'Buche…';
+        try {
+          await ledger.clearInvoiceWithPayment({
+            invoice: clearingModalInvoice,
+            bankAccountId,
+            amount,
+            clearingDate,
+            notes
+          });
+          clearingModalInvoice = null;
+          toast('Zahlung gebucht & Rechnung ausgeglichen.');
+          await loadInvoicesAndCostObjects();
+          render();
+        } catch (e) {
+          toast(`Fehler beim Ausgleichen: ${e.message || e}`);
+          btn.disabled = false;
+          btn.textContent = 'Zahlung buchen & ausgleichen';
+        }
+      };
+    }
+  }
+
+  function render() {
+    const root = $('tab-content');
+    if (!root) return;
+    if (tableMissing) {
+      root.innerHTML = `<div class="${CARD} border-amber-500/40 text-amber-200 text-sm space-y-2">
+        <div class="font-medium">Datenbank-Migration fehlt</div>
+        <p class="text-xs text-zinc-400">Bitte führe <code class="text-amber-300">supabase/migrations/20261215_invoices_ap.sql</code> im Supabase SQL-Editor aus, um <code class="text-amber-300">fin_invoices</code> und <code class="text-amber-300">fin_invoice_clearings</code> anzulegen.</p>
+      </div>`;
+      return;
+    }
+
+    root.innerHTML = `
+      <div class="space-y-4">
+        <div class="${CARD} space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 class="font-medium text-zinc-100">Eingangsrechnung erfassen</h2>
+              <p class="text-xs text-zinc-400">Foto oder (mehrseitiges) PDF per Gemini Vision auslesen, prüfen und als Verbindlichkeit buchen.</p>
+            </div>
+            <button type="button" id="inv-manual-btn" class="text-xs px-3 py-1.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700">Manuell erfassen</button>
+          </div>
+          <div id="inv-dropzone" class="border-2 border-dashed border-zinc-700 hover:border-emerald-500/70 bg-zinc-950/60 rounded-xl p-5 text-center cursor-pointer transition">
+            <input id="inv-file" type="file" accept="image/jpeg,image/png,image/webp,.pdf,application/pdf" class="hidden">
+            <div class="text-sm font-medium text-zinc-200">Rechnungsfoto oder PDF hier ablegen oder <span class="text-emerald-400 underline">auswählen</span></div>
+            <div class="text-xs text-zinc-500 mt-1">JPEG, PNG, WebP oder PDF (ein- &amp; mehrseitig) · Strukturierte KI-Extraktion</div>
+          </div>
+          <div id="inv-extract-status" class="hidden text-xs text-zinc-300 flex items-center"></div>
+        </div>
+        ${renderReviewCard()}
+        ${renderInvoiceList()}
+      </div>
+      ${renderClearingModal()}`;
+
+    bindEvents();
+  }
+
+  async function mount() {
+    const root = $('tab-content');
+    if (root) root.innerHTML = `<div class="${CARD} text-sm text-zinc-400">Lade Eingangsrechnungen…</div>`;
+    await loadInvoicesAndCostObjects();
+    render();
+  }
+
+  return { mount, render };
+}

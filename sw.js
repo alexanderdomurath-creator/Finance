@@ -1,6 +1,6 @@
 // Versionierte Assets (?v=...) & gepinnte CDNs: Cache-First; HTML/Shell: Network-First mit Offline-Fallback.
 // Bei Änderungen an app.js/parse.js/index.html: SHELL_CACHE hochzählen UND ?v= in index.html.
-const SHELL_CACHE = 'finance-shell-v20261214-007';
+const SHELL_CACHE = 'finance-shell-v20261215-001';
 const SHELL_ASSETS = [
   './',
   './index.html',
@@ -29,6 +29,8 @@ const SHELL_ASSETS = [
   './drilldown.js',
   './importView.js',
   './importer.js',
+  './invoices.js',
+  './invoiceView.js',
   './journalDedupeModal.js',
   './journalDetailMatcher.js',
   './journalMassPanel.js',

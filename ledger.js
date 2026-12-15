@@ -733,4 +733,260 @@ export class LedgerService {
     this.pendingMerchantUpserts.set(key, upsertPromise);
     return await upsertPromise;
   }
+
+  /**
+   * 4. Eingangsrechnung als offenen Beleg / Verbindlichkeit buchen (Soll Sachkonto / Haben Verbindlichkeit).
+   * Aufwendungen (4xxx) und Kostenstellen werden hier einmalig erfasst; der spätere Zahlungsausgleich
+   * bucht nur Verbindlichkeit gegen Bank (keine Doppelzählung in GuV/CO).
+   */
+  async postInvoiceDocument({
+    vendorName,
+    vendorIban = null,
+    paymentReference = null,
+    invoiceNumber = null,
+    invoiceDate,
+    dueDate = null,
+    totalAmount,
+    currency = 'EUR',
+    taxAmount = null,
+    glAccountId,
+    payableAccountId = '2120',
+    costObjectId = null,
+    accrualMonths = 1,
+    lineItems = [],
+    confidence = null,
+    notes = null,
+    dmsRef = null,
+    onRetry = null
+  }) {
+    const amt = Math.round(Math.abs(Number(totalAmount || 0)) * 100) / 100;
+    if (!(amt > 0)) throw new Error('Rechnungsbetrag muss größer als 0 sein.');
+    if (!glAccountId) throw new Error('Bitte ein bebuchbares Sachkonto auswählen.');
+    if (!invoiceDate) throw new Error('Bitte ein Rechnungsdatum angeben.');
+    if (globalThis.FinInvoices && globalThis.FinInvoices.FALLBACK_SUMMARY_ACCOUNTS?.has(String(glAccountId))) {
+      throw new Error(`Konto ${glAccountId} ist ein Sammelkonto und darf nicht direkt bebucht werden.`);
+    }
+
+    const merchant = vendorName ? await this.upsertMerchant(vendorName, onRetry) : null;
+    const descBase = [vendorName, invoiceNumber ? `Rechnung ${invoiceNumber}` : null].filter(Boolean).join(' · ') || 'Eingangsrechnung';
+    const items = [
+      {
+        account_id: String(payableAccountId || '2120'),
+        amount: -amt,
+        description: `Verbindlichkeit: ${descBase}`
+      },
+      {
+        account_id: String(glAccountId),
+        amount: amt,
+        description: descBase
+      }
+    ];
+
+    const { data: docId, error } = await callWithRetry(
+      () => this.sb.rpc('fin_post_document', {
+        p_doc_date: invoiceDate,
+        p_posting_date: invoiceDate,
+        p_merchant_id: merchant ? merchant.id : null,
+        p_total_amount: amt,
+        p_status: 'cleared',
+        p_source: 'invoice_ap',
+        p_raw_hash: null,
+        p_ember_receipt_id: null,
+        p_notes: notes || null,
+        p_items: items
+      }),
+      { timeoutMs: 15000, retries: 2, label: 'Eingangsrechnung buchen', onRetry }
+    );
+    if (error) throw error;
+
+    if (costObjectId || (accrualMonths || 1) > 1) {
+      await this.applyCostObjects(docId, [{ cost_object_id: costObjectId || null, accrual_months: accrualMonths || 1 }]);
+    }
+    if (dmsRef) {
+      await this.updateDocumentDmsRef(docId, dmsRef);
+    }
+
+    const invPayload = {
+      document_id: docId,
+      vendor_name: String(vendorName || '').trim() || 'Unbekannter Lieferant',
+      vendor_iban: vendorIban || null,
+      payment_reference: paymentReference || null,
+      invoice_number: invoiceNumber || null,
+      invoice_date: invoiceDate,
+      due_date: dueDate || null,
+      total_amount: amt,
+      open_amount: amt,
+      currency: String(currency || 'EUR').toUpperCase(),
+      tax_amount: taxAmount != null ? Math.round(Number(taxAmount) * 100) / 100 : null,
+      clearing_status: 'open',
+      payable_account_id: String(payableAccountId || '2120'),
+      gl_account_id: String(glAccountId),
+      cost_object_id: costObjectId || null,
+      line_items: Array.isArray(lineItems) ? lineItems : [],
+      confidence: confidence != null ? Number(confidence) : null,
+      notes: notes || null,
+      dms_ref: dmsRef || null
+    };
+
+    const { data: invRow, error: invErr } = await callWithRetry(
+      () => this.sb.from('fin_invoices').insert(invPayload).select().single(),
+      { timeoutMs: 15000, retries: 1, label: 'Offenen Rechnungsbeleg speichern', onRetry }
+    );
+    if (invErr) throw invErr;
+
+    return { docId, invoice: invRow };
+  }
+
+  /**
+   * 5. Offene Eingangsrechnung gegen Zahlungskonto (oder bestehenden Bankbeleg) ausgleichen.
+   * Bucht ausschließlich Soll Verbindlichkeit (2120/2100) / Haben Zahlungskonto -> keine Doppelzählung in GuV/CO.
+   */
+  async clearInvoiceWithPayment({
+    invoice,
+    bankAccountId,
+    amount,
+    clearingDate,
+    rawHash = null,
+    bankDocumentId = null,
+    matchScore = null,
+    matchDetails = null,
+    notes = null,
+    onRetry = null
+  }) {
+    if (!invoice?.id) throw new Error('Ungültiger Rechnungsbeleg.');
+    const openAmt = Math.round(Number(invoice.open_amount ?? invoice.total_amount ?? 0) * 100) / 100;
+    const payAmt = Math.round(Math.abs(Number(amount || 0)) * 100) / 100;
+    if (!(payAmt > 0)) throw new Error('Ausgleichsbetrag muss größer als 0 sein.');
+    if (openAmt <= 0.005) throw new Error('Rechnung ist bereits vollständig ausgeglichen.');
+
+    const payableAccId = String(invoice.payable_account_id || '2120');
+    const desc = [
+      'Ausgleich Rechnung',
+      invoice.invoice_number || null,
+      invoice.vendor_name || null
+    ].filter(Boolean).join(' · ');
+
+    let clearingDocId = null;
+
+    if (bankDocumentId) {
+      const { data: origDoc, error: fetchErr } = await callWithRetry(
+        () => this.sb.from('fin_documents').select('*, fin_document_items(*)').eq('id', bankDocumentId).single(),
+        { timeoutMs: 12000, retries: 1, label: 'Bankbeleg für Ausgleich laden', onRetry }
+      );
+      if (fetchErr) throw fetchErr;
+      const bankItem = (origDoc?.fin_document_items || []).find((it) => Number(it.amount) < 0)
+        || (origDoc?.fin_document_items || [])[0];
+      if (!bankItem) throw new Error('Bankzeile im verknüpften Beleg nicht gefunden.');
+      const res = await this.reclassifyOrSplitDocument(
+        origDoc,
+        Number(bankItem.amount),
+        bankItem.account_id,
+        [{ account_id: payableAccId, amount: Math.abs(Number(bankItem.amount)), description: desc }],
+        { notes: notes || origDoc.notes || desc }
+      );
+      clearingDocId = res?.newDocId || null;
+    } else {
+      if (!bankAccountId) throw new Error('Bitte ein Zahlungskonto für den Ausgleich wählen.');
+      const merchant = invoice.vendor_name ? await this.upsertMerchant(invoice.vendor_name, onRetry) : null;
+      const items = [
+        { account_id: bankAccountId, amount: -payAmt, description: desc },
+        { account_id: payableAccId, amount: payAmt, description: desc }
+      ];
+      const { data: docId, error } = await callWithRetry(
+        () => this.sb.rpc('fin_post_document', {
+          p_doc_date: clearingDate,
+          p_posting_date: clearingDate,
+          p_merchant_id: merchant ? merchant.id : null,
+          p_total_amount: payAmt,
+          p_status: 'cleared',
+          p_source: rawHash ? 'bank_import' : 'invoice_clearing',
+          p_raw_hash: rawHash,
+          p_ember_receipt_id: null,
+          p_notes: notes || null,
+          p_items: items
+        }),
+        { timeoutMs: 15000, retries: 2, label: 'Rechnungsausgleich buchen', onRetry }
+      );
+      if (error) throw error;
+      clearingDocId = docId;
+    }
+
+    const appliedAmt = Math.min(openAmt, payAmt);
+    const newOpen = Math.max(0, Math.round((openAmt - appliedAmt) * 100) / 100);
+    const nextStatus = newOpen <= 0.01 ? 'cleared' : 'partially_cleared';
+
+    const { data: clrRow, error: clrErr } = await callWithRetry(
+      () => this.sb.from('fin_invoice_clearings').insert({
+        invoice_id: invoice.id,
+        clearing_document_id: clearingDocId,
+        bank_document_id: bankDocumentId || null,
+        amount: appliedAmt,
+        clearing_date: clearingDate,
+        match_score: matchScore != null ? Math.round(Number(matchScore)) : null,
+        match_details: matchDetails || null,
+        is_reversed: false
+      }).select().single(),
+      { timeoutMs: 12000, retries: 1, label: 'Ausgleichszuordnung speichern', onRetry }
+    );
+    if (clrErr) throw clrErr;
+
+    const { error: upErr } = await callWithRetry(
+      () => this.sb.from('fin_invoices').update({
+        open_amount: newOpen <= 0.01 ? 0 : newOpen,
+        clearing_status: nextStatus,
+        updated_at: new Date().toISOString()
+      }).eq('id', invoice.id),
+      { timeoutMs: 12000, retries: 1, label: 'Rechnungsstatus aktualisieren', onRetry }
+    );
+    if (upErr) throw upErr;
+
+    return {
+      clearingDocId,
+      clearing: clrRow,
+      openAmount: newOpen <= 0.01 ? 0 : newOpen,
+      clearingStatus: nextStatus
+    };
+  }
+
+  /**
+   * 6. Ausgleich einer Eingangsrechnung stornieren / lösen und offenen Restbetrag wiederherstellen.
+   */
+  async reverseInvoiceClearing({ clearing, invoice, onRetry = null }) {
+    if (!clearing?.id || !invoice?.id) throw new Error('Ungültige Ausgleichszuordnung.');
+    if (clearing.is_reversed) return { openAmount: invoice.open_amount, clearingStatus: invoice.clearing_status };
+
+    if (clearing.clearing_document_id) {
+      const { error: revErr } = await callWithRetry(
+        () => this.sb.rpc('fin_reverse_document', { p_doc_id: clearing.clearing_document_id }),
+        { timeoutMs: 15000, retries: 1, label: 'Ausgleichsbeleg stornieren', onRetry }
+      );
+      if (revErr && !/bereits storniert|already reversed/i.test(String(revErr.message || ''))) {
+        throw revErr;
+      }
+    }
+
+    const { error: clrUpErr } = await callWithRetry(
+      () => this.sb.from('fin_invoice_clearings')
+        .update({ is_reversed: true, reversed_at: new Date().toISOString() })
+        .eq('id', clearing.id),
+      { timeoutMs: 12000, retries: 1, label: 'Ausgleich als gelöst markieren', onRetry }
+    );
+    if (clrUpErr) throw clrUpErr;
+
+    const totalAmt = Math.round(Number(invoice.total_amount || 0) * 100) / 100;
+    const restoredOpen = Math.min(totalAmt, Math.round((Number(invoice.open_amount || 0) + Number(clearing.amount || 0)) * 100) / 100);
+    const nextStatus = restoredOpen >= totalAmt - 0.01 ? 'open' : 'partially_cleared';
+
+    const { error: invUpErr } = await callWithRetry(
+      () => this.sb.from('fin_invoices').update({
+        open_amount: restoredOpen,
+        clearing_status: nextStatus,
+        updated_at: new Date().toISOString()
+      }).eq('id', invoice.id),
+      { timeoutMs: 12000, retries: 1, label: 'Offenen Rechnungsbetrag wiederherstellen', onRetry }
+    );
+    if (invUpErr) throw invUpErr;
+
+    return { openAmount: restoredOpen, clearingStatus: nextStatus };
+  }
 }

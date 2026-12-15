@@ -1,5 +1,5 @@
 // importer.js – CSV-Parser & Hauptbuch-Belegbuchung
-import { callWithRetry } from './ledger.js?v=20261214-007';
+import { callWithRetry } from './ledger.js?v=20261215-001';
 
 export const BANK_PROFILES = {
   dkb_giro: {
@@ -19,6 +19,8 @@ export const BANK_PROFILES = {
         postingDate: parseGermanDate(row['Buchungsdatum']),
         amount,
         counterparty: cp.trim(),
+        counterpartyIban: (row['IBAN'] || row['Kontonummer / IBAN'] || '').trim(),
+        rawPurpose: String(row['Verwendungszweck'] || ''),
         purpose: sanitizePurpose(row['Verwendungszweck'] || '')
       };
     }
@@ -184,8 +186,11 @@ export class BankImporter {
    * Hauptfunktion: CSV einlesen, vorhandene Hashes & Händler vorab abgleichen,
    * gegen 1900-Bons prüfen und parallelisiert mit Timeout-Schutz buchen.
    */
-  async importCsvFile(file, profileKey, { bankAccountId, previewData, signal, onProgress, skipIndices, previewDedupeDone = false } = {}) {
+  async importCsvFile(file, profileKey, { bankAccountId, previewData, signal, onProgress, skipIndices, previewDedupeDone = false, invoiceMatches = null } = {}) {
     const skipSet = skipIndices instanceof Set ? skipIndices : new Set(Array.isArray(skipIndices) ? skipIndices : []);
+    const invMatchMap = invoiceMatches instanceof Map
+      ? invoiceMatches
+      : new Map(Object.entries(invoiceMatches || {}).map(([k, v]) => [Number(k), v]));
     const emit = (payload) => { if (onProgress) onProgress(payload); };
     const notifyRetry = (attempt, err) => emit({
       phase: 'retry',
@@ -207,6 +212,7 @@ export class BankImporter {
       clearedEmber: 0,
       clearedEmberCoOpen: 0,
       clearedEmberCoOpenDocs: [],
+      clearedInvoices: 0,
       carbonBooked: 0,
       skippedDuplicates: 0,
       ignoredZero: preview.ignoredZero,
@@ -298,9 +304,12 @@ export class BankImporter {
           continue;
         }
 
+        // Bestätigter Rechnungs-Ausgleich (nur wenn Nutzer im Vorschau-Schritt bestätigt hat)
+        const confirmedInvMatch = tx.amount < 0 ? invMatchMap.get(idx) : null;
+
         // Synchron in JS reservieren, damit kein zweiter Worker denselben Bon greift
         let matchedReceipt = null;
-        if (tx.amount < 0 && openEmberDocs.length) {
+        if (!confirmedInvMatch && tx.amount < 0 && openEmberDocs.length) {
           matchedReceipt = this.findMatchingEmberReceipt(tx, openEmberDocs);
           if (matchedReceipt) {
             const mIdx = openEmberDocs.indexOf(matchedReceipt);
@@ -313,7 +322,30 @@ export class BankImporter {
         const receiptItems = Array.isArray(matchedReceipt?.fin_document_items) ? matchedReceipt.fin_document_items : [];
         const emberCoOpen = Boolean(matchedReceipt && receiptItems.some(it => isExpenseAccountId(it.account_id) && !it.cost_object_id));
 
-        if (matchedReceipt) {
+        if (confirmedInvMatch?.invoice && typeof this.ledger.clearInvoiceWithPayment === 'function') {
+          try {
+            await this.ledger.clearInvoiceWithPayment({
+              invoice: confirmedInvMatch.invoice,
+              bankAccountId: targetBankAccountId,
+              amount: Math.abs(tx.amount),
+              clearingDate: tx.postingDate,
+              rawHash,
+              matchScore: confirmedInvMatch.score ?? null,
+              matchDetails: confirmedInvMatch.breakdown || null,
+              onRetry: notifyRetry
+            });
+            stats.clearedInvoices++;
+            outcome = 'cleared_invoice';
+            targetAccount = String(confirmedInvMatch.invoice.payable_account_id || '2120');
+          } catch (err) {
+            if (err.code === '23505') {
+              stats.skippedDuplicates++;
+              outcome = 'duplicate';
+            } else {
+              throw err;
+            }
+          }
+        } else if (matchedReceipt) {
           try {
             await this.ledger.clearEmberReceiptWithBank({
               emberDocId: matchedReceipt.id,

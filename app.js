@@ -1,21 +1,22 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
-import { LedgerService, diag } from './ledger.js?v=20261214-007';
-import { BankImporter, BANK_PROFILES } from './importer.js?v=20261214-007';
-import { JournalController } from './journalView.js?v=20261214-007';
-import { DashboardController } from './dashboard.js?v=20261214-007';
-import { StatementsController } from './statements.js?v=20261214-007';
-import { CostObjectController } from './costObjects.js?v=20261214-007';
-import { AssetsController } from './assetsView.js?v=20261214-007';
-import { CarbonController } from './carbonView.js?v=20261214-007';
-import { ChatController } from './chatView.js?v=20261214-007';
-import { loadUserProfile, clearProfileLocalCache, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile } from './profile.js?v=20261214-007';
-import { createImportView } from './importView.js?v=20261214-007';
-import { createAccountsView } from './accountsView.js?v=20261214-007';
-import { DemoStorage, isDemoMode, DEMO_FLAG_KEY, DEMO_STATE_KEY } from './demoStorage.js?v=20261214-007';
-import { confirmDialog } from './confirmDialog.js?v=20261214-007';
+import { LedgerService, diag } from './ledger.js?v=20261215-001';
+import { BankImporter, BANK_PROFILES } from './importer.js?v=20261215-001';
+import { JournalController } from './journalView.js?v=20261215-001';
+import { DashboardController } from './dashboard.js?v=20261215-001';
+import { StatementsController } from './statements.js?v=20261215-001';
+import { CostObjectController } from './costObjects.js?v=20261215-001';
+import { AssetsController } from './assetsView.js?v=20261215-001';
+import { CarbonController } from './carbonView.js?v=20261215-001';
+import { ChatController } from './chatView.js?v=20261215-001';
+import { loadUserProfile, clearProfileLocalCache, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile } from './profile.js?v=20261215-001';
+import { createImportView } from './importView.js?v=20261215-001';
+import { createInvoiceView } from './invoiceView.js?v=20261215-001';
+import { createAccountsView } from './accountsView.js?v=20261215-001';
+import { DemoStorage, isDemoMode, DEMO_FLAG_KEY, DEMO_STATE_KEY } from './demoStorage.js?v=20261215-001';
+import { confirmDialog } from './confirmDialog.js?v=20261215-001';
 
-const APP_VERSION = 'v20261214-007';
-const CACHE_VER = '20261214-007';
+const APP_VERSION = 'v20261215-001';
+const CACHE_VER = '20261215-001';
 
 const SUPABASE_URL = 'https://odaxtofsxgzptrmwmpge.supabase.co';           // gleiches Projekt wie Fuel & Flow
 const SUPABASE_ANON_KEY = 'sb_publishable_g6QltrJ_o277vLibdAx8AQ_XY74jXcq'; // publishable Key, Schutz liegt in RLS
@@ -169,7 +170,7 @@ const statements = new StatementsController(sb, toast, handleReportNavigate);
 const chat = new ChatController(sb, toast, () => window.FinPrivacy.filterAccounts(accounts));
 
 let accounts = [];
-const VALID_TABS = new Set(['dash', 'import', 'tx', 'depot', 'assets', 'statements', 'co', 'co2', 'closing', 'accounts']);
+const VALID_TABS = new Set(['dash', 'import', 'invoices', 'tx', 'depot', 'assets', 'statements', 'co', 'co2', 'closing', 'accounts']);
 let currentTab = VALID_TABS.has(location.hash.slice(1)) ? location.hash.slice(1) : 'dash';
 try {
   if (!history.state?.tab) history.replaceState({ tab: currentTab }, '', `#${currentTab}`);
@@ -604,6 +605,7 @@ const NAV_ITEMS = [
   { id: 'dash', label: 'Übersicht', icon: '<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>' },
   { id: 'tx', label: 'Buchungen', icon: '<path d="M4 6h16M4 12h16M4 18h10"/>' },
   { id: 'import', label: 'Import', icon: '<path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/>' },
+  { id: 'invoices', label: 'Rechnungen', icon: '<path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/>' },
   { id: 'depot', label: 'Depot', icon: '<path d="M3 17l6-6 4 4 8-8"/>' },
   { id: 'assets', label: 'Sachwerte', icon: '<path d="M21 16V8a2 2 0 00-1-1.73l-7-4a2 2 0 00-2 0l-7 4A2 2 0 003 8v8a2 2 0 001 1.73l7 4a2 2 0 002 0l7-4A2 2 0 0021 16z"/>' },
   { id: 'statements', label: 'Bilanz & GuV', icon: '<path d="M3 3v18h18"/><path d="M7 14h3v4H7zM12 9h3v9h-3zM17 5h3v13h-3z"/>' },
@@ -613,7 +615,7 @@ const NAV_ITEMS = [
   { id: 'accounts', label: 'Konten', icon: '<path d="M4 19.5A2.5 2.5 0 016.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 014 19.5v-15A2.5 2.5 0 016.5 2z"/>' }
 ];
 const NAV_BY_ID = Object.fromEntries(NAV_ITEMS.map(x => [x.id, x]));
-const NAV_DEFAULT = { order: NAV_ITEMS.map(x => x.id), more: ['statements', 'co', 'co2', 'closing', 'accounts'] };
+const NAV_DEFAULT = { order: NAV_ITEMS.map(x => x.id), more: ['invoices', 'statements', 'co', 'co2', 'closing', 'accounts'] };
 
 function loadNavConfig() {
   try {
@@ -637,7 +639,7 @@ let navConfig = loadNavConfig();
 let openBadgeCount = 0;
 
 const PRIMARY_BOTTOM_TABS = new Set(['dash', 'tx', 'depot']);
-const MORE_SHEET_TABS = ['import', 'statements', 'assets', 'co', 'co2', 'closing', 'accounts'];
+const MORE_SHEET_TABS = ['import', 'invoices', 'statements', 'assets', 'co', 'co2', 'closing', 'accounts'];
 
 function updateHeaderBackBtn() {
   const btn = $('btn-header-back');
@@ -705,6 +707,13 @@ function openCaptureHub() {
       tone: 'text-emerald-400 bg-emerald-500/15 border-emerald-500/30'
     },
     {
+      id: 'invoices',
+      title: 'Eingangsrechnung erfassen (Foto / PDF)',
+      sub: 'Gemini Vision Extraktion, Verbindlichkeit & Ausgleich',
+      icon: '<path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/>',
+      tone: 'text-cyan-300 bg-cyan-500/15 border-cyan-500/30'
+    },
+    {
       id: 'clarify',
       title: 'Klärung 4990 bearbeiten',
       sub: openBadgeCount > 0 ? `${openBadgeCount} offene Buchung${openBadgeCount === 1 ? '' : 'en'} zuordnen` : 'Offene Bankumsätze kategorisieren',
@@ -759,6 +768,8 @@ function openCaptureHub() {
         chat.toggleOpen(true);
       } else if (act === 'import') {
         navigateTo('import');
+      } else if (act === 'invoices') {
+        navigateTo('invoices');
       } else if (act === 'clarify') {
         journal.filterMode = 'unassigned';
         navigateTo('tx');
@@ -1012,7 +1023,7 @@ updateBackToTop();
 function render() {
   updateTabStates();
   updateBackToTop();
-  ({ dash: renderDash, import: renderImport, tx: renderTx, depot: renderDepot, assets: renderAssets, statements: renderStatements, co: renderCo, co2: renderCo2, closing: renderClosing, accounts: renderAccounts })[currentTab]();
+  ({ dash: renderDash, import: renderImport, invoices: renderInvoices, tx: renderTx, depot: renderDepot, assets: renderAssets, statements: renderStatements, co: renderCo, co2: renderCo2, closing: renderClosing, accounts: renderAccounts })[currentTab]();
 }
 
 // ----- Bilanz & GuV -----
@@ -1062,7 +1073,7 @@ async function renderClosing() {
   const root = $('tab-content');
   try {
     if (!closingWizard) {
-      const { ClosingWizardController } = await import('./closingWizard.js?v=20261214-007');
+      const { ClosingWizardController } = await import('./closingWizard.js?v=20261215-001');
       closingWizard = new ClosingWizardController(sb, { toast, esc, eur });
     }
     await closingWizard.init(root);
@@ -1083,6 +1094,20 @@ async function renderDash() {
   }
 }
 
+
+const invoiceView = createInvoiceView({
+  sb, $, esc, eur, CARD, INPUT, BTN, toast, fetchAll, getPaymentAccounts, ledger, refreshOpenBadge,
+  get accounts() { return accounts; }
+});
+async function renderInvoices() {
+  const root = $('tab-content');
+  try {
+    await invoiceView.mount();
+  } catch (e) {
+    console.error('Rechnungen laden fehlgeschlagen', e);
+    root.innerHTML = `<div class="${CARD} text-amber-400 text-sm">Rechnungen laden fehlgeschlagen: ${esc(e.message || e)}</div>`;
+  }
+}
 
 const importView = createImportView({
   sb, $, esc, eur, CARD, INPUT, BTN, toast, fetchAll, getPaymentAccounts, refreshOpenBadge,

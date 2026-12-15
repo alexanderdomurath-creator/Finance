@@ -1,0 +1,587 @@
+// Stash: DOM-freie Eingangsrechnungs-Logik (JSON-Schema, Gemini-Vision-Prompt, Validierung & CSV-Matching-Scoring)
+// Im Browser global `FinInvoices`, in Node per require('./invoices.js').
+(function (root) {
+  'use strict';
+
+  const r2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+
+  // Bekannte Sammelkonten (Fallback, falls keine vollständige Kontenliste übergeben wird)
+  const FALLBACK_SUMMARY_ACCOUNTS = new Set([
+    '1000', '1100', '1200', '1300', '1400', '1500',
+    '2000', '2100',
+    '4100', '4200', '4300', '4400', '4500', '4600', '4700', '4800'
+  ]);
+
+  /**
+   * Strikte JSON-Schema-Definition für Gemini Vision (`responseSchema`).
+   */
+  const INVOICE_GEMINI_SCHEMA = {
+    type: 'OBJECT',
+    properties: {
+      vendor_name: { type: 'STRING', nullable: true },
+      vendor_iban: { type: 'STRING', nullable: true },
+      payment_reference: { type: 'STRING', nullable: true },
+      invoice_number: { type: 'STRING', nullable: true },
+      invoice_date: { type: 'STRING', nullable: true },
+      due_date: { type: 'STRING', nullable: true },
+      total_amount: { type: 'NUMBER', nullable: true },
+      currency: { type: 'STRING' },
+      tax_amount: { type: 'NUMBER', nullable: true },
+      suggested_gl_account: { type: 'STRING', nullable: true },
+      suggested_cost_center: { type: 'STRING', nullable: true },
+      suggested_internal_order: { type: 'STRING', nullable: true },
+      line_items: {
+        type: 'ARRAY',
+        items: {
+          type: 'OBJECT',
+          properties: {
+            description: { type: 'STRING' },
+            quantity: { type: 'NUMBER', nullable: true },
+            unit_price: { type: 'NUMBER', nullable: true },
+            total_price: { type: 'NUMBER', nullable: true }
+          },
+          required: ['description']
+        }
+      },
+      confidence: { type: 'NUMBER' },
+      notes: { type: 'STRING', nullable: true }
+    },
+    required: ['vendor_name', 'total_amount', 'currency', 'line_items', 'confidence']
+  };
+
+  /**
+   * Liefert alle Sammelkonten-IDs (Konten, auf die mindestens ein anderes Konto per parent_id zeigt).
+   */
+  function getSummaryAccountIds(accounts = []) {
+    const sumIds = new Set();
+    for (const a of accounts || []) {
+      if (a && a.parent_id) sumIds.add(String(a.parent_id));
+    }
+    if (sumIds.size === 0) {
+      return new Set(FALLBACK_SUMMARY_ACCOUNTS);
+    }
+    return sumIds;
+  }
+
+  /**
+   * Prüft, ob ein Sachkonto für Eingangsrechnungen direkt bebuchbar ist (1xxx/4xxx, kein Sammelkonto, nicht 4990).
+   */
+  function isBookableInvoiceGlAccount(accountId, accounts = []) {
+    const id = String(accountId || '').trim();
+    if (!/^[14]\d{3}$/.test(id)) return false;
+    if (id === '4990') return false;
+    const sumIds = getSummaryAccountIds(accounts);
+    if (sumIds.has(id) || FALLBACK_SUMMARY_ACCOUNTS.has(id)) return false;
+    if (Array.isArray(accounts) && accounts.length > 0) {
+      const acc = accounts.find((a) => String(a.id) === id);
+      if (!acc || acc.is_active === false) return false;
+    }
+    return true;
+  }
+
+  /**
+   * Ermittelt das bebuchbare Verbindlichkeitskonto (bevorzugt 2120 Sonstige Verbindlichkeiten unter 2100,
+   * niemals ein Sammelkonto).
+   */
+  function resolvePayableAccountId(accounts = []) {
+    const list = Array.isArray(accounts) ? accounts : [];
+    const sumIds = getSummaryAccountIds(list);
+    const active = list.filter((a) => a && a.is_active !== false);
+    const acc2120 = active.find((a) => String(a.id) === '2120' && !sumIds.has('2120'));
+    if (acc2120) return '2120';
+    const acc2100 = active.find((a) => String(a.id) === '2100' && !sumIds.has('2100'));
+    if (acc2100) return '2100';
+    const other21 = active.find((a) => /^21\d{2}$/.test(String(a.id)) && String(a.id) !== '2110' && !sumIds.has(String(a.id)));
+    if (other21) return String(other21.id);
+    return list.length === 0 ? '2120' : '2120';
+  }
+
+  /**
+   * Normalisiert Zahlenwerte aus DE/EN-Strings (z. B. "1.234,56 €" -> 1234.56).
+   */
+  function normalizeNumber(val, { allowZero = false, allowNegative = false } = {}) {
+    if (val === null || val === undefined || val === '') return null;
+    if (typeof val === 'number') {
+      if (!Number.isFinite(val)) return null;
+      if (!allowNegative && val < 0) return null;
+      if (!allowZero && val === 0) return null;
+      return r2(val);
+    }
+    let s = String(val).trim().replace(/[€$£CHF\s\u00A0]/gi, '');
+    if (!s) return null;
+    // Deutsches Format: 1.234,56 -> 1234.56
+    if (/^-?\d{1,3}(\.\d{3})+(,\d+)?$/.test(s)) {
+      s = s.replace(/\./g, '').replace(',', '.');
+    } else if (/^-?\d+,\d+$/.test(s)) {
+      s = s.replace(',', '.');
+    } else if (/^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(s)) {
+      s = s.replace(/,/g, '');
+    }
+    const n = Number(s);
+    if (!Number.isFinite(n)) return null;
+    if (!allowNegative && n < 0) return null;
+    if (!allowZero && n === 0) return null;
+    return r2(n);
+  }
+
+  /**
+   * Normalisiert Datumsstrings (YYYY-MM-DD oder DD.MM.YYYY) auf YYYY-MM-DD.
+   */
+  function normalizeDate(val) {
+    if (!val) return null;
+    const s = String(val).trim();
+    let y, m, d;
+    const iso = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+    const de = s.match(/^(\d{1,2})\.(\d{1,2})\.(\d{2,4})/);
+    if (iso) {
+      y = Number(iso[1]);
+      m = Number(iso[2]);
+      d = Number(iso[3]);
+    } else if (de) {
+      d = Number(de[1]);
+      m = Number(de[2]);
+      y = Number(de[3]);
+      if (y < 100) y += 2000;
+    } else {
+      return null;
+    }
+    if (y < 1990 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31) return null;
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) return null;
+    return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  }
+
+  /**
+   * Normalisiert eine IBAN (Großbuchstaben, ohne Leerzeichen, einfache Strukturprüfung).
+   */
+  function normalizeIban(val) {
+    if (!val) return null;
+    const s = String(val).toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (!/^[A-Z]{2}\d{2}[A-Z0-9]{10,30}$/.test(s)) return null;
+    return s;
+  }
+
+  function cleanStr(val) {
+    if (val === null || val === undefined) return null;
+    const s = String(val).trim();
+    return s ? s : null;
+  }
+
+  /**
+   * Extrahiert alle IBAN-Kandidaten aus einem Freitext (z. B. Verwendungszweck).
+   */
+  function extractIbansFromText(text) {
+    if (!text) return [];
+    const upper = String(text).toUpperCase();
+    const matches = upper.match(/\b[A-Z]{2}\d{2}(?:[A-Z0-9]{11,30}|(?:[ \t][A-Z0-9]{4}){2,7}(?:[ \t][A-Z0-9]{1,4})?)\b/g) || [];
+    return [...new Set(matches.map((m) => m.replace(/\s+/g, '')).filter((m) => /^[A-Z]{2}\d{2}[A-Z0-9]{10,30}$/.test(m)))];
+  }
+
+  /**
+   * Entfernt Markdown-Code-Fences und parst KI-JSON robust.
+   */
+  function extractJsonObject(raw) {
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) return raw;
+    const text = String(raw || '').trim();
+    if (!text) throw new Error('Leere KI-Antwort erhalten.');
+    const noFence = text.replace(/^```(?:json)?\s*/i, '').replace(/```$/i, '').trim();
+    const start = noFence.indexOf('{');
+    const end = noFence.lastIndexOf('}');
+    const slice = (start >= 0 && end > start ? noFence.slice(start, end + 1) : noFence)
+      .replace(/,\s*([}\]])/g, '$1');
+    return JSON.parse(slice);
+  }
+
+  /**
+   * Validiert und normalisiert die Gemini-Vision-Antwort strikt gegen das Rechnungsschema.
+   */
+  function parseAndValidateInvoiceJson(raw, { accounts = [], costObjects = [] } = {}) {
+    const obj = extractJsonObject(raw);
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+      throw new Error('KI-Antwort ist kein gültiges JSON-Objekt.');
+    }
+
+    let suggestedGl = cleanStr(obj.suggested_gl_account);
+    if (suggestedGl) {
+      const m = suggestedGl.match(/\b([14]\d{3})\b/);
+      suggestedGl = m ? m[1] : null;
+      if (suggestedGl && !isBookableInvoiceGlAccount(suggestedGl, accounts)) {
+        suggestedGl = null;
+      }
+    }
+
+    const rawCc = cleanStr(obj.suggested_cost_center);
+    let suggestedCc = rawCc;
+    if (suggestedCc && Array.isArray(costObjects) && costObjects.length > 0) {
+      const ccMatch = costObjects.find((c) =>
+        c.type === 'COST_CENTER' &&
+        (String(c.code).toLowerCase() === suggestedCc.toLowerCase() ||
+         String(c.code).startsWith(suggestedCc) ||
+         String(c.name).toLowerCase() === suggestedCc.toLowerCase())
+      );
+      suggestedCc = ccMatch ? ccMatch.code : suggestedCc;
+    }
+
+    const rawIo = cleanStr(obj.suggested_internal_order);
+    let suggestedIo = rawIo;
+    if (suggestedIo && Array.isArray(costObjects) && costObjects.length > 0) {
+      const ioMatch = costObjects.find((c) =>
+        c.type === 'INTERNAL_ORDER' &&
+        (String(c.code).toLowerCase() === suggestedIo.toLowerCase() ||
+         String(c.name).toLowerCase() === suggestedIo.toLowerCase())
+      );
+      suggestedIo = ioMatch ? ioMatch.code : suggestedIo;
+    }
+
+    const rawItems = Array.isArray(obj.line_items) ? obj.line_items : [];
+    const lineItems = rawItems
+      .filter((it) => it && typeof it === 'object')
+      .map((it) => ({
+        description: cleanStr(it.description) || 'Position',
+        quantity: normalizeNumber(it.quantity, { allowZero: true, allowNegative: false }),
+        unit_price: normalizeNumber(it.unit_price, { allowZero: true, allowNegative: true }),
+        total_price: normalizeNumber(it.total_price, { allowZero: true, allowNegative: true })
+      }))
+      .slice(0, 100);
+
+    const confRaw = Number(obj.confidence);
+    const confidence = Number.isFinite(confRaw)
+      ? Math.max(0, Math.min(1, Math.round(confRaw * 1000) / 1000))
+      : 0.5;
+
+    const currencyRaw = cleanStr(obj.currency);
+    const currency = currencyRaw ? currencyRaw.toUpperCase().slice(0, 8) : 'EUR';
+
+    return {
+      vendor_name: cleanStr(obj.vendor_name),
+      vendor_iban: normalizeIban(obj.vendor_iban),
+      payment_reference: cleanStr(obj.payment_reference),
+      invoice_number: cleanStr(obj.invoice_number),
+      invoice_date: normalizeDate(obj.invoice_date),
+      due_date: normalizeDate(obj.due_date),
+      total_amount: normalizeNumber(obj.total_amount, { allowZero: false, allowNegative: false }),
+      currency,
+      tax_amount: normalizeNumber(obj.tax_amount, { allowZero: true, allowNegative: false }),
+      suggested_gl_account: suggestedGl,
+      suggested_cost_center: suggestedCc,
+      suggested_internal_order: suggestedIo,
+      line_items: lineItems,
+      confidence,
+      notes: cleanStr(obj.notes)
+    };
+  }
+
+  /**
+   * Wählt bei großen PDFs die relevantesten Seiten (erste Seiten + letzte Seiten mit Gesamtsumme).
+   */
+  function selectPdfPagesForVision(totalPages, maxPages = 8) {
+    const total = Math.max(0, Math.trunc(Number(totalPages) || 0));
+    const limit = Math.max(2, Math.trunc(Number(maxPages) || 8));
+    if (total <= limit) {
+      return {
+        pages: Array.from({ length: total }, (_, i) => i + 1),
+        truncated: false,
+        totalPages: total
+      };
+    }
+    const tailCount = 2;
+    const headCount = limit - tailCount;
+    const pages = [];
+    for (let i = 1; i <= headCount; i++) pages.push(i);
+    for (let i = total - tailCount + 1; i <= total; i++) pages.push(i);
+    return {
+      pages,
+      truncated: true,
+      totalPages: total
+    };
+  }
+
+  /**
+   * Erstellt den multimodalen Gemini-Vision-Prompt inklusive zulässiger Sachkonten & Kostenstellen.
+   */
+  function buildInvoiceExtractionPrompt({ accounts = [], costObjects = [], pageInfo = null } = {}) {
+    const sumIds = getSummaryAccountIds(accounts);
+    const glList = (accounts || [])
+      .filter((a) => a && a.is_active !== false && /^[14]\d{3}$/.test(String(a.id)) && String(a.id) !== '4990' && !sumIds.has(String(a.id)) && !FALLBACK_SUMMARY_ACCOUNTS.has(String(a.id)))
+      .map((a) => `${a.id} (${a.name})`)
+      .slice(0, 60);
+    const ccList = (costObjects || [])
+      .filter((c) => c && c.type === 'COST_CENTER' && c.status !== 'CLOSED')
+      .map((c) => `${c.code} (${c.name})`);
+    const ioList = (costObjects || [])
+      .filter((c) => c && c.type === 'INTERNAL_ORDER' && c.status !== 'CLOSED')
+      .map((c) => `${c.code} (${c.name})`);
+
+    const lines = [
+      'Analysiere die angehängte Eingangsrechnung (Foto oder mehrseitiges PDF) und extrahiere alle Rechnungsdaten als valides JSON gemäß Schema.',
+      'Regeln:',
+      '- Beträge als positive Zahlen mit Punkt als Dezimaltrennzeichen (z. B. 1234.56). Bei mehrseitigen Rechnungen den finalen Gesamtbetrag (Brutto) verwenden.',
+      '- Datumsangaben strikt im Format YYYY-MM-DD (oder null).',
+      '- vendor_iban ohne Leerzeichen (Großbuchstaben), falls erkennbar.',
+      '- suggested_gl_account MUSS ein bebuchbares Einzelkonto (1xxx/4xxx) sein, NIEMALS ein Sammelkonto (wie 1000, 1100, 1300, 1400, 4300, 4400, 4500, 4600, 4700).',
+      '- Prüfe bei mehreren Seiten in notes kurz die Summenkonsistenz (z. B. ob Positionssumme zum Gesamtbetrag passt).'
+    ];
+    if (pageInfo && pageInfo.truncated) {
+      lines.push(`- Hinweis: Das Dokument hat ${pageInfo.totalPages} Seiten; übergeben wurden die priorisierten Seiten ${pageInfo.pages.join(', ')}.`);
+    }
+    if (glList.length) lines.push(`Zulässige Sachkonten: ${glList.join(', ')}`);
+    if (ccList.length) lines.push(`Verfügbare Kostenstellen: ${ccList.join(', ')}`);
+    if (ioList.length) lines.push(`Aktive Innenaufträge: ${ioList.join(', ')}`);
+    return lines.join('\n');
+  }
+
+  /**
+   * Baut den Request-Body für Gemini `generateContent` mit `responseSchema` und `inlineData`.
+   */
+  function buildGeminiInvoiceRequest({ images = [], accounts = [], costObjects = [], pageInfo = null } = {}) {
+    const prompt = buildInvoiceExtractionPrompt({ accounts, costObjects, pageInfo });
+    const parts = [{ text: prompt }];
+    for (const img of images) {
+      if (!img || !img.base64Data) continue;
+      parts.push({
+        inlineData: {
+          mimeType: img.mimeType || 'image/jpeg',
+          data: img.base64Data
+        }
+      });
+    }
+    return {
+      contents: [{ parts }],
+      generationConfig: {
+        temperature: 0.1,
+        responseMimeType: 'application/json',
+        responseSchema: INVOICE_GEMINI_SCHEMA
+      }
+    };
+  }
+
+  // ---------- Score-basiertes CSV-Matching gegen offene Rechnungen ----------
+
+  function dateDiffDays(fromIso, toIso) {
+    const t1 = Date.parse(String(fromIso || '') + 'T00:00:00Z');
+    const t2 = Date.parse(String(toIso || '') + 'T00:00:00Z');
+    if (!Number.isFinite(t1) || !Number.isFinite(t2)) return null;
+    return Math.round((t2 - t1) / 86400000);
+  }
+
+  function normText(s) {
+    return String(s || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function normToken(s) {
+    return String(s || '')
+      .toLowerCase()
+      .replace(/[\s\-_./]/g, '');
+  }
+
+  function hasVendorNameMatch(vendorName, counterparty, purpose) {
+    const vNorm = normText(vendorName);
+    if (!vNorm || vNorm.length < 3) return false;
+    const hay = `${normText(counterparty)} ${normText(purpose)}`.trim();
+    if (!hay) return false;
+    if (hay.includes(vNorm)) return true;
+    const legalStopwords = new Set(['gmbh', 'ag', 'kg', 'ohg', 'ug', 'inc', 'ltd', 'llc', 'co', 'e', 'v', 'mbh', 'se', 'sarl', 'bv', 'und', 'der', 'die', 'das']);
+    const tokens = vNorm.split(' ').filter((t) => t.length >= 3 && !legalStopwords.has(t));
+    if (!tokens.length) return false;
+    const hits = tokens.filter((t) => hay.includes(t));
+    return hits.length >= 1 && (tokens.length === 1 || hits.length >= Math.min(2, tokens.length) || tokens[0].length >= 5 && hits.includes(tokens[0]));
+  }
+
+  /**
+   * Bewertet eine CSV-Umsatzzeile gegen eine offene Rechnung (0..100 Punkte).
+   */
+  function scoreInvoiceMatch(csvRow, invoice) {
+    const openAmount = r2(Number(invoice?.open_amount ?? invoice?.total_amount ?? 0));
+    const csvAmount = Number(csvRow?.amount ?? 0);
+    const absAmt = r2(Math.abs(csvAmount));
+    const reasons = [];
+
+    // 1. Betrag (max. 45 Punkte)
+    let amountScore = 0;
+    let isPartial = false;
+    let remainingAfter = null;
+    if (openAmount > 0 && csvAmount < 0) {
+      const diff = Math.abs(absAmt - openAmount);
+      if (diff <= 0.01) {
+        amountScore = 45;
+        reasons.push(`Betrag exakt (${absAmt.toFixed(2)} €)`);
+      } else if (absAmt > 0 && absAmt < openAmount - 0.01) {
+        amountScore = 30;
+        isPartial = true;
+        remainingAfter = r2(openAmount - absAmt);
+        reasons.push(`Teilzahlung (${absAmt.toFixed(2)} € von ${openAmount.toFixed(2)} €, Rest ${remainingAfter.toFixed(2)} €)`);
+      } else if (diff <= 2.0 || (openAmount > 0 && diff / openAmount <= 0.02)) {
+        amountScore = 10;
+        reasons.push(`Leichte Betragsabweichung (${diff.toFixed(2)} €)`);
+      }
+    }
+
+    // 2. IBAN / Referenz (max. 35 Punkte)
+    let ibanScore = 0;
+    let refScore = 0;
+    const invIban = normalizeIban(invoice?.vendor_iban);
+    const rowIbans = new Set([
+      ...(csvRow?.counterpartyIban ? [normalizeIban(csvRow.counterpartyIban)] : []),
+      ...extractIbansFromText(csvRow?.rawPurpose || ''),
+      ...extractIbansFromText(csvRow?.purpose || '')
+    ].filter(Boolean));
+
+    if (invIban && rowIbans.has(invIban)) {
+      ibanScore = 20;
+      reasons.push('IBAN stimmt überein');
+    }
+
+    const hayCompact = normToken(`${csvRow?.purpose || ''} ${csvRow?.rawPurpose || ''} ${csvRow?.counterparty || ''}`);
+    const invNum = normToken(invoice?.invoice_number);
+    const payRef = normToken(invoice?.payment_reference);
+    const refMatched =
+      (invNum.length >= 3 && hayCompact.includes(invNum)) ||
+      (payRef.length >= 3 && hayCompact.includes(payRef));
+
+    if (refMatched) {
+      refScore = 15;
+      reasons.push('Rechnungs-/Zahlungsreferenz erkannt');
+    } else if (ibanScore === 0 && hasVendorNameMatch(invoice?.vendor_name, csvRow?.counterparty, csvRow?.purpose)) {
+      refScore = 5;
+      reasons.push('Lieferantenname erkannt');
+    }
+
+    // 3. Datum (max. 20 Punkte)
+    let dateScore = 0;
+    const postingDate = csvRow?.postingDate || csvRow?.docDate || null;
+    if (postingDate) {
+      if (invoice?.due_date) {
+        const d = dateDiffDays(invoice.due_date, postingDate);
+        if (d !== null) {
+          if (d >= -7 && d <= 30) {
+            dateScore = 20;
+            reasons.push('Datum im Fälligkeitsfenster');
+          } else if (d >= -14 && d <= 60) {
+            dateScore = 12;
+            reasons.push('Datum nah an Fälligkeit');
+          } else if (Math.abs(d) <= 120) {
+            dateScore = 4;
+          }
+        }
+      } else if (invoice?.invoice_date) {
+        const d = dateDiffDays(invoice.invoice_date, postingDate);
+        if (d !== null) {
+          if (d >= 0 && d <= 30) {
+            dateScore = 20;
+            reasons.push('Datum innerhalb 30 T. nach Rechnungsdatum');
+          } else if (d >= 0 && d <= 60) {
+            dateScore = 12;
+            reasons.push('Datum innerhalb 60 T. nach Rechnungsdatum');
+          } else if (Math.abs(d) <= 120) {
+            dateScore = 4;
+          }
+        }
+      }
+    }
+
+    const total = amountScore + ibanScore + refScore + dateScore;
+    return {
+      invoice,
+      score: total,
+      breakdown: {
+        amount: amountScore,
+        iban: ibanScore,
+        reference: refScore,
+        date: dateScore
+      },
+      isPartial,
+      remainingAfter,
+      reasons
+    };
+  }
+
+  /**
+   * Bewertet eine CSV-Zeile gegen alle offenen Rechnungen und klassifiziert nach Schwellenwerten:
+   * - strong: Score >= 75 und Vorsprung >= 15 Punkte vor Zweitplatziertem (vorausgewählt)
+   * - possible: 50 <= Score < 75 oder Abstand < 15 Punkte (mehrdeutig, nicht vorausgewählt)
+   * - none: Score < 50
+   */
+  function matchCsvRowToInvoices(csvRow, openInvoices = []) {
+    const candidates = (openInvoices || [])
+      .filter((inv) => inv && ['open', 'partially_cleared'].includes(inv.clearing_status) && Number(inv.open_amount) > 0.005)
+      .map((inv) => scoreInvoiceMatch(csvRow, inv))
+      .filter((c) => c.score > 0 && c.breakdown.amount > 0)
+      .sort((a, b) => b.score - a.score);
+
+    const best = candidates[0] || null;
+    const second = candidates[1] || null;
+    if (!best || best.score < 50) {
+      return {
+        tier: 'none',
+        preselect: false,
+        ambiguous: false,
+        best,
+        second,
+        candidates
+      };
+    }
+
+    const lead = second ? best.score - second.score : Infinity;
+    if (best.score >= 75 && lead >= 15) {
+      return {
+        tier: 'strong',
+        preselect: true,
+        ambiguous: false,
+        best,
+        second,
+        candidates
+      };
+    }
+
+    return {
+      tier: 'possible',
+      preselect: false,
+      ambiguous: best.score >= 75 && lead < 15,
+      best,
+      second,
+      candidates
+    };
+  }
+
+  /**
+   * Ordnet alle CSV-Vorschauzeilen gegen offene Rechnungen zu (ohne automatische Buchung).
+   */
+  function matchCsvRowsToInvoices(csvRows = [], openInvoices = []) {
+    return (csvRows || []).map((row, idx) => ({
+      rowIndex: idx,
+      row,
+      ...matchCsvRowToInvoices(row, openInvoices)
+    }));
+  }
+
+  const api = {
+    INVOICE_GEMINI_SCHEMA,
+    FALLBACK_SUMMARY_ACCOUNTS,
+    getSummaryAccountIds,
+    isBookableInvoiceGlAccount,
+    resolvePayableAccountId,
+    normalizeNumber,
+    normalizeDate,
+    normalizeIban,
+    extractIbansFromText,
+    parseAndValidateInvoiceJson,
+    selectPdfPagesForVision,
+    buildInvoiceExtractionPrompt,
+    buildGeminiInvoiceRequest,
+    scoreInvoiceMatch,
+    matchCsvRowToInvoices,
+    matchCsvRowsToInvoices
+  };
+
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = api;
+  } else {
+    root.FinInvoices = api;
+  }
+})(typeof globalThis !== 'undefined' ? globalThis : window);

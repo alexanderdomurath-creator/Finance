@@ -1,5 +1,5 @@
 // importView.js – CSV-Import-Tab, SAP-PDF-Gehaltsimport & Live-Verbuchungsmonitor für Stash
-import { createPayslipView } from './payslipView.js?v=20261214-007';
+import { createPayslipView } from './payslipView.js?v=20261215-001';
 
 export function createImportView(ctx) {
   const { sb, $, esc, eur, CARD, INPUT, BTN, toast, fetchAll, getPaymentAccounts, refreshOpenBadge, importer, ledger, diag, BANK_PROFILES, onImportDoneTx, openDocumentInJournal } = ctx;
@@ -487,6 +487,7 @@ async function handlePreviewFile(file) {
         ${prev.rows.length > 150 ? `<p class="text-xs text-zinc-500">Vorschau zeigt die ersten 150 von ${prev.rows.length} Umsätzen – beim Import werden alle verarbeitet.</p>` : ''}
 
         <div id="imp-dedupe-box"></div>
+        <div id="imp-invoice-match-box"></div>
 
         <!-- Aktionsleiste -->
         <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
@@ -505,6 +506,7 @@ async function handlePreviewFile(file) {
 
     $('imp-go').onclick = runImport;
     refreshPreviewDuplicates(prev.rows, bankAccountId);
+    refreshPreviewInvoiceMatches(prev.rows);
   } catch (e) {
     pendingImport = null;
     out.innerHTML = `<div class="${CARD} border-amber-500/40 text-amber-300 text-sm">${esc(e.message || e)}</div>`;
@@ -605,8 +607,93 @@ async function refreshPreviewDuplicates(rows, bankAccountId) {
   }
 }
 
+async function refreshPreviewInvoiceMatches(rows) {
+  const box = $('imp-invoice-match-box');
+  if (!box || !rows?.length || !window.FinInvoices) return;
+  try {
+    const { data: openInvs, error } = await sb
+      .from('fin_invoices')
+      .select('*')
+      .in('clearing_status', ['open', 'partially_cleared'])
+      .order('due_date', { ascending: true });
+    if (error) {
+      if (/fin_invoices|does not exist|42P01|PGRST205/i.test(String(error.message || ''))) return;
+      throw error;
+    }
+    const openInvoices = openInvs || [];
+    if (!openInvoices.length) {
+      box.innerHTML = '';
+      return;
+    }
+
+    const matches = window.FinInvoices.matchCsvRowsToInvoices(rows, openInvoices);
+    const hits = matches.filter((m) => m.tier === 'strong' || m.tier === 'possible');
+    if (pendingImport) {
+      pendingImport.openInvoices = openInvoices;
+      pendingImport.invoiceMatchByIdx = new Map(matches.map((m) => [m.rowIndex, m]));
+    }
+    if (!hits.length) {
+      box.innerHTML = '';
+      return;
+    }
+
+    const strongCount = hits.filter((h) => h.tier === 'strong').length;
+    const possibleCount = hits.filter((h) => h.tier === 'possible').length;
+
+    box.innerHTML = `
+      <div class="rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-3 space-y-2.5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="text-xs text-emerald-200">
+            <b>Offene Rechnungen erkannt:</b> ${strongCount} starker Vorschlag · ${possibleCount} möglicher/mehrdeutiger Treffer
+          </div>
+          <span class="text-[11px] text-zinc-400">Nur angehakte Zeilen werden beim Import direkt gegen Verbindlichkeit ausgeglichen</span>
+        </div>
+        <div class="space-y-2 max-h-64 overflow-auto">
+          ${hits.map((m) => {
+            const tx = m.row;
+            const b = m.best;
+            const bd = b.breakdown;
+            const isStrong = m.tier === 'strong';
+            const tierBadge = isStrong
+              ? `<span class="px-2 py-0.5 rounded-full text-[11px] bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">★ Starker Vorschlag (${b.score}/100)</span>`
+              : `<span class="px-2 py-0.5 rounded-full text-[11px] bg-amber-500/20 text-amber-300 border border-amber-500/40">⚠ ${m.ambiguous ? 'Mehrdeutig' : 'Möglicher Treffer'} (${b.score}/100)</span>`;
+            return `
+              <div class="rounded-lg border ${isStrong ? 'border-emerald-500/30 bg-zinc-950/80' : 'border-amber-500/30 bg-zinc-950/80'} p-2.5 space-y-1.5 text-xs">
+                <div class="flex flex-wrap items-start justify-between gap-2">
+                  <label class="flex items-start gap-2 cursor-pointer min-w-0">
+                    <input type="checkbox" class="imp-inv-confirm mt-0.5 rounded border-emerald-500/50 bg-zinc-950 text-emerald-500" data-idx="${m.rowIndex}" ${isStrong ? 'checked' : ''}>
+                    <span class="min-w-0">
+                      <span class="block font-medium text-zinc-100 truncate">CSV: ${esc(tx.postingDate)} · ${esc(tx.counterparty || 'Umsatz')} · ${eur(tx.amount)}</span>
+                      <span class="block text-[11px] text-zinc-400 truncate">${esc((tx.purpose || '').slice(0, 90))}</span>
+                    </span>
+                  </label>
+                  ${tierBadge}
+                </div>
+                <div class="flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-400 pl-6">
+                  <span class="px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800">Betrag ${bd.amount}/45</span>
+                  <span class="px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800">IBAN ${bd.iban}/20</span>
+                  <span class="px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800">Ref ${bd.reference}/15</span>
+                  <span class="px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800">Datum ${bd.date}/20</span>
+                  <span class="text-zinc-500">${esc(b.reasons.join(' · '))}</span>
+                </div>
+                <div class="pl-6">
+                  <select class="imp-inv-select ${INPUT} w-full py-1 px-2 text-xs text-zinc-200" data-idx="${m.rowIndex}">
+                    ${openInvoices.map((inv) => `<option value="${esc(inv.id)}" ${inv.id === b.invoice.id ? 'selected' : ''}>${esc(inv.vendor_name)}${inv.invoice_number ? ` · #${esc(inv.invoice_number)}` : ''} · Offen ${eur(inv.open_amount)}${inv.due_date ? ` (fällig ${inv.due_date})` : ''}</option>`).join('')}
+                  </select>
+                </div>
+              </div>`;
+          }).join('')}
+        </div>
+      </div>`;
+  } catch (e) {
+    console.warn('Rechnungs-Matching übersprungen:', e);
+  }
+}
+
 function outcomeBadgeHtml(item) {
   switch (item.outcome) {
+    case 'cleared_invoice':
+      return `<span class="px-2 py-0.5 rounded text-[11px] bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 shrink-0">✓ Rechnung ${esc(item.targetAccount)}</span>`;
     case 'cleared_ember':
       return `<span class="px-2 py-0.5 rounded text-[11px] bg-sky-500/15 text-sky-300 border border-sky-500/30 shrink-0">⚡ Bon 1900</span>${item.emberCoOpen ? ` <span class="px-2 py-0.5 rounded text-[11px] bg-amber-500/15 text-amber-300 border border-amber-500/30 shrink-0">Kontierung offen</span>` : ''}`;
     case 'booked_rule':
@@ -634,6 +721,25 @@ async function runImport() {
       if (r.postingDate && r.postingDate < minDate) skipIndices.add(idx);
     });
   }
+  const invoiceMatches = new Map();
+  if (pendingImport?.openInvoices?.length) {
+    document.querySelectorAll('#imp-invoice-match-box .imp-inv-confirm:checked').forEach((chk) => {
+      const idx = Number(chk.dataset.idx);
+      const sel = document.querySelector(`#imp-invoice-match-box .imp-inv-select[data-idx="${idx}"]`);
+      const invId = sel?.value;
+      const inv = pendingImport.openInvoices.find((i) => i.id === invId);
+      const matchEntry = pendingImport.invoiceMatchByIdx?.get(idx);
+      const cand = matchEntry?.candidates?.find((c) => c.invoice.id === invId) || matchEntry?.best;
+      if (inv) {
+        invoiceMatches.set(idx, {
+          invoice: inv,
+          score: cand?.score ?? null,
+          breakdown: cand?.breakdown ?? null
+        });
+      }
+    });
+  }
+
   const total = p.preview.rows.length;
   const startedAt = performance.now();
   const recentItems = [];
@@ -807,6 +913,7 @@ async function runImport() {
       previewData: p.preview,
       skipIndices,
       previewDedupeDone: Boolean(p.dedupeDone),
+      invoiceMatches,
       signal: abortCtrl.signal,
       onProgress: (ev) => {
         if ((ev.phase === 'dedupe' || ev.phase === 'ember' || ev.phase === 'retry') && ev.message && $('prog-current')) {

@@ -15,7 +15,10 @@ const DATE_COLUMNS = [
   'valid_to',
   'activity_date',
   'price_date',
-  'event_date'
+  'event_date',
+  'invoice_date',
+  'due_date',
+  'clearing_date'
 ];
 
 export const ALL_DEMO_TABLES = [
@@ -35,7 +38,9 @@ export const ALL_DEMO_TABLES = [
   'timeline_visits',
   'fin_depot_events',
   'fin_instruments',
-  'fin_prices'
+  'fin_prices',
+  'fin_invoices',
+  'fin_invoice_clearings'
 ];
 
 export function isDemoMode(loc = globalThis.location, sess = globalThis.sessionStorage) {

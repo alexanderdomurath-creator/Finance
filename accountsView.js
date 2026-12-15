@@ -1,7 +1,7 @@
 // accountsView.js – Depot- & Kontenrahmen-Tab für Stash
-import { showDrilldown } from './drilldown.js?v=20261214-007';
-import { AI_DEFAULTS, getAiConfig } from './aiSuggest.js?v=20261214-007';
-import { saveTimelineSyncKeyToProfile, saveAiConfigToProfile, isProfileSyncAvailable, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile, isAvatarSyncAvailable } from './profile.js?v=20261214-007';
+import { showDrilldown } from './drilldown.js?v=20261215-001';
+import { AI_DEFAULTS, getAiConfig } from './aiSuggest.js?v=20261215-001';
+import { saveTimelineSyncKeyToProfile, saveAiConfigToProfile, isProfileSyncAvailable, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile, isAvatarSyncAvailable } from './profile.js?v=20261215-001';
 
 export function createAccountsView(ctx) {
   const { sb, $, esc, eur, CARD, INPUT, BTN, toast, fetchAll, loadAccounts, openDocumentInJournal } = ctx;
@@ -67,6 +67,7 @@ const KOSTENARTEN = [
   { id: '1520', name: 'Elektronik & Geräte', parent: '1500', cls: 'asset' },
   { id: '1530', name: 'Möbel & Einrichtung', parent: '1500', cls: 'asset' },
   { id: '1590', name: 'Sonstige Sachanlagen', parent: '1500', cls: 'asset' },
+  { id: '2120', name: 'Sonstige Verbindlichkeiten', parent: '2100', cls: 'liability' },
   { id: '4600', name: 'Persönliches & Familie', parent: null },
   { id: '4700', name: 'Versicherungen', parent: null },
   { id: '4800', name: 'Abschreibungen', parent: null },
