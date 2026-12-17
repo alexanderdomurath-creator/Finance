@@ -699,6 +699,13 @@ export class DemoStorage {
   }
 
   _rpcPostDocument(p) {
+    const src = String((p && p.p_source) || '');
+    const rawHash = String((p && p.p_raw_hash) || '');
+    if (src === 'ember_consumption' || src === 'ember_household' || src === 'ember_waste_551'
+      || rawHash.startsWith('ember_cons:') || rawHash.startsWith('ember_hh:') || rawHash.startsWith('ember_w551:')) {
+      console.warn('Stash DemoStorage: Eingehender Verbrauchsbeleg aus ember ignoriert/abgelehnt:', src || rawHash);
+      return { data: null, error: { code: 'EMBER_CONSUMPTION_BLOCKED', message: 'Verbrauchsbelege aus ember werden in Stash nicht aufwandsrelevant verbucht.' } };
+    }
     const docs = this.getTable('fin_documents');
     const itemsTable = this.getTable('fin_document_items');
     const items = Array.isArray(p.p_items) ? p.p_items : [];
