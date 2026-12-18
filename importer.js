@@ -1,5 +1,5 @@
-﻿// importer.js – CSV-Parser & Hauptbuch-Belegbuchung
-import { callWithRetry } from './ledger.js?v=20261218-005';
+// importer.js – CSV-Parser & Hauptbuch-Belegbuchung
+import { callWithRetry } from './ledger.js?v=20261218-006';
 
 export const BANK_PROFILES = {
   dkb_giro: {
@@ -353,6 +353,7 @@ export class BankImporter {
               bankAmount: tx.amount,
               postingDate: tx.postingDate,
               rawHash,
+              dmsRef: matchedReceipt.dms_ref || null,
               onRetry: notifyRetry
             });
             stats.clearedEmber++;
@@ -565,13 +566,13 @@ export class BankImporter {
       const { data, error } = await callWithRetry(
         () => this.sb
           .from('fin_documents')
-          .select('id, doc_date, total_amount, fin_merchants(name), fin_document_items(id, account_id, cost_object_id)')
+          .select('id, doc_date, total_amount, dms_ref, fin_merchants(name), fin_document_items(id, account_id, cost_object_id)')
           .eq('source', 'ember_receipt')
           .eq('status', 'open')
           .limit(2000),
         { timeoutMs: 25000, retries: 2, label: 'Offene Ember-Bons laden', onRetry }
       );
-      if (error && /cost_object_id/.test(error.message || '')) {
+      if (error && /(cost_object_id|dms_ref)/.test(error.message || '')) {
         const fallback = await callWithRetry(
           () => this.sb
             .from('fin_documents')

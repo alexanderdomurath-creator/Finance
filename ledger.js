@@ -680,6 +680,7 @@ export class LedgerService {
     bankAmount,
     postingDate,
     rawHash,
+    dmsRef = null,
     onRetry = null
   }) {
     const items = [
@@ -715,6 +716,10 @@ export class LedgerService {
       () => this.sb.from('fin_documents').update({ status: 'cleared' }).eq('id', emberDocId),
       { timeoutMs: 12000, retries: 1, label: 'Ember-Bon Status setzen', onRetry }
     );
+
+    if (dmsRef && typeof dmsRef === 'object' && clearingDocId) {
+      await this.updateDocumentDmsRef(clearingDocId, dmsRef).catch(() => {});
+    }
 
     return clearingDocId;
   }

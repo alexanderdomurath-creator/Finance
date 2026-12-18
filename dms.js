@@ -149,23 +149,47 @@ export async function fetchDmsBlobUrl(sb, dmsRef) {
   if (!isOnline()) throw new Error('Offline – Originalbeleg kann nicht abgerufen werden.');
 
   let blob;
+  let signedUrl = '';
   if (ref.provider === 'custom' && ref.url) {
     const cfg = getDmsConfig();
     const headers = {};
     if (cfg.token) headers.Authorization = `Bearer ${cfg.token}`;
     const res = await fetch(ref.url, { headers });
+    if (res.status === 404) throw new Error('Originalbeleg wurde im externen DMS nicht gefunden (evtl. gelöscht).');
     if (!res.ok) throw new Error(`Abruf fehlgeschlagen (HTTP ${res.status})`);
     blob = await res.blob();
   } else {
     if (!sb) throw new Error('Supabase-Client nicht verfügbar.');
-    const { data, error } = await sb.storage.from(ref.bucket || DMS_BUCKET).download(ref.path);
-    if (error) throw new Error(error.message || 'DMS-Abruf fehlgeschlagen.');
-    blob = data;
+    const bucket = ref.bucket || DMS_BUCKET;
+    const { data, error } = await sb.storage.from(bucket).download(ref.path);
+    if (error) {
+      const msg = String(error.message || error.error || '');
+      const isMissing = error.statusCode === '404' || error.status === 404 || /not\s*found|object not found|no such/i.test(msg);
+      if (isMissing) {
+        throw new Error('Originalbeleg wurde im Storage nicht gefunden (evtl. gelöscht oder noch nicht synchronisiert).');
+      }
+      // Fallback über kurzlebige Signed URL (60 s TTL)
+      const signed = await sb.storage.from(bucket).createSignedUrl(ref.path, 60).catch(() => null);
+      if (signed?.data?.signedUrl) {
+        signedUrl = signed.data.signedUrl;
+        const res = await fetch(signedUrl);
+        if (res.status === 404) {
+          throw new Error('Originalbeleg wurde im Storage nicht gefunden (evtl. gelöscht oder noch nicht synchronisiert).');
+        }
+        if (!res.ok) throw new Error(`DMS-Abruf fehlgeschlagen (HTTP ${res.status}).`);
+        blob = await res.blob();
+      } else {
+        throw new Error(msg || 'DMS-Abruf fehlgeschlagen.');
+      }
+    } else {
+      blob = data;
+    }
   }
 
   const blobUrl = URL.createObjectURL(blob);
   return {
     blobUrl,
+    signedUrl,
     mimeType: ref.mimeType || blob.type || 'application/octet-stream',
     fileName: ref.fileName || 'Originalbeleg',
     revoke: () => { try { URL.revokeObjectURL(blobUrl); } catch {} }
@@ -203,6 +227,69 @@ function ensurePreviewModal() {
   return el;
 }
 
+function attachImageZoomPan(bodyEl) {
+  const stage = bodyEl.querySelector('#stash-dms-img-stage');
+  const img = bodyEl.querySelector('#stash-dms-img');
+  const pctEl = bodyEl.querySelector('#stash-dms-zoom-pct');
+  const btnIn = bodyEl.querySelector('#stash-dms-zoom-in');
+  const btnOut = bodyEl.querySelector('#stash-dms-zoom-out');
+  const btnReset = bodyEl.querySelector('#stash-dms-zoom-reset');
+  if (!stage || !img) return;
+
+  let scale = 1;
+  let tx = 0;
+  let ty = 0;
+  let dragging = false;
+  let startX = 0;
+  let startY = 0;
+
+  const apply = () => {
+    img.style.transform = `translate(${tx}px, ${ty}px) scale(${scale})`;
+    if (pctEl) pctEl.textContent = `${Math.round(scale * 100)}%`;
+    stage.style.cursor = scale > 1 ? (dragging ? 'grabbing' : 'grab') : 'zoom-in';
+  };
+  const setScale = (next) => {
+    scale = Math.min(5, Math.max(0.5, Math.round(next * 100) / 100));
+    if (scale <= 1) { tx = 0; ty = 0; }
+    apply();
+  };
+
+  btnIn?.addEventListener('click', () => setScale(scale + 0.25));
+  btnOut?.addEventListener('click', () => setScale(scale - 0.25));
+  btnReset?.addEventListener('click', () => { scale = 1; tx = 0; ty = 0; apply(); });
+  stage.addEventListener('dblclick', () => {
+    if (scale > 1.05) { scale = 1; tx = 0; ty = 0; apply(); }
+    else setScale(2);
+  });
+  stage.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const delta = e.deltaY < 0 ? 0.2 : -0.2;
+    setScale(scale + delta);
+  }, { passive: false });
+  stage.addEventListener('pointerdown', (e) => {
+    if (scale <= 1) return;
+    dragging = true;
+    startX = e.clientX - tx;
+    startY = e.clientY - ty;
+    stage.setPointerCapture?.(e.pointerId);
+    apply();
+  });
+  stage.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    tx = e.clientX - startX;
+    ty = e.clientY - startY;
+    apply();
+  });
+  const stopDrag = () => {
+    if (!dragging) return;
+    dragging = false;
+    apply();
+  };
+  stage.addEventListener('pointerup', stopDrag);
+  stage.addEventListener('pointercancel', stopDrag);
+  apply();
+}
+
 export async function openDmsPreviewModal(dmsRef, { sb, title = '' } = {}) {
   const ref = normalizeDmsRef(dmsRef);
   if (!ref) return;
@@ -224,11 +311,28 @@ export async function openDmsPreviewModal(dmsRef, { sb, title = '' } = {}) {
     const loaded = await fetchDmsBlobUrl(sb, ref);
     activeRevoke = loaded.revoke;
     const isPdf = loaded.mimeType === 'application/pdf' || /\.pdf$/i.test(loaded.fileName);
-    bodyEl.innerHTML = isPdf
-      ? `<iframe src="${esc(loaded.blobUrl)}" class="w-full h-[65vh] rounded-xl bg-zinc-950 border border-zinc-800" title="${esc(loaded.fileName)}"></iframe>`
-      : `<div class="flex justify-center bg-zinc-950 border border-zinc-800 rounded-xl p-2"><img src="${esc(loaded.blobUrl)}" alt="${esc(loaded.fileName)}" class="max-w-full max-h-[65vh] object-contain rounded-lg" /></div>`;
+    if (isPdf) {
+      bodyEl.innerHTML = `<iframe src="${esc(loaded.blobUrl)}" class="w-full h-[65vh] rounded-xl bg-zinc-950 border border-zinc-800" title="${esc(loaded.fileName)}"></iframe>`;
+    } else {
+      bodyEl.innerHTML = `
+        <div class="flex items-center justify-between gap-2 mb-2 text-xs">
+          <span class="text-zinc-400">Mausrad / Doppelklick zum Zoomen, ziehen zum Verschieben</span>
+          <div class="inline-flex items-center gap-1 bg-zinc-950 border border-zinc-800 rounded-lg p-0.5">
+            <button type="button" id="stash-dms-zoom-out" class="px-2 py-0.5 rounded hover:bg-zinc-800 text-zinc-200 font-semibold" title="Verkleinern">−</button>
+            <span id="stash-dms-zoom-pct" class="px-1.5 text-[11px] text-zinc-300 tabular-nums min-w-[3.2rem] text-center">100%</span>
+            <button type="button" id="stash-dms-zoom-in" class="px-2 py-0.5 rounded hover:bg-zinc-800 text-zinc-200 font-semibold" title="Vergrößern">+</button>
+            <button type="button" id="stash-dms-zoom-reset" class="px-2 py-0.5 rounded hover:bg-zinc-800 text-zinc-400 hover:text-white text-[11px]" title="Ansicht zurücksetzen">Reset</button>
+          </div>
+        </div>
+        <div id="stash-dms-img-stage" class="relative overflow-hidden flex items-center justify-center bg-zinc-950 border border-zinc-800 rounded-xl p-2 h-[62vh] select-none touch-none">
+          <img id="stash-dms-img" src="${esc(loaded.blobUrl)}" alt="${esc(loaded.fileName)}" class="max-w-full max-h-full object-contain rounded-lg transition-transform duration-75 will-change-transform pointer-events-none" />
+        </div>
+      `;
+      attachImageZoomPan(bodyEl);
+    }
+    const openTarget = loaded.signedUrl || loaded.blobUrl;
     footerEl.innerHTML = `
-      <a href="${esc(loaded.blobUrl)}" target="_blank" rel="noopener" class="flex-1 text-center py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-xs font-semibold text-sky-300 border border-zinc-700">In neuem Tab öffnen ↗</a>
+      <a href="${esc(openTarget)}" target="_blank" rel="noopener" class="flex-1 text-center py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-xs font-semibold text-sky-300 border border-zinc-700">In neuem Tab öffnen ↗</a>
       <a href="${esc(loaded.blobUrl)}" download="${esc(loaded.fileName)}" class="flex-1 text-center py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-xs font-semibold text-zinc-950">Herunterladen</a>
     `;
     footerEl.classList.remove('hidden');
