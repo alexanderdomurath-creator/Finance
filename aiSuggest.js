@@ -76,8 +76,22 @@ function formatCostObjectLine(c, ccById) {
   return `${c.id} | ${c.code} – ${c.name} (${c.type || 'Kontierungsobjekt'})`;
 }
 
+const SUMMARY_ACCOUNT_IDS = new Set([
+  '1000', '1100', '1300', '1400', '1900', '2000', '2100',
+  '4300', '4400', '4500', '4600', '4700'
+]);
+
+function isAllocatableAccount(a, validAccountIds) {
+  if (!a || !a.id) return false;
+  const id = String(a.id);
+  if (id === '4990' || SUMMARY_ACCOUNT_IDS.has(id)) return false;
+  if (a.is_summary === true || a.allow_direct_posting === false) return false;
+  return !validAccountIds || !validAccountIds.size || validAccountIds.has(id);
+}
+
 /**
- * Erstellt den Prompt für die KI-Kontierung inklusive Kostenstellen, Innenaufträgen und Profit Centern.
+ * Erstellt den kompakten Prompt für die Sachkonto-Zuordnung eines offenen 4990-Belegs.
+ * Kostenstelle und Innenauftrag werden bewusst nicht per KI vorausgefüllt.
  */
 export function buildAiPrompt({
   merchantName = '',
@@ -85,29 +99,20 @@ export function buildAiPrompt({
   amount = 0,
   postingDate = '',
   accounts = [],
-  costObjects = [],
-  validAccountIds = new Set(),
-  closedCoIds = new Set()
+  validAccountIds = new Set()
 }) {
   const isOutflow = Number(amount) >= 0; // Gegenposition: >= 0 Ausgabe, < 0 Einnahme
   const accLines = accounts
-    .filter(a => validAccountIds.has(a.id) && a.id !== '4990')
+    .filter(a => isAllocatableAccount(a, validAccountIds))
     .map(a => `${a.id}: ${a.name}${a.account_class ? ` [${a.account_class}]` : ''}`)
     .join('\n');
 
-  const openCos = costObjects.filter(c => c.status !== 'CLOSED' && !closedCoIds.has(c.id));
-  const ccById = new Map(costObjects.filter(c => c.type === 'COST_CENTER').map(c => [c.id, c]));
-  const coLines = openCos.map(c => formatCostObjectLine(c, ccById)).join('\n');
-
-  const coInstruction = isOutflow
-    ? 'Kontierungsregeln für Ausgaben: Ordne möglichst eine passende Kostenstelle oder – falls ein konkreter Innenauftrag thematisch und zeitlich (Monat/Jahr zum Buchungsdatum) passt – einen passenden Innenauftrag zu. Für Ausgaben kein Profit Center wählen. Nur "" zurückgeben, wenn keines der Objekte sinnvoll passt.'
-    : 'Kontierungsregeln für Einnahmen/Erlöse: Ordne bei Erlösen (Ertragskonto) möglichst ein passendes Profit Center zu. Bei einer reinen Ausgaben-Erstattung auf ein Aufwandskonto stattdessen die zugehörige Kostenstelle oder den Innenauftrag wählen. Nur "" zurückgeben, wenn keines der Objekte sinnvoll passt.';
-
   return [
     'Du bist ein präziser Buchhaltungs-Assistent für eine private/geschäftliche Einnahmen-Ausgaben-Buchführung (SKR-ähnlich).',
-    'Ordne den folgenden offenen Bankumsatz (Klärkonto 4990) dem passendsten Konto aus dem Kontenrahmen sowie – sofern Kontierungsobjekte vorhanden sind – dem passendsten Kontierungsobjekt (Kostenstelle, Innenauftrag oder bei Erlösen Profit Center) zu.',
+    'Ordne den folgenden offenen Bankumsatz (Klärkonto 4990) ausschließlich dem passendsten bebuchbaren Sachkonto aus dem Kontenrahmen zu.',
+    'Wähle niemals Sammelkonten (z. B. 1000, 1100, 1300, 1400, 1900, 2000, 2100, 4300, 4400, 4500, 4600, 4700) oder 4990.',
     'Antworte ausschließlich als JSON-Objekt mit genau diesen Feldern:',
-    '{"account_id": "<Konto-ID oder leer>", "cost_object_id": "<UUID aus Kontierungsobjekten oder leer>", "accrual_months": 1, "reason": "<kurze deutsche Begründung max. 60 Zeichen>"}',
+    '{"account_id": "<Konto-ID oder leer>", "accrual_months": 1, "reason": "<kurze deutsche Begründung max. 60 Zeichen>"}',
     '',
     `Umsatzart: ${isOutflow ? 'Ausgabe (Aufwand/Vermögen)' : 'Einnahme (Erlös/Ertrag/Erstattung)'}`,
     postingDate ? `Buchungsdatum: ${postingDate}` : '',
@@ -115,35 +120,27 @@ export function buildAiPrompt({
     `Empfänger/Händler: ${maskIbans(merchantName) || '(unbekannt)'}`,
     `Verwendungszweck: ${maskIbans(purpose) || '(leer)'}`,
     '',
-    'Kontenrahmen:',
-    accLines,
-    coLines ? `\nKontierungsobjekte (UUID vor dem "|" verwenden):\n${coInstruction}\n${coLines}` : ''
+    'Bebuchbare Sachkonten:',
+    accLines
   ].filter(Boolean).join('\n');
 }
 
 /**
- * Validiert und normalisiert die geparste KI-Antwort anhand gültiger Konten und offener Kontierungsobjekte.
+ * Validiert und normalisiert die geparste KI-Antwort anhand gültiger, direkt bebuchbarer Konten.
+ * Kostenstelle / Innenauftrag bleiben immer leer (manuelle Zuordnung).
  */
 export function normalizeAiSuggestion(parsed, {
-  amount = 0,
-  costObjects = [],
-  validAccountIds = new Set(),
-  closedCoIds = new Set()
+  validAccountIds = new Set()
 } = {}) {
   const accId = String(parsed?.account_id || '').trim();
-  if (!accId || accId === '4990' || !validAccountIds.has(accId)) return null;
+  if (!accId || accId === '4990' || SUMMARY_ACCOUNT_IDS.has(accId) || !validAccountIds.has(accId)) return null;
 
-  const isOutflow = Number(amount) >= 0;
-  const openCos = costObjects.filter(c => c.status !== 'CLOSED' && !closedCoIds.has(c.id));
-  const coRaw = String(parsed?.cost_object_id || parsed?.profit_center_id || '').trim();
-  const coMatch = openCos.find(c => c.id === coRaw || c.code === coRaw);
-  const coValid = coMatch && !(isOutflow && coMatch.type === 'PROFIT_CENTER') ? coMatch.id : '';
   const accrual = Math.max(1, parseInt(parsed?.accrual_months, 10) || 1);
   const reason = String(parsed?.reason || 'KI-Vorschlag').trim().slice(0, 80);
 
   return {
     account_id: accId,
-    cost_object_id: coValid,
+    cost_object_id: '',
     accrual_months: accrual,
     confidence: 'KI',
     reasons: [reason],

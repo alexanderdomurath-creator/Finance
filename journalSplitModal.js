@@ -1,8 +1,8 @@
 // journalSplitModal.js – Split- & Kategorisierungs-Modal inkl. KI-/Historien-Vorschläge, Bon-Positionen und Storno
-import { confirmDialog } from './confirmDialog.js?v=20261218-002';
-import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261218-002';
-import { makePicker, closePicker } from './picker.js?v=20261218-002';
-import { uploadDmsFile, openDmsPreviewModal, enqueueOfflineDms, hasPendingDmsForDoc, normalizeDmsRef } from './dms.js?v=20261218-002';
+import { confirmDialog } from './confirmDialog.js?v=20261218-003';
+import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261218-003';
+import { makePicker, closePicker } from './picker.js?v=20261218-003';
+import { uploadDmsFile, openDmsPreviewModal, enqueueOfflineDms, hasPendingDmsForDoc, normalizeDmsRef } from './dms.js?v=20261218-003';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -237,18 +237,22 @@ export async function showModalSuggestion(ctx, doc, counterItems) {
         </div>`;
       host.querySelector('#btn-apply-suggestion').addEventListener('click', () => {
         const rowsEl = document.getElementById('split-rows');
+        const existingCos = [...rowsEl.querySelectorAll('.split-row')].map(r =>
+          r.querySelector('.split-io')?.value || r.querySelector('.split-cc')?.value || r.querySelector('.split-pc')?.value || ''
+        );
         rowsEl.innerHTML = '';
-        counterItems.forEach(item => {
+        counterItems.forEach((item, idx) => {
+          const preservedCo = existingCos[idx] || item.cost_object_id || '';
           if (item.account_id === '4990') {
             appendSplitRow(ctx,
               sg.account_id,
               Math.abs(Number(item.amount)),
               item.description || '',
-              sg.cost_object_id || item.cost_object_id || '',
+              sg.source === 'ai' ? preservedCo : (sg.cost_object_id || preservedCo),
               sg.accrual_months || item.accrual_months || 1
             );
           } else {
-            appendSplitRow(ctx, item.account_id, Math.abs(Number(item.amount)), item.description || '', item.cost_object_id || '', item.accrual_months || 1);
+            appendSplitRow(ctx, item.account_id, Math.abs(Number(item.amount)), item.description || '', preservedCo, item.accrual_months || 1);
           }
         });
         recalcSplitBalance(ctx);
