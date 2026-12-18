@@ -40,7 +40,8 @@ export const ALL_DEMO_TABLES = [
   'fin_instruments',
   'fin_prices',
   'fin_invoices',
-  'fin_invoice_clearings'
+  'fin_invoice_clearings',
+  'fin_clearing_links'
 ];
 
 export function isDemoMode(loc = globalThis.location, sess = globalThis.sessionStorage) {

@@ -1,5 +1,5 @@
 // importer.js – CSV-Parser & Hauptbuch-Belegbuchung
-import { callWithRetry } from './ledger.js?v=20261218-009';
+import { callWithRetry } from './ledger.js?v=20261218-010';
 
 export const BANK_PROFILES = {
   dkb_giro: {
@@ -186,11 +186,15 @@ export class BankImporter {
    * Hauptfunktion: CSV einlesen, vorhandene Hashes & Händler vorab abgleichen,
    * gegen 1900-Bons prüfen und parallelisiert mit Timeout-Schutz buchen.
    */
-  async importCsvFile(file, profileKey, { bankAccountId, previewData, signal, onProgress, skipIndices, previewDedupeDone = false, invoiceMatches = null } = {}) {
+  async importCsvFile(file, profileKey, { bankAccountId, previewData, signal, onProgress, skipIndices, previewDedupeDone = false, invoiceMatches = null, emberMatches = null } = {}) {
     const skipSet = skipIndices instanceof Set ? skipIndices : new Set(Array.isArray(skipIndices) ? skipIndices : []);
     const invMatchMap = invoiceMatches instanceof Map
       ? invoiceMatches
       : new Map(Object.entries(invoiceMatches || {}).map(([k, v]) => [Number(k), v]));
+    const hasExplicitEmberMap = emberMatches !== null && emberMatches !== undefined;
+    const emberMatchMap = emberMatches instanceof Map
+      ? emberMatches
+      : new Map(Object.entries(emberMatches || {}).map(([k, v]) => [Number(k), v]));
     const emit = (payload) => { if (onProgress) onProgress(payload); };
     const notifyRetry = (attempt, err) => emit({
       phase: 'retry',
@@ -306,21 +310,38 @@ export class BankImporter {
 
         // Bestätigter Rechnungs-Ausgleich (nur wenn Nutzer im Vorschau-Schritt bestätigt hat)
         const confirmedInvMatch = tx.amount < 0 ? invMatchMap.get(idx) : null;
+        const confirmedEmber = tx.amount < 0 ? emberMatchMap.get(idx) : null;
 
         // Synchron in JS reservieren, damit kein zweiter Worker denselben Bon greift
-        let matchedReceipt = null;
+        let matchedReceipts = [];
+        let emberMatchSource = 'auto_import';
+        let emberDiffAccountId = null;
         if (!confirmedInvMatch && tx.amount < 0 && openEmberDocs.length) {
-          matchedReceipt = this.findMatchingEmberReceipt(tx, openEmberDocs);
-          if (matchedReceipt) {
-            const mIdx = openEmberDocs.indexOf(matchedReceipt);
-            if (mIdx > -1) openEmberDocs.splice(mIdx, 1);
+          if (confirmedEmber?.docIds?.length) {
+            const wantIds = new Set(confirmedEmber.docIds.map(String));
+            matchedReceipts = openEmberDocs.filter(d => wantIds.has(String(d.id)));
+            for (const mr of matchedReceipts) {
+              const mIdx = openEmberDocs.indexOf(mr);
+              if (mIdx > -1) openEmberDocs.splice(mIdx, 1);
+            }
+            emberMatchSource = confirmedEmber.matchSource || 'manual_import';
+            emberDiffAccountId = confirmedEmber.differenceAccountId || null;
+          } else if (!hasExplicitEmberMap) {
+            const single = this.findMatchingEmberReceipt(tx, openEmberDocs);
+            if (single) {
+              const mIdx = openEmberDocs.indexOf(single);
+              if (mIdx > -1) openEmberDocs.splice(mIdx, 1);
+              matchedReceipts = [single];
+            }
           }
         }
 
         let outcome = 'booked_4990';
         let targetAccount = '4990';
-        const receiptItems = Array.isArray(matchedReceipt?.fin_document_items) ? matchedReceipt.fin_document_items : [];
-        const emberCoOpen = Boolean(matchedReceipt && receiptItems.some(it => isExpenseAccountId(it.account_id) && !it.cost_object_id));
+        const emberCoOpen = matchedReceipts.some(mr => {
+          const items = Array.isArray(mr?.fin_document_items) ? mr.fin_document_items : [];
+          return items.some(it => isExpenseAccountId(it.account_id) && !it.cost_object_id);
+        });
 
         if (confirmedInvMatch?.invoice && typeof this.ledger.clearInvoiceWithPayment === 'function') {
           try {
@@ -345,26 +366,44 @@ export class BankImporter {
               throw err;
             }
           }
-        } else if (matchedReceipt) {
+        } else if (matchedReceipts.length) {
           try {
-            await this.ledger.clearEmberReceiptWithBank({
-              emberDocId: matchedReceipt.id,
-              bankAccountId: targetBankAccountId,
-              bankAmount: tx.amount,
-              postingDate: tx.postingDate,
-              rawHash,
-              dmsRef: matchedReceipt.dms_ref || null,
-              onRetry: notifyRetry
-            });
-            stats.clearedEmber++;
+            if (typeof this.ledger.clearEmberReceiptsWithBank === 'function') {
+              await this.ledger.clearEmberReceiptsWithBank({
+                emberDocs: matchedReceipts,
+                bankAccountId: targetBankAccountId,
+                bankAmount: tx.amount,
+                postingDate: tx.postingDate,
+                rawHash,
+                counterparty: tx.counterparty || '',
+                purpose: tx.purpose || '',
+                differenceAccountId: emberDiffAccountId,
+                matchSource: emberMatchSource,
+                dmsRef: matchedReceipts.find(r => r.dms_ref)?.dms_ref || null,
+                onRetry: notifyRetry
+              });
+            } else {
+              await this.ledger.clearEmberReceiptWithBank({
+                emberDocId: matchedReceipts[0].id,
+                bankAccountId: targetBankAccountId,
+                bankAmount: tx.amount,
+                postingDate: tx.postingDate,
+                rawHash,
+                dmsRef: matchedReceipts[0].dms_ref || null,
+                onRetry: notifyRetry
+              });
+            }
+            stats.clearedEmber += matchedReceipts.length;
             if (emberCoOpen) {
               stats.clearedEmberCoOpen++;
-              stats.clearedEmberCoOpenDocs.push({
-                id: matchedReceipt.id,
-                date: matchedReceipt.doc_date || tx.postingDate,
-                merchant: matchedReceipt.fin_merchants?.name || tx.counterparty || 'Ember-Bon',
-                amount: Number(matchedReceipt.total_amount) || Math.abs(tx.amount)
-              });
+              for (const mr of matchedReceipts) {
+                stats.clearedEmberCoOpenDocs.push({
+                  id: mr.id,
+                  date: mr.doc_date || tx.postingDate,
+                  merchant: mr.fin_merchants?.name || tx.counterparty || 'Ember-Bon',
+                  amount: Number(mr.openAmount ?? mr.total_amount) || Math.abs(tx.amount)
+                });
+              }
             }
             outcome = 'cleared_ember';
             targetAccount = '1900';
@@ -372,10 +411,9 @@ export class BankImporter {
             if (err.code === '23505') {
               stats.skippedDuplicates++;
               outcome = 'duplicate';
-              // Reservierung zurückgeben, da diese Bankzeile schon existierte
-              openEmberDocs.push(matchedReceipt);
+              openEmberDocs.push(...matchedReceipts);
             } else {
-              openEmberDocs.push(matchedReceipt);
+              openEmberDocs.push(...matchedReceipts);
               throw err;
             }
           }
@@ -563,30 +601,49 @@ export class BankImporter {
   async fetchOpenEmberReceipts(onRetry = null) {
     // Nicht kritisch: Schlägt das Laden fehl (z. B. Timeout), läuft der Import ohne Ember-Abgleich weiter.
     try {
-      const { data, error } = await callWithRetry(
-        () => this.sb
-          .from('fin_documents')
-          .select('id, doc_date, total_amount, dms_ref, fin_merchants(name), fin_document_items(id, account_id, cost_object_id)')
-          .eq('source', 'ember_receipt')
-          .eq('status', 'open')
-          .limit(2000),
-        { timeoutMs: 25000, retries: 2, label: 'Offene Ember-Bons laden', onRetry }
-      );
-      if (error && /(cost_object_id|dms_ref)/.test(error.message || '')) {
+      const [{ data, error }, links] = await Promise.all([
+        callWithRetry(
+          () => this.sb
+            .from('fin_documents')
+            .select('id, doc_date, status, total_amount, dms_ref, fin_merchants(name), fin_document_items(id, account_id, amount, cost_object_id)')
+            .eq('source', 'ember_receipt')
+            .in('status', ['open', 'partially_cleared'])
+            .limit(2000),
+          { timeoutMs: 25000, retries: 2, label: 'Offene Ember-Bons laden', onRetry }
+        ),
+        typeof this.ledger.fetchClearingLinks === 'function' ? this.ledger.fetchClearingLinks(onRetry) : Promise.resolve([])
+      ]);
+      let docs = data || [];
+      if (error && /(cost_object_id|dms_ref|partially_cleared)/.test(error.message || '')) {
         const fallback = await callWithRetry(
           () => this.sb
             .from('fin_documents')
-            .select('id, doc_date, total_amount, fin_merchants(name)')
+            .select('id, doc_date, status, total_amount, fin_merchants(name)')
             .eq('source', 'ember_receipt')
             .eq('status', 'open')
             .limit(2000),
           { timeoutMs: 25000, retries: 2, label: 'Offene Ember-Bons laden', onRetry }
         );
         if (fallback.error) throw fallback.error;
-        return fallback.data || [];
+        docs = fallback.data || [];
+      } else if (error) {
+        throw error;
       }
-      if (error) throw error;
-      return data || [];
+
+      if (globalThis.FinClearing?.computeOpenAmounts) {
+        const openMap = globalThis.FinClearing.computeOpenAmounts(docs, links);
+        return docs
+          .map(d => {
+            const info = openMap.get(String(d.id));
+            return {
+              ...d,
+              originalAmount: info?.originalAmount ?? Math.abs(Number(d.total_amount) || 0),
+              openAmount: info?.openAmount ?? Math.abs(Number(d.total_amount) || 0)
+            };
+          })
+          .filter(d => d.openAmount > 0.005);
+      }
+      return docs;
     } catch (e) {
       console.warn('Ember-Abgleich übersprungen:', e.message || e);
       return [];
@@ -602,7 +659,8 @@ export class BankImporter {
     const maxDiffMs = 4 * 24 * 60 * 60 * 1000;
 
     return candidates.find((doc) => {
-      const amountDiff = Math.abs(Number(doc.total_amount) - absBank);
+      const targetAmt = Number(doc.openAmount ?? doc.total_amount) || 0;
+      const amountDiff = Math.abs(targetAmt - absBank);
       const docTime = new Date(doc.doc_date).getTime();
       const dateDiff = Math.abs(txTime - docTime);
       return amountDiff <= 0.05 && dateDiff <= maxDiffMs;

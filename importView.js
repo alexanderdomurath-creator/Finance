@@ -1,5 +1,5 @@
 // importView.js – CSV-Import-Tab, SAP-PDF-Gehaltsimport & Live-Verbuchungsmonitor für Stash
-import { createPayslipView } from './payslipView.js?v=20261218-009';
+import { createPayslipView } from './payslipView.js?v=20261218-010';
 
 export function createImportView(ctx) {
   const { sb, $, esc, eur, CARD, INPUT, BTN, toast, fetchAll, getPaymentAccounts, refreshOpenBadge, importer, ledger, diag, BANK_PROFILES, onImportDoneTx, openDocumentInJournal } = ctx;
@@ -491,6 +491,7 @@ async function handlePreviewFile(file) {
 
         <div id="imp-dedupe-box"></div>
         <div id="imp-invoice-match-box"></div>
+        <div id="imp-ember-match-box"></div>
 
         <!-- Aktionsleiste -->
         <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
@@ -510,6 +511,7 @@ async function handlePreviewFile(file) {
     $('imp-go').onclick = runImport;
     refreshPreviewDuplicates(prev.rows, bankAccountId);
     refreshPreviewInvoiceMatches(prev.rows);
+    refreshPreviewEmberMatches(prev.rows);
   } catch (e) {
     pendingImport = null;
     out.innerHTML = `<div class="${CARD} border-amber-500/40 text-amber-300 text-sm">${esc(e.message || e)}</div>`;
@@ -607,6 +609,120 @@ async function refreshPreviewDuplicates(rows, bankAccountId) {
     if (pendingImport) pendingImport.dedupeDone = false;
     box.innerHTML = `<div class="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">⚠ Dubletten-Vorabprüfung fehlgeschlagen (${esc(e?.message || e)}) – beim Verbuchen wird erneut geprüft.</div>`;
     updateImportGoButton(rows, false);
+  }
+}
+
+async function refreshPreviewEmberMatches(rows) {
+  const box = $('imp-ember-match-box');
+  if (!box || !rows?.length || !window.FinClearing) return;
+  try {
+    const openDocs = await importer.fetchOpenEmberReceipts();
+    if (!openDocs.length) {
+      if (pendingImport) {
+        pendingImport.emberMatchLoaded = true;
+        pendingImport.openEmberDocs = [];
+        pendingImport.emberMatchByIdx = new Map();
+      }
+      box.innerHTML = '';
+      return;
+    }
+
+    const matches = window.FinClearing.matchCsvRowsToEmber1900(rows, openDocs, []);
+    const hits = matches.filter((m) => m.tier === 'strong' || m.tier === 'possible');
+    if (pendingImport) {
+      pendingImport.emberMatchLoaded = true;
+      pendingImport.openEmberDocs = openDocs;
+      pendingImport.emberMatchByIdx = new Map(matches.map((m) => [m.rowIndex, m]));
+    }
+    if (!hits.length) {
+      box.innerHTML = '';
+      return;
+    }
+
+    const strongCount = hits.filter((h) => h.tier === 'strong').length;
+    const possibleCount = hits.filter((h) => h.tier === 'possible').length;
+
+    const formatCandLabel = (c) => {
+      if (c.matchType === 'n:1') {
+        const names = c.docs.map(d => `${d.fin_merchants?.name || 'Bon'} (${eur(d.openAmount ?? d.total_amount)})`).join(' + ');
+        return `n:1 Sammelausgleich (${c.docs.length} Bons · ${eur(c.totalOpen)}): ${names}`;
+      }
+      const d = c.docs[0];
+      return `1:1 · ${d.doc_date || ''} · ${d.fin_merchants?.name || 'Ember-Bon'} · Offen ${eur(d.openAmount ?? d.total_amount)}`;
+    };
+
+    box.innerHTML = `
+      <div class="rounded-lg border border-sky-500/30 bg-sky-500/5 p-3 space-y-2.5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="text-xs text-sky-200">
+            <b>Ember 1900 Verrechnung erkannt:</b> ${strongCount} starker Vorschlag · ${possibleCount} möglicher Treffer
+          </div>
+          <span class="text-[11px] text-zinc-400">Nur angehakte Zeilen gleichen 1900-Bons direkt aus (1:1 &amp; n:1)</span>
+        </div>
+        <div class="space-y-2 max-h-64 overflow-auto">
+          ${hits.map((m) => {
+            const b = m.best;
+            const tx = m.row;
+            const isStrong = m.tier === 'strong';
+            const isBatch = b.matchType === 'n:1';
+            const hasDiff = Math.abs(b.diff) > 0.005;
+            const badge = isStrong
+              ? `<span class="px-2 py-0.5 rounded-full text-[11px] bg-sky-500/20 text-sky-300 border border-sky-500/40">★ ${isBatch ? 'n:1 Sammel' : '1:1'} (${b.score}/100)</span>`
+              : `<span class="px-2 py-0.5 rounded-full text-[11px] bg-amber-500/20 text-amber-300 border border-amber-500/40">⚠ ${m.ambiguous ? 'Mehrdeutig' : 'Möglicher Treffer'} (${b.score}/100)</span>`;
+
+            const optionMap = new Map();
+            const allOptions = [];
+            for (const c of m.candidates || []) {
+              const key = c.docIds.join(',');
+              if (!optionMap.has(key)) {
+                optionMap.set(key, c);
+                allOptions.push({ key, label: formatCandLabel(c), diff: c.diff });
+              }
+            }
+            for (const od of openDocs) {
+              const key = String(od.id);
+              if (!optionMap.has(key)) {
+                const diff = Math.round((Math.abs(tx.amount) - (Number(od.openAmount ?? od.total_amount) || 0)) * 100) / 100;
+                allOptions.push({
+                  key,
+                  label: `1:1 · ${od.doc_date || ''} · ${od.fin_merchants?.name || 'Ember-Bon'} · Offen ${eur(od.openAmount ?? od.total_amount)}`,
+                  diff
+                });
+              }
+            }
+
+            return `
+              <div class="rounded-lg border ${isStrong ? 'border-sky-500/30 bg-zinc-950/80' : 'border-amber-500/30 bg-zinc-950/80'} p-2.5 space-y-1.5 text-xs">
+                <div class="flex flex-wrap items-start justify-between gap-2">
+                  <label class="flex items-start gap-2 cursor-pointer min-w-0">
+                    <input type="checkbox" class="imp-ember-confirm mt-0.5 rounded border-sky-500/50 bg-zinc-950 text-sky-500" data-idx="${m.rowIndex}" ${isStrong ? 'checked' : ''}>
+                    <span class="min-w-0">
+                      <span class="block font-medium text-zinc-100 truncate">CSV: ${esc(tx.postingDate)} · ${esc(tx.counterparty || 'Umsatz')} · ${eur(tx.amount)}</span>
+                      <span class="block text-[11px] text-zinc-400 truncate">${esc((tx.purpose || '').slice(0, 90))}</span>
+                    </span>
+                  </label>
+                  ${badge}
+                </div>
+                <div class="flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-400 pl-6">
+                  <span class="text-zinc-400">${esc(b.reasons.join(' · '))}</span>
+                  ${hasDiff ? `<span class="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30">Differenz: ${b.diff >= 0 ? '+' : ''}${b.diff.toFixed(2).replace('.', ',')} €</span>` : ''}
+                </div>
+                <div class="pl-6 grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+                  <select class="imp-ember-select ${INPUT} sm:col-span-2 w-full py-1 px-2 text-xs text-zinc-200" data-idx="${m.rowIndex}">
+                    ${allOptions.map((o, i) => `<option value="${esc(o.key)}" ${i === 0 ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}
+                  </select>
+                  <select class="imp-ember-diff-acc ${INPUT} w-full py-1 px-2 text-xs text-zinc-300" data-idx="${m.rowIndex}" title="Behandlung einer eventuellen Differenz">
+                    <option value="">Restbetrag offen / 4990</option>
+                    <option value="4990">Differenz auf 4990</option>
+                    <option value="4890">Differenz ausbuchen (4890)</option>
+                  </select>
+                </div>
+              </div>`;
+          }).join('')}
+        </div>
+      </div>`;
+  } catch (e) {
+    console.warn('Ember-1900-Matching übersprungen:', e);
   }
 }
 
@@ -743,6 +859,22 @@ async function runImport() {
     });
   }
 
+  const emberMatches = pendingImport?.emberMatchLoaded ? new Map() : null;
+  if (emberMatches && pendingImport?.openEmberDocs?.length) {
+    document.querySelectorAll('#imp-ember-match-box .imp-ember-confirm:checked').forEach((chk) => {
+      const idx = Number(chk.dataset.idx);
+      const sel = document.querySelector(`#imp-ember-match-box .imp-ember-select[data-idx="${idx}"]`);
+      const diffSel = document.querySelector(`#imp-ember-match-box .imp-ember-diff-acc[data-idx="${idx}"]`);
+      const docIds = String(sel?.value || '').split(',').map(s => s.trim()).filter(Boolean);
+      if (docIds.length) {
+        emberMatches.set(idx, {
+          docIds,
+          differenceAccountId: diffSel?.value || null,
+          matchSource: 'manual_import'
+        });
+      }
+    });
+  }
   const total = p.preview.rows.length;
   const startedAt = performance.now();
   const recentItems = [];
@@ -917,6 +1049,7 @@ async function runImport() {
       skipIndices,
       previewDedupeDone: Boolean(p.dedupeDone),
       invoiceMatches,
+      emberMatches,
       signal: abortCtrl.signal,
       onProgress: (ev) => {
         if ((ev.phase === 'dedupe' || ev.phase === 'ember' || ev.phase === 'retry') && ev.message && $('prog-current')) {

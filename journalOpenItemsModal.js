@@ -185,7 +185,7 @@ function classifyOpenItems(ctx, docs) {
         notes: doc.notes || '',
         amount: amt1900,
         rawAmount: amt1900,
-        isOpen: doc.status === 'open',
+        isOpen: doc.status === 'open' || doc.status === 'partially_cleared',
         status: doc.status,
         source: doc.source || '',
         coOpen
@@ -354,7 +354,7 @@ async function fetchRelevantOpenItemDocs(ctx) {
       ctx.sb
         .from('fin_documents')
         .select(selectStr, withCount ? { count: 'exact' } : undefined)
-        .eq('status', 'open')
+        .in('status', ['open', 'partially_cleared'])
         .order('posting_date', { ascending: false })
         .order('id', { ascending: true })
         .range(from, to)

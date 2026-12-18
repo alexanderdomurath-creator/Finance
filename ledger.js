@@ -685,8 +685,181 @@ export class LedgerService {
   }
 
   /**
-   * 3. Offene Kassenbons aus ember (Konto 1900) beim Bank-Import ausgleichen
+   * 3. Offene Kassenbons aus ember (Konto 1900) beim Bank-Import oder manuell ausgleichen (1:1 sowie n:1)
    */
+  async fetchClearingLinks(onRetry = null) {
+    try {
+      const { data, error } = await callWithRetry(
+        () => this.sb
+          .from('fin_clearing_links')
+          .select('*')
+          .eq('is_reversed', false)
+          .order('created_at', { ascending: false }),
+        { timeoutMs: 12000, retries: 1, label: 'Clearing-Verknüpfungen laden', onRetry }
+      );
+      if (error) {
+        if (/fin_clearing_links|does not exist|42P01|PGRST205/i.test(String(error.message || ''))) return [];
+        throw error;
+      }
+      return data || [];
+    } catch (e) {
+      if (/fin_clearing_links|does not exist|42P01|PGRST205/i.test(String(e?.message || ''))) return [];
+      console.warn('Clearing-Verknüpfungen konnten nicht geladen werden:', e?.message || e);
+      return [];
+    }
+  }
+
+  async clearEmberReceiptsWithBank({
+    emberDocs = [],
+    bankAccountId,
+    bankAmount,
+    postingDate,
+    rawHash = null,
+    merchantId = null,
+    counterparty = '',
+    purpose = '',
+    differenceAccountId = null,
+    matchSource = 'auto_import',
+    dmsRef = null,
+    note = null,
+    onRetry = null
+  }) {
+    if (!Array.isArray(emberDocs) || !emberDocs.length) {
+      throw new Error('Mindestens ein offener 1900-Beleg ist erforderlich.');
+    }
+    const r2 = n => Math.round((Number(n) + Number.EPSILON) * 100) / 100 || 0;
+    const absBank = r2(Math.abs(Number(bankAmount) || 0));
+    if (absBank <= 0) throw new Error('Zahlungsbetrag muss > 0 sein.');
+
+    const normalized = emberDocs.map(d => {
+      const orig = r2(d.originalAmount ?? d.total_amount ?? 0);
+      const open = r2(d.openAmount ?? orig);
+      return { id: d.id, originalAmount: orig, openAmount: open, dms_ref: d.dms_ref || null };
+    });
+
+    const totalOpen = r2(normalized.reduce((s, d) => s + d.openAmount, 0));
+    const diff = r2(absBank - totalOpen);
+    const hasDiffAccount = Boolean(differenceAccountId);
+
+    // Zuteilung pro Bon: bei Differenzkonto wird jeder Bon voll ausgeglichen, sonst Teilzahlung bis absBank
+    const allocations = [];
+    let remainingBank = absBank;
+    for (const d of normalized) {
+      const alloc = hasDiffAccount
+        ? d.openAmount
+        : r2(Math.min(remainingBank, d.openAmount));
+      if (alloc > 0.005) {
+        allocations.push({ ...d, alloc });
+        remainingBank = r2(remainingBank - alloc);
+      }
+    }
+    if (!allocations.length) {
+      throw new Error('Kein ausgleichbarer Betrag auf den ausgewählten 1900-Belegen.');
+    }
+
+    const totalCleared1900 = r2(allocations.reduce((s, a) => s + a.alloc, 0));
+    const bookedDiff = r2(absBank - totalCleared1900);
+    const isBatch = allocations.length > 1;
+    const descPrefix = isBatch ? `Sammelausgleich (${allocations.length} Bons 1900)` : 'Clearing Kassenbon ember';
+    const bankDesc = counterparty
+      ? `${counterparty}${purpose ? ` – ${purpose}` : ''}`
+      : (isBatch ? `Bankabbuchung Sammelausgleich (${allocations.length} Bons)` : 'Bankabbuchung Kassenbon');
+
+    const items = [
+      {
+        account_id: '1900',
+        amount: totalCleared1900,
+        description: descPrefix
+      },
+      {
+        account_id: bankAccountId,
+        amount: -absBank,
+        description: bankDesc
+      }
+    ];
+
+    let effectiveDiffAcc = differenceAccountId || null;
+    if (Math.abs(bookedDiff) > 0.005) {
+      effectiveDiffAcc = effectiveDiffAcc || '4990';
+      items.push({
+        account_id: effectiveDiffAcc,
+        amount: bookedDiff,
+        description: `Clearing-Differenz 1900 (${bookedDiff >= 0 ? '+' : ''}${bookedDiff.toFixed(2)} €)`
+      });
+    }
+
+    const { data: clearingDocId, error } = await callWithRetry(
+      () => this.sb.rpc('fin_post_document', {
+        p_doc_date: postingDate,
+        p_posting_date: postingDate,
+        p_merchant_id: merchantId || null,
+        p_total_amount: absBank,
+        p_status: 'cleared',
+        p_source: rawHash ? 'bank_import' : 'manual_clearing',
+        p_raw_hash: rawHash,
+        p_ember_receipt_id: null,
+        p_items: items
+      }),
+      { timeoutMs: 15000, retries: 2, label: 'Ember-Bon(s) ausgleichen', onRetry }
+    );
+    if (error) throw error;
+
+    const groupId = typeof globalThis.crypto?.randomUUID === 'function'
+      ? globalThis.crypto.randomUUID()
+      : '00000000-0000-4000-8000-' + Math.random().toString(16).slice(2, 14).padEnd(12, '0');
+
+    // Verknüpfungen in fin_clearing_links speichern (abwärtskompatibel falls Tabelle fehlt)
+    if (clearingDocId) {
+      const linkRows = allocations.map((a, idx) => ({
+        clearing_group_id: groupId,
+        open_document_id: a.id,
+        clearing_document_id: clearingDocId,
+        account_id: '1900',
+        cleared_amount: a.alloc,
+        difference_amount: idx === 0 ? bookedDiff : 0,
+        difference_account_id: idx === 0 && Math.abs(bookedDiff) > 0.005 ? effectiveDiffAcc : null,
+        clearing_date: postingDate,
+        match_source: matchSource,
+        note: note || null,
+        is_reversed: false
+      }));
+      try {
+        const { error: linkErr } = await callWithRetry(
+          () => this.sb.from('fin_clearing_links').insert(linkRows),
+          { timeoutMs: 12000, retries: 1, label: 'Clearing-Verknüpfung speichern', onRetry }
+        );
+        if (linkErr && !/fin_clearing_links|does not exist|42P01|PGRST205/i.test(String(linkErr.message || ''))) {
+          throw linkErr;
+        }
+      } catch (e) {
+        if (!/fin_clearing_links|does not exist|42P01|PGRST205/i.test(String(e?.message || ''))) {
+          console.warn('fin_clearing_links Insert fehlgeschlagen:', e?.message || e);
+        }
+      }
+    }
+
+    // Status jedes betroffenen 1900-Belegs konsistent aktualisieren
+    for (const a of allocations) {
+      const nextStatus = a.alloc >= a.openAmount - 0.005 ? 'cleared' : 'partially_cleared';
+      try {
+        const { error: stErr } = await callWithRetry(
+          () => this.sb.from('fin_documents').update({ status: nextStatus }).eq('id', a.id),
+          { timeoutMs: 12000, retries: 1, label: 'Ember-Bon Status setzen', onRetry }
+        );
+        if (stErr && nextStatus === 'partially_cleared' && /check constraint|partially_cleared/i.test(String(stErr.message || ''))) {
+          await this.sb.from('fin_documents').update({ status: 'open' }).eq('id', a.id);
+        }
+      } catch { /* ignore */ }
+    }
+
+    const effectiveDms = dmsRef || normalized.find(d => d.dms_ref)?.dms_ref || null;
+    if (effectiveDms && typeof effectiveDms === 'object' && clearingDocId) {
+      await this.updateDocumentDmsRef(clearingDocId, effectiveDms).catch(() => {});
+    }
+
+    return { clearingDocId, clearingGroupId: groupId, allocations, differenceAmount: bookedDiff };
+  }
+
   async clearEmberReceiptWithBank({
     emberDocId,
     bankAccountId,
@@ -696,45 +869,168 @@ export class LedgerService {
     dmsRef = null,
     onRetry = null
   }) {
-    const items = [
-      {
-        account_id: '1900',
-        amount: Math.abs(bankAmount),
-        description: 'Clearing Kassenbon ember'
-      },
-      {
-        account_id: bankAccountId,
-        amount: -Math.abs(bankAmount),
-        description: 'Bankabbuchung Kassenbon'
+    const res = await this.clearEmberReceiptsWithBank({
+      emberDocs: [{ id: emberDocId, openAmount: Math.abs(bankAmount), originalAmount: Math.abs(bankAmount), dms_ref: dmsRef }],
+      bankAccountId,
+      bankAmount,
+      postingDate,
+      rawHash,
+      dmsRef,
+      matchSource: 'auto_import',
+      onRetry
+    });
+    return res.clearingDocId;
+  }
+
+  /**
+   * 3b. Clearing-Gruppe (1:1 oder n:1) sauber lösen (Unmatch):
+   * - Verknüpfungen als gelöst markieren
+   * - Ausgleichsbeleg stornieren (raw_hash bleibt als Duplikatsperre erhalten!)
+   * - Zahlungsseite als offenen 4990-Beleg wiederherstellen (damit Bankumsatz nicht verloren geht)
+   * - Status der 1900-Belege anhand verbleibender aktiver Links auf open / partially_cleared setzen
+   */
+  async unmatchClearingGroup(groupId, onRetry = null) {
+    if (!groupId) throw new Error('Ungültige Clearing-Gruppe.');
+    const { data: links, error: qErr } = await callWithRetry(
+      () => this.sb
+        .from('fin_clearing_links')
+        .select('*')
+        .eq('clearing_group_id', groupId)
+        .eq('is_reversed', false),
+      { timeoutMs: 12000, retries: 1, label: 'Clearing-Gruppe laden', onRetry }
+    );
+    if (qErr) throw qErr;
+    if (!links?.length) return { groupId, restoredDocIds: [] };
+
+    const clearingDocId = links[0].clearing_document_id;
+    let bankToRestore = null;
+
+    if (clearingDocId) {
+      const { data: clearDoc } = await callWithRetry(
+        () => this.sb
+          .from('fin_documents')
+          .select('id, doc_date, posting_date, merchant_id, total_amount, source, status, fin_document_items(account_id, amount, description)')
+          .eq('id', clearingDocId)
+          .single(),
+        { timeoutMs: 12000, retries: 1, label: 'Ausgleichsbeleg prüfen', onRetry }
+      );
+      if (clearDoc && clearDoc.status !== 'reversed') {
+        const items = clearDoc.fin_document_items || [];
+        const bankIt = items.find(i => /^(10|11|12|21)\d{2}$/.test(String(i.account_id)) && String(i.account_id) !== '1900');
+        if (bankIt && Number(bankIt.amount) < 0) {
+          bankToRestore = {
+            docDate: clearDoc.doc_date || clearDoc.posting_date,
+            postingDate: clearDoc.posting_date,
+            merchantId: clearDoc.merchant_id || null,
+            bankAccountId: String(bankIt.account_id),
+            bankAmount: Number(bankIt.amount),
+            description: bankIt.description || 'Bankumsatz (Clearing gelöst)'
+          };
+        }
+
+        const { error: revErr } = await callWithRetry(
+          () => this.sb.rpc('fin_reverse_document', { p_doc_id: clearingDocId }),
+          { timeoutMs: 15000, retries: 1, label: 'Ausgleichsbeleg stornieren', onRetry }
+        );
+        if (revErr && !/bereits storniert|already reversed/i.test(String(revErr.message || ''))) {
+          throw revErr;
+        }
       }
-    ];
-
-    const { data: clearingDocId, error } = await callWithRetry(
-      () => this.sb.rpc('fin_post_document', {
-        p_doc_date: postingDate,
-        p_posting_date: postingDate,
-        p_merchant_id: null,
-        p_total_amount: Math.abs(bankAmount),
-        p_status: 'cleared',
-        p_source: 'bank_import',
-        p_raw_hash: rawHash,
-        p_ember_receipt_id: null,
-        p_items: items
-      }),
-      { timeoutMs: 15000, retries: 2, label: 'Ember-Bon ausgleichen', onRetry }
-    );
-    if (error) throw error;
-
-    await callWithRetry(
-      () => this.sb.from('fin_documents').update({ status: 'cleared' }).eq('id', emberDocId),
-      { timeoutMs: 12000, retries: 1, label: 'Ember-Bon Status setzen', onRetry }
-    );
-
-    if (dmsRef && typeof dmsRef === 'object' && clearingDocId) {
-      await this.updateDocumentDmsRef(clearingDocId, dmsRef).catch(() => {});
     }
 
-    return clearingDocId;
+    const { error: markErr } = await callWithRetry(
+      () => this.sb
+        .from('fin_clearing_links')
+        .update({ is_reversed: true, reversed_at: new Date().toISOString() })
+        .eq('clearing_group_id', groupId)
+        .eq('is_reversed', false),
+      { timeoutMs: 12000, retries: 1, label: 'Verknüpfung lösen', onRetry }
+    );
+    if (markErr) throw markErr;
+
+    if (bankToRestore) {
+      const absAmt = Math.abs(bankToRestore.bankAmount);
+      await callWithRetry(
+        () => this.sb.rpc('fin_post_document', {
+          p_doc_date: bankToRestore.docDate,
+          p_posting_date: bankToRestore.postingDate,
+          p_merchant_id: bankToRestore.merchantId,
+          p_total_amount: absAmt,
+          p_status: 'open',
+          p_source: 'bank_import',
+          p_raw_hash: null,
+          p_ember_receipt_id: null,
+          p_items: [
+            { account_id: bankToRestore.bankAccountId, amount: -absAmt, description: bankToRestore.description },
+            { account_id: '4990', amount: absAmt, description: 'Ungeklärt (Clearing 1900 gelöst)' }
+          ]
+        }),
+        { timeoutMs: 15000, retries: 1, label: 'Bankumsatz auf 4990 wiederherstellen', onRetry }
+      );
+    }
+
+    const openDocIds = [...new Set(links.map(l => String(l.open_document_id)))];
+    for (const openId of openDocIds) {
+      const { data: remLinks } = await this.sb
+        .from('fin_clearing_links')
+        .select('cleared_amount')
+        .eq('open_document_id', openId)
+        .eq('is_reversed', false);
+      const remCleared = (remLinks || []).reduce((s, r) => s + (Number(r.cleared_amount) || 0), 0);
+      const { data: origDoc } = await this.sb
+        .from('fin_documents')
+        .select('total_amount')
+        .eq('id', openId)
+        .single();
+      const origAmt = Math.abs(Number(origDoc?.total_amount) || 0);
+      let nextStatus = 'open';
+      if (remCleared > 0.005) {
+        nextStatus = remCleared >= origAmt - 0.005 ? 'cleared' : 'partially_cleared';
+      }
+      await this.sb.from('fin_documents').update({ status: nextStatus }).eq('id', openId);
+    }
+
+    return { groupId, restoredDocIds: openDocIds };
+  }
+
+  /**
+   * 3c. Vorhandenen offenen 4990-Bankbeleg nachträglich mit 1..n offenen 1900-Bons verknüpfen
+   */
+  async linkExistingPaymentToEmberDocs({
+    clearingDoc,
+    emberDocs = [],
+    differenceAccountId = null,
+    matchSource = 'manual_journal',
+    note = null,
+    onRetry = null
+  }) {
+    if (!clearingDoc?.id) throw new Error('Ungültiger Zahlungsbeleg.');
+    const items = clearingDoc.fin_document_items || [];
+    const bankItem = items.find(i => /^(10|11|12|21)\d{2}$/.test(String(i.account_id)) && String(i.account_id) !== '1900');
+    if (!bankItem) throw new Error('Kein Zahlungskonto am Beleg gefunden.');
+
+    const { error: revErr } = await callWithRetry(
+      () => this.sb.rpc('fin_reverse_document', { p_doc_id: clearingDoc.id }),
+      { timeoutMs: 15000, retries: 1, label: 'Ausgangsbeleg für Clearing stornieren', onRetry }
+    );
+    if (revErr && !/bereits storniert|already reversed/i.test(String(revErr.message || ''))) {
+      throw revErr;
+    }
+
+    return this.clearEmberReceiptsWithBank({
+      emberDocs,
+      bankAccountId: String(bankItem.account_id),
+      bankAmount: Math.abs(Number(bankItem.amount) || 0),
+      postingDate: clearingDoc.posting_date || clearingDoc.doc_date,
+      rawHash: null,
+      merchantId: clearingDoc.merchant_id || null,
+      counterparty: clearingDoc.fin_merchants?.name || '',
+      purpose: bankItem.description || '',
+      differenceAccountId,
+      matchSource,
+      note,
+      onRetry
+    });
   }
 
   async upsertMerchant(name, onRetry = null) {

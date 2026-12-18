@@ -1,0 +1,196 @@
+import assert from 'node:assert/strict';
+import FinClearing from '../clearing.js';
+import FinReport from '../report.js';
+import { LedgerService } from '../ledger.js';
+
+// 1. computeOpenAmounts & partial clearing status
+{
+  const openDocs = [
+    { id: 'doc-1', doc_date: '2026-12-01', total_amount: 50, status: 'open', fin_merchants: { name: 'Rewe' }, fin_document_items: [{ account_id: '1900', amount: -50 }] },
+    { id: 'doc-2', doc_date: '2026-12-02', total_amount: 30, status: 'open', fin_merchants: { name: 'Edeka' }, fin_document_items: [{ account_id: '1900', amount: -30 }] }
+  ];
+  const links = [
+    { id: 'l-1', open_document_id: 'doc-1', clearing_document_id: 'clr-1', cleared_amount: 20, is_reversed: false },
+    { id: 'l-2', open_document_id: 'doc-2', clearing_document_id: 'clr-2', cleared_amount: 30, is_reversed: true }
+  ];
+  const map = FinClearing.computeOpenAmounts(openDocs, links);
+  assert.equal(map.get('doc-1').openAmount, 30);
+  assert.equal(map.get('doc-1').clearingStatus, 'partially_cleared');
+  assert.equal(map.get('doc-2').openAmount, 30);
+  assert.equal(map.get('doc-2').clearingStatus, 'open');
+}
+
+// 2. Auto-Matching: 1:1 and n:1 batch match
+{
+  const openDocs = [
+    { id: 'b1', doc_date: '2026-12-10', total_amount: 12.40, status: 'open', fin_merchants: { name: 'DM Drogerie' }, fin_document_items: [{ account_id: '1900', amount: -12.40 }] },
+    { id: 'b2', doc_date: '2026-12-11', total_amount: 7.60, status: 'open', fin_merchants: { name: 'DM Drogerie' }, fin_document_items: [{ account_id: '1900', amount: -7.60 }] },
+    { id: 'b3', doc_date: '2026-12-12', total_amount: 45.00, status: 'open', fin_merchants: { name: 'Rewe Markt' }, fin_document_items: [{ account_id: '1900', amount: -45.00 }] }
+  ];
+  const csvRows = [
+    { postingDate: '2026-12-12', amount: -20.00, counterparty: 'DM Drogerie Markt', purpose: 'Kartenzahlung' },
+    { postingDate: '2026-12-13', amount: -45.00, counterparty: 'REWE SAGT DANKE', purpose: 'EC-Lastschrift' }
+  ];
+  const matches = FinClearing.matchCsvRowsToEmber1900(csvRows, openDocs, []);
+  assert.equal(matches[0].tier, 'strong');
+  assert.equal(matches[0].best.matchType, 'n:1');
+  assert.deepEqual(matches[0].best.docIds.sort(), ['b1', 'b2']);
+  assert.equal(matches[0].best.diff, 0);
+
+  assert.equal(matches[1].tier, 'strong');
+  assert.equal(matches[1].best.matchType, '1:1');
+  assert.deepEqual(matches[1].best.docIds, ['b3']);
+}
+
+// 3. LedgerService: n:1 clearing + difference account + Unmatch flow
+{
+  const state = {
+    docs: [
+      { id: 'r1', doc_date: '2026-12-10', posting_date: '2026-12-10', total_amount: 12.40, status: 'open', source: 'ember_receipt', fin_document_items: [{ account_id: '4610', amount: 12.40 }, { account_id: '1900', amount: -12.40 }] },
+      { id: 'r2', doc_date: '2026-12-11', posting_date: '2026-12-11', total_amount: 7.60, status: 'open', source: 'ember_receipt', fin_document_items: [{ account_id: '4610', amount: 7.60 }, { account_id: '1900', amount: -7.60 }] }
+    ],
+    links: [],
+    rpcs: []
+  };
+
+  let seq = 1;
+  const sb = {
+    rpc: async (name, params) => {
+      state.rpcs.push({ name, params });
+      if (name === 'fin_post_document') {
+        const id = `doc-gen-${seq++}`;
+        const sum = params.p_items.reduce((s, i) => s + Number(i.amount), 0);
+        assert.ok(Math.abs(sum) < 0.001, `Beleg nicht ausgeglichen: Summe=${sum}`);
+        state.docs.push({
+          id,
+          doc_date: params.p_doc_date,
+          posting_date: params.p_posting_date,
+          total_amount: params.p_total_amount,
+          status: params.p_status,
+          source: params.p_source,
+          fin_document_items: params.p_items
+        });
+        return { data: id, error: null };
+      }
+      if (name === 'fin_reverse_document') {
+        const d = state.docs.find(x => x.id === params.p_doc_id);
+        if (d) d.status = 'reversed';
+        return { data: `rev-${params.p_doc_id}`, error: null };
+      }
+      return { data: null, error: null };
+    },
+    from: (table) => {
+      const chain = {
+        _filters: [],
+        select: () => chain,
+        eq: (col, val) => { chain._filters.push([col, val]); return chain; },
+        order: () => chain,
+        single: async () => {
+          let rows = table === 'fin_documents' ? state.docs : state.links;
+          for (const [c, v] of chain._filters) rows = rows.filter(r => r[c] === v);
+          return { data: rows[0] || null, error: null };
+        },
+        then: (resolve) => {
+          let rows = table === 'fin_documents' ? state.docs : state.links;
+          for (const [c, v] of chain._filters) rows = rows.filter(r => r[c] === v);
+          resolve({ data: rows, error: null });
+        },
+        insert: async (rows) => {
+          for (const r of rows) state.links.push({ id: `lnk-${seq++}`, ...r });
+          return { error: null };
+        },
+        update: (patch) => ({
+          eq: (col, val) => {
+            const apply = () => {
+              const rows = table === 'fin_documents' ? state.docs : state.links;
+              for (const r of rows) if (r[col] === val) Object.assign(r, patch);
+            };
+            return {
+              eq: async (c2, v2) => {
+                const rows = table === 'fin_documents' ? state.docs : state.links;
+                for (const r of rows) if (r[col] === val && r[c2] === v2) Object.assign(r, patch);
+                return { error: null };
+              },
+              then: (resolve) => { apply(); resolve({ error: null }); }
+            };
+          }
+        })
+      };
+      return chain;
+    }
+  };
+
+  const ledger = new LedgerService(sb);
+
+  // n:1 Ausgleich mit 0,50 € Differenz auf Konto 4890
+  const res = await ledger.clearEmberReceiptsWithBank({
+    emberDocs: [
+      { id: 'r1', openAmount: 12.40, originalAmount: 12.40 },
+      { id: 'r2', openAmount: 7.60, originalAmount: 7.60 }
+    ],
+    bankAccountId: '1010',
+    bankAmount: -20.50,
+    postingDate: '2026-12-12',
+    rawHash: 'hash-batch-1',
+    differenceAccountId: '4890',
+    matchSource: 'manual_import'
+  });
+
+  assert.equal(res.differenceAmount, 0.5);
+  assert.equal(state.links.length, 2);
+  assert.equal(state.docs.find(d => d.id === 'r1').status, 'cleared');
+  assert.equal(state.docs.find(d => d.id === 'r2').status, 'cleared');
+
+  // Keine Doppelzählung in GuV / Bilanz (1900 saldiert auf 0,00 €)
+  const accounts = [
+    { id: '1010', name: 'DKB Giro', account_class: 'asset' },
+    { id: '1900', name: 'Verrechnung Ember', account_class: 'asset' },
+    { id: '4610', name: 'Lebensmittel', account_class: 'expense' },
+    { id: '4890', name: 'Differenzen', account_class: 'expense' }
+  ];
+  const bals = FinReport.balances(state.docs);
+  assert.equal(bals.get('1900') || 0, 0);
+  const sum = FinReport.summarize(state.docs, accounts, { from: '2026-12-01', to: '2026-12-31' });
+  assert.equal(sum.expense, 20.5);
+
+  // Unmatch-Flow: Verknüpfung lösen -> Clearing-Beleg storniert, 4990-Bankbeleg erzeugt, r1/r2 wieder open
+  await ledger.unmatchClearingGroup(res.clearingGroupId);
+  assert.equal(state.links.every(l => l.is_reversed === true), true);
+  assert.equal(state.docs.find(d => d.id === res.clearingDocId).status, 'reversed');
+  assert.equal(state.docs.find(d => d.id === 'r1').status, 'open');
+  assert.equal(state.docs.find(d => d.id === 'r2').status, 'open');
+  const restored4990 = state.docs.find(d => d.status === 'open' && d.fin_document_items.some(i => i.account_id === '4990'));
+  assert.ok(restored4990, 'Bankumsatz wurde auf 4990 wiederhergestellt');
+}
+
+// 4. Teilzahlung (absBank < openAmount) -> partially_cleared
+{
+  const state = {
+    docs: [{ id: 'p1', total_amount: 50, status: 'open' }],
+    links: []
+  };
+  const sb = {
+    rpc: async () => ({ data: 'clr-part-1', error: null }),
+    from: (table) => ({
+      insert: async (rows) => { state.links.push(...rows); return { error: null }; },
+      update: (patch) => ({
+        eq: async (_c, id) => {
+          const d = state.docs.find(x => x.id === id);
+          if (d) Object.assign(d, patch);
+          return { error: null };
+        }
+      })
+    })
+  };
+  const ledger = new LedgerService(sb);
+  await ledger.clearEmberReceiptsWithBank({
+    emberDocs: [{ id: 'p1', openAmount: 50, originalAmount: 50 }],
+    bankAccountId: '1010',
+    bankAmount: -30,
+    postingDate: '2026-12-15'
+  });
+  assert.equal(state.docs[0].status, 'partially_cleared');
+  assert.equal(state.links[0].cleared_amount, 30);
+}
+
+console.log('clearing.test.js OK');

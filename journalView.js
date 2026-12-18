@@ -1,14 +1,14 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { confirmDialog } from './confirmDialog.js?v=20261218-009';
-import { makePicker } from './picker.js?v=20261218-009';
-import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch } from './journalDetailMatcher.js?v=20261218-009';
-import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261218-009';
-import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261218-009';
-import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261218-009';
-import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl } from './journalSplitModal.js?v=20261218-009';
-import { openDepositModal } from './depositModal.js?v=20261218-009';
-import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261218-009';
-import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261218-009';
+import { confirmDialog } from './confirmDialog.js?v=20261218-010';
+import { makePicker } from './picker.js?v=20261218-010';
+import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch } from './journalDetailMatcher.js?v=20261218-010';
+import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261218-010';
+import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261218-010';
+import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261218-010';
+import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl } from './journalSplitModal.js?v=20261218-010';
+import { openDepositModal } from './depositModal.js?v=20261218-010';
+import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261218-010';
+import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261218-010';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v2';
@@ -72,6 +72,10 @@ export class JournalController {
     this.ppBatch = { selected: new Set(), accountId: '', coId: '', accrual: 1, busy: false };
     this.dedupe = null;             // Dublettenprüfung: { groups, keepByGroup, reversing } | null
     this.openItems = null;          // Offene Postenliste Modal state | null
+    this.clearingLinks = [];        // fin_clearing_links (1:1 / n:1 Verrechnung)
+    this.clearingIndex = null;
+    this.expandedClearingGroups = new Set();
+    this.clearingGroupFilter = null;
     this.rules = [];                // fin_category_rules (leer, solange die Tabelle fehlt)
     this.hasRules = false;
     this.showRules = false;
@@ -767,8 +771,11 @@ export class JournalController {
       const wasAllLoaded = !this.hasMoreDocs && this.rawDocuments.length > (Number(this.loadLimit) || 300);
       this.loadingAll = false;
       this.historyIndex = null;
-      const needAll = !opts?.respectLoadLimit && (this.hasActiveSearch() || this.filterMode === 'unassigned' || wasAllLoaded);
-      const data = await this.fetchDocuments(needAll);
+      const needAll = !opts?.respectLoadLimit && (this.hasActiveSearch() || this.filterMode === 'unassigned' || wasAllLoaded || Boolean(this.clearingGroupFilter));
+      const [data, links] = await Promise.all([
+        this.fetchDocuments(needAll),
+        typeof this.ledger.fetchClearingLinks === 'function' ? this.ledger.fetchClearingLinks() : Promise.resolve([])
+      ]);
       if (token !== this.fetchToken) {
         if (this._activeRefreshPromise && this._activeRefreshPromise !== p) {
           await this._activeRefreshPromise.catch(() => {});
@@ -776,6 +783,10 @@ export class JournalController {
         return;
       }
       this.rawDocuments = data;
+      this.clearingLinks = links || [];
+      this.clearingIndex = window.FinClearing?.buildClearingIndex
+        ? window.FinClearing.buildClearingIndex(this.rawDocuments, this.clearingLinks)
+        : null;
       if (!this.hasMoreDocs) this.globalUnassignedCount = null;
       const activeDocIds = new Set(data.filter(d => d.status !== 'reversed').map(d => String(d.id)));
       for (const id of this.selectedDocIds) {
@@ -874,6 +885,13 @@ export class JournalController {
     }
     if (this.filterMode === 'unassigned') {
       docs = docs.filter(d => this.isClearingDoc(d, false));
+    }
+    if (this.clearingGroupFilter && this.clearingIndex) {
+      const grp = this.clearingIndex.groupsById.get(this.clearingGroupFilter);
+      if (grp) {
+        const grpIds = new Set([grp.clearingDocId, ...grp.openDocIds]);
+        docs = docs.filter(d => grpIds.has(String(d.id)));
+      }
     }
     if (window.FinParse?.filterDocuments) {
       const filters = { ...this.filters };
@@ -1305,10 +1323,20 @@ export class JournalController {
   }
 
   renderSummaryBar() {
-    if (!this.documents.length) return '';
+    const grp = this.clearingGroupFilter && this.clearingIndex
+      ? this.clearingIndex.groupsById.get(this.clearingGroupFilter)
+      : null;
+    const grpSeq = grp ? (this.clearingIndex.groupSeqById.get(grp.groupId) || '') : '';
+    const grpBanner = grp ? `
+      <div class="mb-2 px-3 py-2 rounded-lg bg-sky-500/10 border border-sky-500/30 flex flex-wrap items-center justify-between gap-2 text-xs text-sky-200">
+        <span>🔗 <b>Verknüpfte Gruppe #${esc(grpSeq)}</b> (${grp.isBatch ? `n:1 Sammelausgleich · ${grp.openDocIds.length} Bons` : '1:1 Ausgleich'} · ${esc(grp.clearingDate)})</span>
+        <button type="button" id="btn-clear-group-filter" class="px-2 py-0.5 rounded bg-sky-500/20 hover:bg-sky-500/30 text-sky-100 border border-sky-500/40 transition">Filter aufheben ×</button>
+      </div>
+    ` : '';
+    if (!this.documents.length) return grpBanner;
     const s = this.computeSummary(this.documents);
     const saldoCls = s.sum >= 0 ? 'text-emerald-400' : 'text-rose-400';
-    return `
+    return `${grpBanner}
       <div class="mb-2.5 px-3 py-2 rounded-lg bg-zinc-950/70 border border-zinc-800 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs">
         <span class="text-zinc-400 font-medium">Gesamtsumme <span class="text-zinc-500">(${s.activeCount} ${s.activeCount === 1 ? 'Beleg' : 'Belege'})</span></span>
         <div class="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono tabular-nums">
@@ -1470,10 +1498,67 @@ export class JournalController {
         this.renderRowsOnly();
       });
     });
+    this.container?.querySelector('#btn-clear-group-filter')?.addEventListener('click', () => {
+      this.clearingGroupFilter = null;
+      this.applyFilters(true);
+    });
+    this.container?.querySelectorAll('.clearing-unmatch-btn').forEach(btn => {
+      btn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const gid = btn.dataset.groupId;
+        if (!gid) return;
+        const ok = await confirmDialog({
+          title: 'Clearing-Verknüpfung lösen?',
+          message: 'Der Ausgleichsbeleg wird storniert, der Bankumsatz zurück auf Klärung 4990 gestellt und die verknüpften 1900-Bons wieder auf „Offen“ gesetzt.',
+          confirmLabel: 'Verknüpfung lösen',
+          danger: true
+        });
+        if (!ok) return;
+        try {
+          btn.disabled = true;
+          btn.textContent = 'Löse…';
+          await this.ledger.unmatchClearingGroup(gid);
+          this.expandedClearingGroups.delete(gid);
+          if (this.clearingGroupFilter === gid) this.clearingGroupFilter = null;
+          this.onNotify('✓ Clearing-Verknüpfung gelöst.');
+          await this.refresh();
+        } catch (err) {
+          this.onNotify(`⚠ Fehler beim Lösen: ${err?.message || err}`, true);
+          btn.disabled = false;
+          btn.textContent = 'Verknüpfung lösen';
+        }
+      });
+    });
     this.container?.querySelectorAll('.doc-row').forEach(row => {
       row.addEventListener('click', (e) => {
         if (e.target.closest('.doc-select-wrap')) return;
         if (e.target.closest('.amzn-link')) { e.stopPropagation(); return; }
+        const jumpBtn = e.target.closest('.clearing-jump-btn');
+        if (jumpBtn) {
+          e.stopPropagation();
+          const targetId = jumpBtn.dataset.targetDocId;
+          if (targetId) this.focusDocument(targetId);
+          return;
+        }
+        const threadBtn = e.target.closest('.clearing-thread-btn');
+        if (threadBtn) {
+          e.stopPropagation();
+          const gid = threadBtn.dataset.groupId;
+          if (gid) {
+            if (this.expandedClearingGroups.has(gid)) this.expandedClearingGroups.delete(gid);
+            else this.expandedClearingGroups.add(gid);
+            this.renderRowsOnly();
+          }
+          return;
+        }
+        const grpFilterBtn = e.target.closest('.clearing-group-filter-btn');
+        if (grpFilterBtn) {
+          e.stopPropagation();
+          const gid = grpFilterBtn.dataset.groupId;
+          this.clearingGroupFilter = this.clearingGroupFilter === gid ? null : gid;
+          this.applyFilters(true);
+          return;
+        }
         const dbBtn = e.target.closest('.db-lookup-btn');
         if (dbBtn) {
           e.stopPropagation();
@@ -2584,6 +2669,87 @@ export class JournalController {
     }
   }
 
+  renderClearingThreadHtml(group) {
+    if (!group) return '';
+    const seq = this.clearingIndex?.groupSeqById?.get(group.groupId) || '';
+    const fmt = (n) => {
+      const v = Math.round((Number(n) || 0) * 100) / 100;
+      return `${v.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
+    };
+    const clearDoc = group.clearingDoc;
+    const clearBank = clearDoc ? this.findBankItem(clearDoc) : null;
+    const clearBankName = clearBank ? this.getAccountName(clearBank.account_id) : 'Zahlungsbeleg';
+    const clearBankAmt = clearBank ? Math.abs(Number(clearBank.amount) || 0) : group.totalCleared;
+    const hasDiff = Math.abs(group.totalDiff) > 0.005;
+
+    const receiptRows = group.links.map(l => {
+      const od = group.openDocs.find(d => String(d.id) === String(l.open_document_id));
+      const odName = od?.fin_merchants?.name || 'Ember-Kassenbon';
+      const odDate = od?.doc_date || od?.posting_date || '';
+      const odStatus = od?.status === 'cleared' ? 'Ausgeglichen' : (od?.status === 'partially_cleared' ? 'Teilweise' : 'Offen');
+      const statusCls = od?.status === 'cleared'
+        ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+        : 'bg-amber-500/15 text-amber-300 border-amber-500/30';
+      return `
+        <div class="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-zinc-950/70 border border-zinc-800/80 text-xs">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="px-1.5 py-0.5 rounded text-[10px] border bg-orange-500/15 text-orange-300 border-orange-500/30">1900 Bon</span>
+            <span class="font-mono text-zinc-400">${esc(odDate)}</span>
+            <span class="font-medium text-zinc-200 truncate">${esc(odName)}</span>
+            <span class="px-1.5 py-0.5 rounded text-[10px] border ${statusCls}">${esc(odStatus)}</span>
+          </div>
+          <div class="flex items-center gap-2 shrink-0">
+            <span class="font-mono text-zinc-200">${fmt(l.cleared_amount)}</span>
+            <button type="button" data-target-doc-id="${esc(l.open_document_id)}" class="clearing-jump-btn px-1.5 py-0.5 rounded text-[11px] bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700 transition" title="Zum Kassenbon springen">↗</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    return `
+      <div class="mx-2 mb-2 px-3 py-2.5 rounded-lg bg-zinc-900/90 border border-sky-500/30 space-y-2 text-xs">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2 text-sky-300 font-medium">
+            <span>🔗 Clearing-Thread #${esc(seq)}</span>
+            <span class="px-1.5 py-0.5 rounded text-[10px] bg-sky-500/15 border border-sky-500/30">${group.isBatch ? `n:1 Sammelausgleich (${group.openDocIds.length} Bons)` : '1:1 Ausgleich'}</span>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <button type="button" data-group-id="${esc(group.groupId)}" class="clearing-group-filter-btn px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700 transition">${this.clearingGroupFilter === group.groupId ? 'Alle zeigen' : 'Gruppe filtern'}</button>
+            <button type="button" data-group-id="${esc(group.groupId)}" class="clearing-unmatch-btn px-2 py-0.5 rounded bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 transition">Verknüpfung lösen</button>
+          </div>
+        </div>
+        <div class="grid grid-cols-1 lg:grid-cols-[1fr_auto_1fr] gap-2 items-center">
+          <div class="space-y-1">${receiptRows}</div>
+          <div class="hidden lg:flex items-center justify-center text-zinc-500 font-mono px-1">↔</div>
+          <div class="space-y-1">
+            <div class="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-zinc-950/70 border border-zinc-800/80">
+              <div class="flex items-center gap-2 min-w-0">
+                <span class="px-1.5 py-0.5 rounded text-[10px] border bg-sky-500/15 text-sky-300 border-sky-500/30">Zahlung</span>
+                <span class="font-mono text-zinc-400">${esc(group.clearingDate)}</span>
+                <span class="font-medium text-zinc-200 truncate">${esc(clearBankName)}</span>
+              </div>
+              <div class="flex items-center gap-2 shrink-0">
+                <span class="font-mono text-zinc-100 font-semibold">${fmt(clearBankAmt)}</span>
+                <button type="button" data-target-doc-id="${esc(group.clearingDocId)}" class="clearing-jump-btn px-1.5 py-0.5 rounded text-[11px] bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700 transition" title="Zum Zahlungsbeleg springen">↗</button>
+              </div>
+            </div>
+            ${hasDiff ? `
+              <div class="flex items-center justify-between gap-2 px-2.5 py-1 rounded bg-amber-500/10 border border-amber-500/30 text-amber-200">
+                <span>Differenz${group.differenceAccountId ? ` (Konto ${esc(group.differenceAccountId)})` : ''}</span>
+                <span class="font-mono font-semibold">${group.totalDiff >= 0 ? '+' : '-'}${fmt(Math.abs(group.totalDiff))}</span>
+              </div>
+            ` : `
+              <div class="flex items-center justify-between gap-2 px-2.5 py-1 rounded bg-emerald-500/10 border border-emerald-500/20 text-emerald-300/90">
+                <span>Ausgeglichen ohne Differenz</span>
+                <span class="font-mono">0,00 €</span>
+              </div>
+            `}
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
   renderRow(doc) {
     const bankItem = this.findBankItem(doc);
     const counterItems = (doc.fin_document_items || []).filter(i => i.id !== bankItem.id);
@@ -2669,6 +2835,47 @@ export class JournalController {
     const revBadgeText = doc.superseded_by_version
       ? `Storniert durch v${doc.superseded_by_version}`
       : (doc.reversal_of_key ? `Gegenbuchung${docVer ? ` zu v${docVer}` : ''}` : 'Storniert');
+
+    // Clearing-Verknüpfung (1:1 / n:1 auf 1900)
+    const docIdStr = String(doc.id);
+    const clearingLinksForDoc = !isReversed ? (this.clearingIndex?.linksByDocId?.get(docIdStr) || []) : [];
+    const clearingGroup = clearingLinksForDoc.length
+      ? this.clearingIndex?.groupsById?.get(String(clearingLinksForDoc[0].clearing_group_id || clearingLinksForDoc[0].clearing_document_id || clearingLinksForDoc[0].id))
+      : null;
+    const clearingSeq = clearingGroup ? (this.clearingIndex?.groupSeqById?.get(clearingGroup.groupId) || '') : '';
+    const isEmber1900 = !isReversed && (doc.source === 'ember_receipt' || (doc.fin_document_items || []).some(i => String(i.account_id) === '1900'));
+    let clearingStatusBadge = '';
+    if (isEmber1900 && doc.source === 'ember_receipt') {
+      if (doc.status === 'cleared') {
+        clearingStatusBadge = `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] border bg-emerald-500/15 text-emerald-300 border-emerald-500/30 shrink-0">✓ Ausgeglichen</span>`;
+      } else if (doc.status === 'partially_cleared') {
+        clearingStatusBadge = `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] border bg-amber-500/15 text-amber-300 border-amber-500/30 shrink-0">◐ Teilweise</span>`;
+      } else if (doc.status === 'open') {
+        clearingStatusBadge = `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] border bg-orange-500/15 text-orange-300 border-orange-500/30 shrink-0">● Offen 1900</span>`;
+      }
+    }
+    let clearingChipHtml = '';
+    let groupBorderClass = '';
+    if (clearingGroup) {
+      const palette = ['border-l-sky-400', 'border-l-emerald-400', 'border-l-violet-400', 'border-l-amber-400', 'border-l-teal-400'];
+      const colorCls = palette[(Number(clearingSeq) || 1) % palette.length];
+      groupBorderClass = clearingGroup.isBatch ? `border-l-2 ${colorCls}` : 'border-l-2 border-l-sky-500/60';
+      const isClearingDoc = String(clearingGroup.clearingDocId) === docIdStr;
+      const partnerId = isClearingDoc ? clearingGroup.openDocIds[0] : clearingGroup.clearingDocId;
+      const partnerLabel = isClearingDoc
+        ? `${clearingGroup.openDocIds.length}× 1900${clearingGroup.isBatch ? ' (n:1)' : ''}`
+        : `${clearingGroup.clearingDate} · ${(() => { const cb = clearingGroup.clearingDoc ? this.findBankItem(clearingGroup.clearingDoc) : null; return cb ? this.getAccountName(cb.account_id).replace(/^\d+\s/, '') : 'Zahlung'; })()}`;
+      const isExpanded = this.expandedClearingGroups.has(clearingGroup.groupId);
+      clearingChipHtml = `
+        <span class="inline-flex items-center rounded border bg-sky-500/10 border-sky-500/30 text-sky-300 text-[11px] leading-tight shrink-0 overflow-hidden">
+          <button type="button" data-group-id="${esc(clearingGroup.groupId)}" class="clearing-thread-btn px-1.5 py-0.5 hover:bg-sky-500/20 transition inline-flex items-center gap-1" title="Clearing-Thread aufklappen (${clearingGroup.isBatch ? 'n:1 Sammelausgleich' : '1:1'})">
+            <span>🔗 ${clearingGroup.isBatch ? `#${esc(clearingSeq)} ` : ''}${esc(partnerLabel)}</span>
+            <span class="text-[9px]">${isExpanded ? '▴' : '▾'}</span>
+          </button>
+          <button type="button" data-target-doc-id="${esc(partnerId)}" class="clearing-jump-btn px-1.5 py-0.5 border-l border-sky-500/30 hover:bg-sky-500/20 transition" title="Zum verknüpften Beleg springen">↗</button>
+        </span>
+      `;
+    }
     const roundedDisplayAmt = Math.round(displayAmount * 100) / 100 || 0;
     const amountText = isSalary ? mask : `${roundedDisplayAmt >= 0 ? '+' : '-'}${Math.abs(roundedDisplayAmt).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
     const mobileBadges = counterItems.map(ci => {
@@ -2686,7 +2893,7 @@ export class JournalController {
     }).join('');
 
     return `
-      <div data-doc-id="${esc(doc.id)}" class="doc-row py-2.5 sm:py-3 px-2 flex items-start sm:items-center gap-2.5 sm:gap-4 hover:bg-zinc-800/40 rounded-lg cursor-pointer transition ${isReversed ? 'opacity-50' : ''} ${isSelected ? 'bg-zinc-800/60' : ''}">
+      <div data-doc-id="${esc(doc.id)}" class="doc-row py-2.5 sm:py-3 px-2 flex items-start sm:items-center gap-2.5 sm:gap-4 hover:bg-zinc-800/40 rounded-lg cursor-pointer transition ${groupBorderClass} ${isReversed ? 'opacity-50' : ''} ${isSelected ? 'bg-zinc-800/60' : ''}">
         <label class="doc-select-wrap select-none flex items-center shrink-0 pt-0.5 sm:pt-0 ${isReversed ? 'cursor-not-allowed' : 'cursor-pointer'}" title="${isReversed ? 'Bereits storniert' : 'Beleg auswählen (Shift+Klick für Bereich)'}">
           <input type="checkbox" data-doc-id="${esc(doc.id)}" ${isReversed ? 'disabled' : ''} ${isSelected ? 'checked' : ''} class="doc-select rounded border-zinc-600 bg-zinc-950 text-emerald-500 focus:ring-0 ${isReversed ? 'opacity-30 cursor-not-allowed' : 'cursor-pointer'}">
         </label>
@@ -2715,6 +2922,8 @@ export class JournalController {
             ${dbBtnMobile}
             ${amznBtnMobile}
             ${dmsBtnMobile}
+            ${clearingStatusBadge}
+            ${clearingChipHtml}
             ${mobileBadges}
           </div>
         </div>
@@ -2743,6 +2952,8 @@ export class JournalController {
                 ${dbBtnDesktop}
                 ${dmsBtnDesktop}
                 ${verBadge}
+                ${clearingStatusBadge}
+                ${clearingChipHtml}
                 ${isReversed ? `<span class="text-[10px] uppercase bg-red-950 text-red-400 px-1.5 py-0.5 rounded shrink-0">${esc(revBadgeText)}</span>` : ''}
               </div>
               ${docNote ? `<div class="text-xs text-sky-300/90 truncate mt-0.5" title="${esc(docNote)}"><span class="text-[10px] uppercase tracking-wide text-sky-400/80 mr-1">Notiz:</span>${esc(docNote)}</div>` : ''}
@@ -2754,6 +2965,7 @@ export class JournalController {
           </div>
         </div>
       </div>
+      ${clearingGroup && this.expandedClearingGroups.has(clearingGroup.groupId) ? this.renderClearingThreadHtml(clearingGroup) : ''}
     `;
   }
 
