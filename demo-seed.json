@@ -17,6 +17,7 @@
       { "id": "1300", "name": "Forderungen & Pfandguthaben", "account_class": "asset", "parent_id": null, "is_active": true },
       { "id": "1310", "name": "Forderungen (Auslagen / Splitwise)", "account_class": "asset", "parent_id": "1300", "is_active": true },
       { "id": "1320", "name": "Pfandguthaben", "account_class": "asset", "parent_id": "1300", "is_active": true },
+      { "id": "1330", "name": "Aktive Rechnungsabgrenzung (ARAP)", "account_class": "asset", "parent_id": "1300", "is_active": true },
       { "id": "1400", "name": "Vorräte (Amber Lagerbestand)", "account_class": "asset", "parent_id": null, "is_active": true },
       { "id": "1500", "name": "Sachanlagen (Anlagevermögen)", "account_class": "asset", "parent_id": null, "is_active": true },
       { "id": "1510", "name": "Fahrräder & Fahrzeuge", "account_class": "asset", "parent_id": "1500", "is_active": true },

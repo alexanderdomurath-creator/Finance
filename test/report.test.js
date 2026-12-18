@@ -365,4 +365,29 @@ assert.strictEqual(bsReal.revaluationReserve, -50);                           //
 assert.strictEqual(bsReal.passivaTotal, 1450);
 assert.strictEqual(bsReal.diff, 0);
 
+// Bilanz mit ARAP (1330) unter Sammelkonto 1300: Soll-Saldo, Summenbildung in 1300, diff === 0
+const arapAccs = [
+  ...bsAccs,
+  { id: '1300', name: 'Forderungen & Pfandguthaben', account_class: 'asset' },
+  { id: '1320', name: 'Pfandguthaben', account_class: 'asset', parent_id: '1300' },
+  { id: '1330', name: 'Aktive Rechnungsabgrenzung (ARAP)', account_class: 'asset', parent_id: '1300' }
+];
+const arapSumIds = R.summaryAccountIds(arapAccs);
+assert.strictEqual(arapSumIds.has('1300'), true);
+assert.strictEqual(arapSumIds.has('1330'), false);
+assert.strictEqual(R.classify(arapAccs.find(a => a.id === '1330')), 'asset');
+const arapDocs = [
+  ...bsDocs,
+  doc('2026-02-10', 'Hotel Folgejahr', [['1330', 250], ['1010', -250]]),
+  doc('2026-02-11', 'Pfand', [['1320', 25], ['1010', -25]])
+];
+const bsArap = R.balanceSheet(arapDocs, arapAccs, '2026-02-28');
+const grp1300 = bsArap.assetGroups.find(g => g.id === '1300');
+assert.ok(grp1300, 'Sammelkonto 1300 muss in assetGroups enthalten sein');
+assert.strictEqual(grp1300.amount, 275);
+assert.deepStrictEqual(grp1300.children.map(c => [c.id, c.amount]), [['1320', 25], ['1330', 250]]);
+assert.strictEqual(bsArap.assetsTotal, 1500);
+assert.strictEqual(bsArap.passivaTotal, 1500);
+assert.strictEqual(bsArap.diff, 0);
+
 console.log('report: alle Tests ok');

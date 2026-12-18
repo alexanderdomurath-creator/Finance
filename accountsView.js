@@ -1,7 +1,7 @@
 // accountsView.js – Depot- & Kontenrahmen-Tab für Stash
-import { showDrilldown } from './drilldown.js?v=20261218-011';
-import { AI_DEFAULTS, getAiConfig } from './aiSuggest.js?v=20261218-011';
-import { saveTimelineSyncKeyToProfile, saveAiConfigToProfile, isProfileSyncAvailable, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile, isAvatarSyncAvailable } from './profile.js?v=20261218-011';
+import { showDrilldown } from './drilldown.js?v=20261218-012';
+import { AI_DEFAULTS, getAiConfig } from './aiSuggest.js?v=20261218-012';
+import { saveTimelineSyncKeyToProfile, saveAiConfigToProfile, isProfileSyncAvailable, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile, isAvatarSyncAvailable } from './profile.js?v=20261218-012';
 
 export function createAccountsView(ctx) {
   const { sb, $, esc, eur, CARD, INPUT, BTN, toast, fetchAll, loadAccounts, openDocumentInJournal } = ctx;
@@ -61,6 +61,7 @@ const KOSTENARTEN = [
   { id: '1300', name: 'Forderungen & Pfandguthaben', parent: null, cls: 'asset' },
   { id: '1310', name: 'Forderungen (Auslagen / Splitwise)', parent: '1300', cls: 'asset' },
   { id: '1320', name: 'Pfandguthaben', parent: '1300', cls: 'asset' },
+  { id: '1330', name: 'Aktive Rechnungsabgrenzung (ARAP)', parent: '1300', cls: 'asset' },
   { id: '1400', name: 'Vorräte (Amber Lagerbestand)', parent: null, cls: 'asset' },
   { id: '1500', name: 'Sachanlagen (Anlagevermögen)', parent: null, cls: 'asset' },
   { id: '1510', name: 'Fahrräder & Fahrzeuge', parent: '1500', cls: 'asset' },
@@ -160,6 +161,9 @@ async function renderAccounts() {
   // Anzeige-Saldo in natürlicher Richtung: Aktiva/Aufwand = Soll − Haben, Passiva/Eigenkapital/Ertrag = Haben − Soll
   const creditNature = a => ['liability', 'equity', 'income'].includes(window.FinReport.classify(a));
   const CLS_LABEL = { asset: 'Aktiva', liability: 'Passiva', equity: 'Eigenkapital', income: 'Ertrag', expense: 'Aufwand', other: 'Sonstige' };
+  const ACCOUNT_HINTS = {
+    '1330': 'Zeitliche Abgrenzung (z. B. Hotel im Folgejahr bezahlt)'
+  };
 
   const existingClasses = [...new Set(visibleAccounts.map(a => a.account_class).filter(Boolean))];
   const classList = existingClasses.length ? existingClasses : ['asset', 'liability', 'equity', 'income', 'expense'];
@@ -230,7 +234,7 @@ async function renderAccounts() {
             const active = a.is_active !== false;
             return `<tr class="border-t border-zinc-800 ${active ? '' : 'opacity-45'}">
               <td class="py-2 pr-3 font-mono text-xs"><button data-drill-acc="${esc(a.id)}" class="text-zinc-300 underline decoration-dotted hover:text-emerald-400" title="Belege anzeigen">${esc(a.id)}</button></td>
-              <td class="py-2 pr-3">${esc(a.name)}${a.parent_id ? ` <span class="text-xs text-zinc-500">(↳ ${esc(a.parent_id)})</span>` : ''}${childrenOf.has(a.id) ? ` <span class="text-[10px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400">Sammelkonto</span>` : ''}</td>
+              <td class="py-2 pr-3">${esc(a.name)}${a.parent_id ? ` <span class="text-xs text-zinc-500">(↳ ${esc(a.parent_id)})</span>` : ''}${childrenOf.has(a.id) ? ` <span class="text-[10px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400">Sammelkonto</span>` : ''}${ACCOUNT_HINTS[a.id] ? `<div class="text-[11px] text-zinc-500">${esc(ACCOUNT_HINTS[a.id])}</div>` : ''}</td>
               <td class="py-2 pr-3 text-xs text-zinc-400">${esc(CLS_LABEL[window.FinReport.classify(a)] || a.account_class || '')}</td>
               ${amtCell(dr)}${amtCell(cr)}
               <td class="py-2 pr-3 text-right font-mono ${Math.abs(bal) < 0.005 ? 'text-zinc-500' : bal > 0 ? 'text-emerald-400' : 'text-red-400'}">${isSal ? mask : eur(bal)}</td>
