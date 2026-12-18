@@ -1,5 +1,5 @@
-// importView.js – CSV-Import-Tab, SAP-PDF-Gehaltsimport & Live-Verbuchungsmonitor für Stash
-import { createPayslipView } from './payslipView.js?v=20261218-004';
+﻿// importView.js – CSV-Import-Tab, SAP-PDF-Gehaltsimport & Live-Verbuchungsmonitor für Stash
+import { createPayslipView } from './payslipView.js?v=20261218-005';
 
 export function createImportView(ctx) {
   const { sb, $, esc, eur, CARD, INPUT, BTN, toast, fetchAll, getPaymentAccounts, refreshOpenBadge, importer, ledger, diag, BANK_PROFILES, onImportDoneTx, openDocumentInJournal } = ctx;
@@ -232,9 +232,10 @@ function renderImportCoverage(box, cov, payAccounts) {
   const importedAccounts = importAccounts.filter(a => (cov.accountTotals[String(a.id)] || 0) > 0);
   const unimportedAccounts = importAccounts.filter(a => (cov.accountTotals[String(a.id)] || 0) === 0);
   const now = new Date();
-  const curYear = String(now.getFullYear());
-  const curMonth = now.getMonth() + 1;
-  const curYm = `${curYear}-${String(curMonth).padStart(2, '0')}`;
+  const currentYear = now.getFullYear();
+  const currentMonth = now.getMonth(); // 0-basiert
+  const curYear = String(currentYear);
+  const curMonth = currentMonth + 1;
   const MONTHS_SHORT = ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
 
   const filterPills = importAccounts.length > 1 ? `
@@ -269,7 +270,9 @@ function renderImportCoverage(box, cov, payAccounts) {
             ? (entry?.total || 0)
             : (entry?.byAccount?.[coverageAccountFilter] || 0);
           yearTotal += count;
-          const isFuture = ym > curYm;
+          const yearNum = Number(y);
+          const monthIndex = m - 1;
+          const isFuture = yearNum > currentYear || (yearNum === currentYear && monthIndex > currentMonth);
 
           const presentAccs = showMultiAcc ? importedAccounts.filter(a => (entry?.byAccount?.[String(a.id)] || 0) > 0) : [];
           const missingAccs = showMultiAcc ? importedAccounts.filter(a => !(entry?.byAccount?.[String(a.id)] > 0)) : [];
@@ -280,19 +283,21 @@ function renderImportCoverage(box, cov, payAccounts) {
             if (!isPartial) fullMonths++;
           }
 
-          let cls = 'bg-zinc-950 border-zinc-800 text-zinc-500';
-          if (count > 0) {
+          let cls;
+          if (isFuture) {
+            cls = 'bg-zinc-900/40 border-zinc-800 text-zinc-500';
+          } else if (count > 0) {
             cls = isPartial
               ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
               : 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300';
-          } else if (isFuture) {
-            cls = 'bg-zinc-950/40 border-zinc-900 text-zinc-700';
+          } else {
+            cls = 'bg-emerald-950/40 border-emerald-700/40 text-emerald-300/70';
           }
 
           let tip = `${window.FinReport.monthLabel(ym)}: ${count} ${count === 1 ? 'Beleg' : 'Belege'}`;
           if (count === 0) {
-            tip = `${window.FinReport.monthLabel(ym)}: ${isFuture ? 'Zukünftiger Monat' : 'Keine Importe'}`;
-            if (!isFuture && showMultiAcc) tip += ` (fehlt: ${importedAccounts.map(a => `${a.id} ${a.name}`).join(', ')})`;
+            tip = `${window.FinReport.monthLabel(ym)}: ${isFuture ? 'Zukünftiger Monat (noch nicht fällig)' : 'Keine Importe (leer / ohne Buchungen)'}`;
+            if (!isFuture && showMultiAcc) tip += ` (ohne Belege: ${importedAccounts.map(a => `${a.id} ${a.name}`).join(', ')})`;
           } else if (coverageAccountFilter === 'all' && entry?.byAccount) {
             const parts = Object.entries(entry.byAccount)
               .sort(([a], [b]) => a.localeCompare(b))
@@ -306,7 +311,7 @@ function renderImportCoverage(box, cov, payAccounts) {
             : '';
 
           tiles.push(`
-            <div title="${esc(tip)}" data-ym="${esc(ym)}" data-empty="${count === 0 && !isFuture ? '1' : '0'}" class="cov-tile rounded-lg border px-1.5 py-1.5 text-center select-none ${cls}">
+            <div title="${esc(tip)}" data-ym="${esc(ym)}" class="cov-tile rounded-lg border px-1.5 py-1.5 text-center select-none ${cls}">
               <div class="text-[11px] font-medium leading-tight">${MONTHS_SHORT[m - 1]}</div>
               <div class="text-[11px] font-mono mt-0.5 leading-tight">${count > 0 ? count : '–'}</div>
               ${subBadge}
@@ -318,13 +323,17 @@ function renderImportCoverage(box, cov, payAccounts) {
         const badgeCls = allDone
           ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
           : covered > 0
-            ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+            ? 'bg-emerald-950/40 text-emerald-300/80 border-emerald-700/40'
             : 'bg-zinc-800 text-zinc-400 border-zinc-700';
         const badgeText = showMultiAcc && expected > 0
           ? `${allDone ? '✓ ' : ''}${fullMonths}/${expected} Monate komplett`
           : expected > 0
             ? `${covered === expected ? '✓ ' : ''}${covered}/${expected} Monate`
             : `${covered}/12 Monate`;
+        const pendingFuture = Math.max(0, 12 - expected);
+        const badgeTitle = expected > 0
+          ? `${covered} von ${expected} vergangenen/aktuellen Monaten mit Belegen (0-Beleg-Monate gelten als leer/erledigt${pendingFuture > 0 ? `, ${pendingFuture} Zukunftsmonate noch ausstehend` : ''})`
+          : `Zukünftiges Jahr (${covered}/12 Monate mit Belegen)`;
 
         const accBreakdownHtml = showMultiAcc && expected > 0 ? `
           <div class="flex flex-wrap gap-1.5 pt-0.5">
@@ -350,7 +359,7 @@ function renderImportCoverage(box, cov, payAccounts) {
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="flex items-center gap-2">
                 <span class="text-sm font-semibold text-zinc-100 font-mono">${esc(y)}</span>
-                <span class="px-2 py-0.5 rounded-full text-[11px] border ${badgeCls}">${badgeText}</span>
+                <span title="${esc(badgeTitle)}" class="px-2 py-0.5 rounded-full text-[11px] border ${badgeCls}">${badgeText}</span>
               </div>
               <span class="text-xs text-zinc-400 font-mono">${yearTotal.toLocaleString('de-DE')} ${yearTotal === 1 ? 'Beleg' : 'Belege'}</span>
             </div>
@@ -382,15 +391,6 @@ function renderImportCoverage(box, cov, payAccounts) {
       <div class="space-y-2.5">${yearsHtml}</div>
       ${unimportedHtml}
     </div>`;
-
-  // Lücken in Jahren mit mindestens einem Import dezent hervorheben
-  box.querySelectorAll('[data-year-total]').forEach(yrEl => {
-    if (Number(yrEl.dataset.yearTotal) > 0) {
-      yrEl.querySelectorAll('.cov-tile[data-empty="1"]').forEach(t => {
-        t.className = 'cov-tile rounded-lg border px-1.5 py-1.5 text-center select-none bg-amber-500/5 border-amber-500/30 text-amber-300/75';
-      });
-    }
-  });
 
   box.querySelectorAll('[data-cov-acc]').forEach(btn => {
     btn.onclick = () => {
