@@ -156,7 +156,7 @@ function classifyOpenItems(ctx, docs) {
         notes: doc.notes || '',
         amount: displayAmt,
         rawAmount: amt4990,
-        isOpen: true,
+        isOpen: doc.status === 'open',
         status: doc.status,
         source: doc.source || ''
       });

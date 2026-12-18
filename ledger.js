@@ -315,6 +315,19 @@ export class LedgerService {
     return true;
   }
 
+  async updateDocumentStatus(docId, status) {
+    if (!docId) throw new Error('Beleg-ID fehlt.');
+    if (status !== 'open' && status !== 'cleared') {
+      throw new Error(`Ungültiger Belegstatus: ${status}`);
+    }
+    const { error } = await callWithRetry(
+      () => this.sb.from('fin_documents').update({ status }).eq('id', docId),
+      { timeoutMs: 12000, retries: 1, label: 'Belegstatus aktualisieren' }
+    );
+    if (error) throw error;
+    return true;
+  }
+
   /**
    * 2. Beleg neu kategorisieren oder splitten (Storno-Prinzip, atomar über fin_reclassify_document)
    */

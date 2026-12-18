@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="de">
 <head>
   <meta charset="UTF-8">
@@ -218,7 +218,7 @@
     * { scrollbar-width: thin; scrollbar-color: #3f3f46 transparent; }
   </style>
   <link rel="preconnect" href="https://odaxtofsxgzptrmwmpge.supabase.co" crossorigin>
-  <link rel="stylesheet" href="styles.css?v=20261218-008">
+  <link rel="stylesheet" href="styles.css?v=20261218-009">
 </head>
 <body class="bg-zinc-950 text-zinc-200 min-h-screen">
   <div class="sticky top-0 z-40">
@@ -333,23 +333,23 @@
   </nav>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
-  <script src="parse.js?v=20261218-008"></script>
-  <script src="report.js?v=20261218-008"></script>
-  <script src="paypal.js?v=20261218-008"></script>
-  <script src="amazon.js?v=20261218-008"></script>
-  <script src="myprotein.js?v=20261218-008"></script>
-  <script src="bahn.js?v=20261218-008"></script>
-  <script src="booking.js?v=20261218-008"></script>
-  <script src="detailProviders.js?v=20261218-008"></script>
-  <script src="rules.js?v=20261218-008"></script>
-  <script src="suggest.js?v=20261218-008"></script>
-  <script src="assets.js?v=20261218-008"></script>
-  <script src="carbon.js?v=20261218-008"></script>
-  <script src="timeline.js?v=20261218-008"></script>
-  <script src="timelineCarbon.js?v=20261218-008"></script>
-  <script src="payslip.js?v=20261218-008"></script>
-  <script src="invoices.js?v=20261218-008"></script>
-  <script type="module" src="app.js?v=20261218-008"></script>
+  <script src="parse.js?v=20261218-009"></script>
+  <script src="report.js?v=20261218-009"></script>
+  <script src="paypal.js?v=20261218-009"></script>
+  <script src="amazon.js?v=20261218-009"></script>
+  <script src="myprotein.js?v=20261218-009"></script>
+  <script src="bahn.js?v=20261218-009"></script>
+  <script src="booking.js?v=20261218-009"></script>
+  <script src="detailProviders.js?v=20261218-009"></script>
+  <script src="rules.js?v=20261218-009"></script>
+  <script src="suggest.js?v=20261218-009"></script>
+  <script src="assets.js?v=20261218-009"></script>
+  <script src="carbon.js?v=20261218-009"></script>
+  <script src="timeline.js?v=20261218-009"></script>
+  <script src="timelineCarbon.js?v=20261218-009"></script>
+  <script src="payslip.js?v=20261218-009"></script>
+  <script src="invoices.js?v=20261218-009"></script>
+  <script type="module" src="app.js?v=20261218-009"></script>
   
 <!-- Split- & Kategorisierungs-Modal -->
 <div id="doc-modal" class="fixed inset-0 z-50 hidden bg-black/80 backdrop-blur-sm flex stash-modal-backdrop justify-center">
@@ -383,8 +383,8 @@
     <div id="modal-notes-wrap" class="mb-4">
       <div class="flex items-center justify-between gap-2 mb-1.5">
         <label for="modal-doc-notes" class="text-xs font-medium uppercase tracking-wider text-zinc-400">Belegnotiz (Freitext)</label>
-        <button type="button" id="btn-save-doc-notes" class="text-xs bg-zinc-800 hover:bg-zinc-700 text-sky-300 px-2.5 py-1 rounded-md border border-zinc-700 disabled:opacity-40">
-          Notiz speichern
+        <button type="button" id="btn-save-doc-notes" title="Belegnotiz speichern" class="text-xs bg-zinc-800 hover:bg-zinc-700 text-sky-300 px-2.5 py-1 rounded-md border border-zinc-700 disabled:opacity-40 whitespace-nowrap shrink-0">
+          Speichern
         </button>
       </div>
       <textarea id="modal-doc-notes" rows="2" placeholder="Eigene Notiz zum Beleg (optional, bleibt beim Umbuchen erhalten)…" class="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 text-xs text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-emerald-500 resize-y"></textarea>
@@ -404,8 +404,8 @@
     <div id="split-suggestion" class="hidden"></div>
     <div class="mb-3 flex justify-between items-center">
       <span class="text-xs font-medium uppercase tracking-wider text-zinc-400">Gegenpositionen (Aufteilung)</span>
-      <button type="button" id="btn-add-split" class="text-xs bg-zinc-800 hover:bg-zinc-700 text-emerald-400 px-2.5 py-1 rounded-md border border-zinc-700">
-        + Position hinzufügen
+      <button type="button" id="btn-add-split" title="Weitere Gegenposition hinzufügen" class="text-xs bg-zinc-800 hover:bg-zinc-700 text-emerald-400 px-2.5 py-1 rounded-md border border-zinc-700 whitespace-nowrap shrink-0">
+        + Position
       </button>
     </div>
 
@@ -434,19 +434,24 @@
     </div>
 
     <!-- Aktionen -->
-    <div class="mt-6 flex flex-wrap justify-between items-center gap-2 sticky bottom-0 bg-zinc-900 pt-3 -mb-1">
-      <button type="button" id="btn-reverse-only" class="text-xs text-red-400 hover:text-red-300 px-3 py-2 rounded-lg border border-red-900/50 bg-red-950/30">
-        Beleg stornieren
-      </button>
-      <div class="flex flex-wrap gap-2">
-        <button type="button" id="btn-close-modal" class="px-4 py-2 text-sm rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300">
+    <div class="mt-6 flex flex-wrap justify-between items-center gap-2 sticky bottom-0 bg-zinc-900 pt-3 -mb-1 border-t border-zinc-800/80">
+      <div class="flex flex-wrap items-center gap-2">
+        <button type="button" id="btn-reverse-only" title="Beleg endgültig stornieren" aria-label="Beleg stornieren" class="text-xs text-red-400 hover:text-red-300 px-3 py-2 rounded-lg border border-red-900/50 bg-red-950/30 whitespace-nowrap shrink-0 transition disabled:opacity-40 disabled:cursor-not-allowed">
+          Stornieren
+        </button>
+        <button type="button" id="btn-toggle-cleared" title="Beleg ohne Umbuchung als geklärt markieren" aria-label="Beleg als geklärt markieren" class="text-xs font-medium px-3 py-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 whitespace-nowrap shrink-0 transition disabled:opacity-40 disabled:cursor-not-allowed">
+          ✓ Geklärt
+        </button>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <button type="button" id="btn-close-modal" title="Dialog schließen ohne zu buchen" class="px-3.5 py-2 text-sm rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 whitespace-nowrap shrink-0 transition">
           Abbrechen
         </button>
-        <button type="button" id="btn-save-splits-next" class="px-3.5 py-2 text-sm font-medium rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-100 border border-zinc-700 transition disabled:opacity-40 disabled:cursor-not-allowed">
+        <button type="button" id="btn-save-splits-next" title="Beleg umbuchen (Storno &amp; Neu) und direkt zum nächsten Beleg springen" class="px-3.5 py-2 text-sm font-medium rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-100 border border-zinc-700 whitespace-nowrap shrink-0 transition disabled:opacity-40 disabled:cursor-not-allowed">
           Buchen &amp; weiter
         </button>
-        <button type="button" id="btn-save-splits" class="px-4 py-2 text-sm font-semibold rounded-xl stash-brand-grad transition hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed">
-          Buchen (Storno & Neu)
+        <button type="button" id="btn-save-splits" title="Beleg umbuchen (Storno &amp; Neu)" aria-label="Buchen (Storno und Neu)" class="px-4 py-2 text-sm font-semibold rounded-xl stash-brand-grad whitespace-nowrap shrink-0 transition hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed">
+          Buchen
         </button>
       </div>
     </div>

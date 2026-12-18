@@ -1,13 +1,51 @@
-﻿// journalSplitModal.js – Split- & Kategorisierungs-Modal inkl. KI-/Historien-Vorschläge, Bon-Positionen und Storno
-import { confirmDialog } from './confirmDialog.js?v=20261218-008';
-import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261218-008';
-import { makePicker, closePicker } from './picker.js?v=20261218-008';
-import { uploadDmsFile, openDmsPreviewModal, enqueueOfflineDms, hasPendingDmsForDoc, normalizeDmsRef } from './dms.js?v=20261218-008';
+// journalSplitModal.js – Split- & Kategorisierungs-Modal inkl. KI-/Historien-Vorschläge, Bon-Positionen und Storno
+import { confirmDialog } from './confirmDialog.js?v=20261218-009';
+import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261218-009';
+import { makePicker, closePicker } from './picker.js?v=20261218-009';
+import { uploadDmsFile, openDmsPreviewModal, enqueueOfflineDms, hasPendingDmsForDoc, normalizeDmsRef } from './dms.js?v=20261218-009';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+export function renderModalStatus(doc) {
+  const badgeEl = document.getElementById('modal-status-badge');
+  const toggleBtn = document.getElementById('btn-toggle-cleared');
+  const status = String(doc?.status || '').toLowerCase();
+
+  if (badgeEl) {
+    if (status === 'open') {
+      badgeEl.innerHTML = '<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-medium bg-rose-500/15 text-rose-300 border-rose-500/35">Offen</span>';
+    } else if (status === 'cleared') {
+      badgeEl.innerHTML = '<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-medium bg-emerald-500/15 text-emerald-300 border-emerald-500/35">Geklärt ✓</span>';
+    } else if (status === 'reversed') {
+      badgeEl.innerHTML = '<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-medium bg-zinc-800 text-zinc-400 border-zinc-700">Storniert</span>';
+    } else {
+      badgeEl.innerHTML = '';
+    }
+  }
+
+  if (toggleBtn) {
+    const isReversed = status === 'reversed';
+    const isCleared = status === 'cleared';
+    toggleBtn.classList.toggle('hidden', isReversed || (status !== 'open' && status !== 'cleared'));
+    toggleBtn.disabled = isReversed;
+    toggleBtn.setAttribute('aria-pressed', isCleared ? 'true' : 'false');
+    if (isCleared) {
+      toggleBtn.textContent = 'Geklärt ✓';
+      toggleBtn.title = 'Als geklärt markiert – klicken zum Wiederöffnen';
+      toggleBtn.setAttribute('aria-label', 'Als geklärt markiert – klicken zum Wiederöffnen');
+      toggleBtn.className = 'text-xs font-medium px-3 py-2 rounded-lg border border-emerald-500/60 bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 whitespace-nowrap shrink-0 transition disabled:opacity-40 disabled:cursor-not-allowed';
+    } else {
+      toggleBtn.textContent = '✓ Geklärt';
+      toggleBtn.title = 'Beleg ohne Umbuchung als geklärt markieren';
+      toggleBtn.setAttribute('aria-label', 'Beleg als geklärt markieren');
+      toggleBtn.className = 'text-xs font-medium px-3 py-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 whitespace-nowrap shrink-0 transition disabled:opacity-40 disabled:cursor-not-allowed';
+    }
+  }
+}
+
 export function openModal(ctx, doc, paypalPayment = null) {
   ctx.activeDoc = doc;
+  ctx._modalStatusChanged = false;
   const retBtn = document.getElementById('btn-modal-return');
   if (retBtn) {
     if (ctx.returnTo) {
@@ -117,8 +155,9 @@ export function openModal(ctx, doc, paypalPayment = null) {
 
   recalcSplitBalance(ctx);
   setModalProgress(null);
+  renderModalStatus(doc);
   const revBtn = document.getElementById('btn-reverse-only');
-  if (revBtn) revBtn.disabled = false;
+  if (revBtn) revBtn.disabled = doc?.status === 'reversed';
   closePicker();
   const modal = document.getElementById('doc-modal');
   modal.classList.remove('hidden');
@@ -652,7 +691,7 @@ export function triggerReturn(ctx) {
     return;
   }
   document.getElementById('doc-modal')?.classList.add('hidden');
-  restoreOpenItemsIfPending(ctx, { force: false });
+  restoreOpenItemsIfPending(ctx, { force: Boolean(ctx._modalStatusChanged) });
 }
 
 export function bindModalEvents(ctx) {
@@ -667,7 +706,7 @@ export function bindModalEvents(ctx) {
   });
   document.getElementById('btn-close-modal')?.addEventListener('click', () => {
     document.getElementById('doc-modal').classList.add('hidden');
-    restoreOpenItemsIfPending(ctx, { force: false });
+    restoreOpenItemsIfPending(ctx, { force: Boolean(ctx._modalStatusChanged) });
   });
 
   document.getElementById('btn-add-split')?.addEventListener('click', () => {
@@ -761,6 +800,36 @@ export function bindModalEvents(ctx) {
       if (revBtn) revBtn.disabled = false;
       if (saveBtn) saveBtn.disabled = false;
       ctx.onNotify('Storno fehlgeschlagen: ' + (e.message || e));
+    }
+  });
+
+  document.getElementById('btn-toggle-cleared')?.addEventListener('click', async () => {
+    const doc = ctx.activeDoc;
+    if (!doc || doc.status === 'reversed') return;
+    const toggleBtn = document.getElementById('btn-toggle-cleared');
+    const nextStatus = doc.status === 'open' ? 'cleared' : 'open';
+    if (toggleBtn) toggleBtn.disabled = true;
+    try {
+      await ctx.ledger.updateDocumentStatus(doc.id, nextStatus);
+      doc.status = nextStatus;
+      ctx._modalStatusChanged = true;
+      for (const list of [ctx.rawDocuments, ctx.documents]) {
+        const hit = Array.isArray(list) ? list.find(d => String(d.id) === String(doc.id)) : null;
+        if (hit) hit.status = nextStatus;
+      }
+      if (nextStatus === 'cleared') {
+        await ctx.refresh().catch(() => {});
+        document.getElementById('doc-modal').classList.add('hidden');
+        ctx.onNotify('Beleg als geklärt markiert.');
+        restoreOpenItemsIfPending(ctx, { force: true });
+      } else {
+        renderModalStatus(doc);
+        ctx.refresh().catch(() => {});
+        ctx.onNotify('Beleg wieder geöffnet.');
+      }
+    } catch (e) {
+      renderModalStatus(doc);
+      ctx.onNotify('Statuswechsel fehlgeschlagen: ' + (e.message || e));
     }
   });
 
@@ -962,9 +1031,9 @@ export function renderModalDms(ctx, doc) {
       <span class="text-[10px] text-emerald-400 shrink-0">✓ im DMS</span>
     </div>`;
     actionsEl.innerHTML = `
-      <button type="button" id="btn-dms-open" class="text-xs bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 px-2.5 py-1 rounded-md border border-sky-500/40 font-semibold">📄 Originalbeleg öffnen</button>
-      <button type="button" id="btn-dms-attach" class="text-xs bg-zinc-800 hover:bg-zinc-700 text-zinc-300 px-2 py-1 rounded-md border border-zinc-700">Ersetzen</button>
-      <button type="button" id="btn-dms-remove" class="text-xs bg-zinc-800 hover:bg-zinc-700 text-rose-300 px-2 py-1 rounded-md border border-zinc-700" title="Verknüpfung entfernen">✕</button>
+      <button type="button" id="btn-dms-open" title="Originalbeleg öffnen" class="text-xs bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 px-2.5 py-1 rounded-md border border-sky-500/40 font-semibold whitespace-nowrap shrink-0">📄 Öffnen</button>
+      <button type="button" id="btn-dms-attach" title="Originalbeleg ersetzen" class="text-xs bg-zinc-800 hover:bg-zinc-700 text-zinc-300 px-2 py-1 rounded-md border border-zinc-700 whitespace-nowrap shrink-0">Ersetzen</button>
+      <button type="button" id="btn-dms-remove" class="text-xs bg-zinc-800 hover:bg-zinc-700 text-rose-300 px-2 py-1 rounded-md border border-zinc-700 whitespace-nowrap shrink-0" title="Verknüpfung entfernen">✕</button>
     `;
     actionsEl.querySelector('#btn-dms-open')?.addEventListener('click', () => {
       openDmsPreviewModal(ref, { sb: ctx.sb, title: doc?.fin_merchants?.name || ref.fileName });
@@ -989,6 +1058,6 @@ export function renderModalDms(ctx, doc) {
       ? 'Noch kein Originalbeleg verknüpft (Foto oder PDF anhängen).'
       : 'Hinweis: DMS-Spalte (supabase/dms-receipts.sql) in Supabase noch nicht angelegt.';
   }
-  actionsEl.innerHTML = `<button type="button" id="btn-dms-attach" class="text-xs bg-zinc-800 hover:bg-zinc-700 text-emerald-400 px-2.5 py-1 rounded-md border border-zinc-700">📎 Originalbeleg anhängen</button>`;
+  actionsEl.innerHTML = `<button type="button" id="btn-dms-attach" title="Originalbeleg anhängen (Foto oder PDF)" class="text-xs bg-zinc-800 hover:bg-zinc-700 text-emerald-400 px-2.5 py-1 rounded-md border border-zinc-700 whitespace-nowrap shrink-0">📎 Anhängen</button>`;
   actionsEl.querySelector('#btn-dms-attach')?.addEventListener('click', () => fileInput?.click());
 }
