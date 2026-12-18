@@ -632,10 +632,6 @@ export function renderOpenItemsModal(ctx) {
   if (!st) {
     if (modal) modal.remove();
     document.body.style.overflow = '';
-    if (ctx._openItemsEscHandler) {
-      document.removeEventListener('keydown', ctx._openItemsEscHandler);
-      ctx._openItemsEscHandler = null;
-    }
     return;
   }
 
@@ -646,15 +642,6 @@ export function renderOpenItemsModal(ctx) {
     document.body.appendChild(modal);
   }
   document.body.style.overflow = 'hidden';
-
-  if (!ctx._openItemsEscHandler) {
-    ctx._openItemsEscHandler = (e) => {
-      if (e.key === 'Escape' && ctx.openItems && !document.querySelector('[role="alertdialog"]')) {
-        closeOpenItemsModal(ctx);
-      }
-    };
-    document.addEventListener('keydown', ctx._openItemsEscHandler);
-  }
 
   const s = st.summary;
   const filtered = getFilteredEntries(st);
@@ -724,9 +711,6 @@ export function renderOpenItemsModal(ctx) {
     </div>
   `;
 
-  modal.addEventListener('click', (e) => {
-    if (e.target === modal) closeOpenItemsModal(ctx);
-  });
   modal.querySelector('#oi-close')?.addEventListener('click', () => closeOpenItemsModal(ctx));
   modal.querySelector('#oi-refresh')?.addEventListener('click', () => {
     openOpenItemsModal(ctx, { force: true }).catch(err => ctx.onNotify('Aktualisieren fehlgeschlagen: ' + (err.message || err)));
