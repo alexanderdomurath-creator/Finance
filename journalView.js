@@ -1,14 +1,14 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { confirmDialog } from './confirmDialog.js?v=20261215-006';
-import { makePicker } from './picker.js?v=20261215-006';
-import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch } from './journalDetailMatcher.js?v=20261215-006';
-import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261215-006';
-import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261215-006';
-import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261215-006';
-import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl } from './journalSplitModal.js?v=20261215-006';
-import { openDepositModal } from './depositModal.js?v=20261215-006';
-import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261215-006';
-import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261215-006';
+import { confirmDialog } from './confirmDialog.js?v=20261218-001';
+import { makePicker } from './picker.js?v=20261218-001';
+import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch } from './journalDetailMatcher.js?v=20261218-001';
+import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261218-001';
+import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261218-001';
+import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261218-001';
+import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl } from './journalSplitModal.js?v=20261218-001';
+import { openDepositModal } from './depositModal.js?v=20261218-001';
+import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261218-001';
+import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261218-001';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v2';
@@ -58,6 +58,7 @@ export class JournalController {
     this.collapsedGroups = new Set();
     this.hasMoreDocs = false;
     this.loadingAll = false;
+    this.globalUnassignedCount = null;
     this.fetchToken = 0;
     this.costObjects = [];          // fin_cost_objects (leer, solange die Tabelle fehlt)
     this.mass = { open: false, merchants: null, merchantIds: [], sourceAccountIds: [], purposeFilter: '', dateFrom: '', dateTo: '', accountId: '', coId: '', accrual: 1, overwrite: false, setDefault: false, preview: null, token: 0 };
@@ -254,6 +255,40 @@ export class JournalController {
       year: [], account: [], accountExclude: false, category: [], categoryExclude: false,
       accountClass: [], costCenter: [], internalOrder: [], profitCenter: []
     };
+  }
+
+  isClearingDoc(doc, includeReversed = false) {
+    if (window.FinParse?.isClearing4990Doc) {
+      return window.FinParse.isClearing4990Doc(doc, { includeReversed });
+    }
+    if (!doc) return false;
+    if (!includeReversed && String(doc.status || '').toLowerCase() === 'reversed') return false;
+    const items = Array.isArray(doc.fin_document_items) ? doc.fin_document_items : [];
+    return items.some(i => i && (String(i.account_id ?? '').trim() === '4990' || String(i.contra_account ?? '').trim() === '4990'))
+      || String(doc.contra_account ?? '').trim() === '4990'
+      || String(doc.clearing_account ?? '').trim() === '4990';
+  }
+
+  getVisibleRawDocuments() {
+    return window.FinPrivacy?.filterDocs ? window.FinPrivacy.filterDocs(this.rawDocuments) : this.rawDocuments;
+  }
+
+  getUnassignedCount() {
+    return this.getVisibleRawDocuments().filter(d => this.isClearingDoc(d, false)).length;
+  }
+
+  loadLimitLabel() {
+    if (this.loadLimit === '300') return 'Letzte 300';
+    if (this.loadLimit === '1000') return 'Letzte 1.000';
+    if (this.loadLimit === '3000') return 'Letzte 3.000';
+    return 'Alle laden';
+  }
+
+  activateClearingMode() {
+    this.filterMode = 'unassigned';
+    this.pendingFilters = null;
+    this.openItems = null;
+    this.filters = this.emptyFilters();
   }
 
   applyExternalFilters(f = {}) {
@@ -698,20 +733,25 @@ export class JournalController {
     return out;
   }
 
-  async refresh() {
+  async refresh(opts = {}) {
     const token = ++this.fetchToken;
     const wasAllLoaded = !this.hasMoreDocs && this.rawDocuments.length > (Number(this.loadLimit) || 300);
     this.loadingAll = false;
     this.historyIndex = null;
-    const data = await this.fetchDocuments(this.hasActiveSearch() || wasAllLoaded);
+    const needAll = !opts?.respectLoadLimit && (this.hasActiveSearch() || this.filterMode === 'unassigned' || wasAllLoaded);
+    const data = await this.fetchDocuments(needAll);
     if (token !== this.fetchToken) return;
     this.rawDocuments = data;
+    if (!this.hasMoreDocs) this.globalUnassignedCount = null;
     const activeDocIds = new Set(data.filter(d => d.status !== 'reversed').map(d => String(d.id)));
     for (const id of this.selectedDocIds) {
       if (!activeDocIds.has(id)) this.selectedDocIds.delete(id);
     }
     this.applyFilters(false);
     this.renderList();
+    if (this.hasMoreDocs) {
+      this.refreshGlobalUnassignedCount(token).catch(() => {});
+    }
     if (this.hasDmsColumn) {
       flushDmsQueue(this.sb, this.ledger).then(r => {
         if (r && r.ok > 0) this.onNotify(`✓ ${r.ok} vorgemerkte(r) DMS-Beleg(e) hochgeladen.`);
@@ -719,16 +759,56 @@ export class JournalController {
     }
   }
 
+  async refreshGlobalUnassignedCount(token = this.fetchToken) {
+    if (!this.hasMoreDocs) {
+      this.globalUnassignedCount = null;
+      this.updateUnassignedBadgeUi();
+      return;
+    }
+    let nextCount = null;
+    try {
+      const { count, error } = await this.sb
+        .from('fin_documents')
+        .select('id, fin_document_items!inner(account_id)', { count: 'exact', head: true })
+        .neq('status', 'reversed')
+        .eq('fin_document_items.account_id', '4990');
+      if (token !== this.fetchToken) return;
+      if (!error && Number.isFinite(count)) {
+        nextCount = count;
+      } else {
+        const { count: openCount, error: openErr } = await this.sb
+          .from('fin_documents')
+          .select('id', { count: 'exact', head: true })
+          .eq('status', 'open');
+        if (token !== this.fetchToken) return;
+        if (!openErr && Number.isFinite(openCount)) nextCount = openCount;
+      }
+    } catch {
+      return;
+    }
+    if (token !== this.fetchToken) return;
+    this.globalUnassignedCount = nextCount;
+    this.updateUnassignedBadgeUi();
+    if (this.filterMode === 'unassigned' && this.documents.length === 0) {
+      this.renderRowsOnly();
+    }
+  }
+
   async ensureAllDocumentsLoaded() {
     if (!this.hasMoreDocs || this.loadingAll) return;
-    const token = this.fetchToken;
+    const token = ++this.fetchToken;
     this.loadingAll = true;
     const countEl = this.container?.querySelector('#doc-count');
     if (countEl) countEl.textContent = 'Lade alle Belege…';
+    if (this.filterMode === 'unassigned' && this.documents.length === 0) {
+      const listEl = this.container?.querySelector('#doc-list');
+      if (listEl) listEl.innerHTML = this.renderDocListHtml();
+    }
     try {
       const data = await this.fetchDocuments(true);
       if (token !== this.fetchToken) return;
       this.rawDocuments = data;
+      this.globalUnassignedCount = null;
       const yearInput = this.container?.querySelector('#f-year');
       if (yearInput?.parentElement) {
         this.mountMultiFilter(yearInput.parentElement, 'f-year', 'year', this.getYearOptions(), 'Alle Jahre', () => {
@@ -751,7 +831,7 @@ export class JournalController {
       docs = window.FinParse.filterDocumentsByCostObjects(docs, this.filters, this.costObjects, (id) => this.isPaymentAccount(id));
     }
     if (this.filterMode === 'unassigned') {
-      docs = docs.filter(d => (d.fin_document_items || []).some(i => i.account_id === '4990'));
+      docs = docs.filter(d => this.isClearingDoc(d, false));
     }
     if (window.FinParse?.filterDocuments) {
       const filters = { ...this.filters };
@@ -1040,10 +1120,14 @@ export class JournalController {
 
   countLabel() {
     if (this.loadingAll) return 'Lade alle Belege…';
+    const visibleRaw = this.getVisibleRawDocuments();
     const baseTotal = this.filterMode === 'all'
-      ? this.rawDocuments.length
-      : this.rawDocuments.filter(d => d.status !== 'reversed').length;
+      ? visibleRaw.length
+      : visibleRaw.filter(d => d.status !== 'reversed').length;
     if (this.hasActiveSearch() || this.filterMode === 'unassigned') {
+      if (this.hasMoreDocs) {
+        return `${this.documents.length} von ${baseTotal} geladenen Belegen`;
+      }
       return `${this.documents.length} von ${baseTotal} Belegen`;
     }
     return this.hasMoreDocs ? `Letzte ${this.documents.length} Belege` : `${this.documents.length} Belege`;
@@ -1216,6 +1300,24 @@ export class JournalController {
 
   renderDocListHtml() {
     if (!this.documents.length) {
+      if (this.filterMode === 'unassigned' && this.hasMoreDocs) {
+        if (this.loadingAll) {
+          return '<p class="text-sm text-zinc-400 py-4">Lade alle Belege für Klärung 4990…</p>';
+        }
+        const globalHint = this.globalUnassignedCount > 0
+          ? ` Im Gesamtbestand sind <b>${this.globalUnassignedCount}</b> Klärungsbelege vorhanden.`
+          : ' Möglicherweise liegen ältere Klärungsbelege außerhalb dieses Fensters.';
+        return `
+          <div class="my-3 p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs sm:text-sm flex flex-wrap items-center justify-between gap-3">
+            <div>
+              Keine Klärungsbelege (4990) im aktuellen Fenster („${esc(this.loadLimitLabel())}“).${globalHint}
+            </div>
+            <button type="button" id="btn-expand-4990-scope" class="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-medium shrink-0 transition">
+              Alle Belege laden
+            </button>
+          </div>
+        `;
+      }
       return '<p class="text-sm text-zinc-500 py-4">Keine Belege für diesen Filter vorhanden.</p>';
     }
     const tree = this.getGroupTree();
@@ -1280,6 +1382,7 @@ export class JournalController {
   renderRowsOnly() {
     const countEl = this.container?.querySelector('#doc-count');
     if (countEl) countEl.textContent = this.countLabel();
+    this.updateUnassignedBadgeUi();
     const summaryEl = this.container?.querySelector('#journal-summary-bar');
     if (summaryEl) summaryEl.innerHTML = this.renderSummaryBar();
     const hasSearch = this.hasActiveSearch();
@@ -1305,6 +1408,9 @@ export class JournalController {
   }
 
   bindRowClicks() {
+    this.container?.querySelector('#btn-expand-4990-scope')?.addEventListener('click', () => {
+      this.ensureAllDocumentsLoaded().catch(err => this.onNotify('Fehler beim Laden: ' + (err.message || err)));
+    });
     this.container?.querySelector('#btn-load-more-rows')?.addEventListener('click', () => {
       this.renderLimit += RENDER_CHUNK_SIZE;
       this.renderRowsOnly();
@@ -1922,6 +2028,59 @@ export class JournalController {
     }
   }
 
+  formatClearingButtonLabels() {
+    const unassignedCount = this.getUnassignedCount();
+    const hasGlobalMore = this.hasMoreDocs && this.globalUnassignedCount != null && this.globalUnassignedCount > unassignedCount;
+    const mobile = hasGlobalMore ? `4990 (${unassignedCount}/${this.globalUnassignedCount})` : `4990 (${unassignedCount})`;
+    const desktop = hasGlobalMore ? `Klärung 4990 (${unassignedCount} / ${this.globalUnassignedCount})` : `Klärung 4990 (${unassignedCount})`;
+    const title = hasGlobalMore
+      ? `${unassignedCount} im aktuellen Fenster, ${this.globalUnassignedCount} im Gesamtbestand`
+      : 'Offene Klärungsbelege auf Konto 4990';
+    return { unassignedCount, mobile, desktop, title };
+  }
+
+  updateUnassignedBadgeUi() {
+    const { unassignedCount, mobile, desktop, title } = this.formatClearingButtonLabels();
+    const btn = this.container?.querySelector('.filter-btn[data-filter="unassigned"]');
+    if (btn) {
+      btn.title = title;
+      btn.innerHTML = `<span class="sm:hidden">${mobile}</span><span class="hidden sm:inline">${desktop}</span>`;
+    }
+    const dot = this.container?.querySelector('#btn-open-items > span:first-child');
+    if (dot) {
+      const hasAny = unassignedCount > 0 || (this.globalUnassignedCount || 0) > 0;
+      dot.style.background = hasAny ? '#fbbf24' : '#34d399';
+    }
+  }
+
+  setFilterMode(nextMode) {
+    if (!nextMode || nextMode === this.filterMode) return;
+    if (nextMode === 'unassigned') {
+      this.activateClearingMode();
+      const bar = this.container?.querySelector('#journal-filter-bar');
+      if (bar) {
+        bar.innerHTML = this.renderFilterBar();
+        this.bindFilterBar();
+      }
+    } else {
+      this.filterMode = nextMode;
+    }
+    this.updateFilterButtonsUi();
+    const canFilterLocally = nextMode === 'all'
+      ? this.loadedWithReversed
+      : (!this.loadedWithReversed || !this.hasMoreDocs);
+    if (canFilterLocally) {
+      this.applyFilters(true);
+      if (nextMode === 'unassigned' && this.hasMoreDocs) {
+        this.ensureAllDocumentsLoaded().catch(e => this.onNotify('Fehler beim Laden: ' + (e.message || e)));
+      }
+      return;
+    }
+    const countEl = this.container?.querySelector('#doc-count');
+    if (countEl) countEl.textContent = 'Lade Belege…';
+    this.refresh().catch(e => this.onNotify('Fehler beim Laden: ' + (e.message || e)));
+  }
+
   updateFilterButtonsUi() {
     this.container?.querySelectorAll('.filter-btn').forEach(btn => {
       const active = btn.dataset.filter === this.filterMode;
@@ -1934,9 +2093,8 @@ export class JournalController {
 
   renderList() {
     const activeFilterCount = this.activeFilterCount();
-    const unassignedCount = this.rawDocuments.filter(d =>
-      d.status !== 'reversed' && (d.fin_document_items || []).some(i => i.account_id === '4990')
-    ).length;
+    const clearingUi = this.formatClearingButtonLabels();
+    const unassignedCount = clearingUi.unassignedCount;
 
     const toolBtn = 'journal-action-btn px-2.5 py-1.5 rounded-lg text-xs font-medium border transition inline-flex items-center gap-1.5 whitespace-nowrap';
     const toolIdle = `${toolBtn} bg-zinc-950/70 hover:bg-zinc-800 border-zinc-800 text-zinc-300 hover:text-zinc-100`;
@@ -1976,8 +2134,8 @@ export class JournalController {
               <div class="flex items-center justify-between gap-1.5 w-full sm:w-auto">
                 <div class="flex bg-zinc-950 p-1 rounded-lg border border-zinc-800 text-xs items-center">
                   <button data-filter="active" class="filter-btn px-2 sm:px-2.5 py-1 rounded whitespace-nowrap transition-colors ${this.filterMode === 'active' ? 'stash-brand-grad font-semibold' : 'text-zinc-400 hover:text-zinc-200'}">Aktiv</button>
-                  <button data-filter="unassigned" class="filter-btn px-2 sm:px-2.5 py-1 rounded whitespace-nowrap transition-colors ${this.filterMode === 'unassigned' ? 'stash-brand-grad font-semibold' : 'text-zinc-400 hover:text-zinc-200'}">
-                    <span class="sm:hidden">4990 (${unassignedCount})</span><span class="hidden sm:inline">Klärung 4990 (${unassignedCount})</span>
+                  <button data-filter="unassigned" title="${esc(clearingUi.title)}" class="filter-btn px-2 sm:px-2.5 py-1 rounded whitespace-nowrap transition-colors ${this.filterMode === 'unassigned' ? 'stash-brand-grad font-semibold' : 'text-zinc-400 hover:text-zinc-200'}">
+                    <span class="sm:hidden">${clearingUi.mobile}</span><span class="hidden sm:inline">${clearingUi.desktop}</span>
                   </button>
                   <button data-filter="all" class="filter-btn px-2 sm:px-2.5 py-1 rounded whitespace-nowrap transition-colors ${this.filterMode === 'all' ? 'stash-brand-grad font-semibold' : 'text-zinc-400 hover:text-zinc-200'}">
                     <span class="sm:hidden">Alle</span><span class="hidden sm:inline">Inkl. Stornos</span>
@@ -2058,25 +2216,12 @@ export class JournalController {
       this.setLoadLimit(e.target.value);
       const countEl = this.container?.querySelector('#doc-count');
       if (countEl) countEl.textContent = 'Lade Belege…';
-      this.refresh().catch(err => this.onNotify('Fehler beim Laden: ' + (err.message || err)));
+      this.refresh({ respectLoadLimit: true }).catch(err => this.onNotify('Fehler beim Laden: ' + (err.message || err)));
     });
 
     this.container.querySelectorAll('.filter-btn').forEach(btn => {
       btn.addEventListener('click', () => {
-        const nextMode = btn.dataset.filter;
-        if (!nextMode || nextMode === this.filterMode) return;
-        this.filterMode = nextMode;
-        this.updateFilterButtonsUi();
-        const canFilterLocally = nextMode === 'all'
-          ? this.loadedWithReversed
-          : (!this.loadedWithReversed || !this.hasMoreDocs);
-        if (canFilterLocally) {
-          this.applyFilters(true);
-          return;
-        }
-        const countEl = this.container?.querySelector('#doc-count');
-        if (countEl) countEl.textContent = 'Lade Belege…';
-        this.refresh().catch(e => this.onNotify('Fehler beim Laden: ' + (e.message || e)));
+        this.setFilterMode(btn.dataset.filter);
       });
     });
 
@@ -2323,7 +2468,7 @@ export class JournalController {
       // Nur noch offene Klärungsbelege (4990) mit genau 1 Bank- und 1 Klärungszeile betrachten
       const openDocs = (data || []).filter(d => {
         const items = d.fin_document_items || [];
-        return items.length === 2 && items.some(i => i.account_id === '4990') && items.some(i => this.isPaymentAccount(i.account_id));
+        return items.length === 2 && items.some(i => String(i.account_id ?? '').trim() === '4990') && items.some(i => this.isPaymentAccount(i.account_id));
       }).map(d => ({ doc: d, bank: this.findBankItem(d) }));
 
       const outs = openDocs.filter(x => Number(x.bank.amount) < 0);

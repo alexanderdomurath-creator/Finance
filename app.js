@@ -1,22 +1,22 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
-import { LedgerService, diag } from './ledger.js?v=20261215-006';
-import { BankImporter, BANK_PROFILES } from './importer.js?v=20261215-006';
-import { JournalController } from './journalView.js?v=20261215-006';
-import { DashboardController } from './dashboard.js?v=20261215-006';
-import { StatementsController } from './statements.js?v=20261215-006';
-import { CostObjectController } from './costObjects.js?v=20261215-006';
-import { AssetsController } from './assetsView.js?v=20261215-006';
-import { CarbonController } from './carbonView.js?v=20261215-006';
-import { ChatController } from './chatView.js?v=20261215-006';
-import { loadUserProfile, clearProfileLocalCache, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile } from './profile.js?v=20261215-006';
-import { createImportView } from './importView.js?v=20261215-006';
-import { createInvoiceView } from './invoiceView.js?v=20261215-006';
-import { createAccountsView } from './accountsView.js?v=20261215-006';
-import { DemoStorage, isDemoMode, DEMO_FLAG_KEY, DEMO_STATE_KEY } from './demoStorage.js?v=20261215-006';
-import { confirmDialog } from './confirmDialog.js?v=20261215-006';
+import { LedgerService, diag } from './ledger.js?v=20261218-001';
+import { BankImporter, BANK_PROFILES } from './importer.js?v=20261218-001';
+import { JournalController } from './journalView.js?v=20261218-001';
+import { DashboardController } from './dashboard.js?v=20261218-001';
+import { StatementsController } from './statements.js?v=20261218-001';
+import { CostObjectController } from './costObjects.js?v=20261218-001';
+import { AssetsController } from './assetsView.js?v=20261218-001';
+import { CarbonController } from './carbonView.js?v=20261218-001';
+import { ChatController } from './chatView.js?v=20261218-001';
+import { loadUserProfile, clearProfileLocalCache, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile } from './profile.js?v=20261218-001';
+import { createImportView } from './importView.js?v=20261218-001';
+import { createInvoiceView } from './invoiceView.js?v=20261218-001';
+import { createAccountsView } from './accountsView.js?v=20261218-001';
+import { DemoStorage, isDemoMode, DEMO_FLAG_KEY, DEMO_STATE_KEY } from './demoStorage.js?v=20261218-001';
+import { confirmDialog } from './confirmDialog.js?v=20261218-001';
 
-const APP_VERSION = 'v20261215-006';
-const CACHE_VER = '20261215-006';
+const APP_VERSION = 'v20261218-001';
+const CACHE_VER = '20261218-001';
 
 const SUPABASE_URL = 'https://odaxtofsxgzptrmwmpge.supabase.co';           // gleiches Projekt wie Fuel & Flow
 const SUPABASE_ANON_KEY = 'sb_publishable_g6QltrJ_o277vLibdAx8AQ_XY74jXcq'; // publishable Key, Schutz liegt in RLS
@@ -160,8 +160,11 @@ function handleReportNavigate(tab, navOpts) {
     navigateTo('tx', { state: { fromTab: returnTab } });
     return;
   }
-  if (typeof navOpts === 'string') journal.filterMode = navOpts;
-  else if (navOpts && typeof navOpts === 'object' && navOpts.filter) journal.filterMode = navOpts.filter;
+  const requestedFilter = typeof navOpts === 'string'
+    ? navOpts
+    : (navOpts && typeof navOpts === 'object' ? navOpts.filter : null);
+  if (requestedFilter === 'unassigned' || requestedFilter === 'open') journal.activateClearingMode();
+  else if (requestedFilter) journal.filterMode = requestedFilter;
   navigateTo(tab);
 }
 
@@ -771,7 +774,7 @@ function openCaptureHub() {
       } else if (act === 'invoices') {
         navigateTo('invoices');
       } else if (act === 'clarify') {
-        journal.filterMode = 'unassigned';
+        journal.activateClearingMode();
         navigateTo('tx');
       } else if (act === 'detail') {
         if (currentTab !== 'tx') {
@@ -1073,7 +1076,7 @@ async function renderClosing() {
   const root = $('tab-content');
   try {
     if (!closingWizard) {
-      const { ClosingWizardController } = await import('./closingWizard.js?v=20261215-006');
+      const { ClosingWizardController } = await import('./closingWizard.js?v=20261218-001');
       closingWizard = new ClosingWizardController(sb, { toast, esc, eur });
     }
     await closingWizard.init(root);
@@ -1113,7 +1116,11 @@ const importView = createImportView({
   sb, $, esc, eur, CARD, INPUT, BTN, toast, fetchAll, getPaymentAccounts, refreshOpenBadge,
   importer, ledger, diag, BANK_PROFILES, openDocumentInJournal,
   get accounts() { return accounts; },
-  onImportDoneTx: (filterMode = 'active') => { journal.filterMode = filterMode; navigateTo('tx'); }
+  onImportDoneTx: (filterMode = 'active') => {
+    if (filterMode === 'unassigned') journal.activateClearingMode();
+    else journal.filterMode = filterMode;
+    navigateTo('tx');
+  }
 });
 const { renderImport } = importView;
 

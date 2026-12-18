@@ -392,5 +392,47 @@ const P = require('../parse.js');
   assert.strictEqual(tree2[0].inflow, 1000);
   assert.strictEqual(tree2[0].outflow, -350);
 
+  // --- Klärung 4990: isClearing4990Doc (Soll/Haben, String/Number, Stornos, fehlendes contra_account) ---
+  assert.strictEqual(P.isClearing4990Doc(null), false);
+  assert.strictEqual(P.isClearing4990Doc({
+    id: 'c1', status: 'open',
+    fin_document_items: [
+      { account_id: '1010', amount: -42.50 },
+      { account_id: '4990', amount: 42.50 }
+    ]
+  }), true, 'Soll-Buchung auf 4990 (String)');
+  assert.strictEqual(P.isClearing4990Doc({
+    id: 'c2', status: 'open',
+    fin_document_items: [
+      { account_id: '1010', amount: 15.00 },
+      { account_id: 4990, amount: -15.00 }
+    ]
+  }), true, 'Haben-Buchung auf 4990 (Number)');
+  assert.strictEqual(P.isClearing4990Doc({
+    id: 'c3', status: 'cleared',
+    fin_document_items: [
+      { account_id: '1010', amount: -20 },
+      { account_id: '4510', amount: 20 }
+    ]
+  }), false, 'Reguläre Buchung ohne 4990 und ohne contra_account');
+  assert.strictEqual(P.isClearing4990Doc({
+    id: 'c4', status: 'reversed',
+    fin_document_items: [
+      { account_id: '1010', amount: -10 },
+      { account_id: ' 4990 ', amount: 10 }
+    ]
+  }), false, 'Storno-Beleg standardmäßig ausgeschlossen');
+  assert.strictEqual(P.isClearing4990Doc({
+    id: 'c4', status: 'reversed',
+    fin_document_items: [
+      { account_id: '1010', amount: -10 },
+      { account_id: ' 4990 ', amount: 10 }
+    ]
+  }, { includeReversed: true }), true, 'Storno-Beleg mit includeReversed=true erkannt');
+  assert.strictEqual(P.isClearing4990Doc({
+    id: 'c5', status: 'open', contra_account: 4990,
+    fin_document_items: [{ account_id: '1010', amount: -5 }]
+  }), true, 'Fallback über contra_account erkannt');
+
   console.log('alle Tests ok');
 })().catch(e => { console.error(e); process.exit(1); });

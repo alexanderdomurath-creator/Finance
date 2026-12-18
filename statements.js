@@ -1,5 +1,5 @@
 // statements.js – Vollständige Bilanz & GuV für Stash (liest nur, bucht nichts). Rechenlogik: report.js (window.FinReport).
-import { showDrilldown } from './drilldown.js?v=20261215-006';
+import { showDrilldown } from './drilldown.js?v=20261218-001';
 const R = window.FinReport;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
@@ -338,7 +338,7 @@ export class StatementsController {
     const reloadBtn = this.el.querySelector('#stmt-reload');
     if (reloadBtn) reloadBtn.onclick = async () => { this.docs = null; await this.init(this.el, this.accounts); };
     const clrBtn = this.el.querySelector('#stmt-open-4990');
-    if (clrBtn) clrBtn.onclick = () => this.onNavigate('tx', { filter: 'open' });
+    if (clrBtn) clrBtn.onclick = () => this.onNavigate('tx', { filter: 'unassigned' });
 
     const accMap = R.accountMap(accounts);
     this.el.querySelectorAll('[data-acc-id]').forEach(b => {

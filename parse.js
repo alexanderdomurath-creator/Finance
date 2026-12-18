@@ -347,6 +347,25 @@
     return res;
   }
 
+  function normalizeAccountId(val) {
+    return val == null ? '' : String(val).trim();
+  }
+
+  /**
+   * Prüft robust, ob ein Beleg Konto 4990 (Klärung) berührt – unabhängig von
+   * Soll/Haben-Vorzeichen, String/Number-Typ oder fehlenden contra_account-Feldern.
+   */
+  function isClearing4990Doc(doc, opts) {
+    if (!doc) return false;
+    const includeReversed = Boolean(opts && opts.includeReversed);
+    if (!includeReversed && String(doc.status || '').toLowerCase() === 'reversed') return false;
+    const items = Array.isArray(doc.fin_document_items) ? doc.fin_document_items : [];
+    if (items.some(i => i && (normalizeAccountId(i.account_id) === '4990' || normalizeAccountId(i.contra_account) === '4990'))) {
+      return true;
+    }
+    return normalizeAccountId(doc.contra_account) === '4990' || normalizeAccountId(doc.clearing_account) === '4990';
+  }
+
   function filterDocuments(docs, filters, findBankItem) {
     const f = filters || {};
     const credQ = String(f.creditor || '').trim().toLowerCase();
@@ -865,7 +884,7 @@
 
   const api = {
     PROFILES, parseNumber, parseDate, shiftDate, extractPurposeDate, effectiveDocDate, stripSensitive, detectProfile, parseRows, looksLikeTransfer, pairTransfers, pairDepotTransfers,
-    extractCreditorAndPurpose, parseAmountFilter, matchesAmountFilter, expandAccountIds, filterDocuments, filterDocumentsByCostObjects,
+    extractCreditorAndPurpose, parseAmountFilter, matchesAmountFilter, expandAccountIds, isClearing4990Doc, filterDocuments, filterDocumentsByCostObjects,
     GROUP_DEFS, buildDocumentGroups, summarizeDocuments,
     findDuplicateGroups, findImportDuplicates
   };
