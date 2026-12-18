@@ -1,8 +1,8 @@
 // journalSplitModal.js – Split- & Kategorisierungs-Modal inkl. KI-/Historien-Vorschläge, Bon-Positionen und Storno
-import { confirmDialog } from './confirmDialog.js?v=20261218-001';
-import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261218-001';
-import { makePicker, closePicker } from './picker.js?v=20261218-001';
-import { uploadDmsFile, openDmsPreviewModal, enqueueOfflineDms, hasPendingDmsForDoc, normalizeDmsRef } from './dms.js?v=20261218-001';
+import { confirmDialog } from './confirmDialog.js?v=20261218-002';
+import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261218-002';
+import { makePicker, closePicker } from './picker.js?v=20261218-002';
+import { uploadDmsFile, openDmsPreviewModal, enqueueOfflineDms, hasPendingDmsForDoc, normalizeDmsRef } from './dms.js?v=20261218-002';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -848,6 +848,7 @@ export async function saveModalSplits(ctx, goNext = false) {
     }
 
     ctx.activeDoc = null;
+    ctx.markDocumentReversedLocally?.(bookedDocId);
     if (ctx.ppPending && ctx.ppResult) {
       setModalProgress(65, 'Stichwortregeln aktualisieren…');
       try {
@@ -864,39 +865,57 @@ export async function saveModalSplits(ctx, goNext = false) {
     }
     ctx.ppPending = null;
     setModalProgress(80, 'Belege werden aktualisiert…');
-    await ctx.refresh();
+    let refreshFailed = false;
+    try {
+      await ctx.refresh();
+    } catch (refreshErr) {
+      refreshFailed = true;
+      console.warn('[Stash/Modal] Aktualisierung nach erfolgreicher Buchung fehlgeschlagen:', refreshErr);
+    }
     setModalProgress(100, 'Fertig.');
     if (goNext && (nextDocId || prevIdx >= 0)) {
       const navDocs = getNavigableDocs(ctx);
       const nextDoc = (nextDocId && navDocs.find(d => String(d.id) === nextDocId))
         || (prevIdx >= 0 && prevIdx < navDocs.length ? navDocs[prevIdx] : null);
-      if (nextDoc && String(nextDoc.id) !== String(newDocId)) {
+      if (nextDoc && String(nextDoc.id) !== String(bookedDocId) && String(nextDoc.id) !== String(newDocId)) {
         openModal(ctx, nextDoc);
-        ctx.onNotify('Beleg umgebucht.');
+        ctx.onNotify(refreshFailed ? 'Beleg umgebucht (Ansicht wird beim nächsten Laden aktualisiert).' : 'Beleg umgebucht.');
         return;
       }
     }
     document.getElementById('doc-modal').classList.add('hidden');
     setModalProgress(null);
-    ctx.onNotify('Beleg umgebucht.');
+    ctx.onNotify(refreshFailed ? 'Beleg umgebucht (Ansicht wird beim nächsten Laden aktualisiert).' : 'Beleg umgebucht.');
     restoreOpenItemsIfPending(ctx, { force: true });
   } catch (e) {
     setModalProgress(null);
-    if (/^Beleg gebucht|^Beleg wurde bereits storniert|^Beleg wird bereits umgebucht/i.test(e.message || '')) {
+    const msg = String(e?.message || e || '');
+    if (/^Beleg wird bereits umgebucht/i.test(msg)) {
+      ctx.onNotify('Umbuchung läuft bereits…');
+      return;
+    }
+    if (/^Beleg gebucht|^Beleg wurde bereits storniert/i.test(msg)) {
       const staleDocId = ctx.activeDoc?.id;
+      console.warn('[Stash/Modal] Statuskonflikt beim Umbuchen:', { docId: staleDocId, message: msg });
       document.getElementById('doc-modal').classList.add('hidden');
       ctx.activeDoc = null;
       ctx.ppPending = null;
       if (ctx.ppResult && staleDocId) {
         ctx.ppResult.matches = ctx.ppResult.matches.filter(x => x.doc.id !== staleDocId);
       }
-      ctx.onNotify(e.message);
-      await ctx.refresh();
+      ctx.onNotify(msg);
+      await ctx.refresh().catch(() => {});
       restoreOpenItemsIfPending(ctx, { force: true });
       return;
     }
-    ctx.onNotify('Buchen fehlgeschlagen: ' + (e.message || e));
-    recalcSplitBalance(ctx);
+    if (/Zeitüberschreitung|Failed to fetch|NetworkError|Load failed|network/i.test(msg)) {
+      console.error('[Stash/Modal] Netzwerk-/Sync-Fehler beim Umbuchen:', e);
+      ctx.onNotify('Netzwerk-/Sync-Fehler beim Buchen: ' + msg);
+    } else {
+      console.error('[Stash/Modal] Buchen fehlgeschlagen:', e);
+      ctx.onNotify('Buchen fehlgeschlagen: ' + msg);
+    }
+    if (ctx.activeDoc) recalcSplitBalance(ctx);
   } finally {
     ctx._savingModal = false;
   }

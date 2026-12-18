@@ -63,6 +63,7 @@ export class LedgerService {
     this.carbonCostObjects = [];
     this.carbonTariffs = {};
     this._reclassifyingIds = new Set();
+    this._recentlyReclassified = new Map();
   }
 
   clearMerchantCache() {
@@ -319,10 +320,16 @@ export class LedgerService {
    */
   async reclassifyOrSplitDocument(origDocId, bankAccountId, bankAmount, newSplits, options = {}) {
     if (!origDocId) throw new Error('Beleg-ID fehlt.');
-    if (this._reclassifyingIds.has(origDocId)) {
+    const docKey = String(origDocId);
+    const recent = this._recentlyReclassified.get(docKey);
+    if (recent && (Date.now() - recent.ts) < 60000) {
+      diag.add(`reclassifyOrSplitDocument(${docKey}): Doppel-Aufruf abgefangen -> bereits umgebucht auf ${recent.newDocId}`);
+      return recent.newDocId;
+    }
+    if (this._reclassifyingIds.has(docKey)) {
       throw new Error('Beleg wird bereits umgebucht.');
     }
-    this._reclassifyingIds.add(origDocId);
+    this._reclassifyingIds.add(docKey);
     try {
       const notes = options.notes && String(options.notes).trim() ? String(options.notes).trim() : null;
       const bankDescription = options.bankDescription && String(options.bankDescription).trim()
@@ -354,11 +361,16 @@ export class LedgerService {
       );
 
       if (!atomicErr && atomicId) {
+        this._recentlyReclassified.set(docKey, { newDocId: atomicId, ts: Date.now() });
         if (options.preserveOpen || newSplits.some(s => s.account_id === '4990')) {
-          await callWithRetry(
+          const { error: openErr } = await callWithRetry(
             () => this.sb.from('fin_documents').update({ status: 'open' }).eq('id', atomicId),
             { timeoutMs: 12000, retries: 1, label: 'Offenen Status erhalten' }
           );
+          if (openErr) {
+            diag.add(`Offenen Status für ${atomicId} nicht gesetzt: ${openErr.message || openErr}`);
+            console.warn('[Stash/Ledger] Offener Status konnte nicht gesetzt werden:', openErr);
+          }
         }
         return atomicId;
       }
@@ -370,7 +382,10 @@ export class LedgerService {
 
       if (!isMissingRpc) {
         if (/bereits storniert|already reversed/i.test(msg)) {
+          const cached = this._recentlyReclassified.get(docKey);
+          if (cached) return cached.newDocId;
           diag.add(`reclassifyOrSplitDocument(${origDocId}): fin_reclassify_document meldete bereits storniert`);
+          console.warn('[Stash/Ledger] Reclassify-Konflikt:', { origDocId, code: atomicErr?.code, message: msg });
           throw new Error('Beleg wurde bereits storniert oder umgebucht. Bitte Ansicht aktualisieren.');
         }
         if (atomicErr?.code === '23505') {
@@ -381,10 +396,12 @@ export class LedgerService {
             .eq('raw_hash', reclassHash)
             .maybeSingle();
           if (existing?.id) {
+            this._recentlyReclassified.set(docKey, { newDocId: existing.id, ts: Date.now() });
             diag.add(`Doppel-Buchung für ${origDocId} per DB-Constraint (23505) abgefangen -> nutze ${existing.id}`);
             return existing.id;
           }
         }
+        console.error('[Stash/Ledger] Atomare Umbuchung fehlgeschlagen:', atomicErr);
         throw atomicErr || new Error('Atomare Umbuchung fehlgeschlagen.');
       }
 
@@ -392,7 +409,7 @@ export class LedgerService {
       diag.add(`reclassifyOrSplitDocument(${origDocId}): fin_reclassify_document nicht gefunden, nutze Legacy-Flow`);
       return await this._reclassifyLegacy(origDocId, bankAccountId, bankAmount, newSplits, options, items);
     } finally {
-      this._reclassifyingIds.delete(origDocId);
+      this._reclassifyingIds.delete(docKey);
     }
   }
 
@@ -482,7 +499,10 @@ export class LedgerService {
     );
     if (origErr) throw origErr;
     if (origDoc.status === 'reversed') {
+      const cached = this._recentlyReclassified.get(String(origDocId));
+      if (cached) return cached.newDocId;
       diag.add(`reclassifyOrSplitDocument(${origDocId}): Ursprungsbeleg war bereits reversed`);
+      console.warn('[Stash/Ledger] Legacy-Reclassify-Konflikt (status=reversed):', { origDocId });
       throw new Error('Beleg wurde bereits storniert oder umgebucht. Bitte Ansicht aktualisieren.');
     }
 
@@ -493,7 +513,10 @@ export class LedgerService {
     );
     if (revErr) {
       if (/bereits storniert|already reversed/i.test(revErr.message || '')) {
+        const cached = this._recentlyReclassified.get(String(origDocId));
+        if (cached) return cached.newDocId;
         diag.add(`reclassifyOrSplitDocument(${origDocId}): fin_reverse_document meldete bereits storniert`);
+        console.warn('[Stash/Ledger] Legacy-Reclassify-Konflikt (fin_reverse_document):', { origDocId, error: revErr });
         throw new Error('Beleg wurde bereits storniert oder umgebucht. Bitte Ansicht aktualisieren.');
       }
       throw revErr;
@@ -547,6 +570,7 @@ export class LedgerService {
     if (options.dmsRef || origDoc.dms_ref) {
       await this.updateDocumentDmsRef(data, options.dmsRef || origDoc.dms_ref);
     }
+    this._recentlyReclassified.set(String(origDocId), { newDocId: data, ts: Date.now() });
     return data;
   }
 
@@ -880,14 +904,14 @@ export class LedgerService {
       const bankItem = (origDoc?.fin_document_items || []).find((it) => Number(it.amount) < 0)
         || (origDoc?.fin_document_items || [])[0];
       if (!bankItem) throw new Error('Bankzeile im verknüpften Beleg nicht gefunden.');
-      const res = await this.reclassifyOrSplitDocument(
-        origDoc,
-        Number(bankItem.amount),
+      const newDocId = await this.reclassifyOrSplitDocument(
+        origDoc.id,
         bankItem.account_id,
+        Number(bankItem.amount),
         [{ account_id: payableAccId, amount: Math.abs(Number(bankItem.amount)), description: desc }],
         { notes: notes || origDoc.notes || desc }
       );
-      clearingDocId = res?.newDocId || null;
+      clearingDocId = newDocId || null;
     } else {
       if (!bankAccountId) throw new Error('Bitte ein Zahlungskonto für den Ausgleich wählen.');
       const merchant = invoice.vendor_name ? await this.upsertMerchant(invoice.vendor_name, onRetry) : null;

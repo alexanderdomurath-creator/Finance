@@ -94,4 +94,22 @@ import { LedgerService } from '../ledger.js';
   assert.deepEqual(rpcCalls, ['fin_reclassify_document', 'fin_reverse_document', 'fin_post_document']);
 }
 
+// 4. Doppel-Aufruf nach erfolgreicher Umbuchung -> idempotent, kein False-Positive-Konflikt
+{
+  let calls = 0;
+  const sb = {
+    rpc: async () => {
+      calls++;
+      if (calls === 1) return { data: 'new-doc-4', error: null };
+      return { data: null, error: { message: 'Beleg orig-4 wurde bereits storniert.' } };
+    }
+  };
+  const ledger = new LedgerService(sb);
+  const firstId = await ledger.reclassifyOrSplitDocument('orig-4', '1010', -20, [{ account_id: '4510', amount: 20 }]);
+  const secondId = await ledger.reclassifyOrSplitDocument('orig-4', '1010', -20, [{ account_id: '4510', amount: 20 }]);
+  assert.equal(firstId, 'new-doc-4');
+  assert.equal(secondId, 'new-doc-4');
+  assert.equal(calls, 1);
+}
+
 console.log('ledger: alle Tests ok');
