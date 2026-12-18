@@ -230,6 +230,8 @@ function renderImportCoverage(box, cov, payAccounts) {
 
   const accNameById = new Map(importAccounts.map(a => [String(a.id), a.name]));
   const importedAccounts = importAccounts.filter(a => (cov.accountTotals[String(a.id)] || 0) > 0);
+  const isDkbAccount = a => /\bdkb\b/i.test(String(a?.name || '')) || /^(1010|2110)$/.test(String(a?.id || ''));
+  const completenessAccounts = importedAccounts.filter(isDkbAccount);
   const unimportedAccounts = importAccounts.filter(a => (cov.accountTotals[String(a.id)] || 0) === 0);
   const now = new Date();
   const currentYear = now.getFullYear();
@@ -252,7 +254,8 @@ function renderImportCoverage(box, cov, payAccounts) {
       }).join('')}
     </div>` : '';
 
-  const showMultiAcc = coverageAccountFilter === 'all' && importedAccounts.length > 1;
+  const checkCompleteness = coverageAccountFilter === 'all' && completenessAccounts.length > 0;
+  const showMultiAcc = checkCompleteness && completenessAccounts.length > 1;
 
   const yearsHtml = !cov.years.length
     ? `<div class="text-xs text-zinc-500 py-2">Noch keine Kontoauszüge importiert.</div>`
@@ -274,9 +277,9 @@ function renderImportCoverage(box, cov, payAccounts) {
           const monthIndex = m - 1;
           const isFuture = yearNum > currentYear || (yearNum === currentYear && monthIndex > currentMonth);
 
-          const presentAccs = showMultiAcc ? importedAccounts.filter(a => (entry?.byAccount?.[String(a.id)] || 0) > 0) : [];
-          const missingAccs = showMultiAcc ? importedAccounts.filter(a => !(entry?.byAccount?.[String(a.id)] > 0)) : [];
-          const isPartial = showMultiAcc && count > 0 && missingAccs.length > 0 && !isFuture;
+          const presentAccs = checkCompleteness ? completenessAccounts.filter(a => (entry?.byAccount?.[String(a.id)] || 0) > 0) : [];
+          const missingAccs = checkCompleteness ? completenessAccounts.filter(a => !(entry?.byAccount?.[String(a.id)] > 0)) : [];
+          const isPartial = checkCompleteness && count > 0 && missingAccs.length > 0 && !isFuture;
 
           if (count > 0 && (m <= expected || expected === 0)) {
             covered++;
@@ -297,17 +300,17 @@ function renderImportCoverage(box, cov, payAccounts) {
           let tip = `${window.FinReport.monthLabel(ym)}: ${count} ${count === 1 ? 'Beleg' : 'Belege'}`;
           if (count === 0) {
             tip = `${window.FinReport.monthLabel(ym)}: ${isFuture ? 'Zukünftiger Monat (noch nicht fällig)' : 'Keine Importe (leer / ohne Buchungen)'}`;
-            if (!isFuture && showMultiAcc) tip += ` (ohne Belege: ${importedAccounts.map(a => `${a.id} ${a.name}`).join(', ')})`;
+            if (!isFuture && checkCompleteness) tip += ` (DKB ohne Belege: ${completenessAccounts.map(a => `${a.id} ${a.name}`).join(', ')})`;
           } else if (coverageAccountFilter === 'all' && entry?.byAccount) {
             const parts = Object.entries(entry.byAccount)
               .sort(([a], [b]) => a.localeCompare(b))
               .map(([aid, c]) => `${aid}${accNameById.has(aid) ? ' ' + accNameById.get(aid) : ''}: ${c}`);
             if (parts.length) tip += ` (${parts.join(', ')})`;
-            if (isPartial) tip += ` · Fehlt: ${missingAccs.map(a => `${a.id} ${a.name}`).join(', ')}`;
+            if (isPartial) tip += ` · DKB fehlt: ${missingAccs.map(a => `${a.id} ${a.name}`).join(', ')}`;
           }
 
           const subBadge = showMultiAcc && count > 0
-            ? `<div class="text-[10px] font-mono leading-tight mt-0.5 ${isPartial ? 'text-amber-400' : 'text-emerald-400/75'}">${presentAccs.length}/${importedAccounts.length} Kto</div>`
+            ? `<div class="text-[10px] font-mono leading-tight mt-0.5 ${isPartial ? 'text-amber-400' : 'text-emerald-400/75'}">${presentAccs.length}/${completenessAccounts.length} DKB</div>`
             : '';
 
           tiles.push(`
@@ -319,7 +322,7 @@ function renderImportCoverage(box, cov, payAccounts) {
           `);
         }
 
-        const allDone = expected > 0 && (showMultiAcc ? fullMonths === expected : covered === expected);
+        const allDone = expected > 0 && (checkCompleteness ? fullMonths === expected : covered === expected);
         const badgeCls = allDone
           ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
           : covered > 0
@@ -328,16 +331,16 @@ function renderImportCoverage(box, cov, payAccounts) {
         const badgeText = showMultiAcc && expected > 0
           ? `${allDone ? '✓ ' : ''}${fullMonths}/${expected} Monate komplett`
           : expected > 0
-            ? `${covered === expected ? '✓ ' : ''}${covered}/${expected} Monate`
+            ? `${allDone ? '✓ ' : ''}${checkCompleteness ? fullMonths : covered}/${expected} Monate`
             : `${covered}/12 Monate`;
         const pendingFuture = Math.max(0, 12 - expected);
         const badgeTitle = expected > 0
-          ? `${covered} von ${expected} vergangenen/aktuellen Monaten mit Belegen (0-Beleg-Monate gelten als leer/erledigt${pendingFuture > 0 ? `, ${pendingFuture} Zukunftsmonate noch ausstehend` : ''})`
+          ? `${checkCompleteness ? fullMonths : covered} von ${expected} vergangenen/aktuellen Monaten ${checkCompleteness ? 'bei DKB vollständig' : 'mit Belegen'} (0-Beleg-Monate gelten als leer/erledigt${pendingFuture > 0 ? `, ${pendingFuture} Zukunftsmonate noch ausstehend` : ''})`
           : `Zukünftiges Jahr (${covered}/12 Monate mit Belegen)`;
 
-        const accBreakdownHtml = showMultiAcc && expected > 0 ? `
+        const accBreakdownHtml = checkCompleteness && expected > 0 ? `
           <div class="flex flex-wrap gap-1.5 pt-0.5">
-            ${importedAccounts.map(a => {
+            ${completenessAccounts.map(a => {
               const aid = String(a.id);
               const missing = [];
               for (let m = 1; m <= expected; m++) {
