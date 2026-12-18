@@ -122,7 +122,7 @@
   }
 
   // ---------- Auswertung ----------
-  const live = docs => (docs || []).filter(d => d && d.status !== 'reversed');
+  const live = docs => (docs || []).filter(d => d && d.status !== 'reversed' && !d.reversed_by_doc_id);
   const inRange = (d, range) => d.posting_date >= range.from && d.posting_date <= range.to;
 
   /**

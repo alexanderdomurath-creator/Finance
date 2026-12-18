@@ -1,5 +1,5 @@
 // dashboard.js – Dashboard & Reporting für Stash (liest nur, bucht nichts). Rechenlogik: report.js (window.FinReport).
-import { showDrilldown } from './drilldown.js?v=20261218-003';
+import { showDrilldown } from './drilldown.js?v=20261218-004';
 const R = window.FinReport;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
@@ -59,8 +59,9 @@ export class DashboardController {
     for (let from = 0; ; from += 1000) {
       const { data, error } = await this.sb
         .from('fin_documents')
-        .select(`id, posting_date, status, total_amount, source, fin_merchants ( name ), fin_document_items ( account_id, amount${coCols} )`)
+        .select(`id, posting_date, status, reversed_by_doc_id, total_amount, source, fin_merchants ( name ), fin_document_items ( account_id, amount${coCols} )`)
         .neq('status', 'reversed')
+        .is('reversed_by_doc_id', null)
         .order('posting_date', { ascending: false })
         .order('id')
         .range(from, from + 999);

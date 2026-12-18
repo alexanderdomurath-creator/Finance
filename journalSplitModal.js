@@ -1,8 +1,8 @@
 // journalSplitModal.js – Split- & Kategorisierungs-Modal inkl. KI-/Historien-Vorschläge, Bon-Positionen und Storno
-import { confirmDialog } from './confirmDialog.js?v=20261218-003';
-import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261218-003';
-import { makePicker, closePicker } from './picker.js?v=20261218-003';
-import { uploadDmsFile, openDmsPreviewModal, enqueueOfflineDms, hasPendingDmsForDoc, normalizeDmsRef } from './dms.js?v=20261218-003';
+import { confirmDialog } from './confirmDialog.js?v=20261218-004';
+import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261218-004';
+import { makePicker, closePicker } from './picker.js?v=20261218-004';
+import { uploadDmsFile, openDmsPreviewModal, enqueueOfflineDms, hasPendingDmsForDoc, normalizeDmsRef } from './dms.js?v=20261218-004';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -900,15 +900,29 @@ export async function saveModalSplits(ctx, goNext = false) {
     }
     if (/^Beleg gebucht|^Beleg wurde bereits storniert/i.test(msg)) {
       const staleDocId = ctx.activeDoc?.id;
+      const staleNavDocs = goNext && !ctx.ppPending ? getNavigableDocs(ctx) : [];
+      const staleIdx = staleDocId ? staleNavDocs.findIndex(d => String(d.id) === String(staleDocId)) : -1;
+      const staleNextId = (staleIdx >= 0 && staleIdx + 1 < staleNavDocs.length) ? String(staleNavDocs[staleIdx + 1].id) : null;
       console.warn('[Stash/Modal] Statuskonflikt beim Umbuchen:', { docId: staleDocId, message: msg });
-      document.getElementById('doc-modal').classList.add('hidden');
       ctx.activeDoc = null;
       ctx.ppPending = null;
+      if (staleDocId) ctx.markDocumentReversedLocally?.(staleDocId);
       if (ctx.ppResult && staleDocId) {
         ctx.ppResult.matches = ctx.ppResult.matches.filter(x => x.doc.id !== staleDocId);
       }
-      ctx.onNotify(msg);
       await ctx.refresh().catch(() => {});
+      if (goNext && (staleNextId || staleIdx >= 0)) {
+        const navDocs = getNavigableDocs(ctx);
+        const nextDoc = (staleNextId && navDocs.find(d => String(d.id) === staleNextId))
+          || (staleIdx >= 0 && staleIdx < navDocs.length ? navDocs[staleIdx] : null);
+        if (nextDoc && String(nextDoc.id) !== String(staleDocId)) {
+          openModal(ctx, nextDoc);
+          ctx.onNotify('Beleg war bereits storniert/umgebucht – zum nächsten Beleg gewechselt.');
+          return;
+        }
+      }
+      document.getElementById('doc-modal').classList.add('hidden');
+      ctx.onNotify(msg);
       restoreOpenItemsIfPending(ctx, { force: true });
       return;
     }

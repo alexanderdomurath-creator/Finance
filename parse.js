@@ -358,7 +358,7 @@
   function isClearing4990Doc(doc, opts) {
     if (!doc) return false;
     const includeReversed = Boolean(opts && opts.includeReversed);
-    if (!includeReversed && String(doc.status || '').toLowerCase() === 'reversed') return false;
+    if (!includeReversed && (String(doc.status || '').toLowerCase() === 'reversed' || doc.reversed_by_doc_id)) return false;
     const items = Array.isArray(doc.fin_document_items) ? doc.fin_document_items : [];
     if (items.some(i => i && (normalizeAccountId(i.account_id) === '4990' || normalizeAccountId(i.contra_account) === '4990'))) {
       return true;

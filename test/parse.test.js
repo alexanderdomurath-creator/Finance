@@ -433,6 +433,10 @@ const P = require('../parse.js');
     id: 'c5', status: 'open', contra_account: 4990,
     fin_document_items: [{ account_id: '1010', amount: -5 }]
   }), true, 'Fallback über contra_account erkannt');
+  assert.strictEqual(P.isClearing4990Doc({
+    id: 'c6', status: 'open', reversed_by_doc_id: 'rev-1',
+    fin_document_items: [{ account_id: '1010', amount: -5 }, { account_id: '4990', amount: 5 }]
+  }), false, 'Beleg mit reversed_by_doc_id wird trotz status=open ausgeschlossen');
 
   console.log('alle Tests ok');
 })().catch(e => { console.error(e); process.exit(1); });

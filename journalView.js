@@ -1,14 +1,14 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { confirmDialog } from './confirmDialog.js?v=20261218-003';
-import { makePicker } from './picker.js?v=20261218-003';
-import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch } from './journalDetailMatcher.js?v=20261218-003';
-import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261218-003';
-import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261218-003';
-import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261218-003';
-import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl } from './journalSplitModal.js?v=20261218-003';
-import { openDepositModal } from './depositModal.js?v=20261218-003';
-import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261218-003';
-import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261218-003';
+import { confirmDialog } from './confirmDialog.js?v=20261218-004';
+import { makePicker } from './picker.js?v=20261218-004';
+import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch } from './journalDetailMatcher.js?v=20261218-004';
+import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261218-004';
+import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261218-004';
+import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261218-004';
+import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl } from './journalSplitModal.js?v=20261218-004';
+import { openDepositModal } from './depositModal.js?v=20261218-004';
+import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261218-004';
+import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261218-004';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v2';
@@ -263,7 +263,7 @@ export class JournalController {
       return window.FinParse.isClearing4990Doc(doc, { includeReversed });
     }
     if (!doc) return false;
-    if (!includeReversed && String(doc.status || '').toLowerCase() === 'reversed') return false;
+    if (!includeReversed && (String(doc.status || '').toLowerCase() === 'reversed' || doc.reversed_by_doc_id)) return false;
     const items = Array.isArray(doc.fin_document_items) ? doc.fin_document_items : [];
     return items.some(i => i && (String(i.account_id ?? '').trim() === '4990' || String(i.contra_account ?? '').trim() === '4990'))
       || String(doc.contra_account ?? '').trim() === '4990'
@@ -678,13 +678,14 @@ export class JournalController {
       let q = this.sb
         .from('fin_documents')
         .select(`
-          id, created_at, doc_date, posting_date, total_amount, status, source, ember_receipt_id${notesCol}${dmsCol},
+          id, created_at, doc_date, posting_date, total_amount, status, reversed_by_doc_id, source, ember_receipt_id${notesCol}${dmsCol},
           fin_merchants ( id, name, default_account_id ),
           fin_document_items ( id, line_no, account_id, amount, description${coCol} )
         `)
         .order('posting_date', { ascending: false })
-        .order('created_at', { ascending: false });
-      if (this.filterMode !== 'all') q = q.neq('status', 'reversed');
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: false });
+      if (this.filterMode !== 'all') q = q.neq('status', 'reversed').is('reversed_by_doc_id', null);
       return q;
     };
 
@@ -805,6 +806,7 @@ export class JournalController {
         .from('fin_documents')
         .select('id, fin_document_items!inner(account_id)', { count: 'exact', head: true })
         .neq('status', 'reversed')
+        .is('reversed_by_doc_id', null)
         .eq('fin_document_items.account_id', '4990');
       if (token !== this.fetchToken) return;
       if (!error && Number.isFinite(count)) {
@@ -859,7 +861,7 @@ export class JournalController {
     this.renderLimit = RENDER_CHUNK_SIZE;
     let docs = window.FinPrivacy?.filterDocs ? window.FinPrivacy.filterDocs(this.rawDocuments) : this.rawDocuments;
     if (this.filterMode !== 'all') {
-      docs = docs.filter(d => d.status !== 'reversed');
+      docs = docs.filter(d => d.status !== 'reversed' && !d.reversed_by_doc_id);
     }
     if (window.FinParse?.filterDocumentsByCostObjects) {
       docs = window.FinParse.filterDocumentsByCostObjects(docs, this.filters, this.costObjects, (id) => this.isPaymentAccount(id));
