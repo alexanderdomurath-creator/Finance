@@ -1,22 +1,22 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
-import { LedgerService, diag } from './ledger.js?v=20261219-008';
-import { BankImporter, BANK_PROFILES } from './importer.js?v=20261219-008';
-import { JournalController } from './journalView.js?v=20261219-008';
-import { DashboardController } from './dashboard.js?v=20261219-008';
-import { StatementsController } from './statements.js?v=20261219-008';
-import { CostObjectController } from './costObjects.js?v=20261219-008';
-import { AssetsController } from './assetsView.js?v=20261219-008';
-import { CarbonController } from './carbonView.js?v=20261219-008';
-import { ChatController } from './chatView.js?v=20261219-008';
-import { loadUserProfile, clearProfileLocalCache, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile } from './profile.js?v=20261219-008';
-import { createImportView } from './importView.js?v=20261219-008';
-import { createInvoiceView } from './invoiceView.js?v=20261219-008';
-import { createAccountsView } from './accountsView.js?v=20261219-008';
-import { DemoStorage, isDemoMode, DEMO_FLAG_KEY, DEMO_STATE_KEY } from './demoStorage.js?v=20261219-008';
-import { confirmDialog } from './confirmDialog.js?v=20261219-008';
+import { LedgerService, diag } from './ledger.js?v=20261219-009';
+import { BankImporter, BANK_PROFILES } from './importer.js?v=20261219-009';
+import { JournalController } from './journalView.js?v=20261219-009';
+import { DashboardController } from './dashboard.js?v=20261219-009';
+import { StatementsController } from './statements.js?v=20261219-009';
+import { CostObjectController } from './costObjects.js?v=20261219-009';
+import { AssetsController } from './assetsView.js?v=20261219-009';
+import { CarbonController } from './carbonView.js?v=20261219-009';
+import { ChatController } from './chatView.js?v=20261219-009';
+import { loadUserProfile, clearProfileLocalCache, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile } from './profile.js?v=20261219-009';
+import { createImportView } from './importView.js?v=20261219-009';
+import { createInvoiceView } from './invoiceView.js?v=20261219-009';
+import { createAccountsView } from './accountsView.js?v=20261219-009';
+import { DemoStorage, isDemoMode, DEMO_FLAG_KEY, DEMO_STATE_KEY } from './demoStorage.js?v=20261219-009';
+import { confirmDialog } from './confirmDialog.js?v=20261219-009';
 
-const APP_VERSION = 'v20261219-008';
-const CACHE_VER = '20261219-008';
+const APP_VERSION = 'v20261219-009';
+const CACHE_VER = '20261219-009';
 
 const SUPABASE_URL = 'https://odaxtofsxgzptrmwmpge.supabase.co';           // gleiches Projekt wie Fuel & Flow
 const SUPABASE_ANON_KEY = 'sb_publishable_g6QltrJ_o277vLibdAx8AQ_XY74jXcq'; // publishable Key, Schutz liegt in RLS
@@ -85,7 +85,7 @@ window.FinPrivacy = {
   filterDocs: (docs = []) => hideVape ? (docs || []).filter(d => !isVapeDoc(d)) : (docs || [])
 };
 
-function toast(msg) {
+function toast(msg, opts = null) {
   const t = $('toast');
   if (!t) return;
   const text = String(msg || '');
@@ -96,11 +96,34 @@ function toast(msg) {
     : isWarn
       ? 'bg-amber-950/95 border-amber-500/75 text-amber-100'
       : 'bg-emerald-950/95 border-emerald-500/75 text-emerald-100';
+  const actionLabel = opts && typeof opts === 'object' ? opts.actionLabel : '';
+  const onAction = opts && typeof opts === 'object' && typeof opts.onAction === 'function' ? opts.onAction : null;
   t.className = `fixed z-[100] stash-toast-pos left-1/2 -translate-x-1/2 max-w-[92vw] sm:max-w-lg rounded-2xl px-4 py-2.5 text-sm font-medium shadow-2xl shadow-black/70 backdrop-blur-sm border cursor-pointer ${tone}`;
-  t.textContent = text;
+  t.textContent = '';
+  if (actionLabel && onAction) {
+    const wrap = document.createElement('div');
+    wrap.className = 'flex items-center justify-between gap-3';
+    const span = document.createElement('span');
+    span.textContent = text;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = actionLabel;
+    btn.className = 'shrink-0 px-2.5 py-1 rounded-lg text-xs font-semibold bg-white/15 hover:bg-white/25 border border-white/25 transition whitespace-nowrap';
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      t.classList.add('hidden');
+      onAction();
+    });
+    wrap.appendChild(span);
+    wrap.appendChild(btn);
+    t.appendChild(wrap);
+  } else {
+    t.textContent = text;
+  }
   t.onclick = () => t.classList.add('hidden');
   clearTimeout(toast._t);
-  toast._t = setTimeout(() => t.classList.add('hidden'), isError ? 5500 : 4000);
+  const durationMs = (opts && Number.isFinite(opts.durationMs)) ? opts.durationMs : (actionLabel ? 8000 : (isError ? 5500 : 4000));
+  toast._t = setTimeout(() => t.classList.add('hidden'), durationMs);
 }
 
 const ledger = new LedgerService(sb);
@@ -1076,7 +1099,7 @@ async function renderClosing() {
   const root = $('tab-content');
   try {
     if (!closingWizard) {
-      const { ClosingWizardController } = await import('./closingWizard.js?v=20261219-008');
+      const { ClosingWizardController } = await import('./closingWizard.js?v=20261219-009');
       closingWizard = new ClosingWizardController(sb, { toast, esc, eur });
     }
     await closingWizard.init(root);

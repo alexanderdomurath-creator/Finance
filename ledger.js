@@ -273,17 +273,46 @@ export class LedgerService {
   /**
    * Einzelnen Beleg stornieren (unveränderbar, Status -> reversed)
    */
-  async reverseDocument(docId) {
+  async reverseDocument(docId, options = {}) {
     if (!docId) throw new Error('Beleg-ID fehlt.');
-    const { error } = await callWithRetry(
-      () => this.sb.rpc('fin_reverse_document', { p_doc_id: docId }),
-      { timeoutMs: 12000, retries: 0, label: 'Beleg stornieren' }
-    );
-    if (error) {
-      if (/bereits storniert|already reversed/i.test(error.message || '')) {
-        throw new Error('Beleg wurde bereits storniert.');
+    const docKey = String(docId);
+    const parallelRequest = this._reclassifyingIds.has(docKey);
+    if (parallelRequest) {
+      throw new Error('Beleg wird bereits umgebucht.');
+    }
+    this._reclassifyingIds.add(docKey);
+    try {
+      const { error, status } = await callWithRetry(
+        () => this.sb.rpc('fin_reverse_document', { p_doc_id: docId }),
+        { timeoutMs: 12000, retries: 0, label: 'Beleg stornieren' }
+      );
+      if (error) {
+        if (/bereits storniert|already reversed/i.test(error.message || '')) {
+          this._logConflict({
+            voucherId: docKey,
+            action: 'storno',
+            localStatus: options.localStatus ?? null,
+            localReversedBy: options.localReversedBy ?? null,
+            localUpdatedAt: options.localUpdatedAt ?? null,
+            serverStatus: status ?? error?.status ?? null,
+            serverError: { code: error?.code ?? null, message: error?.message ?? null },
+            serverCount: null,
+            parallelRequest
+          });
+          throw new Error('Beleg wurde bereits storniert oder umgebucht. Bitte Ansicht aktualisieren.');
+        }
+        throw error;
       }
-      throw error;
+    } finally {
+      this._reclassifyingIds.delete(docKey);
+    }
+  }
+
+  _logConflict(details) {
+    const line = `[Stash/Conflict] ${JSON.stringify(details)}`;
+    diag.add(line);
+    if (typeof console !== 'undefined') {
+      console.warn('[Stash/Ledger] Konflikt beim Stornieren/Umbuchen:', details);
     }
   }
 
@@ -363,7 +392,7 @@ export class LedgerService {
         }))
       ];
 
-      const { data: atomicId, error: atomicErr } = await callWithRetry(
+      const { data: atomicId, error: atomicErr, status: atomicStatus } = await callWithRetry(
         () => this.sb.rpc('fin_reclassify_document', {
           p_orig_doc_id: origDocId,
           p_bank_amount: Number(Math.abs(bankAmount).toFixed(2)),
@@ -397,8 +426,17 @@ export class LedgerService {
         if (/bereits storniert|already reversed/i.test(msg)) {
           const cached = this._recentlyReclassified.get(docKey);
           if (cached) return cached.newDocId;
-          diag.add(`reclassifyOrSplitDocument(${origDocId}): fin_reclassify_document meldete bereits storniert`);
-          console.warn('[Stash/Ledger] Reclassify-Konflikt:', { origDocId, code: atomicErr?.code, message: msg });
+          this._logConflict({
+            voucherId: docKey,
+            action: 'umbuchen',
+            localStatus: options.localStatus ?? null,
+            localReversedBy: options.localReversedBy ?? null,
+            localUpdatedAt: options.localUpdatedAt ?? null,
+            serverStatus: atomicStatus ?? atomicErr?.status ?? null,
+            serverError: { code: atomicErr?.code ?? null, message: msg },
+            serverCount: null,
+            parallelRequest: false
+          });
           throw new Error('Beleg wurde bereits storniert oder umgebucht. Bitte Ansicht aktualisieren.');
         }
         if (atomicErr?.code === '23505') {
@@ -514,13 +552,22 @@ export class LedgerService {
     if (origDoc.status === 'reversed') {
       const cached = this._recentlyReclassified.get(String(origDocId));
       if (cached) return cached.newDocId;
-      diag.add(`reclassifyOrSplitDocument(${origDocId}): Ursprungsbeleg war bereits reversed`);
-      console.warn('[Stash/Ledger] Legacy-Reclassify-Konflikt (status=reversed):', { origDocId });
+      this._logConflict({
+        voucherId: String(origDocId),
+        action: 'umbuchen',
+        localStatus: options.localStatus ?? null,
+        localReversedBy: options.localReversedBy ?? null,
+        localUpdatedAt: options.localUpdatedAt ?? null,
+        serverStatus: origDoc.status,
+        serverError: { code: 'LEGACY_REVERSED', message: 'status=reversed' },
+        serverCount: null,
+        parallelRequest: false
+      });
       throw new Error('Beleg wurde bereits storniert oder umgebucht. Bitte Ansicht aktualisieren.');
     }
 
     // Kein automatischer Retry beim Storno; bereits stornierte Belege dürfen nie erneut gebucht werden
-    const { error: revErr } = await callWithRetry(
+    const { error: revErr, status: revStatus } = await callWithRetry(
       () => this.sb.rpc('fin_reverse_document', { p_doc_id: origDocId }),
       { timeoutMs: 12000, retries: 0, label: 'Beleg stornieren' }
     );
@@ -528,8 +575,17 @@ export class LedgerService {
       if (/bereits storniert|already reversed/i.test(revErr.message || '')) {
         const cached = this._recentlyReclassified.get(String(origDocId));
         if (cached) return cached.newDocId;
-        diag.add(`reclassifyOrSplitDocument(${origDocId}): fin_reverse_document meldete bereits storniert`);
-        console.warn('[Stash/Ledger] Legacy-Reclassify-Konflikt (fin_reverse_document):', { origDocId, error: revErr });
+        this._logConflict({
+          voucherId: String(origDocId),
+          action: 'umbuchen',
+          localStatus: options.localStatus ?? null,
+          localReversedBy: options.localReversedBy ?? null,
+          localUpdatedAt: options.localUpdatedAt ?? null,
+          serverStatus: revStatus ?? revErr?.status ?? null,
+          serverError: { code: revErr?.code ?? null, message: revErr?.message ?? null },
+          serverCount: null,
+          parallelRequest: false
+        });
         throw new Error('Beleg wurde bereits storniert oder umgebucht. Bitte Ansicht aktualisieren.');
       }
       throw revErr;

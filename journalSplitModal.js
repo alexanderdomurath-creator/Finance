@@ -1,15 +1,17 @@
 // journalSplitModal.js – Split- & Kategorisierungs-Modal inkl. KI-/Historien-Vorschläge, Bon-Positionen und Storno
-import { confirmDialog } from './confirmDialog.js?v=20261219-008';
-import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261219-008';
-import { makePicker, closePicker } from './picker.js?v=20261219-008';
-import { uploadDmsFile, openDmsPreviewModal, enqueueOfflineDms, hasPendingDmsForDoc, normalizeDmsRef } from './dms.js?v=20261219-008';
+import { confirmDialog } from './confirmDialog.js?v=20261219-009';
+import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261219-009';
+import { makePicker, closePicker } from './picker.js?v=20261219-009';
+import { uploadDmsFile, openDmsPreviewModal, enqueueOfflineDms, hasPendingDmsForDoc, normalizeDmsRef } from './dms.js?v=20261219-009';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const isReversedDoc = doc => Boolean(doc && (String(doc.status || '').toLowerCase() === 'reversed' || doc.reversed_by_doc_id));
 
 export function renderModalStatus(doc) {
   const badgeEl = document.getElementById('modal-status-badge');
   const toggleBtn = document.getElementById('btn-toggle-cleared');
-  const status = String(doc?.status || '').toLowerCase();
+  const isReversed = isReversedDoc(doc);
+  const status = isReversed ? 'reversed' : String(doc?.status || '').toLowerCase();
 
   if (badgeEl) {
     if (status === 'open') {
@@ -157,7 +159,7 @@ export function openModal(ctx, doc, paypalPayment = null) {
   setModalProgress(null);
   renderModalStatus(doc);
   const revBtn = document.getElementById('btn-reverse-only');
-  if (revBtn) revBtn.disabled = doc?.status === 'reversed';
+  if (revBtn) revBtn.disabled = isReversedDoc(doc);
   closePicker();
   const modal = document.getElementById('doc-modal');
   modal.classList.remove('hidden');
@@ -173,9 +175,9 @@ export function getNavigableDocs(ctx) {
     .map(el => String(el.dataset.docId));
   if (rowIds.length) {
     const byId = new Map(ctx.documents.map(d => [String(d.id), d]));
-    return rowIds.map(id => byId.get(id)).filter(d => d && d.status !== 'reversed');
+    return rowIds.map(id => byId.get(id)).filter(d => d && !isReversedDoc(d));
   }
-  return ctx.documents.filter(d => d && d.status !== 'reversed');
+  return ctx.documents.filter(d => d && !isReversedDoc(d));
 }
 
 export function updateModalNav(ctx, doc) {
@@ -777,29 +779,64 @@ export function bindModalEvents(ctx) {
   });
 
   document.getElementById('btn-reverse-only')?.addEventListener('click', async () => {
+    if (ctx._savingModal || !ctx.activeDoc || isReversedDoc(ctx.activeDoc)) return;
     if (!await confirmDialog({ title: 'Beleg stornieren?', message: 'Der Beleg wird storniert und zählt danach in keiner Auswertung mehr. Der Vorgang bleibt als Storno nachvollziehbar.', confirmLabel: 'Stornieren', danger: true })) return;
+    if (ctx._savingModal || !ctx.activeDoc || isReversedDoc(ctx.activeDoc)) return;
     const revBtn = document.getElementById('btn-reverse-only');
     const saveBtn = document.getElementById('btn-save-splits');
+    const nextBtn = document.getElementById('btn-save-splits-next');
+    const toggleBtn = document.getElementById('btn-toggle-cleared');
+    const revDoc = ctx.activeDoc;
+    const revDocId = revDoc.id;
+    ctx._savingModal = true;
     if (revBtn) revBtn.disabled = true;
     if (saveBtn) saveBtn.disabled = true;
+    if (nextBtn) nextBtn.disabled = true;
+    if (toggleBtn) toggleBtn.disabled = true;
     try {
       setModalProgress(35, 'Beleg wird storniert…');
-      const snap = ctx.snapshotDoc(ctx.activeDoc);
-      await ctx.ledger.reverseDocument(ctx.activeDoc.id);
-      ctx.selectedDocIds.delete(String(ctx.activeDoc.id));
+      const snap = ctx.snapshotDoc(revDoc);
+      await ctx.ledger.reverseDocument(revDocId, {
+        localStatus: revDoc?.status ?? null,
+        localReversedBy: revDoc?.reversed_by_doc_id ?? null,
+        localUpdatedAt: revDoc?.updated_at ?? null
+      });
+      ctx.activeDoc = null;
+      ctx.markDocumentReversedLocally?.(revDocId);
+      ctx.selectedDocIds.delete(String(revDocId));
       if (snap) ctx.pushUndo({ label: 'Beleg storniert', recreateDocs: [snap] });
       setModalProgress(75, 'Belege werden aktualisiert…');
-      await ctx.refresh();
+      let refreshFailed = false;
+      try {
+        await ctx.refresh();
+      } catch (refreshErr) {
+        refreshFailed = true;
+        console.warn('[Stash/Modal] Aktualisierung nach Storno fehlgeschlagen:', refreshErr);
+      }
       setModalProgress(100, 'Fertig.');
       document.getElementById('doc-modal').classList.add('hidden');
       setModalProgress(null);
-      ctx.onNotify('Beleg storniert.');
+      ctx.onNotify(refreshFailed ? 'Beleg storniert (Ansicht wird beim nächsten Laden aktualisiert).' : 'Beleg storniert.');
       restoreOpenItemsIfPending(ctx, { force: true });
     } catch (e) {
       setModalProgress(null);
-      if (revBtn) revBtn.disabled = false;
-      if (saveBtn) saveBtn.disabled = false;
-      ctx.onNotify('Storno fehlgeschlagen: ' + (e.message || e));
+      const msg = String(e?.message || e || '');
+      if (/^Beleg wird bereits umgebucht/i.test(msg)) {
+        ctx.onNotify('Aktion läuft bereits…');
+      } else if (/bereits storniert|already reversed/i.test(msg)) {
+        ctx.activeDoc = null;
+        ctx.markDocumentReversedLocally?.(revDocId);
+        document.getElementById('doc-modal').classList.add('hidden');
+        ctx.onNotify(msg, { actionLabel: 'Ansicht aktualisieren', onAction: () => ctx.refresh().catch(() => {}) });
+        restoreOpenItemsIfPending(ctx, { force: true });
+      } else {
+        if (revBtn) revBtn.disabled = false;
+        if (toggleBtn) toggleBtn.disabled = false;
+        if (ctx.activeDoc) recalcSplitBalance(ctx);
+        ctx.onNotify('Storno fehlgeschlagen: ' + msg);
+      }
+    } finally {
+      ctx._savingModal = false;
     }
   });
 
@@ -845,11 +882,15 @@ export async function saveModalSplits(ctx, goNext = false) {
   if (ctx._savingModal) return;
   const saveBtn = document.getElementById('btn-save-splits');
   const nextBtn = document.getElementById('btn-save-splits-next');
+  const revBtn = document.getElementById('btn-reverse-only');
+  const toggleBtn = document.getElementById('btn-toggle-cleared');
   const triggerBtn = goNext ? nextBtn : saveBtn;
-  if (!triggerBtn || triggerBtn.disabled || !ctx.activeDoc) return;
+  if (!triggerBtn || triggerBtn.disabled || !ctx.activeDoc || isReversedDoc(ctx.activeDoc)) return;
   ctx._savingModal = true;
   if (saveBtn) saveBtn.disabled = true;
   if (nextBtn) nextBtn.disabled = true;
+  if (revBtn) revBtn.disabled = true;
+  if (toggleBtn) toggleBtn.disabled = true;
   try {
     const bankAmt = Number(ctx.activeBankItem.amount) || 0;
     const sign = bankAmt < 0 ? 1 : -1;
@@ -909,7 +950,15 @@ export async function saveModalSplits(ctx, goNext = false) {
       ctx.activeBankItem.account_id,
       bankAmt,
       splits,
-      { notes: docNotes, dmsRef: ctx.activeDoc?.dms_ref || null, preserveOpen, bankDescription }
+      {
+        notes: docNotes,
+        dmsRef: ctx.activeDoc?.dms_ref || null,
+        preserveOpen,
+        bankDescription,
+        localStatus: ctx.activeDoc?.status ?? null,
+        localReversedBy: ctx.activeDoc?.reversed_by_doc_id ?? null,
+        localUpdatedAt: ctx.activeDoc?.updated_at ?? null
+      }
     );
     ctx.recordRecentInternalOrders(splits.map(sp => sp.cost_object_id));
     if (snap) {
@@ -991,7 +1040,7 @@ export async function saveModalSplits(ctx, goNext = false) {
         }
       }
       document.getElementById('doc-modal').classList.add('hidden');
-      ctx.onNotify(msg);
+      ctx.onNotify(msg, { actionLabel: 'Ansicht aktualisieren', onAction: () => ctx.refresh().catch(() => {}) });
       restoreOpenItemsIfPending(ctx, { force: true });
       return;
     }
@@ -1004,6 +1053,8 @@ export async function saveModalSplits(ctx, goNext = false) {
     }
     if (ctx.activeDoc) recalcSplitBalance(ctx);
   } finally {
+    if (revBtn) revBtn.disabled = !ctx.activeDoc || isReversedDoc(ctx.activeDoc);
+    if (toggleBtn) toggleBtn.disabled = !ctx.activeDoc || isReversedDoc(ctx.activeDoc);
     ctx._savingModal = false;
   }
 }

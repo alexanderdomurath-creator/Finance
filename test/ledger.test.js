@@ -112,4 +112,34 @@ import { LedgerService } from '../ledger.js';
   assert.equal(calls, 1);
 }
 
+// 5. reverseDocument meldet Konflikt bei bereits storniertem Beleg und sperrt parallele Aktionen
+{
+  const sb = {
+    rpc: async () => ({ data: null, error: { code: 'P0001', message: 'Beleg orig-5 wurde bereits storniert.' } })
+  };
+  const ledger = new LedgerService(sb);
+  await assert.rejects(
+    () => ledger.reverseDocument('orig-5', { localStatus: 'open' }),
+    /Beleg wurde bereits storniert oder umgebucht/i
+  );
+
+  let release;
+  const pending = new Promise(r => { release = r; });
+  const slowSb = {
+    rpc: async () => { await pending; return { data: 'rev-6', error: null }; }
+  };
+  const slowLedger = new LedgerService(slowSb);
+  const first = slowLedger.reverseDocument('orig-6');
+  await assert.rejects(
+    () => slowLedger.reverseDocument('orig-6'),
+    /Beleg wird bereits umgebucht/i
+  );
+  await assert.rejects(
+    () => slowLedger.reclassifyOrSplitDocument('orig-6', '1010', -10, [{ account_id: '4510', amount: 10 }]),
+    /Beleg wird bereits umgebucht/i
+  );
+  release();
+  await first;
+}
+
 console.log('ledger: alle Tests ok');
