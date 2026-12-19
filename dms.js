@@ -197,147 +197,484 @@ export async function fetchDmsBlobUrl(sb, dmsRef) {
 }
 
 let activeRevoke = null;
+let viewerState = {
+  kind: 'none',       // 'none' | 'image' | 'pdf'
+  mode: 'fit',        // 'fit' | 'width' | 'custom'
+  scale: 1,
+  expanded: false,
+  baseBlobUrl: '',
+  baseSignedUrl: '',
+  fileName: '',
+  imgNaturalW: 0
+};
+let viewerDragCleanup = null;
 
-function ensurePreviewModal() {
-  let el = document.getElementById('stash-dms-preview-modal');
-  if (el) return el;
-  el = document.createElement('div');
-  el.id = 'stash-dms-preview-modal';
-  el.className = 'hidden fixed inset-0 z-[70] bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6';
-  el.innerHTML = `
-    <div class="bg-zinc-900 border border-zinc-700 rounded-2xl w-full max-w-3xl max-h-[92vh] flex flex-col overflow-hidden shadow-2xl">
-      <div class="flex items-center justify-between gap-3 px-4 py-3 border-b border-zinc-800">
-        <div class="min-w-0">
-          <h3 id="stash-dms-title" class="text-sm font-semibold text-white truncate">Originalbeleg</h3>
-          <p id="stash-dms-meta" class="text-[11px] text-zinc-400 truncate"></p>
-        </div>
-        <button type="button" id="stash-dms-close" class="text-zinc-400 hover:text-white px-2 py-1 text-base">✕</button>
-      </div>
-      <div id="stash-dms-body" class="p-4 flex-1 overflow-auto"></div>
-      <div id="stash-dms-footer" class="hidden px-4 py-3 border-t border-zinc-800 flex gap-2"></div>
-    </div>
-  `;
-  document.body.appendChild(el);
-  const close = () => {
-    if (activeRevoke) { activeRevoke(); activeRevoke = null; }
-    el.classList.add('hidden');
-  };
-  el.querySelector('#stash-dms-close').addEventListener('click', close);
-  el.addEventListener('click', e => { if (e.target === el) close(); });
-  return el;
+function formatFileSize(bytes) {
+  const n = Number(bytes) || 0;
+  if (n <= 0) return '';
+  if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1).replace('.', ',')} MB`;
+  return `${Math.max(1, Math.round(n / 1024))} KB`;
 }
 
-function attachImageZoomPan(bodyEl) {
+function isFullscreenActive(dialog) {
+  return Boolean(document.fullscreenElement && document.fullscreenElement === dialog);
+}
+
+function isExpandedVisual(dialog) {
+  return Boolean(viewerState.expanded || isFullscreenActive(dialog));
+}
+
+function syncFullscreenButton(dialog) {
+  const btn = dialog.querySelector('#stash-dms-fullscreen');
+  if (!btn) return;
+  const active = isExpandedVisual(dialog);
+  btn.classList.toggle('is-active', active);
+  btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  btn.title = active ? 'Vollbild beenden (Esc)' : 'Vollbild öffnen';
+  btn.textContent = active ? '⤡ Zurück' : '⤢ Vollbild';
+}
+
+async function exitExpandedMode(dialog) {
+  viewerState.expanded = false;
+  dialog.classList.remove('is-expanded');
+  if (isFullscreenActive(dialog) && typeof document.exitFullscreen === 'function') {
+    try { await document.exitFullscreen(); } catch {}
+  }
+  syncFullscreenButton(dialog);
+}
+
+async function toggleExpandedMode(dialog) {
+  if (isExpandedVisual(dialog)) {
+    await exitExpandedMode(dialog);
+    return;
+  }
+  viewerState.expanded = true;
+  dialog.classList.add('is-expanded');
+  if (typeof dialog.requestFullscreen === 'function') {
+    try { await dialog.requestFullscreen(); } catch {
+      // Fallback: CSS-Vollbild über .is-expanded bleibt aktiv
+    }
+  }
+  syncFullscreenButton(dialog);
+}
+
+function updateToolbarState(dialog) {
+  const toolbar = dialog.querySelector('#stash-dms-toolbar');
+  const pctEl = dialog.querySelector('#stash-dms-zoom-pct');
+  const btnOut = dialog.querySelector('#stash-dms-zoom-out');
+  const btnIn = dialog.querySelector('#stash-dms-zoom-in');
+  const btnReset = dialog.querySelector('#stash-dms-zoom-reset');
+  const btnFit = dialog.querySelector('#stash-dms-fit-width');
+  const hintEl = dialog.querySelector('#stash-dms-hint');
+
+  const hasContent = viewerState.kind === 'image' || viewerState.kind === 'pdf';
+  if (toolbar) toolbar.classList.toggle('hidden', !hasContent);
+  if (!hasContent) return;
+
+  if (btnOut) btnOut.disabled = viewerState.scale <= 0.5 && viewerState.mode === 'custom';
+  if (btnIn) btnIn.disabled = viewerState.scale >= 4;
+  if (btnFit) {
+    const active = viewerState.mode === 'width';
+    btnFit.classList.toggle('is-active', active);
+    btnFit.setAttribute('aria-pressed', active ? 'true' : 'false');
+  }
+  if (btnReset) {
+    const isDefault = viewerState.mode === 'custom' && Math.abs(viewerState.scale - 1) < 0.01;
+    btnReset.classList.toggle('is-active', isDefault);
+  }
+  if (pctEl) {
+    if (viewerState.mode === 'fit') pctEl.textContent = 'Fit';
+    else if (viewerState.mode === 'width') pctEl.textContent = 'Breite';
+    else pctEl.textContent = `${Math.round(viewerState.scale * 100)}%`;
+  }
+  if (hintEl) {
+    if (viewerState.kind === 'pdf') {
+      hintEl.classList.add('dms-pdf-hint');
+      hintEl.textContent = 'PDF-Zoom via Browser-Viewer oder Steuerung';
+    } else {
+      hintEl.classList.remove('dms-pdf-hint');
+      hintEl.textContent = 'Strg/Cmd + Rad oder Doppelklick · 0 = Reset';
+    }
+  }
+  syncFullscreenButton(dialog);
+}
+
+function applyViewerTransform(dialog) {
+  const bodyEl = dialog.querySelector('#stash-dms-body');
+  if (!bodyEl) return;
+
+  if (viewerState.kind === 'image') {
+    const stage = bodyEl.querySelector('#stash-dms-img-stage');
+    const img = bodyEl.querySelector('#stash-dms-img');
+    if (!stage || !img) return;
+    stage.classList.toggle('is-fit', viewerState.mode === 'fit');
+    stage.classList.toggle('is-fit-width', viewerState.mode === 'width');
+    const isZoomed = viewerState.mode === 'custom' && viewerState.scale > 1.01;
+    stage.classList.toggle('is-zoomed', isZoomed);
+
+    if (viewerState.mode === 'fit' || viewerState.mode === 'width') {
+      img.style.width = '';
+      img.style.maxWidth = '';
+      img.style.maxHeight = '';
+      img.style.height = '';
+    } else {
+      const baseW = viewerState.imgNaturalW || img.naturalWidth || stage.clientWidth || 800;
+      const targetW = Math.round(Math.max(240, baseW * viewerState.scale));
+      img.style.width = `${targetW}px`;
+      img.style.maxWidth = 'none';
+      img.style.maxHeight = 'none';
+      img.style.height = 'auto';
+    }
+  } else if (viewerState.kind === 'pdf') {
+    const frame = bodyEl.querySelector('#stash-dms-pdf-frame');
+    if (!frame) return;
+    if (viewerState.mode === 'fit' || viewerState.mode === 'width') {
+      frame.style.width = '100%';
+      frame.style.height = '100%';
+      frame.style.minHeight = '60vh';
+    } else {
+      const pct = Math.round(Math.max(50, Math.min(400, viewerState.scale * 100)));
+      frame.style.width = `${pct}%`;
+      frame.style.height = `${Math.max(100, pct)}%`;
+      frame.style.minHeight = `${Math.round(60 * Math.max(1, viewerState.scale))}vh`;
+    }
+  }
+  updateToolbarState(dialog);
+}
+
+function setViewerScale(dialog, nextScale) {
+  const clamped = Math.min(4, Math.max(0.5, Math.round(nextScale * 100) / 100));
+  viewerState.mode = 'custom';
+  viewerState.scale = clamped;
+  applyViewerTransform(dialog);
+}
+
+function setViewerMode(dialog, mode) {
+  viewerState.mode = mode;
+  viewerState.scale = 1;
+  applyViewerTransform(dialog);
+}
+
+function buildPdfSrc(blobUrl, mode) {
+  if (mode === 'width') return `${blobUrl}#view=FitH`;
+  return `${blobUrl}#view=Fit`;
+}
+
+function renderViewerFooter(dialog, { openTarget = '', downloadUrl = '', fileName = 'Originalbeleg' } = {}) {
+  const footerEl = dialog.querySelector('#stash-dms-footer');
+  if (!footerEl) return;
+  if (!openTarget && !downloadUrl) {
+    footerEl.classList.add('hidden');
+    footerEl.innerHTML = '';
+    return;
+  }
+  const parts = [];
+  if (openTarget) {
+    parts.push(`<a href="${esc(openTarget)}" target="_blank" rel="noopener" class="dms-footer-btn dms-footer-btn-secondary">In neuem Tab öffnen ↗</a>`);
+  }
+  if (downloadUrl) {
+    parts.push(`<a href="${esc(downloadUrl)}" download="${esc(fileName)}" class="dms-footer-btn dms-footer-btn-primary">Herunterladen</a>`);
+  }
+  footerEl.innerHTML = parts.join('');
+  footerEl.classList.remove('hidden');
+}
+
+function resetViewerState(dialog) {
+  if (viewerDragCleanup) {
+    viewerDragCleanup();
+    viewerDragCleanup = null;
+  }
+  if (activeRevoke) {
+    activeRevoke();
+    activeRevoke = null;
+  }
+  viewerState = {
+    kind: 'none',
+    mode: 'fit',
+    scale: 1,
+    expanded: false,
+    baseBlobUrl: '',
+    baseSignedUrl: '',
+    fileName: '',
+    imgNaturalW: 0
+  };
+  dialog.classList.remove('is-expanded');
+  if (isFullscreenActive(dialog) && typeof document.exitFullscreen === 'function') {
+    document.exitFullscreen().catch(() => {});
+  }
+  const bodyEl = dialog.querySelector('#stash-dms-body');
+  if (bodyEl) bodyEl.innerHTML = '';
+  renderViewerFooter(dialog, {});
+  updateToolbarState(dialog);
+}
+
+function attachImageInteractions(dialog, bodyEl) {
   const stage = bodyEl.querySelector('#stash-dms-img-stage');
   const img = bodyEl.querySelector('#stash-dms-img');
-  const pctEl = bodyEl.querySelector('#stash-dms-zoom-pct');
-  const btnIn = bodyEl.querySelector('#stash-dms-zoom-in');
-  const btnOut = bodyEl.querySelector('#stash-dms-zoom-out');
-  const btnReset = bodyEl.querySelector('#stash-dms-zoom-reset');
   if (!stage || !img) return;
 
-  let scale = 1;
-  let tx = 0;
-  let ty = 0;
+  const onImgLoad = () => {
+    viewerState.imgNaturalW = img.naturalWidth || 0;
+    applyViewerTransform(dialog);
+  };
+  img.addEventListener('load', onImgLoad);
+  if (img.complete && img.naturalWidth) onImgLoad();
+
   let dragging = false;
   let startX = 0;
   let startY = 0;
+  let scrollL = 0;
+  let scrollT = 0;
 
-  const apply = () => {
-    img.style.transform = `translate(${tx}px, ${ty}px) scale(${scale})`;
-    if (pctEl) pctEl.textContent = `${Math.round(scale * 100)}%`;
-    stage.style.cursor = scale > 1 ? (dragging ? 'grabbing' : 'grab') : 'zoom-in';
-  };
-  const setScale = (next) => {
-    scale = Math.min(5, Math.max(0.5, Math.round(next * 100) / 100));
-    if (scale <= 1) { tx = 0; ty = 0; }
-    apply();
-  };
-
-  btnIn?.addEventListener('click', () => setScale(scale + 0.25));
-  btnOut?.addEventListener('click', () => setScale(scale - 0.25));
-  btnReset?.addEventListener('click', () => { scale = 1; tx = 0; ty = 0; apply(); });
-  stage.addEventListener('dblclick', () => {
-    if (scale > 1.05) { scale = 1; tx = 0; ty = 0; apply(); }
-    else setScale(2);
-  });
-  stage.addEventListener('wheel', (e) => {
-    e.preventDefault();
-    const delta = e.deltaY < 0 ? 0.2 : -0.2;
-    setScale(scale + delta);
-  }, { passive: false });
-  stage.addEventListener('pointerdown', (e) => {
-    if (scale <= 1) return;
+  const onPointerDown = (e) => {
+    if (e.button !== 0) return;
+    if (stage.scrollWidth <= stage.clientWidth && stage.scrollHeight <= stage.clientHeight) return;
     dragging = true;
-    startX = e.clientX - tx;
-    startY = e.clientY - ty;
+    startX = e.clientX;
+    startY = e.clientY;
+    scrollL = stage.scrollLeft;
+    scrollT = stage.scrollTop;
+    stage.classList.add('is-dragging');
     stage.setPointerCapture?.(e.pointerId);
-    apply();
-  });
-  stage.addEventListener('pointermove', (e) => {
+  };
+  const onPointerMove = (e) => {
     if (!dragging) return;
-    tx = e.clientX - startX;
-    ty = e.clientY - startY;
-    apply();
-  });
+    stage.scrollLeft = scrollL - (e.clientX - startX);
+    stage.scrollTop = scrollT - (e.clientY - startY);
+  };
   const stopDrag = () => {
     if (!dragging) return;
     dragging = false;
-    apply();
+    stage.classList.remove('is-dragging');
   };
+  const onDblClick = () => {
+    if (viewerState.mode === 'custom' && viewerState.scale > 1.05) {
+      setViewerMode(dialog, 'fit');
+    } else if (viewerState.mode === 'width') {
+      setViewerScale(dialog, 2);
+    } else {
+      setViewerMode(dialog, 'width');
+    }
+  };
+
+  stage.addEventListener('pointerdown', onPointerDown);
+  stage.addEventListener('pointermove', onPointerMove);
   stage.addEventListener('pointerup', stopDrag);
   stage.addEventListener('pointercancel', stopDrag);
-  apply();
+  stage.addEventListener('dblclick', onDblClick);
+
+  viewerDragCleanup = () => {
+    img.removeEventListener('load', onImgLoad);
+    stage.removeEventListener('pointerdown', onPointerDown);
+    stage.removeEventListener('pointermove', onPointerMove);
+    stage.removeEventListener('pointerup', stopDrag);
+    stage.removeEventListener('pointercancel', stopDrag);
+    stage.removeEventListener('dblclick', onDblClick);
+  };
+}
+
+function ensurePreviewModal() {
+  let dialog = document.getElementById('stash-dms-preview-modal');
+  if (dialog && dialog.tagName === 'DIALOG') return dialog;
+  if (dialog) dialog.remove();
+
+  dialog = document.createElement('dialog');
+  dialog.id = 'stash-dms-preview-modal';
+  dialog.className = 'dms-preview-dialog';
+  dialog.setAttribute('aria-labelledby', 'stash-dms-title');
+  dialog.innerHTML = `
+    <div class="dms-dialog-header">
+      <div class="min-w-0 flex-1">
+        <h3 id="stash-dms-title" class="text-sm font-semibold text-white truncate">Originalbeleg</h3>
+        <p id="stash-dms-meta" class="text-[11px] text-zinc-400 truncate"></p>
+      </div>
+      <button type="button" id="stash-dms-close" class="dms-tool-btn text-base" title="Schließen (Esc)" aria-label="Schließen">✕</button>
+    </div>
+    <div id="stash-dms-toolbar" class="dms-dialog-toolbar hidden" role="toolbar" aria-label="Beleg-Steuerung">
+      <span id="stash-dms-hint" class="text-[11px] text-zinc-400 truncate"></span>
+      <div class="flex flex-wrap items-center gap-1.5">
+        <div class="dms-toolbar-group">
+          <button type="button" id="stash-dms-zoom-out" class="dms-tool-btn font-semibold" title="Verkleinern (−)" aria-label="Verkleinern">−</button>
+          <span id="stash-dms-zoom-pct" class="dms-zoom-readout" aria-live="polite">Fit</span>
+          <button type="button" id="stash-dms-zoom-in" class="dms-tool-btn font-semibold" title="Vergrößern (+)" aria-label="Vergrößern">+</button>
+          <button type="button" id="stash-dms-zoom-reset" class="dms-tool-btn" title="100% (Taste 0)" aria-label="Auf 100% zurücksetzen">100%</button>
+        </div>
+        <div class="dms-toolbar-group">
+          <button type="button" id="stash-dms-fit-width" class="dms-tool-btn" aria-pressed="false" title="An Breite anpassen">Breite</button>
+          <button type="button" id="stash-dms-fullscreen" class="dms-tool-btn" aria-pressed="false" title="Vollbild öffnen">⤢ Vollbild</button>
+        </div>
+      </div>
+    </div>
+    <div id="stash-dms-body" class="dms-dialog-body"></div>
+    <div id="stash-dms-footer" class="dms-dialog-footer hidden"></div>
+  `;
+  document.body.appendChild(dialog);
+
+  dialog.querySelector('#stash-dms-close')?.addEventListener('click', () => {
+    if (dialog.open) dialog.close();
+  });
+
+  // Backdrop-Klick per Koordinaten-/Bounding-Box-Prüfung auf das <dialog>-Panel
+  dialog.addEventListener('click', (e) => {
+    if (e.target !== dialog || !dialog.open) return;
+    const rect = dialog.getBoundingClientRect();
+    const inside = (
+      e.clientX >= rect.left && e.clientX <= rect.right &&
+      e.clientY >= rect.top && e.clientY <= rect.bottom
+    );
+    if (!inside) dialog.close();
+  });
+
+  // Natives Escape / cancel abfangen: erst Vollbild beenden, sonst schließen
+  dialog.addEventListener('cancel', (e) => {
+    e.preventDefault();
+    if (isExpandedVisual(dialog)) {
+      exitExpandedMode(dialog);
+      return;
+    }
+    if (dialog.open) dialog.close();
+  });
+
+  // Zuverlässiges Aufräumen beim Schließen
+  dialog.addEventListener('close', () => {
+    resetViewerState(dialog);
+  });
+
+  // Browser-gesteuertes Verlassen des Vollbildmodus synchronisieren
+  document.addEventListener('fullscreenchange', () => {
+    if (!isFullscreenActive(dialog) && viewerState.expanded) {
+      viewerState.expanded = false;
+      dialog.classList.remove('is-expanded');
+    }
+    syncFullscreenButton(dialog);
+  });
+
+  // Toolbar-Steuerung
+  dialog.querySelector('#stash-dms-zoom-out')?.addEventListener('click', () => {
+    const base = viewerState.mode === 'custom' ? viewerState.scale : 1;
+    setViewerScale(dialog, base - 0.25);
+  });
+  dialog.querySelector('#stash-dms-zoom-in')?.addEventListener('click', () => {
+    const base = viewerState.mode === 'custom' ? viewerState.scale : 1;
+    setViewerScale(dialog, base + 0.25);
+  });
+  dialog.querySelector('#stash-dms-zoom-reset')?.addEventListener('click', () => {
+    setViewerScale(dialog, 1);
+  });
+  dialog.querySelector('#stash-dms-fit-width')?.addEventListener('click', () => {
+    if (viewerState.kind === 'pdf' && viewerState.baseBlobUrl) {
+      const nextMode = viewerState.mode === 'width' ? 'fit' : 'width';
+      const frame = dialog.querySelector('#stash-dms-pdf-frame');
+      if (frame) frame.src = buildPdfSrc(viewerState.baseBlobUrl, nextMode);
+      setViewerMode(dialog, nextMode);
+    } else {
+      setViewerMode(dialog, viewerState.mode === 'width' ? 'fit' : 'width');
+    }
+  });
+  dialog.querySelector('#stash-dms-fullscreen')?.addEventListener('click', () => {
+    toggleExpandedMode(dialog);
+  });
+
+  // Strg/Cmd + Mausrad zum Zoomen im Dialog
+  dialog.addEventListener('wheel', (e) => {
+    if (!dialog.open || !(e.ctrlKey || e.metaKey)) return;
+    if (viewerState.kind !== 'image' && viewerState.kind !== 'pdf') return;
+    e.preventDefault();
+    const base = viewerState.mode === 'custom' ? viewerState.scale : 1;
+    const delta = e.deltaY < 0 ? 0.2 : -0.2;
+    setViewerScale(dialog, base + delta);
+  }, { passive: false });
+
+  // Optionale Tastatursteuerung innerhalb des Dialogs
+  dialog.addEventListener('keydown', (e) => {
+    if (!dialog.open || e.altKey) return;
+    const tag = (e.target?.tagName || '').toLowerCase();
+    if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+    if (e.key === '0' && !e.ctrlKey && !e.metaKey) {
+      e.preventDefault();
+      setViewerScale(dialog, 1);
+    } else if ((e.key === '+' || e.key === '=') && !e.ctrlKey && !e.metaKey) {
+      e.preventDefault();
+      const base = viewerState.mode === 'custom' ? viewerState.scale : 1;
+      setViewerScale(dialog, base + 0.25);
+    } else if (e.key === '-' && !e.ctrlKey && !e.metaKey) {
+      e.preventDefault();
+      const base = viewerState.mode === 'custom' ? viewerState.scale : 1;
+      setViewerScale(dialog, base - 0.25);
+    }
+  });
+
+  return dialog;
 }
 
 export async function openDmsPreviewModal(dmsRef, { sb, title = '' } = {}) {
   const ref = normalizeDmsRef(dmsRef);
   if (!ref) return;
-  const modal = ensurePreviewModal();
-  const titleEl = modal.querySelector('#stash-dms-title');
-  const metaEl = modal.querySelector('#stash-dms-meta');
-  const bodyEl = modal.querySelector('#stash-dms-body');
-  const footerEl = modal.querySelector('#stash-dms-footer');
+  const dialog = ensurePreviewModal();
+  const titleEl = dialog.querySelector('#stash-dms-title');
+  const metaEl = dialog.querySelector('#stash-dms-meta');
+  const bodyEl = dialog.querySelector('#stash-dms-body');
 
-  if (activeRevoke) { activeRevoke(); activeRevoke = null; }
+  resetViewerState(dialog);
   titleEl.textContent = title || ref.fileName || 'Originalbeleg';
-  metaEl.textContent = `${ref.fileName}${ref.size ? ` · ${Math.max(1, Math.round(ref.size / 1024))} KB` : ''}`;
-  bodyEl.innerHTML = '<div class="py-12 text-center text-xs text-zinc-400">Originalbeleg wird aus dem DMS geladen…</div>';
-  footerEl.classList.add('hidden');
-  footerEl.innerHTML = '';
-  modal.classList.remove('hidden');
+  const sizeLabel = formatFileSize(ref.size);
+  metaEl.textContent = `${ref.fileName}${sizeLabel ? ` · ${sizeLabel}` : ''}`;
+  bodyEl.innerHTML = '<div class="py-12 px-4 text-center text-xs text-zinc-400">Originalbeleg wird aus dem DMS geladen…</div>';
+
+  if (!dialog.open) {
+    if (typeof dialog.showModal === 'function') dialog.showModal();
+    else dialog.setAttribute('open', '');
+  }
 
   try {
     const loaded = await fetchDmsBlobUrl(sb, ref);
+    if (!dialog.open) {
+      loaded.revoke();
+      return;
+    }
     activeRevoke = loaded.revoke;
+    viewerState.baseBlobUrl = loaded.blobUrl;
+    viewerState.baseSignedUrl = loaded.signedUrl || '';
+    viewerState.fileName = loaded.fileName || ref.fileName || 'Originalbeleg';
+    viewerState.mode = 'fit';
+    viewerState.scale = 1;
+
     const isPdf = loaded.mimeType === 'application/pdf' || /\.pdf$/i.test(loaded.fileName);
     if (isPdf) {
-      bodyEl.innerHTML = `<iframe src="${esc(loaded.blobUrl)}" class="w-full h-[65vh] rounded-xl bg-zinc-950 border border-zinc-800" title="${esc(loaded.fileName)}"></iframe>`;
-    } else {
+      viewerState.kind = 'pdf';
       bodyEl.innerHTML = `
-        <div class="flex items-center justify-between gap-2 mb-2 text-xs">
-          <span class="text-zinc-400">Mausrad / Doppelklick zum Zoomen, ziehen zum Verschieben</span>
-          <div class="inline-flex items-center gap-1 bg-zinc-950 border border-zinc-800 rounded-lg p-0.5">
-            <button type="button" id="stash-dms-zoom-out" class="px-2 py-0.5 rounded hover:bg-zinc-800 text-zinc-200 font-semibold" title="Verkleinern">−</button>
-            <span id="stash-dms-zoom-pct" class="px-1.5 text-[11px] text-zinc-300 tabular-nums min-w-[3.2rem] text-center">100%</span>
-            <button type="button" id="stash-dms-zoom-in" class="px-2 py-0.5 rounded hover:bg-zinc-800 text-zinc-200 font-semibold" title="Vergrößern">+</button>
-            <button type="button" id="stash-dms-zoom-reset" class="px-2 py-0.5 rounded hover:bg-zinc-800 text-zinc-400 hover:text-white text-[11px]" title="Ansicht zurücksetzen">Reset</button>
-          </div>
-        </div>
-        <div id="stash-dms-img-stage" class="relative overflow-hidden flex items-center justify-center bg-zinc-950 border border-zinc-800 rounded-xl p-2 h-[62vh] select-none touch-none">
-          <img id="stash-dms-img" src="${esc(loaded.blobUrl)}" alt="${esc(loaded.fileName)}" class="max-w-full max-h-full object-contain rounded-lg transition-transform duration-75 will-change-transform pointer-events-none" />
+        <div class="dms-pdf-stage">
+          <iframe id="stash-dms-pdf-frame" src="${esc(buildPdfSrc(loaded.blobUrl, 'fit'))}" class="dms-pdf-frame" title="${esc(loaded.fileName)}"></iframe>
         </div>
       `;
-      attachImageZoomPan(bodyEl);
+    } else {
+      viewerState.kind = 'image';
+      bodyEl.innerHTML = `
+        <div id="stash-dms-img-stage" class="dms-img-stage is-fit">
+          <img id="stash-dms-img" src="${esc(loaded.blobUrl)}" alt="${esc(loaded.fileName)}" draggable="false" />
+        </div>
+      `;
+      attachImageInteractions(dialog, bodyEl);
     }
+
     const openTarget = loaded.signedUrl || loaded.blobUrl;
-    footerEl.innerHTML = `
-      <a href="${esc(openTarget)}" target="_blank" rel="noopener" class="flex-1 text-center py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-xs font-semibold text-sky-300 border border-zinc-700">In neuem Tab öffnen ↗</a>
-      <a href="${esc(loaded.blobUrl)}" download="${esc(loaded.fileName)}" class="flex-1 text-center py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-xs font-semibold text-zinc-950">Herunterladen</a>
-    `;
-    footerEl.classList.remove('hidden');
+    renderViewerFooter(dialog, { openTarget, downloadUrl: loaded.blobUrl, fileName: loaded.fileName });
+    applyViewerTransform(dialog);
   } catch (e) {
-    bodyEl.innerHTML = `<div class="rounded-xl bg-rose-500/10 border border-rose-500/30 p-3 text-xs text-rose-300">${esc(e.message || 'Beleg konnte nicht geladen werden.')}</div>`;
+    viewerState.kind = 'none';
+    updateToolbarState(dialog);
+    const fallbackUrl = ref.url || '';
+    bodyEl.innerHTML = `
+      <div class="p-4">
+        <div class="rounded-xl bg-rose-500/10 border border-rose-500/30 p-3.5 text-xs text-rose-300 space-y-1.5">
+          <div class="font-semibold">Vorschau konnte nicht geladen werden</div>
+          <div class="text-rose-300/90">${esc(e.message || 'Beleg konnte nicht geladen werden.')}</div>
+        </div>
+      </div>
+    `;
+    if (fallbackUrl) {
+      renderViewerFooter(dialog, { openTarget: fallbackUrl, downloadUrl: fallbackUrl, fileName: ref.fileName || 'Originalbeleg' });
+    }
   }
 }
 
