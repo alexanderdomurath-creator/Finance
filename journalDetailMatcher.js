@@ -1,19 +1,25 @@
 // journalDetailMatcher.js – Detail-Export-Abgleich (PayPal, Amazon, Myprotein, DB, Booking.com) & Sammelbuchung
-import { decodeFileSmart } from './importer.js?v=20261219-006';
-import { makePicker } from './picker.js?v=20261219-006';
+import { decodeFileSmart } from './importer.js?v=20261219-007';
+import { makePicker } from './picker.js?v=20261219-007';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const isDev = () => typeof location !== 'undefined' && /^(localhost|127\.0\.0\.1|::1)$/.test(location.hostname);
 
 function runMatchForResult(ctx, { label, mod, parsed, openDocs, assignedDocs, maxDays }) {
+  const parsedDays = Number(maxDays);
+  const tolDays = Number.isFinite(parsedDays) && parsedDays >= 0 ? Math.floor(parsedDays) : 5;
   const byId = new Map(openDocs.map(d => [d.id, d]));
+  const docText = (d, bank, extra = '') => {
+    const clearing = (d.fin_document_items || []).find(i => String(i.account_id ?? '').trim() === '4990');
+    return `${d.fin_merchants?.name || ''} ${bank?.description || ''} ${clearing?.description || ''} ${extra}`.trim();
+  };
   const openMapped = openDocs.map(d => {
     const bank = ctx.findBankItem(d);
     return {
       id: d.id,
       posting_date: d.posting_date,
       amount: Number(bank.amount) || 0,
-      text: `${d.fin_merchants?.name || ''} ${bank.description || ''}`
+      text: docText(d, bank)
     };
   });
   const assignedMapped = assignedDocs.map(d => {
@@ -25,19 +31,19 @@ function runMatchForResult(ctx, { label, mod, parsed, openDocs, assignedDocs, ma
       posting_date: d.posting_date,
       amount: Number(bank.amount) || 0,
       account_id: contra ? String(contra.account_id ?? '').trim() : '',
-      text: `${d.fin_merchants?.name || ''} ${bank.description || ''} ${contra?.description || ''}`
+      text: docText(d, bank, contra?.description || '')
     };
   });
 
   const res = label === 'PayPal'
-    ? mod.matchPayments(parsed.payments, openMapped, { maxDays, assignedDocs: assignedMapped })
+    ? mod.matchPayments(parsed.payments, openMapped, { maxDays: tolDays, assignedDocs: assignedMapped })
     : mod.matchPayments(parsed.payments, openMapped);
 
   const diagnostics = Array.isArray(res.diagnostics) ? res.diagnostics : res.unmatched.map(p => ({
     payment: p,
     reason: 'no_amount',
-    reasonLabel: 'Kein Betragstreffer',
-    shortReason: 'Betrag',
+    reasonLabel: 'Kein 4990-Kandidat',
+    shortReason: 'Kein 4990',
     detail: 'Kein offener 4990-Bankumsatz mit passendem Betrag gefunden',
     candidate: null
   }));
@@ -93,21 +99,47 @@ export async function loadDetailFile(ctx, file) {
   const text = await decodeFileSmart(file);
   const { label, mod, parsed } = window.FinDetailProviders.detectAndParse(text, file.name, window.Papa);
 
-  const { data, error } = await ctx.sb
-    .from('fin_documents')
-    .select(`id, doc_date, posting_date, total_amount, status, reversed_by_doc_id, source, ember_receipt_id,
-      fin_merchants ( id, name, default_account_id ),
-      fin_document_items ( id, line_no, account_id, amount, description )`)
-    .neq('status', 'reversed')
-    .is('reversed_by_doc_id', null)
-    .order('posting_date', { ascending: false })
-    .limit(1000);
-  if (error) {
-    if (isDev()) console.warn('[DetailMatcher] Supabase-Abfrage fehlgeschlagen:', error);
-    throw error;
+  // Datumsbereich aus der CSV bestimmen (+14 Tage Puffer für Out-of-Window-Diagnose),
+  // damit ältere Monate (z. B. Juli 2025) nie durch ein hartes limit(1000) abgeschnitten werden.
+  const shiftIso = (iso, days) => {
+    const d = window.FinParse?.parseDate ? window.FinParse.parseDate(iso) : iso;
+    const ms = Date.parse(String(d || '') + 'T00:00:00Z');
+    return Number.isFinite(ms) ? new Date(ms + days * 86400000).toISOString().slice(0, 10) : '';
+  };
+  const payDates = (parsed.payments || [])
+    .map(p => (window.FinParse?.parseDate ? window.FinParse.parseDate(p.date) : p.date))
+    .filter(Boolean)
+    .sort();
+  const minDate = payDates.length ? shiftIso(payDates[0], -14) : '';
+  const maxDate = payDates.length ? shiftIso(payDates[payDates.length - 1], 14) : '';
+
+  const pageSize = 1000;
+  const maxPages = 10; // Sicherheitslimit: bis zu 10.000 Belege im Zeitfenster
+  const data = [];
+  for (let page = 0; page < maxPages; page++) {
+    let q = ctx.sb
+      .from('fin_documents')
+      .select(`id, doc_date, posting_date, total_amount, status, reversed_by_doc_id, source, ember_receipt_id,
+        fin_merchants ( id, name, default_account_id ),
+        fin_document_items ( id, line_no, account_id, amount, description )`)
+      .neq('status', 'reversed')
+      .is('reversed_by_doc_id', null)
+      .order('posting_date', { ascending: false })
+      .range(page * pageSize, (page + 1) * pageSize - 1);
+    if (minDate && maxDate) {
+      q = q.gte('posting_date', minDate).lte('posting_date', maxDate);
+    }
+    const { data: chunk, error } = await q;
+    if (error) {
+      if (isDev()) console.warn('[DetailMatcher] Supabase-Abfrage fehlgeschlagen:', error);
+      throw error;
+    }
+    const rows = chunk || [];
+    data.push(...rows);
+    if (rows.length < pageSize) break;
   }
 
-  const allActive = (data || []).filter(d => String(d.status || '').toLowerCase() !== 'reversed' && !d.reversed_by_doc_id);
+  const allActive = data.filter(d => String(d.status || '').toLowerCase() !== 'reversed' && !d.reversed_by_doc_id);
   const has4990 = d => (d.fin_document_items || []).some(i => String(i.account_id ?? '').trim() === '4990');
   const hasPaymentAcc = d => (d.fin_document_items || []).some(i => ctx.isPaymentAccount(i.account_id));
 
@@ -120,7 +152,7 @@ export async function loadDetailFile(ctx, file) {
   const assignedDocs = allActive.filter(d => !has4990(d) && hasPaymentAcc(d));
 
   if (isDev()) {
-    console.debug(`[DetailMatcher] ${label}: ${parsed.payments.length} Zahlungen, ${parsed.skipped} übersprungen, ${parsed.foreignCurrency} Fremdwährung, ${open.length} offene 4990-Belege.`);
+    console.debug(`[DetailMatcher] ${label}: Zeitraum ${minDate || 'alle'}..${maxDate || 'alle'}, ${allActive.length} Belege geladen, ${open.length} offene 4990-Belege, ${parsed.payments.length} Zahlungen, ${parsed.skipped} übersprungen, ${parsed.foreignCurrency} Fremdwährung.`);
   }
 
   ctx.ppBatch = { selected: new Set(), accountId: '', coId: '', accrual: 1, busy: false };

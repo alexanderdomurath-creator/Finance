@@ -130,13 +130,13 @@ assert.deepStrictEqual(mDiag.reasonCounts, {
   'Datum > ±3d': 1,
   'Vorzeichen/Gebühr': 1,
   'Bereits zugeordnet': 1,
-  'Kein Betragstreffer': 1
+  'Kein 4990-Kandidat': 1
 });
 assert.deepStrictEqual(mDiag.diagnostics.map(d => [d.payment.code, d.shortReason]), [
-  ['M1', 'Datum'],
+  ['M1', 'Datum ±9d'],
   ['M2', 'Vorzeichen'],
   ['M3', 'Zugeordnet'],
-  ['M4', 'Betrag']
+  ['M4', 'Kein 4990']
 ]);
 
 // Keine doppelte Zuordnung: 1 Bankumsatz darf nur 1 PayPal-Zahlung bedienen
@@ -150,5 +150,53 @@ const mNoDup = PP.matchPayments(
 );
 assert.strictEqual(mNoDup.matches.length, 1);
 assert.strictEqual(mNoDup.unmatched.length, 1);
+
+// Juli 2025 Fixtures inkl. Bankgutschrift auf PayPal-Konto (Ausstehend) & ±5 Tage Toleranz
+const rowsJuly2025 = [
+  ['Datum','Uhrzeit','Zeitzone','Name','Typ','Status','Währung','Brutto','Gebühr','Netto','Transaktionscode','Zugehöriger Transaktionscode'],
+  ['04.07.2025','18:00:00','CEST','Dienstleister Z','Zahlung','Abgeschlossen','EUR','-38,00','0,00','-38,00','J04',''],
+  ['04.07.2025','18:00:00','CEST','','Bankgutschrift auf PayPal-Konto','Ausstehend','EUR','38,00','0,00','38,00','J04B','J04'],
+  ['07.07.2025','12:15:00','CEST','Händler Y','Zahlung','Abgeschlossen','EUR','-44,98','0,00','-44,98','J07',''],
+  ['07.07.2025','12:15:00','CEST','','Bankgutschrift auf PayPal-Konto','Ausstehend','EUR','44,98','0,00','44,98','J07B','J07'],
+  ['09.07.2025','09:30:00','CEST','Shop X','Zahlung','Abgeschlossen','EUR','-49,49','0,00','-49,49','J09',''],
+  ['09.07.2025','09:30:00','CEST','','Bankgutschrift auf PayPal-Konto','Ausstehend','EUR','49,49','0,00','49,49','J09B','J09']
+];
+const rJuly = PP.parseRows(rowsJuly2025);
+assert.strictEqual(rJuly.payments.length, 3);
+const julyDocs = [
+  { id: 'b08', posting_date: '2025-07-08', amount: -38.00, text: 'PayPal Europe S.a.r.l.' },
+  { id: 'b09', posting_date: '2025-07-09', amount: -44.98, text: 'PayPal Europe S.a.r.l.' },
+  { id: 'b11', posting_date: '2025-07-11', amount: -49.49, text: 'PayPal Europe S.a.r.l.' }
+];
+const mJuly5 = PP.matchPayments(rJuly.payments, julyDocs, { maxDays: 5 });
+assert.strictEqual(mJuly5.maxDays, 5);
+assert.deepStrictEqual(
+  mJuly5.matches.map(x => [x.payment.code, x.docId]),
+  [['J04', 'b08'], ['J07', 'b09'], ['J09', 'b11']]
+);
+assert.strictEqual(mJuly5.unmatched.length, 0);
+
+// Bei ±3 Tagen fällt J04 (-38,00 €, 4 Tage Versatz) sauber in die Diagnose "Datum ±4d"
+const mJuly3 = PP.matchPayments(rJuly.payments, julyDocs, { maxDays: 3 });
+assert.strictEqual(mJuly3.matches.length, 2);
+assert.strictEqual(mJuly3.diagnostics.length, 1);
+assert.strictEqual(mJuly3.diagnostics[0].payment.code, 'J04');
+assert.strictEqual(mJuly3.diagnostics[0].shortReason, 'Datum ±4d');
+assert.strictEqual(mJuly3.reasonCounts['Datum > ±3d'], 1);
+
+// NaN-Toleranz fällt sauber auf 5 Tage zurück
+const mJulyNaN = PP.matchPayments(rJuly.payments, julyDocs, { maxDays: NaN });
+assert.strictEqual(mJulyNaN.maxDays, 5);
+assert.strictEqual(mJulyNaN.matches.length, 3);
+
+// Händler-Abweichung: offener 4990-Beleg mit gleichem Betrag & Datum ohne PayPal-/Händler-Treffer
+const mMerchMismatch = PP.matchPayments(
+  [{ code: 'HM1', date: '2025-07-10', name: 'OptikStore', amount: -29.00, amountCents: -2900, positions: [{ amount: -29.00, description: 'Brille' }] }],
+  [{ id: 'fx1', posting_date: '2025-07-10', amount: -29.00, text: 'REWE Markt' }],
+  { maxDays: 5 }
+);
+assert.strictEqual(mMerchMismatch.matches.length, 0);
+assert.strictEqual(mMerchMismatch.diagnostics[0].reasonLabel, 'Händler-Abweichung');
+assert.strictEqual(mMerchMismatch.diagnostics[0].shortReason, 'Händler');
 
 console.log('paypal: alle Tests ok');

@@ -40,6 +40,16 @@
     return Number.isFinite(n) ? Math.round(n * 100) : NaN;
   };
   const fromCents = c => Math.round(c) / 100;
+  const parseToleranceDays = (val, fallback = 5) => {
+    const n = Number(val);
+    return Number.isFinite(n) && n >= 0 ? Math.floor(n) : fallback;
+  };
+  const shiftIso = (isoDate, deltaDays) => {
+    const d = P.parseDate(isoDate);
+    if (!d) return '';
+    const ms = Date.parse(d + 'T00:00:00Z');
+    return Number.isFinite(ms) ? new Date(ms + deltaDays * 86400000).toISOString().slice(0, 10) : '';
+  };
   const dayDiff = (a, b) => {
     const da = P.parseDate(a);
     const db = P.parseDate(b);
@@ -337,17 +347,18 @@
         (textMatchesHintOrCode(x.doc.text, p, hint) || textMatchesMerchantToken(x.doc.text, p)))
       .sort((a, b) => a.diff - b.diff)[0];
     if (outOfWindow) {
+      const diffRounded = Math.round(outOfWindow.diff);
       return {
         payment: p,
         reason: 'date_window',
         reasonLabel: `Datum > ±${maxDays}d`,
-        shortReason: 'Datum',
-        detail: `Offener Bankumsatz ${outOfWindow.doc.posting_date} (${Math.round(outOfWindow.diff)} Tage Versatz)`,
+        shortReason: `Datum ±${diffRounded}d`,
+        detail: `Offener Bankumsatz ${outOfWindow.doc.posting_date} (${diffRounded} Tage Versatz)`,
         candidate: outOfWindow.doc
       };
     }
 
-    // 4. Kein Betragstreffer (optional Hinweis auf fremden Händler am selben Betrag/Tag)
+    // 4. Passender Betrag im Zeitfenster, aber ohne PayPal-/Händler-Treffer → Händler-Abweichung
     const foreignSameAmt = openDocs
       .map(d => ({ doc: d, docCents: toCents(d.amount), diff: dayDiff(d.posting_date, p.date) }))
       .filter(x => Number.isFinite(x.docCents) &&
@@ -355,15 +366,25 @@
         Math.abs(x.docCents - matchCents) <= 1 &&
         x.diff <= maxDays)
       .sort((a, b) => a.diff - b.diff)[0];
+    if (foreignSameAmt) {
+      return {
+        payment: p,
+        reason: 'merchant_mismatch',
+        reasonLabel: 'Händler-Abweichung',
+        shortReason: 'Händler',
+        detail: `Offener 4990-Beleg am ${foreignSameAmt.doc.posting_date} ohne PayPal-/Händler-Treffer (${foreignSameAmt.doc.text || 'unbekannt'})`,
+        candidate: foreignSameAmt.doc
+      };
+    }
+
+    // 5. Kein 4990-Kandidat
     return {
       payment: p,
       reason: 'no_amount',
-      reasonLabel: 'Kein Betragstreffer',
-      shortReason: 'Betrag',
-      detail: foreignSameAmt
-        ? `Ähnlicher Betrag am ${foreignSameAmt.doc.posting_date} ohne PayPal-/Händler-Treffer (${foreignSameAmt.doc.text || 'unbekannt'})`
-        : 'Kein offener 4990-Bankumsatz mit passendem Betrag gefunden',
-      candidate: foreignSameAmt ? foreignSameAmt.doc : null
+      reasonLabel: 'Kein 4990-Kandidat',
+      shortReason: 'Kein 4990',
+      detail: 'Kein offener 4990-Bankumsatz mit passendem Betrag gefunden',
+      candidate: null
     };
   }
 
@@ -375,11 +396,11 @@
     let hint = hintArg;
     let assignedDocs = [];
     if (optionsOrMaxDays && typeof optionsOrMaxDays === 'object') {
-      maxDays = optionsOrMaxDays.maxDays != null ? Number(optionsOrMaxDays.maxDays) : 5;
+      maxDays = parseToleranceDays(optionsOrMaxDays.maxDays, 5);
       hint = optionsOrMaxDays.hint !== undefined ? optionsOrMaxDays.hint : /paypal/i;
       assignedDocs = Array.isArray(optionsOrMaxDays.assignedDocs) ? optionsOrMaxDays.assignedDocs : [];
     } else if (optionsOrMaxDays != null) {
-      maxDays = Number(optionsOrMaxDays);
+      maxDays = parseToleranceDays(optionsOrMaxDays, 5);
     }
 
     const used = new Set();
@@ -392,7 +413,9 @@
       const matchCents = p.bankAmountCents != null ? p.bankAmountCents : (p.amountCents != null ? p.amountCents : toCents(matchAmt));
       const grossCents = p.grossCents != null ? p.grossCents : matchCents;
 
-      // Stufe 1: Primär-Match (Betrag ±1 Cent, gleiches Vorzeichen, ≤ maxDays, PayPal-Hinweis oder Transaktionscode)
+      const sortedDate = P.parseDate(p.date) || p.date;
+      const pNorm = sortedDate === p.date ? p : { ...p, date: sortedDate };
+      // Stufe 1: Primär-Match (Betrag ±1 Cent, gleiches Vorzeichen, ≤ maxDays, PayPal-Hinweis oder Transaktionscode als Bonus)
       let matchMode = 'primary';
       let cands = openDocs
         .filter(d => {
@@ -400,11 +423,18 @@
           const dc = toCents(d.amount);
           if (!Number.isFinite(dc) || Math.sign(dc) !== Math.sign(matchCents)) return false;
           if (Math.abs(dc - matchCents) > 1) return false;
-          if (dayDiff(d.posting_date, p.date) > maxDays) return false;
+          if (dayDiff(d.posting_date, pNorm.date) > maxDays) return false;
           if (!hint) return true;
-          return Boolean(textMatchesHintOrCode(d.text, p, hint));
+          return Boolean(textMatchesHintOrCode(d.text, pNorm, hint));
         })
-        .sort((a, b) => dayDiff(a.posting_date, p.date) - dayDiff(b.posting_date, p.date));
+        .sort((a, b) => {
+          const da = dayDiff(a.posting_date, pNorm.date);
+          const db = dayDiff(b.posting_date, pNorm.date);
+          if (da !== db) return da - db;
+          const ca = textMatchesHintOrCode(a.text, pNorm, hint) === 'code' ? 0 : 1;
+          const cb = textMatchesHintOrCode(b.text, pNorm, hint) === 'code' ? 0 : 1;
+          return ca - cb;
+        });
 
       // Stufe 2: Sekundär-/Fallback-Match (Betrag ±1 Cent, gleiches Vorzeichen, ≤ maxDays, Händler-/Referenz-Token im Text)
       if (!cands.length && hint) {
@@ -414,10 +444,10 @@
             const dc = toCents(d.amount);
             if (!Number.isFinite(dc) || Math.sign(dc) !== Math.sign(matchCents)) return false;
             if (Math.abs(dc - matchCents) > 1) return false;
-            if (dayDiff(d.posting_date, p.date) > maxDays) return false;
-            return Boolean(textMatchesMerchantToken(d.text, p));
+            if (dayDiff(d.posting_date, pNorm.date) > maxDays) return false;
+            return Boolean(textMatchesMerchantToken(d.text, pNorm));
           })
-          .sort((a, b) => dayDiff(a.posting_date, p.date) - dayDiff(b.posting_date, p.date));
+          .sort((a, b) => dayDiff(a.posting_date, pNorm.date) - dayDiff(b.posting_date, pNorm.date));
         if (cands.length) matchMode = 'fallback_token';
       }
 
@@ -458,6 +488,6 @@
     return { matches, unmatched, diagnostics, reasonCounts, maxDays };
   }
 
-  const api = { parseRows, matchPayments, findHeader, toCents };
+  const api = { parseRows, matchPayments, findHeader, toCents, dayDiff, shiftIso };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.FinPayPal = api;
 })(typeof window !== 'undefined' ? window : globalThis);
