@@ -1,11 +1,96 @@
 // journalSplitModal.js – Split- & Kategorisierungs-Modal inkl. KI-/Historien-Vorschläge, Bon-Positionen und Storno
-import { confirmDialog } from './confirmDialog.js?v=20261219-015';
-import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261219-015';
-import { makePicker, closePicker } from './picker.js?v=20261219-015';
-import { uploadDmsFile, openDmsPreviewModal, enqueueOfflineDms, hasPendingDmsForDoc, normalizeDmsRef } from './dms.js?v=20261219-015';
+import { confirmDialog } from './confirmDialog.js?v=20261219-016';
+import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261219-016';
+import { makePicker, closePicker } from './picker.js?v=20261219-016';
+import { uploadDmsFile, openDmsPreviewModal, enqueueOfflineDms, hasPendingDmsForDoc, normalizeDmsRef } from './dms.js?v=20261219-016';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const isReversedDoc = doc => Boolean(doc && (String(doc.status || '').toLowerCase() === 'reversed' || doc.reversed_by_doc_id));
+
+export const FORBIDDEN_SUMMARY_ACCOUNTS = new Set([
+  '1000', '1100', '1300', '1400',
+  '4300', '4400', '4500', '4600', '4700'
+]);
+
+/**
+ * Prüft, ob ein Zielkonto ein direkt nicht bebuchbares Sammelkonto ist.
+ * Das Klärungskonto 4990 bleibt ausdrücklich als Ziel zulässig.
+ */
+export function getBlockedSummaryAccount(accountId, summaryIds = null) {
+  const id = String(accountId ?? '').trim();
+  if (!id || id === '4990') return null;
+  if (FORBIDDEN_SUMMARY_ACCOUNTS.has(id)) return id;
+  if (summaryIds && typeof summaryIds.has === 'function' && summaryIds.has(id)) return id;
+  return null;
+}
+
+const ROW_SPLIT_BYPASS_SELECTOR = 'input, select, textarea, label, [data-select-col], .doc-select-wrap, a[href]';
+const delegatedContainers = new WeakMap();
+
+/**
+ * Prüft, ob ein Event innerhalb einer Zeile aus einem Auswahl- oder Steuerelement stammt,
+ * das keinen Row-Click-Split auslösen darf (Checkbox, Label, Links, sonstige Buttons).
+ */
+export function isSplitRowBypassTarget(target, row, { triggerSelector = '[data-split-trigger]' } = {}) {
+  if (!target || !row || typeof target.closest !== 'function') return false;
+  const trigger = triggerSelector ? target.closest(triggerSelector) : null;
+  if (trigger && row.contains(trigger)) return false;
+  const bypass = target.closest(ROW_SPLIT_BYPASS_SELECTOR);
+  if (bypass && row.contains(bypass)) return true;
+  const btn = target.closest('button');
+  if (btn && row.contains(btn)) return true;
+  return false;
+}
+
+/**
+ * Zentraler Event-Delegation-Helper für klickbare Beleg-/Buchungszeilen.
+ * Schützt Checkboxen/Labels/[data-select-col], respektiert Status-Guards
+ * (data-split-disabled="true" / aria-disabled="true") und verhindert Doppel-Trigger.
+ */
+export function bindRowSplitDelegation(container, {
+  rowSelector = '[data-split-row-id]',
+  triggerSelector = '[data-split-trigger]',
+  canSplit = null,
+  onSplit = null
+} = {}) {
+  if (!container || typeof container.addEventListener !== 'function' || typeof onSplit !== 'function') return;
+
+  const cfg = { rowSelector, triggerSelector, canSplit, onSplit };
+  const existing = delegatedContainers.get(container);
+  if (existing) {
+    existing.cfg = cfg;
+    return;
+  }
+
+  const state = { cfg };
+  delegatedContainers.set(container, state);
+
+  const handleActivate = (e, isKeyboard = false) => {
+    const active = state.cfg;
+    const target = e.target;
+    if (!target || typeof target.closest !== 'function') return;
+    const row = target.closest(active.rowSelector);
+    if (!row || !container.contains(row)) return;
+    if (row.dataset?.splitDisabled === 'true' || row.getAttribute?.('aria-disabled') === 'true') return;
+
+    if (isKeyboard) {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      if (isSplitRowBypassTarget(target, row, { triggerSelector: active.triggerSelector })) return;
+      // Bei Tastatur auf [data-split-trigger] Button übernimmt der Browser den click-Event
+      if (target.closest?.('button')) return;
+      e.preventDefault();
+    } else {
+      if (isSplitRowBypassTarget(target, row, { triggerSelector: active.triggerSelector })) return;
+    }
+
+    const rowId = String(row.dataset?.splitRowId || row.dataset?.docId || row.dataset?.oiOpen || '');
+    if (typeof active.canSplit === 'function' && !active.canSplit(row, rowId, e)) return;
+    active.onSplit(row, rowId, e);
+  };
+
+  container.addEventListener('click', (e) => handleActivate(e, false));
+  container.addEventListener('keydown', (e) => handleActivate(e, true));
+}
 
 export function renderModalStatus(doc) {
   const badgeEl = document.getElementById('modal-status-badge');
@@ -1119,6 +1204,16 @@ export async function postVoucher(ctx) {
 
   if (!splits.length || splits.some(sp => !sp.account_id)) {
     const err = new Error('Bitte für jede Position ein Konto wählen.');
+    err.isValidation = true;
+    throw err;
+  }
+
+  const summaryIds = typeof ctx.getSummaryIds === 'function' ? ctx.getSummaryIds() : null;
+  const blockedAcc = splits
+    .map(sp => getBlockedSummaryAccount(sp.account_id, summaryIds))
+    .find(Boolean);
+  if (blockedAcc) {
+    const err = new Error(`Konto ${blockedAcc} ist ein Sammelkonto und darf nicht direkt bebucht werden. Bitte ein Unterkonto wählen.`);
     err.isValidation = true;
     throw err;
   }

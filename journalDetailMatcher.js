@@ -1,6 +1,6 @@
 // journalDetailMatcher.js – Detail-Export-Abgleich (PayPal, Amazon, Myprotein, DB, Booking.com) & Sammelbuchung
-import { decodeFileSmart } from './importer.js?v=20261219-015';
-import { makePicker } from './picker.js?v=20261219-015';
+import { decodeFileSmart } from './importer.js?v=20261219-016';
+import { makePicker } from './picker.js?v=20261219-016';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const isDev = () => typeof location !== 'undefined' && /^(localhost|127\.0\.0\.1|::1)$/.test(location.hostname);
@@ -227,11 +227,20 @@ export function renderDetailPanel(ctx) {
       : '';
     const titleHtml = [headPrefix ? esc(headPrefix) : '', orderHtml].filter(Boolean).join(' · ');
     const checked = ctx.ppBatch.selected.has(docId);
-    return `<div class="pp-row flex items-center justify-between gap-3 py-2 px-2 ${checked ? 'bg-sky-500/10 rounded' : ''}">
+    const isReversed = ctx.isDocReversed ? ctx.isDocReversed(m.doc) : Boolean(String(m.doc?.status || '').toLowerCase() === 'reversed' || m.doc?.reversed_by_doc_id);
+    const rowAttrs = isReversed
+      ? `data-split-row-id="${esc(docId)}" data-split-disabled="true" aria-disabled="true"`
+      : `role="button" tabindex="0" data-split-row-id="${esc(docId)}" data-code="${esc(p.code)}" data-date="${esc(p.date)}"`;
+    const rowCls = isReversed
+      ? 'pp-row flex items-center justify-between gap-3 py-2 px-2 rounded opacity-50'
+      : `pp-row flex items-center justify-between gap-3 py-2 px-2 rounded cursor-pointer transition ${checked ? 'bg-sky-500/10 hover:bg-sky-500/15' : 'hover:bg-zinc-800/40'}`;
+    return `<div ${rowAttrs} class="${rowCls}">
       <div class="flex items-start gap-2.5 min-w-0">
-        <input type="checkbox" data-doc-id="${esc(docId)}" class="pp-select mt-1 rounded bg-zinc-800 border-zinc-700 text-emerald-500 shrink-0 cursor-pointer" ${checked ? 'checked' : ''} aria-label="Treffer auswählen">
+        <div data-select-col class="flex items-start shrink-0 pt-1">
+          <input type="checkbox" data-doc-id="${esc(docId)}" ${isReversed ? 'disabled' : ''} class="pp-select rounded bg-zinc-800 border-zinc-700 text-emerald-500 shrink-0 ${isReversed ? 'opacity-30 cursor-not-allowed' : 'cursor-pointer'}" ${checked ? 'checked' : ''} aria-label="Treffer auswählen">
+        </div>
         <div class="min-w-0">
-          <div class="text-sm text-zinc-100 truncate">${titleHtml}${esc(ship)}${esc(partialNote)}${many ? ` <span class="text-xs text-zinc-400">(${p.positions.length} Positionen)</span>` : ''}${m.ambiguous ? ' <span class="text-[10px] uppercase bg-amber-500/15 text-amber-300 px-1.5 py-0.5 rounded">mehrdeutig – bitte prüfen</span>' : ''}</div>
+          <div class="text-sm text-zinc-100 truncate">${titleHtml}${esc(ship)}${esc(partialNote)}${many ? ` <span class="text-xs text-zinc-400">(${p.positions.length} Positionen)</span>` : ''}${m.ambiguous ? ' <span class="text-[10px] uppercase bg-amber-500/15 text-amber-300 px-1.5 py-0.5 rounded">mehrdeutig – bitte prüfen</span>' : ''}${isReversed ? ' <span class="text-[10px] uppercase bg-red-950 text-red-400 px-1.5 py-0.5 rounded">Storniert</span>' : ''}</div>
           <div class="text-xs text-zinc-400 truncate">${esc(p.positions.map(x => x.description).join(' · '))}</div>
           <div class="text-[11px] text-zinc-500 truncate">Bankumsatz ${esc(m.doc.posting_date)} · ${esc(m.doc.fin_merchants?.name || bankItem.description || '')}</div>
         </div>
@@ -240,7 +249,7 @@ export function renderDetailPanel(ctx) {
         ${dmsBtn}
         ${dbBtn}
         <span class="font-mono text-sm ${displayAmt >= 0 ? 'text-emerald-400' : 'text-zinc-100'}">${eur(displayAmt)}</span>
-        <button type="button" data-code="${esc(p.code)}" data-date="${esc(p.date)}" class="pp-split text-xs stash-brand-grad font-semibold px-3 py-1.5 rounded-lg transition hover:opacity-90">Aufteilen</button>
+        <button type="button" data-split-trigger data-code="${esc(p.code)}" data-date="${esc(p.date)}" ${isReversed ? 'disabled' : ''} class="pp-split text-xs stash-brand-grad font-semibold px-3 py-1.5 rounded-lg transition hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed">Aufteilen</button>
       </div>
     </div>`;
   }).join('');

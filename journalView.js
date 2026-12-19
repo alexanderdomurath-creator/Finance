@@ -1,14 +1,14 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { confirmDialog } from './confirmDialog.js?v=20261219-015';
-import { makePicker } from './picker.js?v=20261219-015';
-import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch, rematchDetailResult } from './journalDetailMatcher.js?v=20261219-015';
-import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261219-015';
-import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261219-015';
-import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261219-015';
-import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl } from './journalSplitModal.js?v=20261219-015';
-import { openDepositModal } from './depositModal.js?v=20261219-015';
-import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261219-015';
-import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261219-015';
+import { confirmDialog } from './confirmDialog.js?v=20261219-016';
+import { makePicker } from './picker.js?v=20261219-016';
+import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch, rematchDetailResult } from './journalDetailMatcher.js?v=20261219-016';
+import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261219-016';
+import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261219-016';
+import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261219-016';
+import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl, bindRowSplitDelegation } from './journalSplitModal.js?v=20261219-016';
+import { openDepositModal } from './depositModal.js?v=20261219-016';
+import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261219-016';
+import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261219-016';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v2';
@@ -2080,19 +2080,48 @@ export class JournalController {
       const hint = e.currentTarget?.dataset?.summaryHint;
       if (hint) this.onNotify(hint);
     });
+    const docListEl = this.container?.querySelector('#doc-list');
+    if (docListEl) {
+      bindRowSplitDelegation(docListEl, {
+        rowSelector: '.doc-row[data-split-row-id]',
+        triggerSelector: '[data-split-trigger]',
+        onSplit: (row, docId, e) => {
+          const doc = this.documents.find(d => String(d.id) === String(docId));
+          if (!doc || this.isDocReversed(doc)) return;
+          const isMobileOpenBtn = Boolean(e?.target?.closest?.('.doc-mobile-open-btn'));
+          if (isMobileOpenBtn) {
+            e.stopPropagation();
+            this.openModal(doc);
+            return;
+          }
+          const isMobile = typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(max-width: 639px)').matches;
+          if (isMobile && e?.type === 'click') {
+            const idStr = String(doc.id);
+            const nextOpen = !this.expandedMobileDocs.has(idStr);
+            if (nextOpen) this.expandedMobileDocs.add(idStr);
+            else this.expandedMobileDocs.delete(idStr);
+            const detailEl = row.querySelector('.doc-mobile-detail');
+            const chevEl = row.querySelector('.doc-mobile-chevron');
+            if (detailEl) detailEl.classList.toggle('hidden', !nextOpen);
+            if (chevEl) chevEl.classList.toggle('is-open', nextOpen);
+            row.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
+            this.updateMobileToggleAllLabel();
+            return;
+          }
+          this.openModal(doc);
+        }
+      });
+    }
     this.container?.querySelectorAll('.doc-row').forEach(row => {
-      row.addEventListener('click', (e) => {
-        if (e.target.closest('.doc-select-wrap')) return;
-        if (e.target.closest('.amzn-link')) { e.stopPropagation(); return; }
-        const jumpBtn = e.target.closest('.clearing-jump-btn');
-        if (jumpBtn) {
+      row.querySelectorAll('.clearing-jump-btn').forEach(jumpBtn => {
+        jumpBtn.addEventListener('click', (e) => {
           e.stopPropagation();
           const targetId = jumpBtn.dataset.targetDocId;
           if (targetId) this.focusDocument(targetId);
-          return;
-        }
-        const threadBtn = e.target.closest('.clearing-thread-btn');
-        if (threadBtn) {
+        });
+      });
+      row.querySelectorAll('.clearing-thread-btn').forEach(threadBtn => {
+        threadBtn.addEventListener('click', (e) => {
           e.stopPropagation();
           const gid = threadBtn.dataset.groupId;
           if (gid) {
@@ -2100,53 +2129,28 @@ export class JournalController {
             else this.expandedClearingGroups.add(gid);
             this.renderRowsOnly();
           }
-          return;
-        }
-        const grpFilterBtn = e.target.closest('.clearing-group-filter-btn');
-        if (grpFilterBtn) {
+        });
+      });
+      row.querySelectorAll('.clearing-group-filter-btn').forEach(grpFilterBtn => {
+        grpFilterBtn.addEventListener('click', (e) => {
           e.stopPropagation();
           const gid = grpFilterBtn.dataset.groupId;
           this.clearingGroupFilter = this.clearingGroupFilter === gid ? null : gid;
           this.applyFilters(true);
-          return;
-        }
-        const dbBtn = e.target.closest('.db-lookup-btn');
-        if (dbBtn) {
+        });
+      });
+      row.querySelectorAll('.db-lookup-btn').forEach(dbBtn => {
+        dbBtn.addEventListener('click', (e) => {
           e.stopPropagation();
           this.openDbLookup(dbBtn.dataset.order);
-          return;
-        }
-        const dmsBtn = e.target.closest('.dms-open-btn');
-        if (dmsBtn) {
+        });
+      });
+      row.querySelectorAll('.dms-open-btn').forEach(dmsBtn => {
+        dmsBtn.addEventListener('click', (e) => {
           e.stopPropagation();
           const dmsDoc = this.documents.find(d => String(d.id) === dmsBtn.dataset.docId);
           if (dmsDoc?.dms_ref) openDmsPreviewModal(dmsDoc.dms_ref, { sb: this.sb, title: dmsDoc.fin_merchants?.name || dmsDoc.dms_ref.fileName });
-          return;
-        }
-        const openModalBtn = e.target.closest('.doc-mobile-open-btn');
-        if (openModalBtn) {
-          e.stopPropagation();
-          const targetDoc = this.documents.find(d => String(d.id) === row.dataset.docId);
-          if (targetDoc && !this.isDocReversed(targetDoc)) this.openModal(targetDoc);
-          return;
-        }
-        const doc = this.documents.find(d => String(d.id) === row.dataset.docId);
-        if (!doc) return;
-        const isMobile = typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(max-width: 639px)').matches;
-        if (isMobile) {
-          const idStr = String(doc.id);
-          const nextOpen = !this.expandedMobileDocs.has(idStr);
-          if (nextOpen) this.expandedMobileDocs.add(idStr);
-          else this.expandedMobileDocs.delete(idStr);
-          const detailEl = row.querySelector('.doc-mobile-detail');
-          const chevEl = row.querySelector('.doc-mobile-chevron');
-          if (detailEl) detailEl.classList.toggle('hidden', !nextOpen);
-          if (chevEl) chevEl.classList.toggle('is-open', nextOpen);
-          row.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
-          this.updateMobileToggleAllLabel();
-          return;
-        }
-        if (!this.isDocReversed(doc)) this.openModal(doc);
+        });
       });
     });
     this.container?.querySelectorAll('.doc-select-wrap').forEach(wrap => {
@@ -3041,31 +3045,42 @@ export class JournalController {
       this.applyFilters(true);
     }));
     this.mountPaypalBatchBar();
-    this.container.querySelectorAll('.pp-split').forEach(btn => btn.addEventListener('click', () => {
-      const matches = this.ppResult?.matches || [];
-      const idx = matches.findIndex(x => x.payment.code === btn.dataset.code && x.payment.date === btn.dataset.date);
-      if (idx < 0) return;
-      const m = matches[idx];
-      const freshDoc = this.rawDocuments.find(d => d.id === m.doc.id) || m.doc;
-      if (this.isDocReversed(freshDoc)) {
-        this.onNotify('Beleg wurde bereits umgebucht.');
-        this.ppResult.matches = matches.filter(x => String(x.doc.id) !== String(m.doc.id));
-        this.ppBatch?.selected?.delete?.(String(m.doc.id));
-        this.renderList();
-        return;
-      }
-      const queueContext = {
-        sourceView: 'paypal-details',
-        label: this.ppResult?.label || 'PayPal',
-        filter: this.ppResult?.diagFilter || 'all',
-        tolerance: null,
-        sort: null,
-        ids: matches.map(x => String(x.doc.id)),
-        currentIndex: idx,
-        processedIds: new Set()
-      };
-      this.openModal(freshDoc, m.payment, { queueContext });
-    }));
+    const ppMatchesList = this.container.querySelector('#pp-matches-list');
+    if (ppMatchesList) {
+      bindRowSplitDelegation(ppMatchesList, {
+        rowSelector: '.pp-row[data-split-row-id]',
+        triggerSelector: '[data-split-trigger]',
+        onSplit: (row, docId, e) => {
+          const matches = this.ppResult?.matches || [];
+          const trigger = e?.target?.closest?.('[data-split-trigger]');
+          const code = trigger?.dataset?.code || row.dataset?.code || '';
+          const date = trigger?.dataset?.date || row.dataset?.date || '';
+          let idx = matches.findIndex(x => String(x.doc.id) === String(docId));
+          if (idx < 0 && code) idx = matches.findIndex(x => x.payment.code === code && x.payment.date === date);
+          if (idx < 0) return;
+          const m = matches[idx];
+          const freshDoc = this.rawDocuments.find(d => d.id === m.doc.id) || m.doc;
+          if (this.isDocReversed(freshDoc)) {
+            this.onNotify('Beleg wurde bereits umgebucht.');
+            this.ppResult.matches = matches.filter(x => String(x.doc.id) !== String(m.doc.id));
+            this.ppBatch?.selected?.delete?.(String(m.doc.id));
+            this.renderList();
+            return;
+          }
+          const queueContext = {
+            sourceView: 'paypal-details',
+            label: this.ppResult?.label || 'PayPal',
+            filter: this.ppResult?.diagFilter || 'all',
+            tolerance: null,
+            sort: null,
+            ids: matches.map(x => String(x.doc.id)),
+            currentIndex: idx,
+            processedIds: new Set()
+          };
+          this.openModal(freshDoc, m.payment, { queueContext });
+        }
+      });
+    }
     this.container.querySelectorAll('.pp-row .db-lookup-btn, #pp-diag-panel .db-lookup-btn').forEach(btn => btn.addEventListener('click', e => {
       e.stopPropagation();
       this.openDbLookup(btn.dataset.order);
@@ -3618,9 +3633,9 @@ export class JournalController {
       : '';
 
     return `
-      <div data-doc-id="${esc(doc.id)}" aria-expanded="${isMobileExpanded ? 'true' : 'false'}" class="doc-row journal-mobile-row py-2 sm:py-0 px-2 flex flex-col sm:flex-row sm:items-center gap-0 sm:gap-3 hover:bg-zinc-800/40 rounded-lg cursor-pointer transition ${groupBorderClass} ${isReversed ? 'opacity-50' : ''} ${isSelected ? 'bg-zinc-800/60' : ''}">
+      <div data-doc-id="${esc(doc.id)}" data-split-row-id="${esc(doc.id)}" ${isReversed ? 'data-split-disabled="true" aria-disabled="true"' : 'role="button" tabindex="0"'} aria-expanded="${isMobileExpanded ? 'true' : 'false'}" class="doc-row journal-mobile-row py-2 sm:py-0 px-2 flex flex-col sm:flex-row sm:items-center gap-0 sm:gap-3 rounded-lg transition ${groupBorderClass} ${isReversed ? 'opacity-50' : 'hover:bg-zinc-800/40 cursor-pointer'} ${isSelected ? 'bg-zinc-800/60' : ''}">
         <div class="flex items-center gap-2 sm:gap-3 w-full min-w-0 sm:h-full">
-          <label class="doc-select-wrap journal-check-col select-none flex items-center shrink-0 p-0.5 sm:p-0 ${isReversed ? 'cursor-not-allowed' : 'cursor-pointer'}" title="${isReversed ? 'Bereits storniert' : 'Beleg auswählen (Shift+Klick für Bereich)'}">
+          <label data-select-col class="doc-select-wrap journal-check-col select-none flex items-center shrink-0 p-0.5 sm:p-0 ${isReversed ? 'cursor-not-allowed' : 'cursor-pointer'}" title="${isReversed ? 'Bereits storniert' : 'Beleg auswählen (Shift+Klick für Bereich)'}">
             <input type="checkbox" data-doc-id="${esc(doc.id)}" ${isReversed ? 'disabled' : ''} ${isSelected ? 'checked' : ''} class="doc-select rounded border-zinc-600 bg-zinc-950 text-emerald-500 focus:ring-0 ${isReversed ? 'opacity-30 cursor-not-allowed' : 'cursor-pointer'}">
           </label>
 
@@ -3686,7 +3701,7 @@ export class JournalController {
             ${clearingChipHtml}
           </div>
           ${mobileBadges ? `<div class="flex flex-wrap items-center gap-1 pt-0.5">${mobileBadges}</div>` : ''}
-          ${!isReversed ? `<div class="pt-1 flex justify-end"><button type="button" class="doc-mobile-open-btn px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-[11px] font-medium text-emerald-300 transition">Bearbeiten / Aufteilen →</button></div>` : ''}
+          ${!isReversed ? `<div class="pt-1 flex justify-end"><button type="button" data-split-trigger class="doc-mobile-open-btn px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-[11px] font-medium text-emerald-300 transition">Bearbeiten / Aufteilen →</button></div>` : ''}
         </div>
       </div>
       ${clearingGroup && this.expandedClearingGroups.has(clearingGroup.groupId) ? this.renderClearingThreadHtml(clearingGroup) : ''}

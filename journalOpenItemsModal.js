@@ -1,4 +1,6 @@
 // journalOpenItemsModal.js – Offene Postenliste (Klärung 4990, Ember 1900, Forderungen 1310, Pfand 1320)
+import { bindRowSplitDelegation } from './journalSplitModal.js?v=20261219-016';
+
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const CATEGORIES = [
@@ -468,8 +470,9 @@ function renderSingleRowHtml(e, { inGroup = false } = {}) {
         return `<button type="button" data-oi-show-pair="${esc(e.pairId)}" class="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-sky-500/30 bg-sky-500/10 hover:bg-sky-500/20 text-[11px] text-sky-300 transition">↔ ${esc(pCat)} · ${esc(e.partner.date)} (${esc(formatEur(e.partner.amount))})</button>`;
       })()
     : '';
+  const isDisabled = String(e.status || '').toLowerCase() === 'reversed';
   return `
-    <div role="button" tabindex="0" data-oi-open="${esc(e.docId)}" style="border-left:3px solid ${e.isOpen ? '#f43f5e' : '#10b981'};${e.isOpen ? '' : 'opacity:0.86;'}" class="px-3 sm:px-4 py-2.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 sm:gap-4 hover:bg-zinc-900/70 transition cursor-pointer">
+    <div ${isDisabled ? `data-split-row-id="${esc(e.docId)}" data-split-disabled="true" aria-disabled="true"` : `role="button" tabindex="0" data-oi-open="${esc(e.docId)}" data-split-row-id="${esc(e.docId)}"`} style="border-left:3px solid ${e.isOpen ? '#f43f5e' : '#10b981'};${isDisabled ? 'opacity:0.5;' : (e.isOpen ? '' : 'opacity:0.86;')}" class="px-3 sm:px-4 py-2.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 sm:gap-4 transition ${isDisabled ? '' : 'hover:bg-zinc-900/70 cursor-pointer'}">
       <div class="flex items-center gap-2.5 min-w-0 flex-1">
         <div class="w-20 shrink-0">
           <div class="text-xs font-mono text-zinc-300">${esc(e.date)}</div>
@@ -553,10 +556,13 @@ function renderRowsHtml(ctx, filtered) {
 }
 
 function bindOpenItemsRowEvents(ctx, modal) {
-  modal.querySelectorAll('[data-oi-open]').forEach(row => {
-    const openDoc = () => {
-      const doc = ctx.openItems?.docById?.get(String(row.dataset.oiOpen));
-      if (!doc) return;
+  const listWrap = modal.querySelector('#oi-list-wrap') || modal;
+  bindRowSplitDelegation(listWrap, {
+    rowSelector: '[data-oi-open][data-split-row-id]',
+    triggerSelector: '[data-split-trigger]',
+    onSplit: (_row, docId) => {
+      const doc = ctx.openItems?.docById?.get(String(docId));
+      if (!doc || String(doc.status || '').toLowerCase() === 'reversed' || doc.reversed_by_doc_id) return;
       ctx.returnToOpenItems = {
         category: ctx.openItems.category || 'all',
         statusFilter: ctx.openItems.statusFilter || 'all',
@@ -564,14 +570,7 @@ function bindOpenItemsRowEvents(ctx, modal) {
       };
       closeOpenItemsModal(ctx);
       ctx.openModal(doc);
-    };
-    row.addEventListener('click', openDoc);
-    row.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === ' ') {
-        e.preventDefault();
-        openDoc();
-      }
-    });
+    }
   });
   modal.querySelectorAll('[data-oi-show-pair]').forEach(btn => {
     btn.addEventListener('click', (e) => {
