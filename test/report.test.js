@@ -390,4 +390,51 @@ assert.strictEqual(bsArap.assetsTotal, 1500);
 assert.strictEqual(bsArap.passivaTotal, 1500);
 assert.strictEqual(bsArap.diff, 0);
 
+// netWorthBreakdown: Single Source of Truth, Sammelkonten-Regel, Abstimm-Hinweise & Sachwerte-Überleitung
+const nwbAccs = [
+  { id: '1000', name: 'Bankkonten', account_class: 'asset' },
+  { id: '1010', name: 'DKB Giro', account_class: 'asset', parent_id: '1000' },
+  { id: '1020', name: 'Tagesgeld', account_class: 'asset', parent_id: '1000' },
+  { id: '1100', name: 'Depots', account_class: 'asset' },
+  { id: '1110', name: 'TR Depot', account_class: 'asset', parent_id: '1100' },
+  { id: '1200', name: 'Bargeld', account_class: 'asset' },
+  { id: '1300', name: 'Forderungen & Pfand', account_class: 'asset' },
+  { id: '1320', name: 'Pfandguthaben', account_class: 'asset', parent_id: '1300' },
+  { id: '1500', name: 'Sachanlagen', account_class: 'asset' },
+  { id: '1510', name: 'Fahrrad', account_class: 'asset', parent_id: '1500' },
+  { id: '1900', name: 'Ember Verrechnung', account_class: 'asset' },
+  { id: '2000', name: 'Eigenkapital / Eröffnungsbilanz', account_class: 'equity' },
+  { id: '2100', name: 'Verbindlichkeiten / KK', account_class: 'liability' },
+  { id: '2110', name: 'DKB Visa', account_class: 'liability', parent_id: '2100' },
+  { id: '4990', name: 'Klärung', account_class: 'expense' }
+];
+const nwbDocs = [
+  doc('2026-01-01', null, [['1010', 2000], ['1020', 5000], ['1110', 10000], ['1200', 150], ['1320', 25], ['2000', -17175]]),
+  doc('2026-01-05', 'Radladen', [['1510', 1200], ['1010', -1200]]),
+  doc('2026-01-06', 'REWE', [['4990', 40], ['2110', -40]], 'open'),
+  doc('2026-01-07', 'Ember Bon', [['1900', -15.5], ['4990', 15.5]], 'open'),
+  doc('2026-01-08', 'Direkt', [['1000', 100], ['2000', -100]]) // Direktbuchung auf Sammelkonto
+];
+const nwbReal = [{ purchasePrice: 1200, valuationModel: 'MANUAL_CONSTANT', manualCurrentValue: 1000 }];
+const nwbRefLiq = R.netWorth(nwbDocs, nwbAccs, nwbReal);
+const nwbLiq = R.netWorthBreakdown(nwbDocs, nwbAccs, nwbReal, { includeRealAssets: false });
+assert.strictEqual(nwbLiq.reconciliation.net, nwbRefLiq.liquidNet);
+assert.strictEqual(nwbLiq.reconciliation.assetsTotal, nwbRefLiq.liquidAssets);
+assert.strictEqual(nwbLiq.reconciliation.liabilities, nwbRefLiq.liabilities);
+assert.strictEqual(nwbLiq.reconciliation.diff, 0);
+assert.strictEqual(nwbLiq.assetGroups.find(g => g.id === '1000').amount, 5900); // 1010 (800) + 1020 (5000) + 1000 (100)
+assert.strictEqual(nwbLiq.assetGroups.find(g => g.id === '1000').children.length, 3);
+assert.ok(nwbLiq.warnings.some(w => w.code === 'direct_summary' && w.accountId === '1000'));
+assert.ok(nwbLiq.warnings.some(w => w.code === 'clearing_1900'));
+assert.ok(nwbLiq.warnings.some(w => w.code === 'clearing_4990'));
+
+const nwbTot = R.netWorthBreakdown(nwbDocs, nwbAccs, nwbReal, { includeRealAssets: true });
+assert.strictEqual(nwbTot.reconciliation.net, nwbRefLiq.totalNet);
+assert.strictEqual(nwbTot.reconciliation.diff, 0);
+assert.strictEqual(nwbTot.assetGroups.find(g => g.id === '1500').amount, 1000);
+assert.strictEqual(nwbTot.assetGroups.find(g => g.id === '1500').valuationDiff, -200);
+assert.ok(nwbTot.warnings.some(w => w.code === 'real_diff'));
+assert.strictEqual(nwbTot.equityRows.length, 1);
+assert.strictEqual(nwbTot.equityRows[0].id, '2000');
+
 console.log('report: alle Tests ok');

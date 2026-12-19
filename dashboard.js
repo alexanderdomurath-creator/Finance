@@ -1,5 +1,5 @@
 // dashboard.js – Dashboard & Reporting für Stash (liest nur, bucht nichts). Rechenlogik: report.js (window.FinReport).
-import { showDrilldown } from './drilldown.js?v=20261219-002';
+import { showDrilldown } from './drilldown.js?v=20261219-003';
 const R = window.FinReport;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
@@ -44,6 +44,7 @@ export class DashboardController {
     catch { this.coCompact = false; }
     this.accounts = [];
     this.loadedAt = null;
+    this._nwClose = null;
     this._onPayslipsDeleted = (ev) => {
       this.payslips = [];
       if (Number(ev?.detail?.reversed_docs) > 0) this.docs = null;
@@ -190,6 +191,9 @@ export class DashboardController {
       ['sec:export', 'Reporting']
     ];
 
+    const nwLabel = showTotalNw ? 'Gesamtvermögen' : 'Nettovermögen';
+    this._nwCtx = { docs, map, hasRealAssets };
+
     this.el.innerHTML = `
       <div class="space-y-4">
         <div class="sticky top-2 z-20 bg-zinc-950/90 backdrop-blur border border-zinc-800 rounded-xl p-2.5 shadow-lg space-y-2">
@@ -233,7 +237,7 @@ export class DashboardController {
           ${this.tile('Einnahmen', eur(cur.income), 'text-emerald-400', this.delta(cur.income, old?.income, true))}
           ${this.tile('Ausgaben', eur(cur.expense), 'text-zinc-100', this.delta(cur.expense, old?.expense, false))}
           ${this.tile('Saldo', (cur.net > 0 ? '+' : '') + eur(cur.net), cur.net >= 0 ? 'text-emerald-400' : 'text-amber-400', cur.savingsRate == null ? 'keine Einnahmen' : `Sparquote ${pct(cur.savingsRate)}`)}
-          ${this.tile(showTotalNw ? 'Gesamtvermögen' : 'Nettovermögen', eur(nwDisplay), nwDisplay >= 0 ? 'text-zinc-100' : 'text-amber-400', nwSub)}
+          ${this.netWorthTile(nwLabel, eur(nwDisplay), nwDisplay >= 0 ? 'text-zinc-100' : 'text-amber-400', nwSub)}
         </div>
 
         ${this.collapsibleCard('sec:db', '<h3 class="font-medium text-zinc-100">Deckungsbeitragsrechnung</h3>', this.dbCascade(cur, old))}
@@ -308,6 +312,7 @@ export class DashboardController {
       this.drillAcc(accId, coId);
     });
     this.el.querySelector('#dash-clearing')?.addEventListener('click', () => this.onNavigate('tx', 'unassigned'));
+    this.el.querySelector('#dash-nw-tile')?.addEventListener('click', () => this.toggleNetWorthModal());
     this.el.querySelector('#dash-goto-import-payslip')?.addEventListener('click', () => this.onNavigate('import'));
     this.el.querySelector('#dash-uncoded')?.addEventListener('click', () => this.drillUncoded(range));
     this.el.querySelector('#dash-reload').onclick = () => this.reload().catch(e => this.toast('Laden fehlgeschlagen: ' + (e.message || e)));
@@ -501,6 +506,269 @@ export class DashboardController {
     return `<div class="${TILE}"><div class="text-[11px] uppercase tracking-wider text-zinc-500">${label}</div>
       <div class="text-lg font-mono font-semibold ${cls} mt-0.5 truncate">${value}</div>
       <div class="text-[11px] text-zinc-500 truncate">${sub || '&nbsp;'}</div></div>`;
+  }
+
+  netWorthTile(label, value, cls, sub) {
+    const isOpen = !!this._nwClose;
+    return `<button type="button" id="dash-nw-tile" aria-expanded="${isOpen}" aria-haspopup="dialog" title="Aufschlüsselung & Überleitungsrechnung anzeigen"
+      class="${TILE} text-left w-full hover:border-emerald-500/50 hover:bg-zinc-900/70 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/60 transition cursor-pointer group">
+      <div class="flex items-center justify-between gap-2 text-[11px] uppercase tracking-wider text-zinc-500">
+        <span class="truncate">${esc(label)}</span>
+        <span class="text-emerald-400/80 group-hover:text-emerald-300 normal-case tracking-normal shrink-0 flex items-center gap-0.5">Details <span aria-hidden="true">›</span></span>
+      </div>
+      <div class="text-lg font-mono font-semibold ${cls} mt-0.5 truncate">${value}</div>
+      <div class="text-[11px] text-zinc-500 truncate">${sub || '&nbsp;'}</div>
+    </button>`;
+  }
+
+  closeNetWorthModal() {
+    if (this._nwClose) {
+      const fn = this._nwClose;
+      this._nwClose = null;
+      fn();
+    }
+    const tile = this.el?.querySelector('#dash-nw-tile');
+    if (tile) tile.setAttribute('aria-expanded', 'false');
+  }
+
+  toggleNetWorthModal() {
+    if (this._nwClose) {
+      this.closeNetWorthModal();
+      return;
+    }
+    this.openNetWorthModal();
+  }
+
+  openNetWorthModal() {
+    if (!this._nwCtx) return;
+    const { docs, map, hasRealAssets } = this._nwCtx;
+    const dateDe = d => d ? String(d).split('-').reverse().join('.') : '';
+    const overlay = document.createElement('div');
+    overlay.className = 'fixed inset-0 z-[60] bg-black/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4';
+    overlay.setAttribute('role', 'dialog');
+    overlay.setAttribute('aria-modal', 'true');
+    overlay.setAttribute('aria-label', 'Aufschlüsselung Vermögen');
+
+    let closed = false;
+    const cleanup = () => {
+      if (closed) return;
+      closed = true;
+      overlay.remove();
+      document.removeEventListener('keydown', onKey);
+      if (this._nwClose === cleanup) this._nwClose = null;
+      const tile = this.el?.querySelector('#dash-nw-tile');
+      if (tile) tile.setAttribute('aria-expanded', 'false');
+    };
+    const onKey = e => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        cleanup();
+      }
+    };
+    this._nwClose = cleanup;
+    document.addEventListener('keydown', onKey);
+    overlay.addEventListener('click', e => { if (e.target === overlay) cleanup(); });
+
+    const renderGroup = (g, isLiab = false) => {
+      const amtCls = isLiab
+        ? (g.amount > 0 ? 'text-amber-400' : 'text-zinc-100')
+        : (g.amount < 0 ? 'text-amber-400' : 'text-zinc-100');
+      const shareTxt = g.share != null && Number.isFinite(g.share)
+        ? `${isLiab && g.amount < 0 ? '−' : ''}${pct1(Math.abs(g.share))}`
+        : '–';
+      const kidsHtml = g.children.map(c => {
+        const cAmtCls = isLiab
+          ? (c.amount > 0 ? 'text-amber-400' : 'text-zinc-300')
+          : (c.amount < 0 ? 'text-amber-400' : 'text-zinc-200');
+        const cShare = c.share != null && Number.isFinite(c.share)
+          ? `${isLiab && c.amount < 0 ? '−' : ''}${pct1(Math.abs(c.share))}`
+          : '–';
+        const warnBadges = (c.warnings || []).map(w =>
+          `<span class="inline-flex items-center px-1.5 py-0 rounded text-[10px] bg-amber-500/15 text-amber-300 border border-amber-500/30">${esc(w)}</span>`
+        ).join('');
+        const lastTxt = c.lastDate
+          ? `<span class="text-[10px] ${c.staleDays > 90 ? 'text-amber-300' : 'text-zinc-500'}">Stand ${esc(dateDe(c.lastDate))}</span>`
+          : '';
+        const actionBtn = c.isRealAssetSummary
+          ? `<button type="button" data-nw-goto-assets class="px-1.5 py-0.5 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[10px] text-zinc-400 hover:text-zinc-100 shrink-0">Inventar →</button>`
+          : `<button type="button" data-nw-drill="${esc(c.id)}" data-nw-nature="${isLiab ? 'credit' : 'debit'}" class="px-1.5 py-0.5 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[10px] text-zinc-400 hover:text-zinc-100 shrink-0">Belege</button>`;
+        return `<div class="flex items-start justify-between gap-2 py-1.5 pl-4 pr-2 border-t border-zinc-800/50 text-xs hover:bg-zinc-800/30 transition-colors">
+          <div class="min-w-0 space-y-0.5">
+            <div class="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+              <span class="text-zinc-600 select-none">↳</span>
+              <span class="font-mono text-[11px] text-zinc-500 shrink-0">${esc(c.id)}</span>
+              <span class="text-zinc-200 truncate">${esc(c.name)}</span>
+              ${lastTxt}
+            </div>
+            ${warnBadges ? `<div class="flex flex-wrap gap-1 pl-4">${warnBadges}</div>` : ''}
+          </div>
+          <div class="flex items-center gap-2 shrink-0">
+            <div class="text-right">
+              <div class="font-mono ${cAmtCls}">${eur(c.amount)}</div>
+              <div class="text-[10px] text-zinc-500 font-mono">${cShare}</div>
+            </div>
+            ${actionBtn}
+          </div>
+        </div>`;
+      }).join('');
+      const metaBook = g.isSynthetic && Math.abs(g.fixedBookBalance || 0) >= 0.005
+        ? `<div class="px-4 py-1.5 border-t border-zinc-800/50 text-[11px] text-zinc-400 flex flex-wrap justify-between gap-2 bg-zinc-950/40">
+            <span>Abstimmkonto 15xx (Hauptbuch): <span class="font-mono text-zinc-300">${eur(g.fixedBookBalance)}</span></span>
+            ${Math.abs(g.valuationDiff || 0) >= 0.01 ? `<span>Bewertungsdifferenz: <span class="font-mono text-sky-300">${g.valuationDiff >= 0 ? '+' : ''}${eur(g.valuationDiff)}</span></span>` : ''}
+          </div>`
+        : '';
+      return `<div class="border border-zinc-800 rounded-xl overflow-hidden bg-zinc-950/60">
+        <div class="flex items-center justify-between gap-2 px-3 py-2 bg-zinc-900/70">
+          <div class="min-w-0 flex items-center gap-2">
+            <span class="font-mono text-xs text-zinc-500 shrink-0">${esc(g.id)}</span>
+            <span class="text-sm font-medium text-zinc-100 truncate">${esc(g.name)}</span>
+          </div>
+          <div class="text-right shrink-0">
+            <span class="font-mono font-semibold text-sm ${amtCls}">${eur(g.amount)}</span>
+            <span class="text-[11px] text-zinc-500 font-mono ml-2">${shareTxt}</span>
+          </div>
+        </div>
+        ${kidsHtml}
+        ${metaBook}
+      </div>`;
+    };
+
+    const paint = () => {
+      const showTotalNw = hasRealAssets && this.includeRealAssets;
+      const bd = R.netWorthBreakdown(docs, map, this.realAssets, { includeRealAssets: showTotalNw });
+      const rec = bd.reconciliation;
+      const title = showTotalNw ? 'Gesamtvermögen' : 'Nettovermögen';
+      const standTxt = bd.lastPostingDate ? `Letzte Buchung ${dateDe(bd.lastPostingDate)}` : 'Noch keine Buchungen';
+      const loadTime = this.loadedAt ? ` · geladen ${this.loadedAt.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} Uhr` : '';
+      const hasRoundDiff = Math.abs(rec.roundingDiffSubline) >= 0.01;
+      const liabAbs = Math.abs(rec.liabilities);
+      const liabLabel = rec.liabilities <= 0 ? `− ${eur(liabAbs)}` : `+ ${eur(rec.liabilities)}`;
+
+      overlay.innerHTML = `
+        <div class="bg-zinc-900 border border-zinc-800 rounded-xl w-full max-w-3xl overflow-hidden text-zinc-100 shadow-2xl flex flex-col" style="max-height:92vh;max-height:92dvh">
+          <div class="flex justify-between items-start gap-3 p-4 border-b border-zinc-800 shrink-0">
+            <div class="min-w-0">
+              <div class="flex flex-wrap items-center gap-2">
+                <h3 class="text-lg font-semibold text-white">${esc(title)} – Aufschlüsselung</h3>
+                <span class="text-xs px-2 py-0.5 rounded-full bg-zinc-800 border border-zinc-700 text-zinc-300 font-mono">${eur(rec.net)}</span>
+              </div>
+              <p class="text-xs text-zinc-400 mt-0.5">Überleitungsrechnung aus dem Hauptbuch (Soll positiv, Haben negativ) · ${esc(standTxt)}${esc(loadTime)}</p>
+              ${hasRealAssets ? `
+              <div class="inline-flex bg-zinc-950 p-0.5 rounded-lg border border-zinc-800 text-[11px] mt-2">
+                <button type="button" data-nw-modal-mode="liquid" class="px-2.5 py-1 rounded ${!this.includeRealAssets ? SEG_ON : SEG_OFF}">Nur liquide Mittel</button>
+                <button type="button" data-nw-modal-mode="total" class="px-2.5 py-1 rounded ${this.includeRealAssets ? SEG_ON : SEG_OFF}">Gesamtvermögen (inkl. Sachwerte)</button>
+              </div>` : ''}
+            </div>
+            <button type="button" data-nw-close class="text-zinc-400 hover:text-white text-xl leading-none px-1 shrink-0" aria-label="Schließen">✕</button>
+          </div>
+
+          <div class="overflow-auto p-4 space-y-4">
+            <div class="bg-zinc-950 border border-zinc-800 rounded-xl p-3.5 space-y-1.5 text-sm">
+              <div class="text-[11px] uppercase tracking-wider text-zinc-500 mb-1">Überleitungsrechnung</div>
+              ${showTotalNw ? `
+              <div class="flex justify-between gap-2 text-zinc-300">
+                <span>Liquide Aktiva (Konten 1000–1400, 1900)</span>
+                <span class="font-mono">${eur(rec.liquidAssets)}</span>
+              </div>
+              <div class="flex justify-between gap-2 text-zinc-300">
+                <span>+ Sachwerte (${rec.realAssets > 0 ? 'Nebenbuch Zeitwert' : 'Konten 15xx'})</span>
+                <span class="font-mono">${eur(rec.effectiveReal)}</span>
+              </div>` : ''}
+              <div class="flex justify-between gap-2 ${showTotalNw ? 'pt-1 border-t border-zinc-800/80 text-zinc-100 font-medium' : 'text-zinc-200'}">
+                <span>Aktiva gesamt</span>
+                <span class="font-mono">${eur(rec.assetsTotal)}</span>
+              </div>
+              <div class="flex justify-between gap-2 text-zinc-300">
+                <span>Passiva / Schulden (Abzugsposten)</span>
+                <span class="font-mono ${rec.liabilities > 0 ? 'text-amber-400' : 'text-zinc-300'}">${liabLabel}</span>
+              </div>
+              <div class="flex justify-between gap-2 pt-2 border-t border-zinc-700 font-semibold text-base">
+                <span class="text-white">= ${esc(title)}</span>
+                <span class="font-mono ${rec.net >= 0 ? 'text-emerald-400' : 'text-amber-400'}">${eur(rec.net)}</span>
+              </div>
+              ${Math.abs(rec.diff) >= 0.01 ? `<div class="text-xs text-amber-300 pt-1">Achtung: Prüfdifferenz zwischen Kachel und Gruppen-Summe: ${eur(rec.diff)}</div>` : ''}
+              ${hasRoundDiff ? `<div class="text-[11px] text-zinc-500 pt-1">Rundungshinweis: Die Kachel-Subline rundet Teilwerte auf ganze Euro (${eur0(rec.assetsTotal)} / ${eur0(rec.liabilities)}), wodurch eine optische Differenz von ${rec.roundingDiffSubline >= 0 ? '+' : ''}${eur(rec.roundingDiffSubline)} zur exakten Summe entstehen kann.</div>` : ''}
+            </div>
+
+            ${bd.warnings.length ? `
+            <div class="bg-amber-500/10 border border-amber-500/30 rounded-xl p-3 space-y-1.5">
+              <div class="text-[11px] uppercase tracking-wider text-amber-300 font-semibold">Abstimm-Hinweise (${bd.warnings.length})</div>
+              <ul class="space-y-1 text-xs text-amber-200/90">
+                ${bd.warnings.map(w => `<li class="flex flex-wrap items-center justify-between gap-2">
+                  <span>${w.severity === 'info' ? 'ℹ️' : '⚠️'} ${esc(w.text)}</span>
+                  ${w.code === 'clearing_4990' ? `<button type="button" data-nw-goto-clearing class="underline text-amber-300 hover:text-amber-200 shrink-0">Jetzt klären →</button>` : ''}
+                </li>`).join('')}
+              </ul>
+            </div>` : ''}
+
+            <div class="space-y-2.5">
+              <div class="flex items-baseline justify-between gap-2 border-b border-zinc-800 pb-1">
+                <h4 class="text-xs uppercase tracking-wider text-zinc-400 font-medium">Aktiva (Vermögenswerte)</h4>
+                <span class="font-mono text-xs text-zinc-300">${eur(rec.assetsTotal)}</span>
+              </div>
+              ${bd.assetGroups.length
+                ? `<div class="space-y-2">${bd.assetGroups.map(g => renderGroup(g, false)).join('')}</div>`
+                : '<p class="text-xs text-zinc-500">Keine aktiven Vermögenskonten mit Saldo ≠ 0,00 €.</p>'}
+            </div>
+
+            <div class="space-y-2.5">
+              <div class="flex items-baseline justify-between gap-2 border-b border-zinc-800 pb-1">
+                <h4 class="text-xs uppercase tracking-wider text-zinc-400 font-medium">Passiva / Schulden (Abzug)</h4>
+                <span class="font-mono text-xs text-zinc-300">${eur(rec.liabilities)}</span>
+              </div>
+              ${bd.liabilityGroups.length
+                ? `<div class="space-y-2">${bd.liabilityGroups.map(g => renderGroup(g, true)).join('')}</div>`
+                : '<p class="text-xs text-zinc-500">Keine offenen Verbindlichkeiten (0,00 €).</p>'}
+            </div>
+
+            ${bd.equityRows.length ? `
+            <p class="text-[11px] text-zinc-500">Hinweis: Eigenkapital / Eröffnungsbilanz (${bd.equityRows.map(e => `${esc(e.id)} ${eur(e.amount)}`).join(', ')}) dient als Gegenkonto der Anfangsbestände und fließt nicht als Schuld in das Vermögen ein.</p>` : ''}
+          </div>
+
+          <div class="flex flex-wrap items-center justify-between gap-2 p-3 border-t border-zinc-800 bg-zinc-950/60 shrink-0 text-xs">
+            <div class="flex flex-wrap gap-2">
+              <button type="button" data-nw-goto-accounts class="px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200">Kontenrahmen</button>
+              <button type="button" data-nw-goto-tx class="px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200">Buchungen (Journal)</button>
+              ${hasRealAssets ? `<button type="button" data-nw-goto-assets class="px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200">Sachwerte</button>` : ''}
+            </div>
+            <button type="button" data-nw-close-btn class="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-300">Schließen</button>
+          </div>
+        </div>`;
+
+      overlay.querySelector('[data-nw-close]')?.addEventListener('click', cleanup);
+      overlay.querySelector('[data-nw-close-btn]')?.addEventListener('click', cleanup);
+      overlay.querySelector('[data-nw-goto-accounts]')?.addEventListener('click', () => { cleanup(); this.onNavigate('accounts'); });
+      overlay.querySelector('[data-nw-goto-tx]')?.addEventListener('click', () => { cleanup(); this.onNavigate('tx'); });
+      overlay.querySelectorAll('[data-nw-goto-assets]').forEach(b => b.addEventListener('click', () => { cleanup(); this.onNavigate('assets'); }));
+      overlay.querySelector('[data-nw-goto-clearing]')?.addEventListener('click', () => { cleanup(); this.onNavigate('tx', 'unassigned'); });
+      overlay.querySelectorAll('[data-nw-modal-mode]').forEach(b => b.addEventListener('click', () => {
+        this.includeRealAssets = b.dataset.nwModalMode === 'total';
+        try { localStorage.setItem('stash_dash_include_real_assets_v1', this.includeRealAssets ? '1' : '0'); } catch {}
+        this.render();
+        paint();
+      }));
+      overlay.querySelectorAll('[data-nw-drill]').forEach(b => b.addEventListener('click', () => {
+        const accId = b.dataset.nwDrill;
+        const acc = map.get(String(accId));
+        const creditNature = b.dataset.nwNature === 'credit';
+        cleanup();
+        showDrilldown(this.sb, {
+          title: acc ? `${acc.id} · ${acc.name}` : String(accId),
+          subtitle: 'Alle gebuchten Belegpositionen (alle Zeiten)',
+          accountIds: [String(accId)],
+          accounts: map,
+          creditNature,
+          range: { kind: 'all' },
+          onSelectDoc: (docId) => this.onNavigate('tx', { docId }),
+          onOpenJournal: () => this.openJournalWithFilters({ account: [String(accId)] })
+        });
+      }));
+    };
+
+    paint();
+    document.body.appendChild(overlay);
+    const tile = this.el?.querySelector('#dash-nw-tile');
+    if (tile) tile.setAttribute('aria-expanded', 'true');
   }
 
   /** Veränderung zur Vorperiode; `upGood`: ob ein Anstieg positiv ist (Einnahmen) oder nicht (Ausgaben). */
