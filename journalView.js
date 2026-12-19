@@ -1,14 +1,14 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { confirmDialog } from './confirmDialog.js?v=20261219-013';
-import { makePicker } from './picker.js?v=20261219-013';
-import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch, rematchDetailResult } from './journalDetailMatcher.js?v=20261219-013';
-import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261219-013';
-import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261219-013';
-import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261219-013';
-import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl } from './journalSplitModal.js?v=20261219-013';
-import { openDepositModal } from './depositModal.js?v=20261219-013';
-import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261219-013';
-import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261219-013';
+import { confirmDialog } from './confirmDialog.js?v=20261219-014';
+import { makePicker } from './picker.js?v=20261219-014';
+import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch, rematchDetailResult } from './journalDetailMatcher.js?v=20261219-014';
+import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261219-014';
+import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261219-014';
+import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261219-014';
+import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl } from './journalSplitModal.js?v=20261219-014';
+import { openDepositModal } from './depositModal.js?v=20261219-014';
+import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261219-014';
+import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261219-014';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v2';
@@ -3042,16 +3042,29 @@ export class JournalController {
     }));
     this.mountPaypalBatchBar();
     this.container.querySelectorAll('.pp-split').forEach(btn => btn.addEventListener('click', () => {
-      const m = this.ppResult?.matches.find(x => x.payment.code === btn.dataset.code && x.payment.date === btn.dataset.date);
-      if (!m) return;
+      const matches = this.ppResult?.matches || [];
+      const idx = matches.findIndex(x => x.payment.code === btn.dataset.code && x.payment.date === btn.dataset.date);
+      if (idx < 0) return;
+      const m = matches[idx];
       const freshDoc = this.rawDocuments.find(d => d.id === m.doc.id) || m.doc;
       if (this.isDocReversed(freshDoc)) {
         this.onNotify('Beleg wurde bereits umgebucht.');
-        this.ppResult.matches = this.ppResult.matches.filter(x => x.doc.id !== m.doc.id);
+        this.ppResult.matches = matches.filter(x => String(x.doc.id) !== String(m.doc.id));
+        this.ppBatch?.selected?.delete?.(String(m.doc.id));
         this.renderList();
         return;
       }
-      this.openModal(freshDoc, m.payment);
+      const queueContext = {
+        sourceView: 'paypal-details',
+        label: this.ppResult?.label || 'PayPal',
+        filter: this.ppResult?.diagFilter || 'all',
+        tolerance: null,
+        sort: null,
+        ids: matches.map(x => String(x.doc.id)),
+        currentIndex: idx,
+        processedIds: new Set()
+      };
+      this.openModal(freshDoc, m.payment, { queueContext });
     }));
     if (this.mass.open) this.mountMassPanel();
 
@@ -3671,7 +3684,7 @@ export class JournalController {
 
   // --- Modal & Split-Editor Logik ---
 
-  openModal(doc, paypalPayment = null) { return openModalImpl(this, doc, paypalPayment); }
+  openModal(doc, paypalPayment = null, opts = {}) { return openModalImpl(this, doc, paypalPayment, opts); }
   openOpenItemsModal(opts) { return openOpenItemsModal(this, opts); }
   getNavigableDocs() { return getNavigableDocsImpl(this); }
   updateModalNav(doc) { return updateModalNavImpl(this, doc); }

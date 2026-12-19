@@ -1,8 +1,8 @@
 // journalSplitModal.js – Split- & Kategorisierungs-Modal inkl. KI-/Historien-Vorschläge, Bon-Positionen und Storno
-import { confirmDialog } from './confirmDialog.js?v=20261219-013';
-import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261219-013';
-import { makePicker, closePicker } from './picker.js?v=20261219-013';
-import { uploadDmsFile, openDmsPreviewModal, enqueueOfflineDms, hasPendingDmsForDoc, normalizeDmsRef } from './dms.js?v=20261219-013';
+import { confirmDialog } from './confirmDialog.js?v=20261219-014';
+import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261219-014';
+import { makePicker, closePicker } from './picker.js?v=20261219-014';
+import { uploadDmsFile, openDmsPreviewModal, enqueueOfflineDms, hasPendingDmsForDoc, normalizeDmsRef } from './dms.js?v=20261219-014';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const isReversedDoc = doc => Boolean(doc && (String(doc.status || '').toLowerCase() === 'reversed' || doc.reversed_by_doc_id));
@@ -45,29 +45,90 @@ export function renderModalStatus(doc) {
   }
 }
 
-function initModalQueue(ctx, doc, preserveQueue = false) {
+function initModalQueue(ctx, doc, opts = {}) {
+  const preserveQueue = Boolean(opts?.preserveQueue);
+  const incomingCtx = opts?.queueContext || null;
   if (!(ctx._modalBookedIds instanceof Set)) ctx._modalBookedIds = new Set();
-  if (preserveQueue && Array.isArray(ctx._modalQueue)) return;
+
+  if (incomingCtx && Array.isArray(incomingCtx.ids)) {
+    const ids = incomingCtx.ids.map(String);
+    const processed = incomingCtx.processedIds instanceof Set
+      ? new Set([...incomingCtx.processedIds].map(String))
+      : new Set();
+    ctx._modalBookedIds = processed;
+    ctx._modalQueue = [...ids];
+    const currentIndex = doc?.id != null ? ids.indexOf(String(doc.id)) : -1;
+    ctx._modalQueueContext = {
+      sourceView: incomingCtx.sourceView || 'journal',
+      label: incomingCtx.label || '',
+      filter: incomingCtx.filter ?? null,
+      tolerance: incomingCtx.tolerance ?? null,
+      sort: incomingCtx.sort ?? null,
+      ids: [...ids],
+      currentIndex: currentIndex >= 0 ? currentIndex : (Number.isInteger(incomingCtx.currentIndex) ? incomingCtx.currentIndex : 0),
+      processedIds: processed
+    };
+    return;
+  }
+
+  if (preserveQueue && Array.isArray(ctx._modalQueue)) {
+    if (ctx._modalQueueContext) {
+      const idx = doc?.id != null ? ctx._modalQueueContext.ids.indexOf(String(doc.id)) : -1;
+      if (idx >= 0) ctx._modalQueueContext.currentIndex = idx;
+      ctx._modalQueueContext.processedIds = ctx._modalBookedIds;
+    }
+    return;
+  }
+
   ctx._modalBookedIds = new Set();
   const docs = getNavigableDocs(ctx);
-  ctx._modalQueue = docs.map(d => String(d.id));
-  if (doc?.id != null && !isReversedDoc(doc) && !ctx._modalQueue.includes(String(doc.id))) {
-    ctx._modalQueue.unshift(String(doc.id));
+  const ids = docs.map(d => String(d.id));
+  if (doc?.id != null && !isReversedDoc(doc) && !ids.includes(String(doc.id))) {
+    ids.unshift(String(doc.id));
   }
+  ctx._modalQueue = [...ids];
+  ctx._modalQueueContext = {
+    sourceView: 'journal',
+    label: '',
+    filter: ctx.filterMode || 'active',
+    tolerance: null,
+    sort: null,
+    ids: [...ids],
+    currentIndex: doc?.id != null ? ids.indexOf(String(doc.id)) : 0,
+    processedIds: ctx._modalBookedIds
+  };
 }
 
 function removeFromModalQueue(ctx, ids = []) {
   if (!(ctx._modalBookedIds instanceof Set)) ctx._modalBookedIds = new Set();
   const drop = new Set(ids.filter(id => id != null && id !== '').map(String));
   if (!drop.size) return;
-  for (const id of drop) ctx._modalBookedIds.add(id);
+  for (const id of drop) {
+    ctx._modalBookedIds.add(id);
+    if (ctx._modalQueueContext?.processedIds instanceof Set) {
+      ctx._modalQueueContext.processedIds.add(id);
+    }
+    ctx.ppBatch?.selected?.delete?.(id);
+  }
   if (Array.isArray(ctx._modalQueue)) {
     ctx._modalQueue = ctx._modalQueue.filter(id => !drop.has(String(id)));
+  }
+  if (Array.isArray(ctx._modalQueueContext?.ids)) {
+    ctx._modalQueueContext.ids = ctx._modalQueueContext.ids.filter(id => !drop.has(String(id)));
   }
 }
 
 function getQueueDocObjects(ctx) {
   const booked = ctx._modalBookedIds instanceof Set ? ctx._modalBookedIds : new Set();
+  if (ctx._modalQueueContext?.sourceView === 'paypal-details') {
+    const matches = Array.isArray(ctx?.ppResult?.matches) ? ctx.ppResult.matches : [];
+    const byId = new Map(matches.map(m => [String(m.doc.id), m]));
+    const ids = Array.isArray(ctx._modalQueue) ? ctx._modalQueue : matches.map(m => String(m.doc.id));
+    return ids
+      .map(id => byId.get(String(id)))
+      .filter(m => m && m.doc && !isReversedDoc(m.doc) && !booked.has(String(m.doc.id)))
+      .map(m => (ctx.rawDocuments?.find(d => String(d.id) === String(m.doc.id)) || m.doc));
+  }
   const allDocs = Array.isArray(ctx?.documents) ? ctx.documents : [];
   const byId = new Map(allDocs.map(d => [String(d.id), d]));
   if (Array.isArray(ctx?._modalQueue) && ctx._modalQueue.length) {
@@ -83,7 +144,7 @@ export function openModal(ctx, doc, paypalPayment = null, opts = {}) {
   ctx._modalActionToken = (ctx._modalActionToken || 0) + 1;
   ctx.activeDoc = doc;
   ctx._modalStatusChanged = false;
-  initModalQueue(ctx, doc, Boolean(opts?.preserveQueue));
+  initModalQueue(ctx, doc, opts);
   const retBtn = document.getElementById('btn-modal-return');
   if (retBtn) {
     if (ctx.returnTo) {
@@ -244,7 +305,8 @@ export function updateModalNav(ctx, doc) {
   const prevBtn = document.getElementById('btn-modal-prev');
   const nextBtn = document.getElementById('btn-modal-next');
   const hasReturn = !!(retBtn && !retBtn.classList.contains('hidden'));
-  const docs = doc && !ctx.ppPending ? getQueueDocObjects(ctx) : [];
+  const isPaypalQueue = ctx._modalQueueContext?.sourceView === 'paypal-details';
+  const docs = doc && (!ctx.ppPending || isPaypalQueue) ? getQueueDocObjects(ctx) : [];
   const idx = doc ? docs.findIndex(d => String(d.id) === String(doc.id)) : -1;
   const showNav = idx >= 0 && docs.length > 1;
   if (nav) nav.classList.toggle('hidden', !showNav);
@@ -257,7 +319,9 @@ export function updateModalNav(ctx, doc) {
 }
 
 export function navigateModal(ctx, delta) {
-  if (!ctx.activeDoc || ctx.ppPending) return;
+  if (!ctx.activeDoc) return;
+  const isPaypalQueue = ctx._modalQueueContext?.sourceView === 'paypal-details';
+  if (ctx.ppPending && !isPaypalQueue) return;
   const progressEl = document.getElementById('modal-progress');
   if (progressEl && !progressEl.classList.contains('hidden')) return;
   const docs = getQueueDocObjects(ctx);
@@ -265,6 +329,12 @@ export function navigateModal(ctx, delta) {
   if (idx < 0) return;
   const target = docs[idx + delta];
   if (!target) return;
+  if (isPaypalQueue) {
+    const match = (ctx.ppResult?.matches || []).find(m => String(m.doc.id) === String(target.id));
+    if (!match) return;
+    openModal(ctx, target, match.payment || null, { preserveQueue: true });
+    return;
+  }
   openModal(ctx, target, null, { preserveQueue: true });
 }
 
@@ -763,6 +833,9 @@ export function bindModalEvents(ctx) {
     navigateModal(ctx, 1);
   });
   document.getElementById('btn-close-modal')?.addEventListener('click', () => {
+    ctx._modalQueue = null;
+    ctx._modalQueueContext = null;
+    ctx._modalBookedIds = new Set();
     document.getElementById('doc-modal').classList.add('hidden');
     restoreOpenItemsIfPending(ctx, { force: Boolean(ctx._modalStatusChanged) });
   });
@@ -934,10 +1007,41 @@ export function bindModalEvents(ctx) {
   });
 }
 
-export function findNextVoucher(ctx, { bookedDocId = null, newDocId = null, queueBefore = [], prevIdx = -1 } = {}) {
+export function resolveNextVoucherFromQueue(ctx, { bookedDocId = null, newDocId = null, queueBefore = [], prevIdx = -1 } = {}) {
   const excludeIds = new Set(ctx?._modalBookedIds instanceof Set ? [...ctx._modalBookedIds].map(String) : []);
+  if (ctx?._modalQueueContext?.processedIds instanceof Set) {
+    for (const id of ctx._modalQueueContext.processedIds) excludeIds.add(String(id));
+  }
   if (bookedDocId != null && bookedDocId !== '') excludeIds.add(String(bookedDocId));
   if (newDocId != null && newDocId !== '') excludeIds.add(String(newDocId));
+
+  if (ctx?._modalQueueContext?.sourceView === 'paypal-details') {
+    const matches = Array.isArray(ctx?.ppResult?.matches) ? ctx.ppResult.matches : [];
+    const byId = new Map(matches.map(m => [String(m.doc.id), m]));
+    const rawById = new Map((Array.isArray(ctx?.rawDocuments) ? ctx.rawDocuments : []).map(d => [String(d.id), d]));
+    const pickMatch = (candidateId) => {
+      if (excludeIds.has(candidateId)) return null;
+      const m = byId.get(candidateId);
+      if (!m?.doc) return null;
+      const freshDoc = rawById.get(candidateId) || m.doc;
+      if (isReversedDoc(freshDoc)) return null;
+      return { doc: freshDoc, payment: m.payment || null };
+    };
+    if (Array.isArray(queueBefore) && queueBefore.length && prevIdx >= 0) {
+      for (let i = prevIdx + 1; i < queueBefore.length; i++) {
+        const hit = pickMatch(String(queueBefore[i]));
+        if (hit) return hit;
+      }
+      return null;
+    }
+    if (Array.isArray(ctx?._modalQueue) && ctx._modalQueue.length) {
+      for (const rawId of ctx._modalQueue) {
+        const hit = pickMatch(String(rawId));
+        if (hit) return hit;
+      }
+    }
+    return null;
+  }
 
   const activeDocs = Array.isArray(ctx?.documents)
     ? ctx.documents.filter(d => d && !isReversedDoc(d) && !excludeIds.has(String(d.id)))
@@ -949,7 +1053,7 @@ export function findNextVoucher(ctx, { bookedDocId = null, newDocId = null, queu
       const candidateId = String(queueBefore[i]);
       if (excludeIds.has(candidateId)) continue;
       const hit = byId.get(candidateId);
-      if (hit) return hit;
+      if (hit) return { doc: hit, payment: null };
     }
     return null;
   }
@@ -959,21 +1063,28 @@ export function findNextVoucher(ctx, { bookedDocId = null, newDocId = null, queu
       const candidateId = String(rawId);
       if (excludeIds.has(candidateId)) continue;
       const hit = byId.get(candidateId);
-      if (hit) return hit;
+      if (hit) return { doc: hit, payment: null };
     }
   }
 
   return null;
 }
 
-export function openNextVoucher(ctx, nextDoc, message = '') {
-  openModal(ctx, nextDoc, null, { preserveQueue: true });
+export function findNextVoucher(ctx, opts = {}) {
+  return resolveNextVoucherFromQueue(ctx, opts)?.doc || null;
+}
+
+export function openNextVoucher(ctx, nextEntry, message = '') {
+  const doc = nextEntry?.doc || nextEntry;
+  const payment = nextEntry?.doc ? (nextEntry.payment || null) : null;
+  openModal(ctx, doc, payment, { preserveQueue: true });
   if (message) ctx.onNotify(message);
 }
 
 export function closeModalAfterAction(ctx, message = '', { restoreOpenItems = true, notifyOpts = undefined } = {}) {
   ctx._modalActionToken = (ctx._modalActionToken || 0) + 1;
   ctx._modalQueue = null;
+  ctx._modalQueueContext = null;
   ctx._modalBookedIds = new Set();
   document.getElementById('doc-modal')?.classList.add('hidden');
   setModalProgress(null);
@@ -1076,7 +1187,8 @@ export async function postVoucher(ctx) {
     } catch (e) { console.warn('Regeln lernen fehlgeschlagen:', e); }
   }
   if (ctx.ppResult) {
-    ctx.ppResult.matches = ctx.ppResult.matches.filter(x => x.doc.id !== bookedDocId);
+    const bookedIdStr = String(bookedDocId);
+    ctx.ppResult.matches = ctx.ppResult.matches.filter(x => String(x.doc.id) !== bookedIdStr);
   }
   ctx.ppPending = null;
 
@@ -1127,19 +1239,22 @@ export async function saveModalSplits(ctx, goNext = false) {
       : 'Beleg umgebucht.';
 
     if (goNext) {
-      const nextDoc = findNextVoucher(ctx, {
+      const isPaypalQueue = ctx._modalQueueContext?.sourceView === 'paypal-details';
+      const ppLabel = ctx._modalQueueContext?.label || ctx.ppResult?.label || 'PayPal';
+      const nextEntry = resolveNextVoucherFromQueue(ctx, {
         bookedDocId: result.bookedDocId,
         newDocId: result.newDocId,
         queueBefore,
         prevIdx
       });
-      if (nextDoc) {
-        openNextVoucher(ctx, nextDoc, baseMsg);
+      if (nextEntry) {
+        openNextVoucher(ctx, nextEntry, baseMsg);
         return;
       }
+      const donePrefix = isPaypalQueue ? `Alle ${ppLabel}-Treffer gebucht` : 'Alle offenen Belege gebucht';
       const doneMsg = result.refreshFailed
-        ? 'Alle offenen Belege gebucht (Ansicht wird beim nächsten Laden aktualisiert).'
-        : 'Alle offenen Belege gebucht.';
+        ? `${donePrefix} (Ansicht wird beim nächsten Laden aktualisiert).`
+        : `${donePrefix}.`;
       closeModalAfterAction(ctx, doneMsg);
       return;
     }
@@ -1168,18 +1283,19 @@ export async function saveModalSplits(ctx, goNext = false) {
         ctx.markDocumentReversedLocally?.(staleDocId);
       }
       if (ctx.ppResult && staleDocId) {
-        ctx.ppResult.matches = ctx.ppResult.matches.filter(x => x.doc.id !== staleDocId);
+        const staleIdStr = String(staleDocId);
+        ctx.ppResult.matches = ctx.ppResult.matches.filter(x => String(x.doc.id) !== staleIdStr);
       }
       await ctx.refresh().catch(() => {});
       if (ctx._modalActionToken !== actionToken) return;
       if (goNext) {
-        const nextDoc = findNextVoucher(ctx, {
+        const nextEntry = resolveNextVoucherFromQueue(ctx, {
           bookedDocId: staleDocId,
           queueBefore,
           prevIdx
         });
-        if (nextDoc) {
-          openNextVoucher(ctx, nextDoc, 'Beleg war bereits storniert/umgebucht – zum nächsten Beleg gewechselt.');
+        if (nextEntry) {
+          openNextVoucher(ctx, nextEntry, 'Beleg war bereits storniert/umgebucht – zum nächsten Beleg gewechselt.');
           return;
         }
       }
