@@ -1,8 +1,8 @@
 // journalSplitModal.js – Split- & Kategorisierungs-Modal inkl. KI-/Historien-Vorschläge, Bon-Positionen und Storno
-import { confirmDialog } from './confirmDialog.js?v=20261219-012';
-import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261219-012';
-import { makePicker, closePicker } from './picker.js?v=20261219-012';
-import { uploadDmsFile, openDmsPreviewModal, enqueueOfflineDms, hasPendingDmsForDoc, normalizeDmsRef } from './dms.js?v=20261219-012';
+import { confirmDialog } from './confirmDialog.js?v=20261219-013';
+import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261219-013';
+import { makePicker, closePicker } from './picker.js?v=20261219-013';
+import { uploadDmsFile, openDmsPreviewModal, enqueueOfflineDms, hasPendingDmsForDoc, normalizeDmsRef } from './dms.js?v=20261219-013';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const isReversedDoc = doc => Boolean(doc && (String(doc.status || '').toLowerCase() === 'reversed' || doc.reversed_by_doc_id));
@@ -45,9 +45,45 @@ export function renderModalStatus(doc) {
   }
 }
 
-export function openModal(ctx, doc, paypalPayment = null) {
+function initModalQueue(ctx, doc, preserveQueue = false) {
+  if (!(ctx._modalBookedIds instanceof Set)) ctx._modalBookedIds = new Set();
+  if (preserveQueue && Array.isArray(ctx._modalQueue)) return;
+  ctx._modalBookedIds = new Set();
+  const docs = getNavigableDocs(ctx);
+  ctx._modalQueue = docs.map(d => String(d.id));
+  if (doc?.id != null && !isReversedDoc(doc) && !ctx._modalQueue.includes(String(doc.id))) {
+    ctx._modalQueue.unshift(String(doc.id));
+  }
+}
+
+function removeFromModalQueue(ctx, ids = []) {
+  if (!(ctx._modalBookedIds instanceof Set)) ctx._modalBookedIds = new Set();
+  const drop = new Set(ids.filter(id => id != null && id !== '').map(String));
+  if (!drop.size) return;
+  for (const id of drop) ctx._modalBookedIds.add(id);
+  if (Array.isArray(ctx._modalQueue)) {
+    ctx._modalQueue = ctx._modalQueue.filter(id => !drop.has(String(id)));
+  }
+}
+
+function getQueueDocObjects(ctx) {
+  const booked = ctx._modalBookedIds instanceof Set ? ctx._modalBookedIds : new Set();
+  const allDocs = Array.isArray(ctx?.documents) ? ctx.documents : [];
+  const byId = new Map(allDocs.map(d => [String(d.id), d]));
+  if (Array.isArray(ctx?._modalQueue) && ctx._modalQueue.length) {
+    const resolved = ctx._modalQueue
+      .map(id => byId.get(String(id)))
+      .filter(d => d && !isReversedDoc(d) && !booked.has(String(d.id)));
+    if (resolved.length) return resolved;
+  }
+  return getNavigableDocs(ctx).filter(d => !booked.has(String(d.id)));
+}
+
+export function openModal(ctx, doc, paypalPayment = null, opts = {}) {
+  ctx._modalActionToken = (ctx._modalActionToken || 0) + 1;
   ctx.activeDoc = doc;
   ctx._modalStatusChanged = false;
+  initModalQueue(ctx, doc, Boolean(opts?.preserveQueue));
   const retBtn = document.getElementById('btn-modal-return');
   if (retBtn) {
     if (ctx.returnTo) {
@@ -171,13 +207,33 @@ export function openModal(ctx, doc, paypalPayment = null) {
 }
 
 export function getNavigableDocs(ctx) {
-  const rowIds = [...(ctx.container?.querySelectorAll('#doc-list .doc-row[data-doc-id]') || [])]
+  const activeDocs = Array.isArray(ctx?.documents)
+    ? ctx.documents.filter(d => d && !isReversedDoc(d))
+    : [];
+  const byId = new Map(activeDocs.map(d => [String(d.id), d]));
+  const rowIds = [...(ctx?.container?.querySelectorAll('#doc-list .doc-row[data-doc-id]') || [])]
     .map(el => String(el.dataset.docId));
-  if (rowIds.length) {
-    const byId = new Map(ctx.documents.map(d => [String(d.id), d]));
-    return rowIds.map(id => byId.get(id)).filter(d => d && !isReversedDoc(d));
+  if (rowIds.length && byId.size) {
+    const seen = new Set();
+    const ordered = [];
+    for (const id of rowIds) {
+      if (seen.has(id)) continue;
+      const doc = byId.get(id);
+      if (doc) {
+        seen.add(id);
+        ordered.push(doc);
+      }
+    }
+    for (const doc of activeDocs) {
+      const id = String(doc.id);
+      if (!seen.has(id)) {
+        seen.add(id);
+        ordered.push(doc);
+      }
+    }
+    return ordered;
   }
-  return ctx.documents.filter(d => d && !isReversedDoc(d));
+  return activeDocs;
 }
 
 export function updateModalNav(ctx, doc) {
@@ -188,7 +244,7 @@ export function updateModalNav(ctx, doc) {
   const prevBtn = document.getElementById('btn-modal-prev');
   const nextBtn = document.getElementById('btn-modal-next');
   const hasReturn = !!(retBtn && !retBtn.classList.contains('hidden'));
-  const docs = doc && !ctx.ppPending ? getNavigableDocs(ctx) : [];
+  const docs = doc && !ctx.ppPending ? getQueueDocObjects(ctx) : [];
   const idx = doc ? docs.findIndex(d => String(d.id) === String(doc.id)) : -1;
   const showNav = idx >= 0 && docs.length > 1;
   if (nav) nav.classList.toggle('hidden', !showNav);
@@ -204,12 +260,12 @@ export function navigateModal(ctx, delta) {
   if (!ctx.activeDoc || ctx.ppPending) return;
   const progressEl = document.getElementById('modal-progress');
   if (progressEl && !progressEl.classList.contains('hidden')) return;
-  const docs = getNavigableDocs(ctx);
+  const docs = getQueueDocObjects(ctx);
   const idx = docs.findIndex(d => String(d.id) === String(ctx.activeDoc.id));
   if (idx < 0) return;
   const target = docs[idx + delta];
   if (!target) return;
-  openModal(ctx, target);
+  openModal(ctx, target, null, { preserveQueue: true });
 }
 
 export async function ensureHistoryIndex(ctx) {
@@ -878,6 +934,165 @@ export function bindModalEvents(ctx) {
   });
 }
 
+export function findNextVoucher(ctx, { bookedDocId = null, newDocId = null, queueBefore = [], prevIdx = -1 } = {}) {
+  const excludeIds = new Set(ctx?._modalBookedIds instanceof Set ? [...ctx._modalBookedIds].map(String) : []);
+  if (bookedDocId != null && bookedDocId !== '') excludeIds.add(String(bookedDocId));
+  if (newDocId != null && newDocId !== '') excludeIds.add(String(newDocId));
+
+  const activeDocs = Array.isArray(ctx?.documents)
+    ? ctx.documents.filter(d => d && !isReversedDoc(d) && !excludeIds.has(String(d.id)))
+    : [];
+  const byId = new Map(activeDocs.map(d => [String(d.id), d]));
+
+  if (Array.isArray(queueBefore) && queueBefore.length && prevIdx >= 0) {
+    for (let i = prevIdx + 1; i < queueBefore.length; i++) {
+      const candidateId = String(queueBefore[i]);
+      if (excludeIds.has(candidateId)) continue;
+      const hit = byId.get(candidateId);
+      if (hit) return hit;
+    }
+    return null;
+  }
+
+  if (Array.isArray(ctx?._modalQueue) && ctx._modalQueue.length) {
+    for (const rawId of ctx._modalQueue) {
+      const candidateId = String(rawId);
+      if (excludeIds.has(candidateId)) continue;
+      const hit = byId.get(candidateId);
+      if (hit) return hit;
+    }
+  }
+
+  return null;
+}
+
+export function openNextVoucher(ctx, nextDoc, message = '') {
+  openModal(ctx, nextDoc, null, { preserveQueue: true });
+  if (message) ctx.onNotify(message);
+}
+
+export function closeModalAfterAction(ctx, message = '', { restoreOpenItems = true, notifyOpts = undefined } = {}) {
+  ctx._modalActionToken = (ctx._modalActionToken || 0) + 1;
+  ctx._modalQueue = null;
+  ctx._modalBookedIds = new Set();
+  document.getElementById('doc-modal')?.classList.add('hidden');
+  setModalProgress(null);
+  if (message) ctx.onNotify(message, notifyOpts);
+  if (restoreOpenItems) restoreOpenItemsIfPending(ctx, { force: true });
+}
+
+export async function postVoucher(ctx) {
+  const activeDoc = ctx.activeDoc;
+  const activeBankItem = ctx.activeBankItem;
+  const bankAmt = Number(activeBankItem.amount) || 0;
+  const sign = bankAmt < 0 ? 1 : -1;
+
+  const splits = [...document.querySelectorAll('.split-row')].map(row => {
+    const rawVal = parseFloat(String(row.querySelector('.split-amount').value).replace(',', '.')) || 0;
+    return {
+      account_id: row.querySelector('.split-account').value,
+      amount: sign * rawVal,
+      description: row.querySelector('.split-note').value.trim(),
+      cost_object_id: row.querySelector('.split-io')?.value || row.querySelector('.split-cc')?.value || row.querySelector('.split-pc')?.value || null,
+      accrual_months: Math.max(1, parseInt(row.querySelector('.split-accrual')?.value, 10) || 1)
+    };
+  });
+
+  if (!splits.length || splits.some(sp => !sp.account_id)) {
+    const err = new Error('Bitte für jede Position ein Konto wählen.');
+    err.isValidation = true;
+    throw err;
+  }
+
+  if (document.getElementById('chk-save-merchant-rule').checked && activeDoc.fin_merchants?.id && splits.length === 1) {
+    setModalProgress(15, 'Händler-Standard speichern…');
+    await ctx.sb
+      .from('fin_merchants')
+      .update({ default_account_id: splits[0].account_id })
+      .eq('id', activeDoc.fin_merchants.id);
+    if (ctx.coAvailable && ctx.hasCoColumn) {
+      const manualRules = ctx.hasRules ? ctx.rules.filter(r => r.source === 'manual') : [];
+      const manualRule = window.FinRules && manualRules.length
+        ? window.FinRules.suggest(`${activeDoc.fin_merchants?.name || ''} ${splits[0].description || ''}`, manualRules)
+        : null;
+      const defaultCo = manualRule?.manual_cost_object ? null : (splits[0].cost_object_id || null);
+      const { error: coErr } = await ctx.sb.from('fin_merchants')
+        .update({ default_cost_object_id: defaultCo })
+        .eq('id', activeDoc.fin_merchants.id);
+      if (coErr) ctx.onNotify('Standard-Kontierung nicht gespeichert (CO-Migration eingespielt?): ' + coErr.message);
+    }
+  }
+
+  const bookedDocId = activeDoc.id;
+  const docNotes = document.getElementById('modal-doc-notes')?.value.trim() || '';
+  const snap = ctx.snapshotDoc(activeDoc, bookedDocId);
+  setModalProgress(35, 'Beleg wird umgebucht…');
+  const preserveOpen = (activeDoc?.source === 'ember_receipt' && activeDoc?.status === 'open') || splits.some(sp => sp.account_id === '4990');
+  const origBankDesc = String(activeBankItem?.description || '').trim();
+  const baseBankDesc = (origBankDesc && origBankDesc !== 'Split-Buchung Bankseite') ? origBankDesc : '';
+  const pendingOid = ctx.ppPending?.orderId ? String(ctx.ppPending.orderId).trim() : '';
+  const bankDescription = pendingOid && !baseBankDesc.toUpperCase().includes(pendingOid.toUpperCase())
+    ? (baseBankDesc ? `${baseBankDesc} · ${pendingOid}` : pendingOid)
+    : (baseBankDesc || 'Split-Buchung Bankseite');
+  const newDocId = await ctx.ledger.reclassifyOrSplitDocument(
+    bookedDocId,
+    activeBankItem.account_id,
+    bankAmt,
+    splits,
+    {
+      notes: docNotes,
+      dmsRef: activeDoc?.dms_ref || null,
+      preserveOpen,
+      bankDescription,
+      localStatus: activeDoc?.status ?? null,
+      localReversedBy: activeDoc?.reversed_by_doc_id ?? null,
+      localUpdatedAt: activeDoc?.updated_at ?? null
+    }
+  );
+  ctx.recordRecentInternalOrders(splits.map(sp => sp.cost_object_id));
+  if (snap) {
+    ctx.pushUndo({
+      label: 'Beleg umgebucht',
+      reverseDocIds: newDocId ? [newDocId] : [],
+      recreateDocs: [snap]
+    });
+  }
+
+  const wasPpPending = Boolean(ctx.ppPending && ctx.ppResult);
+  ctx.activeDoc = null;
+  ctx._modalStatusChanged = true;
+  removeFromModalQueue(ctx, [bookedDocId, newDocId]);
+  ctx.markDocumentReversedLocally?.(bookedDocId);
+
+  if (wasPpPending) {
+    setModalProgress(65, 'Stichwortregeln aktualisieren…');
+    try {
+      const learnRows = new Map();
+      for (const sp of splits) {
+        if (!sp.account_id || sp.account_id === '4990' || !window.FinRules) continue;
+        for (const r of window.FinRules.learn(sp.description, sp.account_id, ctx.rules)) learnRows.set(r.keyword + '|' + r.account_id, r);
+      }
+      await ctx.saveRuleRows([...learnRows.values()]);
+    } catch (e) { console.warn('Regeln lernen fehlgeschlagen:', e); }
+  }
+  if (ctx.ppResult) {
+    ctx.ppResult.matches = ctx.ppResult.matches.filter(x => x.doc.id !== bookedDocId);
+  }
+  ctx.ppPending = null;
+
+  setModalProgress(80, 'Belege werden aktualisiert…');
+  let refreshFailed = false;
+  try {
+    await ctx.refresh();
+  } catch (refreshErr) {
+    refreshFailed = true;
+    console.warn('[Stash/Modal] Aktualisierung nach erfolgreicher Buchung fehlgeschlagen:', refreshErr);
+  }
+  setModalProgress(100, 'Fertig.');
+
+  return { bookedDocId, newDocId, refreshFailed };
+}
+
 export async function saveModalSplits(ctx, goNext = false) {
   if (ctx._savingModal) return;
   const saveBtn = document.getElementById('btn-save-splits');
@@ -886,131 +1101,58 @@ export async function saveModalSplits(ctx, goNext = false) {
   const toggleBtn = document.getElementById('btn-toggle-cleared');
   const triggerBtn = goNext ? nextBtn : saveBtn;
   if (!triggerBtn || triggerBtn.disabled || !ctx.activeDoc || isReversedDoc(ctx.activeDoc)) return;
+
+  const actionToken = (ctx._modalActionToken || 0) + 1;
+  ctx._modalActionToken = actionToken;
+  const activeDocId = String(ctx.activeDoc.id);
+  const queueBefore = goNext
+    ? (Array.isArray(ctx._modalQueue) && ctx._modalQueue.length
+        ? [...ctx._modalQueue]
+        : getNavigableDocs(ctx).map(d => String(d.id)))
+    : [];
+  const prevIdx = goNext ? queueBefore.findIndex(id => String(id) === activeDocId) : -1;
+
   ctx._savingModal = true;
   if (saveBtn) saveBtn.disabled = true;
   if (nextBtn) nextBtn.disabled = true;
   if (revBtn) revBtn.disabled = true;
   if (toggleBtn) toggleBtn.disabled = true;
+
   try {
-    const bankAmt = Number(ctx.activeBankItem.amount) || 0;
-    const sign = bankAmt < 0 ? 1 : -1;
+    const result = await postVoucher(ctx);
+    if (ctx._modalActionToken !== actionToken) return;
 
-    const splits = [...document.querySelectorAll('.split-row')].map(row => {
-      const rawVal = parseFloat(String(row.querySelector('.split-amount').value).replace(',', '.')) || 0;
-      return {
-        account_id: row.querySelector('.split-account').value,
-        amount: sign * rawVal,
-        description: row.querySelector('.split-note').value.trim(),
-        cost_object_id: row.querySelector('.split-io')?.value || row.querySelector('.split-cc')?.value || row.querySelector('.split-pc')?.value || null,
-        accrual_months: Math.max(1, parseInt(row.querySelector('.split-accrual')?.value, 10) || 1)
-      };
-    });
+    const baseMsg = result.refreshFailed
+      ? 'Beleg umgebucht (Ansicht wird beim nächsten Laden aktualisiert).'
+      : 'Beleg umgebucht.';
 
-    if (splits.some(sp => !sp.account_id)) {
-      ctx.onNotify('Bitte für jede Position ein Konto wählen.');
-      recalcSplitBalance(ctx);
+    if (goNext) {
+      const nextDoc = findNextVoucher(ctx, {
+        bookedDocId: result.bookedDocId,
+        newDocId: result.newDocId,
+        queueBefore,
+        prevIdx
+      });
+      if (nextDoc) {
+        openNextVoucher(ctx, nextDoc, baseMsg);
+        return;
+      }
+      const doneMsg = result.refreshFailed
+        ? 'Alle offenen Belege gebucht (Ansicht wird beim nächsten Laden aktualisiert).'
+        : 'Alle offenen Belege gebucht.';
+      closeModalAfterAction(ctx, doneMsg);
       return;
     }
 
-    if (document.getElementById('chk-save-merchant-rule').checked && ctx.activeDoc.fin_merchants?.id && splits.length === 1) {
-      setModalProgress(15, 'Händler-Standard speichern…');
-      await ctx.sb
-        .from('fin_merchants')
-        .update({ default_account_id: splits[0].account_id })
-        .eq('id', ctx.activeDoc.fin_merchants.id);
-      if (ctx.coAvailable && ctx.hasCoColumn) {
-        const manualRules = ctx.hasRules ? ctx.rules.filter(r => r.source === 'manual') : [];
-        const manualRule = window.FinRules && manualRules.length
-          ? window.FinRules.suggest(`${ctx.activeDoc.fin_merchants?.name || ''} ${splits[0].description || ''}`, manualRules)
-          : null;
-        const defaultCo = manualRule?.manual_cost_object ? null : (splits[0].cost_object_id || null);
-        const { error: coErr } = await ctx.sb.from('fin_merchants')
-          .update({ default_cost_object_id: defaultCo })
-          .eq('id', ctx.activeDoc.fin_merchants.id);
-        if (coErr) ctx.onNotify('Standard-Kontierung nicht gespeichert (CO-Migration eingespielt?): ' + coErr.message);
-      }
-    }
-
-    const bookedDocId = ctx.activeDoc.id;
-    const prevDocs = goNext && !ctx.ppPending ? getNavigableDocs(ctx) : [];
-    const prevIdx = prevDocs.findIndex(d => String(d.id) === String(bookedDocId));
-    const nextDocId = (prevIdx >= 0 && prevIdx + 1 < prevDocs.length) ? String(prevDocs[prevIdx + 1].id) : null;
-    const docNotes = document.getElementById('modal-doc-notes')?.value.trim() || '';
-    const snap = ctx.snapshotDoc(ctx.activeDoc, bookedDocId);
-    setModalProgress(35, 'Beleg wird umgebucht…');
-    const preserveOpen = (ctx.activeDoc?.source === 'ember_receipt' && ctx.activeDoc?.status === 'open') || splits.some(sp => sp.account_id === '4990');
-    const origBankDesc = String(ctx.activeBankItem?.description || '').trim();
-    const baseBankDesc = (origBankDesc && origBankDesc !== 'Split-Buchung Bankseite') ? origBankDesc : '';
-    const pendingOid = ctx.ppPending?.orderId ? String(ctx.ppPending.orderId).trim() : '';
-    const bankDescription = pendingOid && !baseBankDesc.toUpperCase().includes(pendingOid.toUpperCase())
-      ? (baseBankDesc ? `${baseBankDesc} · ${pendingOid}` : pendingOid)
-      : (baseBankDesc || 'Split-Buchung Bankseite');
-    const newDocId = await ctx.ledger.reclassifyOrSplitDocument(
-      bookedDocId,
-      ctx.activeBankItem.account_id,
-      bankAmt,
-      splits,
-      {
-        notes: docNotes,
-        dmsRef: ctx.activeDoc?.dms_ref || null,
-        preserveOpen,
-        bankDescription,
-        localStatus: ctx.activeDoc?.status ?? null,
-        localReversedBy: ctx.activeDoc?.reversed_by_doc_id ?? null,
-        localUpdatedAt: ctx.activeDoc?.updated_at ?? null
-      }
-    );
-    ctx.recordRecentInternalOrders(splits.map(sp => sp.cost_object_id));
-    if (snap) {
-      ctx.pushUndo({
-        label: 'Beleg umgebucht',
-        reverseDocIds: newDocId ? [newDocId] : [],
-        recreateDocs: [snap]
-      });
-    }
-
-    ctx.activeDoc = null;
-    ctx.markDocumentReversedLocally?.(bookedDocId);
-    if (ctx.ppPending && ctx.ppResult) {
-      setModalProgress(65, 'Stichwortregeln aktualisieren…');
-      try {
-        const learnRows = new Map();
-        for (const sp of splits) {
-          if (!sp.account_id || sp.account_id === '4990' || !window.FinRules) continue;
-          for (const r of window.FinRules.learn(sp.description, sp.account_id, ctx.rules)) learnRows.set(r.keyword + '|' + r.account_id, r);
-        }
-        await ctx.saveRuleRows([...learnRows.values()]);
-      } catch (e) { console.warn('Regeln lernen fehlgeschlagen:', e); }
-    }
-    if (ctx.ppResult) {
-      ctx.ppResult.matches = ctx.ppResult.matches.filter(x => x.doc.id !== bookedDocId);
-    }
-    ctx.ppPending = null;
-    setModalProgress(80, 'Belege werden aktualisiert…');
-    let refreshFailed = false;
-    try {
-      await ctx.refresh();
-    } catch (refreshErr) {
-      refreshFailed = true;
-      console.warn('[Stash/Modal] Aktualisierung nach erfolgreicher Buchung fehlgeschlagen:', refreshErr);
-    }
-    setModalProgress(100, 'Fertig.');
-    if (goNext && (nextDocId || prevIdx >= 0)) {
-      const navDocs = getNavigableDocs(ctx);
-      const nextDoc = (nextDocId && navDocs.find(d => String(d.id) === nextDocId))
-        || (prevIdx >= 0 && prevIdx < navDocs.length ? navDocs[prevIdx] : null);
-      if (nextDoc && String(nextDoc.id) !== String(bookedDocId) && String(nextDoc.id) !== String(newDocId)) {
-        openModal(ctx, nextDoc);
-        ctx.onNotify(refreshFailed ? 'Beleg umgebucht (Ansicht wird beim nächsten Laden aktualisiert).' : 'Beleg umgebucht.');
-        return;
-      }
-    }
-    document.getElementById('doc-modal').classList.add('hidden');
-    setModalProgress(null);
-    ctx.onNotify(refreshFailed ? 'Beleg umgebucht (Ansicht wird beim nächsten Laden aktualisiert).' : 'Beleg umgebucht.');
-    restoreOpenItemsIfPending(ctx, { force: true });
+    closeModalAfterAction(ctx, baseMsg);
   } catch (e) {
+    if (ctx._modalActionToken !== actionToken) return;
     setModalProgress(null);
+    if (e?.isValidation) {
+      ctx.onNotify(e.message);
+      if (ctx.activeDoc) recalcSplitBalance(ctx);
+      return;
+    }
     const msg = String(e?.message || e || '');
     if (/^Beleg wird bereits umgebucht/i.test(msg)) {
       ctx.onNotify('Umbuchung läuft bereits…');
@@ -1018,30 +1160,32 @@ export async function saveModalSplits(ctx, goNext = false) {
     }
     if (/^Beleg gebucht|^Beleg wurde bereits storniert/i.test(msg)) {
       const staleDocId = ctx.activeDoc?.id;
-      const staleNavDocs = goNext && !ctx.ppPending ? getNavigableDocs(ctx) : [];
-      const staleIdx = staleDocId ? staleNavDocs.findIndex(d => String(d.id) === String(staleDocId)) : -1;
-      const staleNextId = (staleIdx >= 0 && staleIdx + 1 < staleNavDocs.length) ? String(staleNavDocs[staleIdx + 1].id) : null;
       console.warn('[Stash/Modal] Statuskonflikt beim Umbuchen:', { docId: staleDocId, message: msg });
       ctx.activeDoc = null;
       ctx.ppPending = null;
-      if (staleDocId) ctx.markDocumentReversedLocally?.(staleDocId);
+      if (staleDocId) {
+        removeFromModalQueue(ctx, [staleDocId]);
+        ctx.markDocumentReversedLocally?.(staleDocId);
+      }
       if (ctx.ppResult && staleDocId) {
         ctx.ppResult.matches = ctx.ppResult.matches.filter(x => x.doc.id !== staleDocId);
       }
       await ctx.refresh().catch(() => {});
-      if (goNext && (staleNextId || staleIdx >= 0)) {
-        const navDocs = getNavigableDocs(ctx);
-        const nextDoc = (staleNextId && navDocs.find(d => String(d.id) === staleNextId))
-          || (staleIdx >= 0 && staleIdx < navDocs.length ? navDocs[staleIdx] : null);
-        if (nextDoc && String(nextDoc.id) !== String(staleDocId)) {
-          openModal(ctx, nextDoc);
-          ctx.onNotify('Beleg war bereits storniert/umgebucht – zum nächsten Beleg gewechselt.');
+      if (ctx._modalActionToken !== actionToken) return;
+      if (goNext) {
+        const nextDoc = findNextVoucher(ctx, {
+          bookedDocId: staleDocId,
+          queueBefore,
+          prevIdx
+        });
+        if (nextDoc) {
+          openNextVoucher(ctx, nextDoc, 'Beleg war bereits storniert/umgebucht – zum nächsten Beleg gewechselt.');
           return;
         }
       }
-      document.getElementById('doc-modal').classList.add('hidden');
-      ctx.onNotify(msg, { actionLabel: 'Ansicht aktualisieren', onAction: () => ctx.refresh().catch(() => {}) });
-      restoreOpenItemsIfPending(ctx, { force: true });
+      closeModalAfterAction(ctx, msg, {
+        notifyOpts: { actionLabel: 'Ansicht aktualisieren', onAction: () => ctx.refresh().catch(() => {}) }
+      });
       return;
     }
     if (/Zeitüberschreitung|Failed to fetch|NetworkError|Load failed|network/i.test(msg)) {
@@ -1053,9 +1197,13 @@ export async function saveModalSplits(ctx, goNext = false) {
     }
     if (ctx.activeDoc) recalcSplitBalance(ctx);
   } finally {
-    if (revBtn) revBtn.disabled = !ctx.activeDoc || isReversedDoc(ctx.activeDoc);
-    if (toggleBtn) toggleBtn.disabled = !ctx.activeDoc || isReversedDoc(ctx.activeDoc);
-    ctx._savingModal = false;
+    if (ctx._modalActionToken === actionToken) {
+      if (revBtn) revBtn.disabled = !ctx.activeDoc || isReversedDoc(ctx.activeDoc);
+      if (toggleBtn) toggleBtn.disabled = !ctx.activeDoc || isReversedDoc(ctx.activeDoc);
+      ctx._savingModal = false;
+    } else {
+      ctx._savingModal = false;
+    }
   }
 }
 
