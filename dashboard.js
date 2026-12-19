@@ -1,5 +1,5 @@
 // dashboard.js – Dashboard & Reporting für Stash (liest nur, bucht nichts). Rechenlogik: report.js (window.FinReport).
-import { showDrilldown } from './drilldown.js?v=20261218-012';
+import { showDrilldown } from './drilldown.js?v=20261219-001';
 const R = window.FinReport;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
@@ -267,7 +267,14 @@ export class DashboardController {
     this.el.querySelector('#dash-add-asset')?.addEventListener('click', () => this.onNavigate('assets'));
     this.el.querySelectorAll('[data-nav]').forEach(b => b.onclick = () => { this.anchor = R.shiftAnchor(this.kind, this.anchor, Number(b.dataset.nav)); this.render(); });
     this.el.querySelectorAll('[data-drill-co]').forEach(b => b.onclick = e => { e.preventDefault(); e.stopPropagation(); this.drillCo(b.dataset.drillCo, b.dataset.drillMode); });
-    this.el.querySelectorAll('[data-drill-acc]').forEach(b => b.onclick = e => { e.preventDefault(); e.stopPropagation(); this.drillAcc(b.dataset.drillAcc); });
+    this.el.querySelectorAll('[data-drill-acc]').forEach(b => b.onclick = e => {
+      e.preventDefault();
+      e.stopPropagation();
+      const amt = b.dataset.drillAmt != null && b.dataset.drillAmt !== '' ? Number(b.dataset.drillAmt) : undefined;
+      const cnt = b.dataset.drillCnt != null && b.dataset.drillCnt !== '' ? Number(b.dataset.drillCnt) : undefined;
+      const creditNature = b.dataset.drillNature === 'credit' ? true : (b.dataset.drillNature === 'debit' ? false : undefined);
+      this.drillAcc(b.dataset.drillAcc, null, { expectedAmount: amt, expectedCount: cnt, creditNature });
+    });
     this.el.querySelectorAll('[data-db-toggle]').forEach(el => el.onclick = () => {
       const k = el.dataset.dbToggle;
       if (this.openDbBlocks.has(k)) this.openDbBlocks.delete(k); else this.openDbBlocks.add(k);
@@ -383,31 +390,45 @@ export class DashboardController {
   }
 
   /** Belege hinter einer Kostenart (optional gefiltert auf eine Kostenstelle oder einen Innenauftrag). */
-  drillAcc(accountId, costObjectId = null) {
+  drillAcc(accountId, costObjectId = null, extra = {}) {
     const accounts = window.FinPrivacy?.filterAccounts ? window.FinPrivacy.filterAccounts(this.accounts || []) : (this.accounts || []);
     const map = R.accountMap(accounts);
     const acc = map.get(String(accountId));
     const accTitle = acc ? `${acc.id} · ${acc.name}` : String(accountId);
+    const range = this._curRange || null;
+    const periodLabel = !range || range.kind === 'all'
+      ? 'Gesamter Zeitraum'
+      : (range.label || `${R.monthLabel(range.fromMonth)}${range.fromMonth === range.toMonth ? '' : ' – ' + R.monthLabel(range.toMonth)}`);
     if (costObjectId) {
       const co = this.costObjects.find(c => c.id === costObjectId);
-      const range = this._curRange;
-      const sub = range ? `${R.monthLabel(range.fromMonth)}${range.fromMonth === range.toMonth ? '' : ' – ' + R.monthLabel(range.toMonth)}` : 'Gesamt';
       showDrilldown(this.sb, {
         title: `${accTitle}`,
-        subtitle: `${co ? `${co.code} · ${co.name} · ` : ''}${sub}`,
+        subtitle: `${co ? `${co.code} · ${co.name} · ` : ''}${periodLabel}`,
         costObjectIds: [costObjectId],
         accountIds: [String(accountId)],
         accounts: map,
         range,
+        rangeLabel: periodLabel,
         onSelectDoc: (docId) => this.onNavigate('tx', { docId })
       });
       return;
     }
+    const isIncome = extra.creditNature !== undefined
+      ? extra.creditNature
+      : (R.classify(acc || { id: accountId }) === 'income');
+    const isAll = !range || range.kind === 'all';
     showDrilldown(this.sb, {
       title: accTitle,
-      subtitle: 'Alle gebuchten Belegpositionen dieser Kostenart',
+      subtitle: isAll
+        ? 'Alle gebuchten Belegpositionen dieser Kategorie'
+        : `Gebuchte Belegpositionen · ${periodLabel}`,
       accountIds: [String(accountId)],
       accounts: map,
+      creditNature: isIncome,
+      range,
+      rangeLabel: periodLabel,
+      expectedAmount: Number.isFinite(extra.expectedAmount) ? extra.expectedAmount : undefined,
+      expectedCount: Number.isFinite(extra.expectedCount) ? extra.expectedCount : undefined,
       onSelectDoc: (docId) => this.onNavigate('tx', { docId })
     });
   }
@@ -547,7 +568,7 @@ export class DashboardController {
               <span class="font-mono text-[11px] text-zinc-500">${esc(c.id)}</span>
               <span>${esc(c.name)}</span>
               <span class="text-[11px] text-zinc-500">(${c.count}× · ${blockShare})</span>
-              <button type="button" data-drill-acc="${esc(c.id)}" class="px-1.5 py-0 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[10px] text-zinc-400 hover:text-zinc-100">Belege</button>
+              <button type="button" data-drill-acc="${esc(c.id)}" data-drill-amt="${c.amount}" data-drill-cnt="${c.count}" data-drill-nature="${key === 'inc' ? 'credit' : 'debit'}" class="px-1.5 py-0 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[10px] text-zinc-400 hover:text-zinc-100">Belege</button>
             </span>
           </td>
           <td class="py-1 px-2 text-right font-mono text-zinc-300">${itemMasked ? mask : eur(c.amount)}</td>
@@ -1057,7 +1078,7 @@ export class DashboardController {
           <span class="truncate ${unclear ? 'text-amber-300' : 'text-zinc-200'}">${unclear ? 'Ungeklärt (4990)' : esc(c.name)}</span>
           <span class="flex items-center gap-1.5 shrink-0">
             <span class="font-mono">${eur(c.amount)} <span class="text-xs text-zinc-500">${pct(c.amount / total)}</span></span>
-            <button type="button" data-drill-acc="${esc(c.id)}" class="px-1.5 py-0.5 rounded bg-zinc-950 hover:bg-zinc-800 border border-zinc-800 text-[10px] text-zinc-400 hover:text-zinc-100">Belege</button>
+            <button type="button" data-drill-acc="${esc(c.id)}" data-drill-amt="${c.amount}" data-drill-cnt="${c.count}" data-drill-nature="debit" class="px-1.5 py-0.5 rounded bg-zinc-950 hover:bg-zinc-800 border border-zinc-800 text-[10px] text-zinc-400 hover:text-zinc-100">Belege</button>
           </span>
         </div>
         <div class="h-1.5 mt-1 bg-zinc-950 rounded-full overflow-hidden"><div class="h-full ${unclear ? 'bg-amber-500' : 'bg-emerald-500'}" style="width:${Math.max(2, (c.amount / max) * 100).toFixed(1)}%"></div></div>
