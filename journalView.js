@@ -1,14 +1,14 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { confirmDialog } from './confirmDialog.js?v=20261219-014';
-import { makePicker } from './picker.js?v=20261219-014';
-import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch, rematchDetailResult } from './journalDetailMatcher.js?v=20261219-014';
-import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261219-014';
-import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261219-014';
-import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261219-014';
-import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl } from './journalSplitModal.js?v=20261219-014';
-import { openDepositModal } from './depositModal.js?v=20261219-014';
-import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261219-014';
-import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261219-014';
+import { confirmDialog } from './confirmDialog.js?v=20261219-015';
+import { makePicker } from './picker.js?v=20261219-015';
+import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch, rematchDetailResult } from './journalDetailMatcher.js?v=20261219-015';
+import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261219-015';
+import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261219-015';
+import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261219-015';
+import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl } from './journalSplitModal.js?v=20261219-015';
+import { openDepositModal } from './depositModal.js?v=20261219-015';
+import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261219-015';
+import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261219-015';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v2';
@@ -3065,6 +3065,17 @@ export class JournalController {
         processedIds: new Set()
       };
       this.openModal(freshDoc, m.payment, { queueContext });
+    }));
+    this.container.querySelectorAll('.pp-row .db-lookup-btn, #pp-diag-panel .db-lookup-btn').forEach(btn => btn.addEventListener('click', e => {
+      e.stopPropagation();
+      this.openDbLookup(btn.dataset.order);
+    }));
+    this.container.querySelectorAll('.pp-row .dms-open-btn').forEach(btn => btn.addEventListener('click', e => {
+      e.stopPropagation();
+      const targetId = btn.dataset.docId;
+      const m = (this.ppResult?.matches || []).find(x => String(x.doc.id) === targetId);
+      const dmsDoc = m?.doc || this.rawDocuments.find(d => String(d.id) === targetId);
+      if (dmsDoc?.dms_ref) openDmsPreviewModal(dmsDoc.dms_ref, { sb: this.sb, title: dmsDoc.fin_merchants?.name || dmsDoc.dms_ref.fileName });
     }));
     if (this.mass.open) this.mountMassPanel();
 

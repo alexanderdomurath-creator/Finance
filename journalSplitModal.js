@@ -1,8 +1,8 @@
 // journalSplitModal.js – Split- & Kategorisierungs-Modal inkl. KI-/Historien-Vorschläge, Bon-Positionen und Storno
-import { confirmDialog } from './confirmDialog.js?v=20261219-014';
-import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261219-014';
-import { makePicker, closePicker } from './picker.js?v=20261219-014';
-import { uploadDmsFile, openDmsPreviewModal, enqueueOfflineDms, hasPendingDmsForDoc, normalizeDmsRef } from './dms.js?v=20261219-014';
+import { confirmDialog } from './confirmDialog.js?v=20261219-015';
+import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261219-015';
+import { makePicker, closePicker } from './picker.js?v=20261219-015';
+import { uploadDmsFile, openDmsPreviewModal, enqueueOfflineDms, hasPendingDmsForDoc, normalizeDmsRef } from './dms.js?v=20261219-015';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const isReversedDoc = doc => Boolean(doc && (String(doc.status || '').toLowerCase() === 'reversed' || doc.reversed_by_doc_id));
@@ -174,7 +174,15 @@ export function openModal(ctx, doc, paypalPayment = null, opts = {}) {
   document.getElementById('modal-total').textContent = `${bankAmt >= 0 ? '+' : ''}${bankAmt.toFixed(2).replace('.', ',')} €`;
   const dbLookupEl = document.getElementById('modal-db-lookup');
   if (dbLookupEl) {
-    const dbOrder = window.FinBahn ? window.FinBahn.extractOrderNumber(`${doc.fin_merchants?.name || ''} ${bankItem.description || ''}`) : null;
+    const dbOrder = window.FinBahn ? window.FinBahn.extractOrderNumber([
+      doc.fin_merchants?.name || '',
+      bankItem.description || '',
+      counterItems.map(i => i.description || '').join(' '),
+      paypalPayment?.name || '',
+      paypalPayment?.description || '',
+      paypalPayment?.orderId || '',
+      Array.isArray(paypalPayment?.positions) ? paypalPayment.positions.map(p => p?.description || '').join(' ') : ''
+    ].filter(Boolean).join(' ')) : null;
     const amznOrder = (paypalPayment?.orderId && window.FinAmazon && (ctx.ppResult?.label === 'Amazon' || window.FinAmazon.extractOrderNumber(paypalPayment.orderId))
       ? paypalPayment.orderId : null)
       || (window.FinAmazon ? window.FinAmazon.extractOrderNumber(`${doc.fin_merchants?.name || ''} ${bankItem.description || ''} ${counterItems.map(i => i.description || '').join(' ')}`) : null);

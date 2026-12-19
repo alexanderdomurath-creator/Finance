@@ -8,7 +8,7 @@
   const PP = isNode ? require('./paypal.js') : root.FinPayPal;
 
   const DB_HINT_RE = /\b(db\s*(vertrieb|fernverkehr|regio|mobility|bahn)?|deutsche\s*bahn|bahn\.de)\b/i;
-  const EXPLICIT_ORDER_RE = /auftrag(?:snummer|snr\.?|s-?nr\.?)?\s*[:#]?\s*([A-Z0-9]{9,12})\b/i;
+  const EXPLICIT_ORDER_RE = /(?:auftrag(?:snummer|snr\.?|s-?nr\.?)?|a-?nr\.?)\s*[:#]?\s*([A-Z0-9]{9,12})\b/i;
   const TOKEN_12_RE = /\b([A-Z0-9]{12})\b/g;
   const CANCELLED_RE = /storniert|cancel|abgebrochen|erstattet/i;
 

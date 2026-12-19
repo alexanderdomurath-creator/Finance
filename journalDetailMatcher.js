@@ -1,6 +1,6 @@
 // journalDetailMatcher.js – Detail-Export-Abgleich (PayPal, Amazon, Myprotein, DB, Booking.com) & Sammelbuchung
-import { decodeFileSmart } from './importer.js?v=20261219-014';
-import { makePicker } from './picker.js?v=20261219-014';
+import { decodeFileSmart } from './importer.js?v=20261219-015';
+import { makePicker } from './picker.js?v=20261219-015';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const isDev = () => typeof location !== 'undefined' && /^(localhost|127\.0\.0\.1|::1)$/.test(location.hostname);
@@ -117,19 +117,27 @@ export async function loadDetailFile(ctx, file) {
   const maxPages = 10; // Sicherheitslimit: bis zu 10.000 Belege im Zeitfenster
   const data = [];
   for (let page = 0; page < maxPages; page++) {
-    let q = ctx.sb
-      .from('fin_documents')
-      .select(`id, doc_date, posting_date, total_amount, status, reversed_by_doc_id, source, ember_receipt_id,
-        fin_merchants ( id, name, default_account_id ),
-        fin_document_items ( id, line_no, account_id, amount, description )`)
-      .neq('status', 'reversed')
-      .is('reversed_by_doc_id', null)
-      .order('posting_date', { ascending: false })
-      .range(page * pageSize, (page + 1) * pageSize - 1);
-    if (minDate && maxDate) {
-      q = q.gte('posting_date', minDate).lte('posting_date', maxDate);
+    const fetchChunk = async () => {
+      const dmsCol = ctx.hasDmsColumn !== false ? ', dms_ref' : '';
+      let q = ctx.sb
+        .from('fin_documents')
+        .select(`id, doc_date, posting_date, total_amount, status, reversed_by_doc_id, source, ember_receipt_id${dmsCol},
+          fin_merchants ( id, name, default_account_id ),
+          fin_document_items ( id, line_no, account_id, amount, description )`)
+        .neq('status', 'reversed')
+        .is('reversed_by_doc_id', null)
+        .order('posting_date', { ascending: false })
+        .range(page * pageSize, (page + 1) * pageSize - 1);
+      if (minDate && maxDate) {
+        q = q.gte('posting_date', minDate).lte('posting_date', maxDate);
+      }
+      return await q;
+    };
+    let { data: chunk, error } = await fetchChunk();
+    if (error && ctx.hasDmsColumn !== false && /\bdms_ref\b/.test(error.message || '')) {
+      ctx.hasDmsColumn = false;
+      ({ data: chunk, error } = await fetchChunk());
     }
-    const { data: chunk, error } = await q;
     if (error) {
       if (isDev()) console.warn('[DetailMatcher] Supabase-Abfrage fehlgeschlagen:', error);
       throw error;
@@ -168,6 +176,25 @@ export async function loadDetailFile(ctx, file) {
   ctx.onNotify(`${ctx.ppResult.matches.length} ${label}-Zahlung(en) zugeordnet, ${ctx.ppResult.unmatched.length} ohne Treffer.`);
 }
 
+function extractDbOrderForDetail(p, doc, bankItem) {
+  if (!window.FinBahn) return null;
+  const posText = Array.isArray(p?.positions) ? p.positions.map(x => x?.description || '').join(' ') : '';
+  const clearingDesc = (doc?.fin_document_items || [])
+    .filter(i => String(i.account_id ?? '').trim() === '4990')
+    .map(i => i.description || '')
+    .join(' ');
+  const combined = [
+    p?.name || '',
+    p?.description || '',
+    p?.orderId || '',
+    posText,
+    doc?.fin_merchants?.name || '',
+    bankItem?.description || '',
+    clearingDesc
+  ].filter(Boolean).join(' ');
+  return window.FinBahn.extractOrderNumber(combined);
+}
+
 export function renderDetailPanel(ctx) {
   const r = ctx.ppResult;
   if (!r) return '';
@@ -183,6 +210,15 @@ export function renderDetailPanel(ctx) {
       ? ` · Teilzahlung (Gesamt: ${eur(p.amount)})` : '';
     const amznUrl = p.orderId && window.FinAmazon && (r.label === 'Amazon' || window.FinAmazon.extractOrderNumber(p.orderId))
       ? window.FinAmazon.orderUrl(p.orderId) : '';
+    const dbOrder = extractDbOrderForDetail(p, m.doc, bankItem);
+    const dbBtn = dbOrder
+      ? `<button type="button" data-order="${esc(dbOrder)}" class="db-lookup-btn inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] leading-tight border bg-rose-500/10 text-rose-300 border-rose-500/30 hover:bg-rose-500/20 transition whitespace-nowrap shrink-0" title="Auftragsnummer ${esc(dbOrder)} kopieren &amp; auf bahn.de prüfen">DB ${esc(dbOrder)} ↗</button>`
+      : '';
+    const dmsRef = m.doc?.dms_ref && typeof m.doc.dms_ref === 'object' ? m.doc.dms_ref : null;
+    const docId = String(m.doc.id);
+    const dmsBtn = dmsRef
+      ? `<button type="button" data-doc-id="${esc(docId)}" class="dms-open-btn inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] leading-tight border bg-sky-500/10 text-sky-300 border-sky-500/30 hover:bg-sky-500/20 transition whitespace-nowrap shrink-0" title="Originalbeleg öffnen: ${esc(dmsRef.fileName || '')}">📄 Beleg</button>`
+      : '';
     const headPrefix = [p.date || m.doc.posting_date, p.name || p.type].filter(Boolean).join(' · ');
     const orderHtml = p.orderId
       ? (amznUrl
@@ -190,7 +226,6 @@ export function renderDetailPanel(ctx) {
         : esc(p.orderId))
       : '';
     const titleHtml = [headPrefix ? esc(headPrefix) : '', orderHtml].filter(Boolean).join(' · ');
-    const docId = String(m.doc.id);
     const checked = ctx.ppBatch.selected.has(docId);
     return `<div class="pp-row flex items-center justify-between gap-3 py-2 px-2 ${checked ? 'bg-sky-500/10 rounded' : ''}">
       <div class="flex items-start gap-2.5 min-w-0">
@@ -201,7 +236,9 @@ export function renderDetailPanel(ctx) {
           <div class="text-[11px] text-zinc-500 truncate">Bankumsatz ${esc(m.doc.posting_date)} · ${esc(m.doc.fin_merchants?.name || bankItem.description || '')}</div>
         </div>
       </div>
-      <div class="flex items-center gap-3 shrink-0">
+      <div class="flex flex-wrap items-center justify-end gap-2 shrink-0">
+        ${dmsBtn}
+        ${dbBtn}
         <span class="font-mono text-sm ${displayAmt >= 0 ? 'text-emerald-400' : 'text-zinc-100'}">${eur(displayAmt)}</span>
         <button type="button" data-code="${esc(p.code)}" data-date="${esc(p.date)}" class="pp-split text-xs stash-brand-grad font-semibold px-3 py-1.5 rounded-lg transition hover:opacity-90">Aufteilen</button>
       </div>
@@ -280,9 +317,13 @@ export function renderDetailPanel(ctx) {
             const u = p.orderId && window.FinAmazon && (r.label === 'Amazon' || window.FinAmazon.extractOrderNumber(p.orderId))
               ? window.FinAmazon.orderUrl(p.orderId) : '';
             const oid = u ? ` <a href="${esc(u)}" target="_blank" rel="noopener noreferrer" class="text-amber-300 hover:text-amber-200 underline decoration-amber-500/40">${esc(p.orderId)} ↗</a>` : '';
+            const diagDbOrder = extractDbOrderForDetail(p, null, null);
+            const diagDbBtn = diagDbOrder
+              ? `<button type="button" data-order="${esc(diagDbOrder)}" class="db-lookup-btn shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] leading-tight border bg-rose-500/10 text-rose-300 border-rose-500/30 hover:bg-rose-500/20 transition whitespace-nowrap" title="Auftragsnummer ${esc(diagDbOrder)} kopieren &amp; auf bahn.de prüfen">DB ${esc(diagDbOrder)} ↗</button>`
+              : '';
             return `<li class="px-2.5 py-1.5 text-[11px] text-zinc-300 flex items-center justify-between gap-2 min-w-0" title="${esc(dg.detail || dg.reasonLabel)}">
               <span class="truncate">${esc(p.date || '—')} · <span class="font-mono">${eur(p.bankAmount != null ? p.bankAmount : p.amount)}</span> · ${esc(labelId)}${oid} → <span class="text-amber-300 font-medium">${esc(dg.shortReason || dg.reasonLabel)}</span>${dg.detail ? ` <span class="text-zinc-500 hidden sm:inline">(${esc(dg.detail)})</span>` : ''}</span>
-              ${refDate ? `<button type="button" data-amount="${esc(hlAmt)}" data-from="${esc(from)}" data-to="${esc(to)}" class="pp-highlight shrink-0 text-[10px] text-sky-300 hover:text-sky-200 underline decoration-sky-500/40 whitespace-nowrap">In Tabelle highlighten</button>` : ''}
+              <span class="flex items-center gap-2 shrink-0">${diagDbBtn}${refDate ? `<button type="button" data-amount="${esc(hlAmt)}" data-from="${esc(from)}" data-to="${esc(to)}" class="pp-highlight shrink-0 text-[10px] text-sky-300 hover:text-sky-200 underline decoration-sky-500/40 whitespace-nowrap">In Tabelle highlighten</button>` : ''}</span>
             </li>`;
           }).join('')}
         </ul>`

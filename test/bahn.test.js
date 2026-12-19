@@ -5,9 +5,12 @@ const B = require('../bahn.js');
 // 1. Auftragsnummer-Erkennung im DB-Kontext
 assert.strictEqual(B.extractOrderNumber('DB Vertrieb GmbH Auftragsnummer: A1B2C3D4E5F6'), 'A1B2C3D4E5F6');
 assert.strictEqual(B.extractOrderNumber('DB Fernverkehr AG Auftrag 123456789'), '123456789');
+assert.strictEqual(B.extractOrderNumber('DB Vertrieb GmbH A-Nr. 724674176891'), '724674176891');
+assert.strictEqual(B.extractOrderNumber('DB Vertrieb GmbH A-Nr. 123456789'), '123456789');
 assert.strictEqual(B.extractOrderNumber('PAYPAL *DBVERTRIEB 104352849102 München'), '104352849102');
 // Kein DB-Kontext → null
 assert.strictEqual(B.extractOrderNumber('REWE Markt Auftragsnummer: A1B2C3D4E5F6'), null);
+assert.strictEqual(B.extractOrderNumber('REWE Markt A-Nr. 724674176891'), null);
 // IBAN/SEPA-Referenz im DB-Text nicht als Auftragsnummer missdeuten
 assert.strictEqual(B.extractOrderNumber('DB Vertrieb GmbH IBAN DE1234567890'), null);
 
