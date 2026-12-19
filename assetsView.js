@@ -1,6 +1,6 @@
 // assetsView.js – Sachwerte-Übersicht, Anlagen-Nebenbuch & Create/Edit-Modal (Tab „Sachwerte“)
-import { confirmDialog } from './confirmDialog.js?v=20261219-011';
-import { callWithRetry } from './ledger.js?v=20261219-011';
+import { confirmDialog } from './confirmDialog.js?v=20261219-012';
+import { callWithRetry } from './ledger.js?v=20261219-012';
 
 const FA = window.FinAssets;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));

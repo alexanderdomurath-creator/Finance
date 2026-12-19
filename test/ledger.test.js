@@ -142,4 +142,26 @@ import { LedgerService } from '../ledger.js';
   await first;
 }
 
+// 6. Bereits umgebuchter Beleg mit DB-Folgebeleg (raw_hash = reclass:<id>) wird idempotent abgefangen
+{
+  const sb = {
+    rpc: async () => ({ data: null, error: { code: 'P0001', message: 'Beleg orig-7 wurde bereits storniert.' } }),
+    from: () => ({
+      select: () => ({
+        eq: (col, val) => ({
+          maybeSingle: async () => {
+            if (col === 'raw_hash' && val === 'reclass:orig-7') {
+              return { data: { id: 'reclass-doc-7' }, error: null };
+            }
+            return { data: null, error: null };
+          }
+        })
+      })
+    })
+  };
+  const ledger = new LedgerService(sb);
+  const newId = await ledger.reclassifyOrSplitDocument('orig-7', '1010', -27.26, [{ account_id: '4510', amount: 27.26 }]);
+  assert.equal(newId, 'reclass-doc-7');
+}
+
 console.log('ledger: alle Tests ok');

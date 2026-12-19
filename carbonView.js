@@ -1,8 +1,8 @@
 // carbonView.js – Tab „CO₂e“: CO₂-Cockpit (Sektor, Kostenträger, Status, Quelle, Verlauf), Rechner & Ledger
-import { confirmDialog } from './confirmDialog.js?v=20261219-011';
-import { makePicker, closePicker } from './picker.js?v=20261219-011';
-import { carbonCardMixins, SOURCE_BADGES } from './carbonCards.js?v=20261219-011';
-import { CarbonTimelineModal } from './carbonTimelineModal.js?v=20261219-011';
+import { confirmDialog } from './confirmDialog.js?v=20261219-012';
+import { makePicker, closePicker } from './picker.js?v=20261219-012';
+import { carbonCardMixins, SOURCE_BADGES } from './carbonCards.js?v=20261219-012';
+import { CarbonTimelineModal } from './carbonTimelineModal.js?v=20261219-012';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const numFmt = (n, d = 1) => Number(n || 0).toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });

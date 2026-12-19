@@ -308,6 +308,21 @@ export class LedgerService {
     }
   }
 
+  async _findExistingReclass(origDocId) {
+    if (!origDocId || typeof this.sb?.from !== 'function') return null;
+    try {
+      const reclassHash = `reclass:${origDocId}`;
+      const { data: existing } = await this.sb
+        .from('fin_documents')
+        .select('id')
+        .eq('raw_hash', reclassHash)
+        .maybeSingle();
+      return existing?.id || null;
+    } catch {
+      return null;
+    }
+  }
+
   _logConflict(details) {
     const line = `[Stash/Conflict] ${JSON.stringify(details)}`;
     diag.add(line);
@@ -426,6 +441,12 @@ export class LedgerService {
         if (/bereits storniert|already reversed/i.test(msg)) {
           const cached = this._recentlyReclassified.get(docKey);
           if (cached) return cached.newDocId;
+          const existingId = await this._findExistingReclass(origDocId);
+          if (existingId) {
+            this._recentlyReclassified.set(docKey, { newDocId: existingId, ts: Date.now() });
+            diag.add(`reclassifyOrSplitDocument(${origDocId}): bereits umgebucht (DB raw_hash=reclass:${origDocId} -> ${existingId}), idempotent abgefangen`);
+            return existingId;
+          }
           this._logConflict({
             voucherId: docKey,
             action: 'umbuchen',
@@ -440,16 +461,11 @@ export class LedgerService {
           throw new Error('Beleg wurde bereits storniert oder umgebucht. Bitte Ansicht aktualisieren.');
         }
         if (atomicErr?.code === '23505') {
-          const reclassHash = `reclass:${origDocId}`;
-          const { data: existing } = await this.sb
-            .from('fin_documents')
-            .select('id')
-            .eq('raw_hash', reclassHash)
-            .maybeSingle();
-          if (existing?.id) {
-            this._recentlyReclassified.set(docKey, { newDocId: existing.id, ts: Date.now() });
-            diag.add(`Doppel-Buchung für ${origDocId} per DB-Constraint (23505) abgefangen -> nutze ${existing.id}`);
-            return existing.id;
+          const existingId = await this._findExistingReclass(origDocId);
+          if (existingId) {
+            this._recentlyReclassified.set(docKey, { newDocId: existingId, ts: Date.now() });
+            diag.add(`Doppel-Buchung für ${origDocId} per DB-Constraint (23505) abgefangen -> nutze ${existingId}`);
+            return existingId;
           }
         }
         console.error('[Stash/Ledger] Atomare Umbuchung fehlgeschlagen:', atomicErr);
