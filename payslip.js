@@ -515,6 +515,80 @@
     return acc;
   }
 
+  /**
+   * Klassifiziert Belege für das sichere Löschen von Gehalts- & Brutto-Netto-Daten.
+   * Normale Bankeingänge (source = 'bank_import') und ember-Belege bleiben IMMER geschützt.
+   */
+  function classifyPayslipCleanupDocs(docs = [], payslips = []) {
+    const psList = Array.isArray(payslips) ? payslips : [];
+    const docList = Array.isArray(docs) ? docs : [];
+    const linkedIds = new Set(
+      psList.filter((p) => p && p.matched_document_id).map((p) => String(p.matched_document_id))
+    );
+    const lineItemCount = psList.reduce(
+      (sum, p) => sum + (Array.isArray(p?.line_items) ? p.line_items.length : 0),
+      0
+    );
+
+    const manualClearingIds = [];
+    let protectedBank3000Count = 0;
+
+    for (const d of docList) {
+      if (!d || d.status === 'reversed') continue;
+      const items = Array.isArray(d.fin_document_items) ? d.fin_document_items : [];
+
+      if (d.source === 'bank_import' && items.some((it) => String(it?.account_id || '') === '3000')) {
+        protectedBank3000Count += 1;
+        continue;
+      }
+
+      if (d.source !== 'manual' || d.status !== 'open' || d.ember_receipt_id) continue;
+      if (items.length !== 2) continue;
+
+      const has1900 = items.some((it) => String(it?.account_id || '') === '1900' && Number(it?.amount) > 0);
+      const has3000 = items.some((it) => String(it?.account_id || '') === '3000' && Number(it?.amount) < 0);
+      if (!has1900 || !has3000) continue;
+
+      const isLinked = linkedIds.has(String(d.id));
+      const isByDesc = items.some((it) => /^Gehaltsabrechnung\s/i.test(String(it?.description || '')));
+      if (isLinked || isByDesc) {
+        manualClearingIds.push(String(d.id));
+      }
+    }
+
+    return {
+      payslipCount: psList.length,
+      lineItemCount,
+      manualClearingIds,
+      protectedBank3000Count
+    };
+  }
+
+  /**
+   * Entfernt defensive Gehalts-/Payslip-Cache-Keys aus localStorage/sessionStorage.
+   * Bewahrt ausdrücklich den Toggle 'stash.hideSalary.v1' und Demo-Container-Keys.
+   */
+  function purgePayslipBrowserStorage(localStore, sessionStore) {
+    const KEEP_KEYS = new Set(['stash.hideSalary.v1', 'stash.demo.state.v1', 'is_demo']);
+    const MATCH_RE = /(?:payslip|brutto.?netto|gehaltsabrechnung)/i;
+    const removed = [];
+    for (const store of [localStore, sessionStore]) {
+      if (!store || typeof store.length !== 'number' || typeof store.key !== 'function') continue;
+      const toRemove = [];
+      for (let i = 0; i < store.length; i++) {
+        const k = store.key(i);
+        if (k && !KEEP_KEYS.has(k) && MATCH_RE.test(k)) toRemove.push(k);
+      }
+      for (const k of toRemove) {
+        try {
+          store.removeItem(k);
+          removed.push(k);
+        } catch { /* ignore */ }
+      }
+    }
+    return removed;
+  }
+
   return {
     parseSapAmount,
     sanitizePayslipText,
@@ -523,6 +597,8 @@
     checkConsistency,
     matchPayslipToDocuments,
     diffWithPrevious,
-    summarizePayslips
+    summarizePayslips,
+    classifyPayslipCleanupDocs,
+    purgePayslipBrowserStorage
   };
 });

@@ -1,5 +1,5 @@
 // statements.js – Vollständige Bilanz & GuV für Stash (liest nur, bucht nichts). Rechenlogik: report.js (window.FinReport).
-import { showDrilldown } from './drilldown.js?v=20261219-001';
+import { showDrilldown } from './drilldown.js?v=20261219-002';
 const R = window.FinReport;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
@@ -131,13 +131,18 @@ export class StatementsController {
   }
 
   exportCsv(pnl, bs, range) {
+    const hideSal = !!window.FinPrivacy?.isSalaryHidden();
+    const isSal = (r) => hideSal && !!window.FinPrivacy?.isSalaryAccount(r.id, r.name);
+    const incRows = pnl.incomeRows.filter(r => !isSal(r));
+    const incTotal = hideSal ? incRows.reduce((s, r) => s + Number(r.amount || 0), 0) : pnl.incomeTotal;
+    const netRes = hideSal ? incTotal - pnl.expenseTotal : pnl.netResult;
     const rows = [
       ['Bericht', 'Typ', 'Konto', 'Bezeichnung', 'Betrag EUR', 'Zeitraum / Stichtag'],
-      ...pnl.incomeRows.map(r => ['GuV', 'Ertrag', r.id, r.name, r.amount.toFixed(2), `${range.from} bis ${range.to}`]),
-      ['GuV', 'Summe Erträge', '', '', pnl.incomeTotal.toFixed(2), `${range.from} bis ${range.to}`],
+      ...incRows.map(r => ['GuV', 'Ertrag', r.id, r.name, r.amount.toFixed(2), `${range.from} bis ${range.to}`]),
+      ['GuV', 'Summe Erträge', '', '', incTotal.toFixed(2), `${range.from} bis ${range.to}`],
       ...pnl.expenseRows.map(r => ['GuV', 'Aufwand', r.id, r.name, r.amount.toFixed(2), `${range.from} bis ${range.to}`]),
       ['GuV', 'Summe Aufwendungen', '', '', pnl.expenseTotal.toFixed(2), `${range.from} bis ${range.to}`],
-      ['GuV', 'Periodenergebnis', '', '', pnl.netResult.toFixed(2), `${range.from} bis ${range.to}`],
+      ['GuV', 'Periodenergebnis', '', '', netRes.toFixed(2), `${range.from} bis ${range.to}`],
       ...bs.assetRows.map(r => ['Bilanz', 'Aktiva', r.id, r.name, r.amount.toFixed(2), bs.asOfDate]),
       ['Bilanz', 'Summe Aktiva', '', '', bs.assetsTotal.toFixed(2), bs.asOfDate],
       ...bs.equityRows.map(r => ['Bilanz', 'Passiva / Eigenkapital', r.id, r.name, r.amount.toFixed(2), bs.asOfDate]),

@@ -136,4 +136,100 @@ const postNetCons = PS.checkConsistency(postNetParsed);
 assert.strictEqual(postNetCons.ok, true);
 assert.strictEqual(postNetCons.netToPayoutOk, true);
 
+// 7) Cleanup-Klassifizierung: nur explizite offene manuelle 1900/3000-Gehaltsbelege dürfen storniert werden
+const cleanupDocs = [
+  // Qualifiziert: verknüpft via matched_document_id
+  {
+    id: 'ps-manual-linked',
+    source: 'manual',
+    status: 'open',
+    ember_receipt_id: null,
+    fin_document_items: [
+      { account_id: '1900', amount: 2500, description: 'Verrechnung' },
+      { account_id: '3000', amount: -2500, description: 'Gehalt' }
+    ]
+  },
+  // Qualifiziert: explizites Präfix "Gehaltsabrechnung "
+  {
+    id: 'ps-manual-prefix',
+    source: 'manual',
+    status: 'open',
+    ember_receipt_id: null,
+    fin_document_items: [
+      { account_id: '1900', amount: 2400, description: 'Gehaltsabrechnung 2026-10 (Verrechnung)' },
+      { account_id: '3000', amount: -2400, description: 'Gehaltsabrechnung 2026-10' }
+    ]
+  },
+  // Geschützt: normaler Bankeingang auf Konto 3000
+  {
+    id: 'bank-salary-inflow',
+    source: 'bank_import',
+    status: 'cleared',
+    ember_receipt_id: null,
+    fin_document_items: [
+      { account_id: '1010', amount: 2500, description: 'Arbeitgeber GmbH' },
+      { account_id: '3000', amount: -2500, description: 'Gehalt' }
+    ]
+  },
+  // Geschützt: ember-Beleg
+  {
+    id: 'ember-doc',
+    source: 'manual',
+    status: 'open',
+    ember_receipt_id: 'emb-123',
+    fin_document_items: [
+      { account_id: '1900', amount: 42, description: 'Gehaltsabrechnung Test' },
+      { account_id: '3000', amount: -42, description: 'Gehaltsabrechnung Test' }
+    ]
+  },
+  // Geschützt: bereits storniert
+  {
+    id: 'already-reversed',
+    source: 'manual',
+    status: 'reversed',
+    ember_receipt_id: null,
+    fin_document_items: [
+      { account_id: '1900', amount: 2500, description: 'Gehaltsabrechnung 2026-09 (Verrechnung)' },
+      { account_id: '3000', amount: -2500, description: 'Gehaltsabrechnung 2026-09' }
+    ]
+  }
+];
+const cleanupPayslips = [
+  { id: 'p1', matched_document_id: 'ps-manual-linked', line_items: [{ label: 'Grundgehalt', amount: 4000 }] },
+  { id: 'p2', matched_document_id: 'bank-salary-inflow', line_items: [{ label: 'Bonus', amount: 500 }, { label: 'Lohnsteuer', amount: -600 }] }
+];
+const cls = PS.classifyPayslipCleanupDocs(cleanupDocs, cleanupPayslips);
+assert.strictEqual(cls.payslipCount, 2);
+assert.strictEqual(cls.lineItemCount, 3);
+assert.deepStrictEqual(cls.manualClearingIds, ['ps-manual-linked', 'ps-manual-prefix']);
+assert.strictEqual(cls.protectedBank3000Count, 1);
+
+// 8) Defensiver Browser-Storage-Purge: bewahrt Toggle & Demo-Container
+const makeStore = (init) => {
+  const m = new Map(Object.entries(init));
+  return {
+    get length() { return m.size; },
+    key: (i) => [...m.keys()][i] ?? null,
+    removeItem: (k) => m.delete(k),
+    has: (k) => m.has(k)
+  };
+};
+const ls = makeStore({
+  'stash.hideSalary.v1': '1',
+  'stash.payslip.draft': '{}',
+  'custom_brutto_netto_cache': '123',
+  'stash_dash_collapsed_v1': '[]'
+});
+const ss = makeStore({
+  'stash.demo.state.v1': '{}',
+  'is_demo': '1',
+  'gehaltsabrechnung_tmp': 'abc'
+});
+const removedKeys = PS.purgePayslipBrowserStorage(ls, ss);
+assert.deepStrictEqual(removedKeys.sort(), ['custom_brutto_netto_cache', 'gehaltsabrechnung_tmp', 'stash.payslip.draft']);
+assert.strictEqual(ls.has('stash.hideSalary.v1'), true);
+assert.strictEqual(ls.has('stash_dash_collapsed_v1'), true);
+assert.strictEqual(ss.has('stash.demo.state.v1'), true);
+assert.strictEqual(ss.has('is_demo'), true);
+
 console.log('payslip: alle Tests ok');

@@ -246,6 +246,264 @@
     };
   }
 
+  const NW_DEFAULT_GROUPS = {
+    '1000': 'Bankkonten',
+    '1100': 'Depots & Wertpapiere',
+    '1200': 'Bargeld',
+    '1300': 'Forderungen & Pfandguthaben',
+    '1400': 'Vorräte & Sonstiges',
+    '1500': 'Sachanlagen',
+    '1900': 'Verrechnungskonto / Interim',
+    '2100': 'Verbindlichkeiten / Kreditkarte'
+  };
+
+  function resolveNwGroupId(acc, map) {
+    const id = String(acc.id || '');
+    if (acc.parent) return String(acc.parent);
+    if (NW_DEFAULT_GROUPS[id]) return id;
+    if (/^10\d{2}$/.test(id)) return '1000';
+    if (/^11\d{2}$/.test(id)) return '1100';
+    if (/^12\d{2}$/.test(id)) return '1200';
+    if (/^13\d{2}$/.test(id)) return '1300';
+    if (/^14\d{2}$/.test(id)) return '1400';
+    if (/^15\d{2}$/.test(id)) return '1500';
+    if (id === EMBER_ACCOUNT || /^19\d{2}$/.test(id)) return '1900';
+    if (/^21\d{2}$/.test(id)) return '2100';
+    return id;
+  }
+
+  /**
+   * Vollständige Überleitungsrechnung & Konten-Aufschlüsselung für die Kachel „Gesamtvermögen“ / „Nettovermögen“.
+   * Nutzt `netWorth(...)` als Single Source of Truth (exakt gleiche Summen, keine Doppelzählung von Sammelkonten).
+   */
+  function netWorthBreakdown(docs, accounts, realAssets = null, opts = {}) {
+    const map = accounts instanceof Map ? accounts : accountMap(accounts);
+    const sumIds = summaryAccountIds(accounts instanceof Map ? [...accounts.values()] : (accounts || []));
+    const nw = netWorth(docs, map, realAssets);
+    const clearing = openClearing(docs);
+    const includeReal = opts.includeRealAssets !== undefined
+      ? Boolean(opts.includeRealAssets)
+      : (realAssets != null && ((nw.realAssets || 0) > 0 || Math.abs(nw.fixedAssets || 0) >= 0.005));
+
+    const stats = new Map(); // id -> { amount, count, lastDate }
+    let lastPostingDate = null;
+    for (const d of live(docs)) {
+      if (d.posting_date && (!lastPostingDate || d.posting_date > lastPostingDate)) lastPostingDate = d.posting_date;
+      for (const it of d.fin_document_items || []) {
+        const id = String(it.account_id);
+        const cur = stats.get(id) || { amount: 0, count: 0, lastDate: null };
+        cur.amount += Number(it.amount) || 0;
+        cur.count += 1;
+        if (d.posting_date && (!cur.lastDate || d.posting_date > cur.lastDate)) cur.lastDate = d.posting_date;
+        stats.set(id, cur);
+      }
+    }
+    for (const cur of stats.values()) cur.amount = r2(cur.amount);
+
+    const refDate = opts.asOfDate || lastPostingDate || '';
+    const daysBetween = (d1, d2) => {
+      if (!d1 || !d2) return 0;
+      const t1 = Date.parse(d1 + 'T00:00:00Z'), t2 = Date.parse(d2 + 'T00:00:00Z');
+      if (Number.isNaN(t1) || Number.isNaN(t2)) return 0;
+      return Math.round((t2 - t1) / 86400000);
+    };
+
+    const assetGroupMap = new Map();
+    const liabilityGroupMap = new Map();
+    const equityRows = [];
+    const warnings = [];
+    const seenWarn = new Set();
+    const pushWarn = (code, severity, accountId, text) => {
+      const key = `${code}:${accountId || ''}`;
+      if (seenWarn.has(key)) return;
+      seenWarn.add(key);
+      warnings.push({ code, severity, accountId: accountId || null, text });
+    };
+
+    const addToGroup = (targetMap, gId, item) => {
+      if (!targetMap.has(gId)) {
+        const gAcc = map.get(gId);
+        targetMap.set(gId, {
+          id: gId,
+          name: gAcc?.name || NW_DEFAULT_GROUPS[gId] || gId,
+          amount: 0,
+          isSynthetic: false,
+          children: [],
+          warnings: []
+        });
+      }
+      const g = targetMap.get(gId);
+      g.amount = r2(g.amount + item.amount);
+      g.children.push(item);
+      if (item.warnings.length) g.warnings.push(...item.warnings);
+    };
+
+    const useRealLedger = realAssets != null && (nw.realAssets || 0) > 0;
+    const effectiveReal = realAssets == null
+      ? r2(nw.fixedAssets || 0)
+      : ((nw.realAssets || 0) > 0 ? nw.realAssets : r2(nw.fixedAssets || 0));
+
+    for (const [id, st] of stats.entries()) {
+      const a = accInfo(map, id);
+      if (Math.abs(st.amount) < 0.005) continue;
+      const isDirectOnSummary = sumIds.has(id);
+      const staleDays = refDate && st.lastDate ? daysBetween(st.lastDate, refDate) : 0;
+      const itemWarnings = [];
+
+      if (isDirectOnSummary && (a.cls === 'asset' || a.cls === 'liability')) {
+        itemWarnings.push('Direktbuchung auf Sammelkonto');
+        pushWarn('direct_summary', 'amber', id, `Konto ${id} (${a.name}) ist ein Sammelkonto, enthält aber direkte Buchungen (${st.amount.toFixed(2).replace('.', ',')} €).`);
+      }
+
+      if (a.cls === 'equity') {
+        equityRows.push({ id, name: a.name, amount: st.amount, count: st.count, lastDate: st.lastDate });
+        continue;
+      }
+
+      if (a.cls === 'asset') {
+        const isFixed = FIXED_ASSET_ID.test(id);
+        if (isFixed && (!includeReal || useRealLedger)) {
+          continue; // Im Liquiditätsmodus ausgeblendet; bei aktivem Nebenbuch getrennt als Abstimmkonto gezeigt
+        }
+        if (id === EMBER_ACCOUNT) {
+          itemWarnings.push('Interim/Clearing offen');
+          pushWarn('clearing_1900', 'amber', id, `Verrechnungskonto ${EMBER_ACCOUNT} (${a.name}) weist einen offenen Saldo auf.`);
+        } else if (st.amount < 0) {
+          itemWarnings.push('Negativer Aktivsaldo');
+          pushWarn('negative_asset', 'amber', id, `Aktivkonto ${id} (${a.name}) ist negativ.`);
+        }
+        if (staleDays > 90) {
+          itemWarnings.push(`Letzte Buchung vor ${staleDays} Tagen`);
+        }
+        const gId = resolveNwGroupId(a, map);
+        addToGroup(assetGroupMap, gId, {
+          id,
+          name: a.name,
+          amount: st.amount,
+          count: st.count,
+          lastDate: st.lastDate,
+          staleDays,
+          isDirectOnSummary,
+          warnings: itemWarnings
+        });
+      } else if (a.cls === 'liability') {
+        if (st.amount > 0) {
+          itemWarnings.push('Positiver Passivsaldo');
+          pushWarn('positive_liability', 'amber', id, `Passivkonto ${id} (${a.name}) weist ein Guthaben (positiven Saldo) auf.`);
+        }
+        if (staleDays > 90) {
+          itemWarnings.push(`Letzte Buchung vor ${staleDays} Tagen`);
+        }
+        const gId = resolveNwGroupId(a, map);
+        addToGroup(liabilityGroupMap, gId, {
+          id,
+          name: a.name,
+          amount: st.amount,
+          count: st.count,
+          lastDate: st.lastDate,
+          staleDays,
+          isDirectOnSummary,
+          warnings: itemWarnings
+        });
+      }
+    }
+
+    if (includeReal && useRealLedger) {
+      const realList = Array.isArray(realAssets) ? realAssets : [];
+      const diffReal = r2(nw.realAssets - (nw.fixedAssets || 0));
+      const realItemWarnings = [];
+      if (Math.abs(nw.fixedAssets || 0) >= 0.005 && Math.abs(diffReal) >= 0.01) {
+        realItemWarnings.push('Abweichung zum Buchkonto 15xx');
+        pushWarn('real_diff', 'info', '1500', `Sachwerte-Nebenbuch weicht um ${diffReal.toFixed(2).replace('.', ',')} € vom Buchkonto 15xx ab.`);
+      }
+      assetGroupMap.set('1500', {
+        id: '1500',
+        name: 'Sachwerte (Nebenbuch Zeitwert)',
+        amount: r2(nw.realAssets),
+        isSynthetic: true,
+        fixedBookBalance: r2(nw.fixedAssets || 0),
+        valuationDiff: Math.abs(nw.fixedAssets || 0) >= 0.005 ? diffReal : 0,
+        children: [{
+          id: '1599',
+          name: realList.length ? `Sachwerte-Inventar (${realList.length} Position${realList.length === 1 ? '' : 'en'})` : 'Sachwerte-Zeitwert',
+          amount: r2(nw.realAssets),
+          count: realList.length,
+          lastDate: null,
+          staleDays: 0,
+          isDirectOnSummary: false,
+          isRealAssetSummary: true,
+          warnings: realItemWarnings
+        }],
+        warnings: realItemWarnings
+      });
+    }
+
+    if (clearing.count > 0) {
+      pushWarn('clearing_4990', 'amber', CLEARING_ACCOUNT, `${clearing.count} offene Buchung${clearing.count === 1 ? '' : 'en'} auf Klärungskonto ${CLEARING_ACCOUNT} (beeinflussen die GuV-Zuordnung, nicht die Aktiva/Passiva-Bilanz).`);
+    }
+
+    const displayAssets = includeReal
+      ? r2((realAssets == null ? nw.assets : nw.liquidAssets) + (realAssets == null ? 0 : effectiveReal))
+      : r2(realAssets == null ? nw.assets : nw.liquidAssets);
+    const displayNet = includeReal
+      ? r2(realAssets == null ? nw.net : nw.totalNet)
+      : r2(realAssets == null ? nw.net : nw.liquidNet);
+
+    const sortGroups = m => [...m.values()]
+      .map(g => ({
+        ...g,
+        children: [...g.children].sort((a, b) => a.id.localeCompare(b.id)),
+        share: displayAssets > 0 ? g.amount / displayAssets : null
+      }))
+      .sort((a, b) => a.id.localeCompare(b.id));
+
+    const assetGroups = sortGroups(assetGroupMap).map(g => ({
+      ...g,
+      children: g.children.map(c => ({ ...c, share: displayAssets > 0 ? c.amount / displayAssets : null }))
+    }));
+    const liabilityGroups = sortGroups(liabilityGroupMap).map(g => ({
+      ...g,
+      share: displayAssets > 0 ? g.amount / displayAssets : null,
+      children: g.children.map(c => ({ ...c, share: displayAssets > 0 ? c.amount / displayAssets : null }))
+    }));
+
+    const checkAssets = r2(assetGroups.reduce((s, g) => s + g.amount, 0));
+    const checkLiab = r2(liabilityGroups.reduce((s, g) => s + g.amount, 0));
+    const subRoundedAssets = Math.round(displayAssets);
+    const subRoundedLiab = Math.round(nw.liabilities);
+    const subRoundedNet = includeReal && realAssets != null
+      ? Math.round(nw.liquidAssets) + Math.round(effectiveReal) + subRoundedLiab
+      : Math.round(realAssets == null ? nw.assets : nw.liquidAssets) + subRoundedLiab;
+    const roundingDiffSubline = r2(displayNet - subRoundedNet);
+
+    return {
+      includeRealAssets: includeReal,
+      lastPostingDate,
+      clearing,
+      reconciliation: {
+        assetsTotal: displayAssets,
+        liquidAssets: realAssets == null ? nw.assets : nw.liquidAssets,
+        fixedAssets: r2(nw.fixedAssets || 0),
+        realAssets: r2(nw.realAssets || 0),
+        effectiveReal,
+        liabilities: nw.liabilities,
+        net: displayNet,
+        liquidNet: realAssets == null ? nw.net : nw.liquidNet,
+        totalNet: realAssets == null ? nw.net : nw.totalNet,
+        checkAssets,
+        checkLiab,
+        diff: r2(displayNet - (checkAssets + checkLiab)),
+        subRoundedAssets,
+        subRoundedLiab,
+        roundingDiffSubline
+      },
+      assetGroups,
+      liabilityGroups,
+      equityRows: equityRows.sort((a, b) => a.id.localeCompare(b.id)),
+      warnings
+    };
+  }
+
   /** Offene Klärungsfälle (alle Zeiträume): Anzahl Belege und Summe auf 4990. */
   function openClearing(docs) {
     let count = 0, sum = 0;
@@ -877,7 +1135,7 @@
     formatOrderPeriod, orderDateDistance, sortInternalOrdersByProximity, buildInternalOrderOptions, suggestNearbyInternalOrders, suggestRecentInternalOrders,
     orderPeriodYM, filterOrdersForBulkClose, buildBulkCloseSuggestions,
     CLEARING_ACCOUNT, EMBER_ACCOUNT, DB_NAMES, dbLevel, classify, accountMap, summaryAccountIds, periodRange, previousRange, shiftAnchor, addMonths, monthRange, monthLabel, monthShort,
-    summarize, monthlySeries, balances, netWorth, openClearing, monthMatrix, incomeStatement, balanceSheet, toCsv, monthMatrixCsv, documentsCsv
+    summarize, monthlySeries, balances, netWorth, netWorthBreakdown, openClearing, monthMatrix, incomeStatement, balanceSheet, toCsv, monthMatrixCsv, documentsCsv
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.FinReport = api;
 })(typeof window !== 'undefined' ? window : globalThis);

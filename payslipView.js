@@ -1,7 +1,7 @@
 // payslipView.js – SAP-PDF-Import, Vorschau-Modal, Bank-Abgleich & Gehalts-Übersicht.
-import { callWithRetry } from './ledger.js?v=20261219-001';
-import { getAiConfig } from './aiSuggest.js?v=20261219-001';
-import { confirmDialog } from './confirmDialog.js?v=20261219-001';
+import { callWithRetry } from './ledger.js?v=20261219-002';
+import { getAiConfig } from './aiSuggest.js?v=20261219-002';
+import { confirmDialog } from './confirmDialog.js?v=20261219-002';
 
 const PDFJS_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
 const PDFJS_WORKER_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
@@ -258,6 +258,10 @@ export function createPayslipView(ctx) {
             <p class="text-xs text-zinc-400">Brutto-Netto-Prüfung und Abgleich mit deinen Bankeingängen auf Konto 3000.</p>
           </div>
           <div class="flex flex-wrap items-center gap-2">
+            ${cachedPayslips.length ? `
+              <button type="button" id="btn-ps-cleanup" class="text-xs px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-red-950/60 text-zinc-400 hover:text-red-300 border border-zinc-800 hover:border-red-500/40 transition">
+                Daten löschen…
+              </button>` : ''}
             ${unlinkedPayslips.length ? `
               <button type="button" id="btn-ps-sync-docs" class="text-xs px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700">
                 Belege erstellen (${unlinkedPayslips.length})
@@ -291,6 +295,7 @@ export function createPayslipView(ctx) {
       </div>`;
 
     $('btn-ps-new-pdf')?.addEventListener('click', () => $('imp-file')?.click());
+    $('btn-ps-cleanup')?.addEventListener('click', () => openCleanupModal(container));
     $('btn-ps-sync-docs')?.addEventListener('click', async () => {
       const btn = $('btn-ps-sync-docs');
       if (btn) { btn.disabled = true; btn.textContent = 'Erstelle Belege…'; }
@@ -716,6 +721,214 @@ export function createPayslipView(ctx) {
     });
   }
 
+  async function loadDocsForCleanupPreview() {
+    return fetchAll(() =>
+      sb.from('fin_documents')
+        .select('id, source, status, ember_receipt_id, fin_document_items(account_id, amount, description)')
+        .neq('status', 'reversed')
+        .order('id')
+    );
+  }
+
+  async function executePayslipCleanup({ mode = 'all', reverseLinkedManual = false, preview = null } = {}) {
+    const cleanMode = mode === 'imports_only' ? 'imports_only' : 'all';
+    const doReverse = cleanMode === 'all' && Boolean(reverseLinkedManual);
+    let result = null;
+
+    // 1) Server-Delete zuerst (bevorzugt atomare RPC; sonst RLS-Fallback)
+    const { data: rpcData, error: rpcErr } = await callWithRetry(
+      () => sb.rpc('fin_delete_payslip_data', {
+        p_mode: cleanMode,
+        p_reverse_linked_manual: doReverse
+      }),
+      { timeoutMs: 20000, retries: 1, label: 'Gehaltsdaten löschen' }
+    );
+
+    if (!rpcErr && rpcData) {
+      result = {
+        mode: rpcData.mode || cleanMode,
+        deleted_payslips: Number(rpcData.deleted_payslips) || 0,
+        reversed_docs: Number(rpcData.reversed_docs) || 0
+      };
+    } else {
+      const msg = String(rpcErr?.message || rpcErr || '');
+      const rpcMissing = /fin_delete_payslip_data|42883|PGRST202|Could not find the function/i.test(msg);
+      if (!rpcMissing) throw rpcErr;
+
+      // RLS-Fallback ohne installierte Migration
+      let reversedDocs = 0;
+      const PS = window.FinPayslip;
+      if (doReverse && PS) {
+        const docsForRev = preview?.manualClearingIds
+          ? preview
+          : PS.classifyPayslipCleanupDocs(await loadDocsForCleanupPreview(), cachedPayslips);
+        for (const docId of docsForRev.manualClearingIds || []) {
+          const { error: revErr } = await callWithRetry(
+            () => sb.rpc('fin_reverse_document', { p_doc_id: docId }),
+            { timeoutMs: 15000, retries: 1, label: 'Gehalts-Verrechnungsbeleg stornieren' }
+          );
+          if (revErr) throw revErr;
+          reversedDocs += 1;
+        }
+      }
+
+      const ids = cachedPayslips.map((p) => p?.id).filter(Boolean);
+      let deletedPayslips = 0;
+      if (ids.length) {
+        const { error: delErr } = await callWithRetry(
+          () => sb.from('fin_payslips').delete().in('id', ids),
+          { timeoutMs: 15000, retries: 1, label: 'Gehaltsabrechnungen löschen' }
+        );
+        if (delErr) throw delErr;
+        deletedPayslips = ids.length;
+      }
+
+      result = {
+        mode: cleanMode,
+        deleted_payslips: deletedPayslips,
+        reversed_docs: reversedDocs
+      };
+    }
+
+    // 2) Client-Cleanup (In-Memory, offene Modals, ggf. defensive Browser-Keys)
+    cachedPayslips = [];
+    cachedInflows = [];
+    const openModal = document.getElementById('payslip-modal');
+    if (openModal) openModal.remove();
+    try {
+      window.FinPayslip?.purgePayslipBrowserStorage?.(window.localStorage, window.sessionStorage);
+    } catch { /* ignore */ }
+
+    if (typeof refreshOpenBadge === 'function') {
+      try { await refreshOpenBadge(); } catch { /* ignore */ }
+    }
+    try {
+      window.dispatchEvent(new CustomEvent('stash:payslips-deleted', { detail: result }));
+    } catch { /* ignore */ }
+
+    return result;
+  }
+
+  async function openCleanupModal(listContainer) {
+    const PS = window.FinPayslip;
+    if (!PS) return;
+    const prevModal = document.getElementById('payslip-cleanup-modal');
+    if (prevModal) prevModal.remove();
+
+    let preview = {
+      payslipCount: cachedPayslips.length,
+      lineItemCount: cachedPayslips.reduce((s, p) => s + (Array.isArray(p?.line_items) ? p.line_items.length : 0), 0),
+      manualClearingIds: [],
+      protectedBank3000Count: 0
+    };
+    let previewWarning = '';
+    try {
+      const docs = await loadDocsForCleanupPreview();
+      preview = PS.classifyPayslipCleanupDocs(docs, cachedPayslips);
+    } catch (e) {
+      previewWarning = `Hinweis: Beleg-Vorschau konnte nicht geladen werden (${e.message || e}).`;
+    }
+
+    const modal = document.createElement('div');
+    modal.id = 'payslip-cleanup-modal';
+    modal.className = 'fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex stash-modal-backdrop justify-center';
+    modal.innerHTML = `
+      <div class="bg-zinc-900 border border-zinc-800 stash-sheet w-full max-w-lg overflow-y-auto overscroll-contain p-4 sm:p-5 text-zinc-100 shadow-2xl space-y-4" style="max-height:92vh;max-height:92dvh">
+        <div class="flex items-start justify-between gap-3">
+          <div>
+            <h3 class="text-base font-semibold text-white">Gehalts- &amp; Brutto-Netto-Daten löschen</h3>
+            <p class="text-xs text-zinc-400">Zweistufige Sicherheitsabfrage – übrige Buchhaltung und <code class="text-zinc-300">ember</code> bleiben geschützt.</p>
+          </div>
+          <button type="button" id="ps-clean-close-x" class="text-zinc-400 hover:text-zinc-200 px-2 py-1 rounded-lg hover:bg-zinc-800">✕</button>
+        </div>
+
+        <div class="grid grid-cols-3 gap-2 text-center">
+          <div class="bg-zinc-950 border border-zinc-800 rounded-xl p-2.5">
+            <div class="text-lg font-mono font-semibold text-red-300">${preview.payslipCount}</div>
+            <div class="text-[11px] text-zinc-400">Abrechnungen</div>
+          </div>
+          <div class="bg-zinc-950 border border-zinc-800 rounded-xl p-2.5">
+            <div class="text-lg font-mono font-semibold text-amber-300">${preview.lineItemCount}</div>
+            <div class="text-[11px] text-zinc-400">Einzelzeilen</div>
+          </div>
+          <div class="bg-zinc-950 border border-zinc-800 rounded-xl p-2.5">
+            <div class="text-lg font-mono font-semibold text-sky-300">${preview.manualClearingIds.length}</div>
+            <div class="text-[11px] text-zinc-400">Offene 1900/3000</div>
+          </div>
+        </div>
+
+        ${previewWarning ? `<div class="text-xs text-amber-300 bg-amber-950/40 border border-amber-500/30 rounded-xl px-3 py-2">${esc(previewWarning)}</div>` : ''}
+
+        <div class="text-xs bg-emerald-950/30 border border-emerald-500/30 text-emerald-200 rounded-xl px-3 py-2">
+          Geschützt: <b>${preview.protectedBank3000Count}</b> normale Bankeingänge auf Konto <code class="text-emerald-100">3000</code>
+          (<code class="text-emerald-100">bank_import</code>) sowie alle <code class="text-emerald-100">ember</code>-Belege &amp; der An/Aus-Toggle bleiben unverändert erhalten.
+        </div>
+
+        <div class="space-y-2 text-xs">
+          <div class="font-medium text-zinc-300">Löschumfang wählen</div>
+          <label class="flex items-start gap-2.5 p-2.5 rounded-xl bg-zinc-950 border border-zinc-800 hover:border-zinc-700 cursor-pointer">
+            <input type="radio" name="ps-clean-mode" value="imports_only" class="mt-0.5 accent-emerald-500" checked>
+            <span>
+              <b class="text-zinc-100 block">Nur Gehaltsabrechnungen &amp; Import-Historie</b>
+              <span class="text-zinc-400">Leert <code class="text-zinc-300">fin_payslips</code> inkl. Brutto/Netto-Details &amp; Einzelzeilen. Alle Buchungsbelege im Hauptbuch bleiben unverändert.</span>
+            </span>
+          </label>
+          <label class="flex items-start gap-2.5 p-2.5 rounded-xl bg-zinc-950 border border-zinc-800 hover:border-red-500/40 cursor-pointer">
+            <input type="radio" name="ps-clean-mode" value="all" class="mt-0.5 accent-red-500">
+            <span>
+              <b class="text-zinc-100 block">Alle Gehaltsdaten inkl. offener Gehalts-Verrechnungsbelege</b>
+              <span class="text-zinc-400">Leert <code class="text-zinc-300">fin_payslips</code> und storniert zusätzlich die ${preview.manualClearingIds.length} explizit als Gehaltsabrechnung angelegten offenen manuellen <code class="text-zinc-300">1900/3000</code>-Belege (Soll/Haben bleibt konsistent).</span>
+            </span>
+          </label>
+        </div>
+
+        <label class="flex items-start gap-2.5 text-xs text-zinc-300 pt-1 cursor-pointer select-none">
+          <input type="checkbox" id="ps-clean-confirm-chk" class="mt-0.5 accent-red-500">
+          <span>Ich verstehe, dass die ausgewählten Gehalts- &amp; Brutto-Netto-Daten unwiderruflich entfernt werden.</span>
+        </label>
+
+        <div class="flex justify-end gap-2 pt-2 border-t border-zinc-800">
+          <button type="button" id="ps-clean-cancel" class="px-4 py-2 text-sm rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300">Abbrechen</button>
+          <button type="button" id="ps-clean-submit" disabled class="px-4 py-2 text-sm font-semibold rounded-xl bg-red-600 hover:bg-red-500 text-white transition disabled:opacity-40 disabled:cursor-not-allowed">
+            Endgültig löschen
+          </button>
+        </div>
+      </div>`;
+
+    document.body.appendChild(modal);
+
+    const close = () => modal.remove();
+    const chk = modal.querySelector('#ps-clean-confirm-chk');
+    const submitBtn = modal.querySelector('#ps-clean-submit');
+    chk.addEventListener('change', () => {
+      submitBtn.disabled = !chk.checked;
+    });
+    modal.querySelector('#ps-clean-close-x').addEventListener('click', close);
+    modal.querySelector('#ps-clean-cancel').addEventListener('click', close);
+
+    submitBtn.addEventListener('click', async () => {
+      if (!chk.checked) return;
+      const mode = modal.querySelector('input[name="ps-clean-mode"]:checked')?.value || 'imports_only';
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Lösche…';
+      try {
+        const res = await executePayslipCleanup({
+          mode,
+          reverseLinkedManual: mode === 'all',
+          preview
+        });
+        const revHint = res.reversed_docs > 0 ? `, ${res.reversed_docs} Verrechnungsbeleg${res.reversed_docs === 1 ? '' : 'e'} storniert` : '';
+        toast(`${res.deleted_payslips} Gehaltsabrechnung${res.deleted_payslips === 1 ? '' : 'en'} gelöscht${revHint}.`);
+        close();
+        await renderPayslipSection(listContainer);
+      } catch (err) {
+        toast(`Löschen fehlgeschlagen: ${err.message || err}`);
+        submitBtn.disabled = !chk.checked;
+        submitBtn.textContent = 'Endgültig löschen';
+      }
+    });
+  }
+
   async function handlePdfFile(file, listContainer) {
     const PS = window.FinPayslip;
     if (!PS) {
@@ -735,5 +948,5 @@ export function createPayslipView(ctx) {
     }
   }
 
-  return { renderPayslipSection, handlePdfFile };
+  return { renderPayslipSection, handlePdfFile, openCleanupModal, executePayslipCleanup };
 }

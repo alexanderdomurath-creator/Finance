@@ -694,6 +694,7 @@ export class DemoStorage {
       case 'fin_reverse_document': return this._rpcReverseDocument(params);
       case 'fin_reclassify_document': return this._rpcReclassifyDocument(params);
       case 'fin_period_preview': return this._rpcPeriodPreview(params);
+      case 'fin_delete_payslip_data': return this._rpcDeletePayslipData(params);
       default:
         return { data: null, error: { code: 'PGRST202', message: `DemoStorage: Unbekannte RPC ${fnName}` } };
     }
@@ -809,6 +810,51 @@ export class DemoStorage {
     orig.reversed_by_doc_id = revId;
     this.persist();
     return { data: revId, error: null };
+  }
+
+  _rpcDeletePayslipData(p = {}) {
+    const mode = String(p.p_mode || 'all').toLowerCase();
+    if (mode !== 'imports_only' && mode !== 'all') {
+      return { data: null, error: { message: `Ungültiger Löschmodus: ${mode}` } };
+    }
+    const reverseManual = mode === 'all' && Boolean(p.p_reverse_linked_manual);
+    const payslips = this.getTable('fin_payslips');
+    const docs = this.getTable('fin_documents');
+    const itemsTable = this.getTable('fin_document_items');
+    const linkedIds = new Set(
+      payslips.filter(ps => ps && ps.matched_document_id).map(ps => String(ps.matched_document_id))
+    );
+
+    let reversedDocs = 0;
+    if (reverseManual) {
+      const candidates = docs.filter(d => {
+        if (!d || d.source !== 'manual' || d.status !== 'open' || d.ember_receipt_id) return false;
+        const dItems = itemsTable.filter(it => String(it.document_id) === String(d.id));
+        if (dItems.length !== 2) return false;
+        const has1900 = dItems.some(it => String(it.account_id) === '1900' && Number(it.amount) > 0);
+        const has3000 = dItems.some(it => String(it.account_id) === '3000' && Number(it.amount) < 0);
+        if (!has1900 || !has3000) return false;
+        const byLink = linkedIds.has(String(d.id));
+        const byDesc = dItems.some(it => /^Gehaltsabrechnung\s/i.test(String(it.description || '')));
+        return byLink || byDesc;
+      });
+      for (const d of candidates) {
+        const res = this._rpcReverseDocument({ p_doc_id: d.id });
+        if (!res.error) reversedDocs += 1;
+      }
+    }
+
+    const deletedPayslips = payslips.length;
+    this.state.tables.fin_payslips = [];
+    this.persist();
+    return {
+      data: {
+        mode,
+        deleted_payslips: deletedPayslips,
+        reversed_docs: reversedDocs
+      },
+      error: null
+    };
   }
 
   _rpcReclassifyDocument(p) {

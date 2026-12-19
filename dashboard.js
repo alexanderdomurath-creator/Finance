@@ -1,5 +1,5 @@
 // dashboard.js – Dashboard & Reporting für Stash (liest nur, bucht nichts). Rechenlogik: report.js (window.FinReport).
-import { showDrilldown } from './drilldown.js?v=20261219-001';
+import { showDrilldown } from './drilldown.js?v=20261219-002';
 const R = window.FinReport;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
@@ -44,6 +44,12 @@ export class DashboardController {
     catch { this.coCompact = false; }
     this.accounts = [];
     this.loadedAt = null;
+    this._onPayslipsDeleted = (ev) => {
+      this.payslips = [];
+      if (Number(ev?.detail?.reversed_docs) > 0) this.docs = null;
+      if (this.el && this.el.isConnected && this.docs) this.render();
+    };
+    window.addEventListener('stash:payslips-deleted', this._onPayslipsDeleted);
   }
 
   async init(el, accounts) {
@@ -78,16 +84,20 @@ export class DashboardController {
   async load() {
     this.el.innerHTML = `<div class="${CARD} text-sm text-zinc-400">Lade Hauptbuch…</div>`;
     this.hasCo = true;
+    const hideSal = !!window.FinPrivacy?.isSalaryHidden();
     const [coRes, assetRes, psRes, docs] = await Promise.all([
       this.sb.from('fin_cost_objects').select('*').order('code'),
       this.sb.from('fin_assets').select('*'),
-      this.sb.from('fin_payslips').select('*').order('period', { ascending: false }),
+      hideSal
+        ? Promise.resolve({ data: [], error: null })
+        : this.sb.from('fin_payslips').select('*').order('period', { ascending: false }),
       this.loadDocs(true)
     ]);
     this.costObjects = coRes.error ? [] : (coRes.data || []);
     if (coRes.error) this.hasCo = false;
     this.realAssets = assetRes.error ? (window.FinAssets?.readAssetsFromStorage() || []) : (assetRes.data || []);
     this.payslips = psRes.error ? [] : (psRes.data || []);
+    this._payslipsSkippedWhileHidden = hideSal;
     this.docs = docs;
     this.loadedAt = new Date();
   }
@@ -156,6 +166,17 @@ export class DashboardController {
     this._curRange = range;
     const costElements = this.hasCo && this.costObjects.length ? R.costElementReport(docs, map, this.costObjects, range) : null;
     const hideSal = !!window.FinPrivacy?.isSalaryHidden();
+    if (!hideSal && this._payslipsSkippedWhileHidden && !this._reloadingPayslips) {
+      this._reloadingPayslips = true;
+      this.sb.from('fin_payslips').select('*').order('period', { ascending: false })
+        .then(res => {
+          this.payslips = res?.error ? [] : (res?.data || []);
+          this._payslipsSkippedWhileHidden = false;
+          this._reloadingPayslips = false;
+          if (this.el && this.el.isConnected && !window.FinPrivacy?.isSalaryHidden()) this.render();
+        })
+        .catch(() => { this._reloadingPayslips = false; });
+    }
     const mask = window.FinPrivacy?.MASK || '•••• €';
     const anchors = [
       ['sec:db', 'Deckungsbeitrag'],
@@ -291,7 +312,8 @@ export class DashboardController {
     this.el.querySelector('#dash-uncoded')?.addEventListener('click', () => this.drillUncoded(range));
     this.el.querySelector('#dash-reload').onclick = () => this.reload().catch(e => this.toast('Laden fehlgeschlagen: ' + (e.message || e)));
     this.el.querySelector('#dash-csv-matrix').onclick = () => {
-      const mx = R.monthMatrix(docs, map, range);
+      const expDocs = hideSal && window.FinPrivacy?.isSalaryDoc ? docs.filter(d => !window.FinPrivacy.isSalaryDoc(d)) : docs;
+      const mx = R.monthMatrix(expDocs, map, range);
       if (!mx.rows.length) return this.toast('Keine Buchungen im Zeitraum.');
       this.download(`stash-monatsbericht-${range.from}_${range.to}.csv`, R.monthMatrixCsv(mx));
     };
@@ -313,7 +335,10 @@ export class DashboardController {
     });
     this.bindCoFilters();
     this.bindChartTooltips();
-    this.el.querySelector('#dash-csv-docs').onclick = () => this.download(`stash-belege-${range.from}_${range.to}.csv`, R.documentsCsv(docs, map, range));
+    this.el.querySelector('#dash-csv-docs').onclick = () => {
+      const expDocs = hideSal && window.FinPrivacy?.isSalaryDoc ? docs.filter(d => !window.FinPrivacy.isSalaryDoc(d)) : docs;
+      this.download(`stash-belege-${range.from}_${range.to}.csv`, R.documentsCsv(expDocs, map, range));
+    };
   }
 
   openJournalWithFilters(journalFilters) {
