@@ -1,14 +1,14 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { confirmDialog } from './confirmDialog.js?v=20261219-005';
-import { makePicker } from './picker.js?v=20261219-005';
-import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch, rematchDetailResult } from './journalDetailMatcher.js?v=20261219-005';
-import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261219-005';
-import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261219-005';
-import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261219-005';
-import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl } from './journalSplitModal.js?v=20261219-005';
-import { openDepositModal } from './depositModal.js?v=20261219-005';
-import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261219-005';
-import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261219-005';
+import { confirmDialog } from './confirmDialog.js?v=20261219-006';
+import { makePicker } from './picker.js?v=20261219-006';
+import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch, rematchDetailResult } from './journalDetailMatcher.js?v=20261219-006';
+import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261219-006';
+import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261219-006';
+import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261219-006';
+import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl } from './journalSplitModal.js?v=20261219-006';
+import { openDepositModal } from './depositModal.js?v=20261219-006';
+import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261219-006';
+import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261219-006';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v2';
@@ -1242,7 +1242,7 @@ export class JournalController {
             </div>
           ` : ''}
         </div>` : ''}
-        <div class="${defs.length ? 'pt-2 border-t border-zinc-800' : ''}">
+        <div class="sm:hidden ${defs.length ? 'pt-2 border-t border-zinc-800' : ''}">
           <button id="vo-toggle-all-docs" type="button" class="w-full px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs text-zinc-200 transition text-left flex items-center justify-between">
             <span>${allExpanded ? 'Alle Belege einklappen' : 'Alle Belege ausklappen'}</span>
             <span class="text-[10px] text-zinc-400">${allExpanded ? '▴' : '▾'}</span>
@@ -1367,6 +1367,7 @@ export class JournalController {
     if (!defs.length) return '';
     const defMap = new Map(defs.map(d => [d.key, d]));
     const activeLevels = this.groupBy.filter(k => defMap.has(k));
+    if (!activeLevels.length) return '';
     const activeSet = new Set(activeLevels);
     const remainingDefs = defs.filter(d => !activeSet.has(d.key));
 
@@ -1524,11 +1525,13 @@ export class JournalController {
         <span class="text-zinc-600 shrink-0">·</span>
         <span class="font-semibold shrink-0 ${saldoCls}">= ${this.formatCompactEur(s.sum)} €</span>
       </div>
-      <div class="hidden sm:flex mb-2.5 px-3 py-2 rounded-lg bg-zinc-950/70 border border-zinc-800 flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs">
-        <span class="text-zinc-400 font-medium">Gesamtsumme <span class="text-zinc-500">(${s.activeCount} ${s.activeCount === 1 ? 'Beleg' : 'Belege'})</span></span>
-        <div class="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono tabular-nums">
+      <div class="hidden sm:flex mb-2 px-3 py-1.5 rounded-lg bg-zinc-950/70 border border-zinc-800 items-center justify-between gap-x-4 text-xs whitespace-nowrap">
+        <span class="text-zinc-400 font-medium shrink-0">Gesamtsumme <span class="text-zinc-500">(${s.activeCount} ${s.activeCount === 1 ? 'Beleg' : 'Belege'})</span></span>
+        <div class="flex items-center gap-x-3 font-mono tabular-nums shrink-0">
           <span class="text-zinc-400">Einnahmen <span class="text-emerald-400 font-medium">${this.formatSignedEur(s.inflow)}</span></span>
+          <span class="text-zinc-600">·</span>
           <span class="text-zinc-400">Ausgaben <span class="text-zinc-200 font-medium">${this.formatSignedEur(s.outflow)}</span></span>
+          <span class="text-zinc-600">·</span>
           <span class="text-zinc-300 font-semibold">Saldo <span class="${saldoCls}">${this.formatSignedEur(s.sum)}</span></span>
         </div>
       </div>
@@ -1837,12 +1840,11 @@ export class JournalController {
     const someVisibleSelected = selectableDocs.some(d => this.selectedDocIds.has(String(d.id)));
     const busy = this._bulkReversing || this._bulkAssigning;
 
-    const selectAll = this.container?.querySelector('#select-all-docs');
-    if (selectAll) {
+    this.container?.querySelectorAll('#select-all-docs, #select-all-docs-mobile').forEach(selectAll => {
       selectAll.checked = allVisibleSelected;
       selectAll.indeterminate = !allVisibleSelected && someVisibleSelected;
       selectAll.disabled = selectableDocs.length === 0 || busy;
-    }
+    });
 
     const bar = this.container?.querySelector('#bulk-action-bar');
     if (!bar) return;
@@ -2457,7 +2459,7 @@ export class JournalController {
                     <option value="all" ${this.loadLimit === 'all' ? 'selected' : ''}>Alle laden</option>
                   </select>
                 </div>
-                <div class="flex items-center gap-1 sm:hidden shrink-0">
+                <div class="flex items-center gap-1 shrink-0">
                   <div id="view-options-wrap" class="relative shrink-0">
                     <button id="btn-view-options" type="button" aria-label="Ansichtsoptionen" title="Gruppierung &amp; Ansicht"
                       class="relative p-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border ${this.groupBy.length || this.viewOptionsOpen ? 'border-emerald-500/60 text-emerald-300' : 'border-zinc-700 text-zinc-300'} transition inline-flex items-center justify-center">
@@ -2471,7 +2473,7 @@ export class JournalController {
                       ${this.renderViewOptionsPopover()}
                     </div>
                   </div>
-                  <div id="actions-menu-wrap" class="relative shrink-0">
+                  <div id="actions-menu-wrap" class="relative sm:hidden shrink-0">
                     <button id="btn-actions-menu" type="button" aria-label="Weitere Aktionen" class="px-2 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border ${this.actionsMenuOpen || this.mass.open || this.showRules || this.openItems ? 'border-emerald-500 text-emerald-300' : 'border-zinc-700 text-zinc-200'} text-xs font-bold leading-none transition">⋯</button>
                     <div id="actions-menu-popover" class="${this.actionsMenuOpen ? '' : 'hidden '}absolute right-0 top-full mt-1.5 w-56 z-40 bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl p-1 space-y-0.5">
                       <button type="button" data-action="undo" id="btn-undo-mobile" ${this._undoing || !this.undoStack.length ? 'disabled' : ''} class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs text-zinc-200 hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-between"><span>↩ Rückgängig</span><span class="undo-count text-zinc-400">${this.undoStack.length || ''}</span></button>
@@ -2546,21 +2548,25 @@ export class JournalController {
         <div id="bulk-action-bar"></div>
         <div id="journal-summary-bar">${this.renderSummaryBar()}</div>
 
-        <div class="flex items-center justify-between gap-2 sm:gap-4 px-2 pb-1.5 sm:pb-2 text-[11px] uppercase tracking-wide text-zinc-500 border-b border-zinc-800">
-          <div class="flex items-center gap-2 sm:gap-4 min-w-0">
+        <div class="flex items-center justify-between sm:justify-start gap-2 sm:gap-3 px-2 pb-1.5 sm:pb-2 text-[11px] uppercase tracking-wide text-zinc-500 border-b border-zinc-800">
+          <div class="flex items-center gap-2 shrink-0 sm:hidden">
             <label class="flex items-center gap-2 shrink-0 cursor-pointer" title="Alle sichtbaren Belege auswählen">
-              <input id="select-all-docs" type="checkbox" class="rounded border-zinc-600 bg-zinc-950 text-emerald-500 focus:ring-0 cursor-pointer">
-              <span class="sm:hidden">Alle</span>
+              <input type="checkbox" id="select-all-docs-mobile" class="rounded border-zinc-600 bg-zinc-950 text-emerald-500 focus:ring-0 cursor-pointer">
+              <span>Alle</span>
             </label>
-            <button id="btn-mobile-toggle-all" type="button" class="sm:hidden px-1.5 py-0.5 rounded bg-zinc-800/80 border border-zinc-700 text-[10px] text-zinc-300 normal-case tracking-normal whitespace-nowrap">Alle auf</button>
-            <span class="hidden sm:block w-[5.5rem] shrink-0">Datum</span>
-            <span class="hidden sm:block w-24 shrink-0">Konto</span>
-            <span class="hidden sm:block w-48 shrink-0">Geschäftspartner</span>
-            <span class="hidden sm:inline">Verwendungszweck</span>
+            <button id="btn-mobile-toggle-all" type="button" class="px-1.5 py-0.5 rounded bg-zinc-800/80 border border-zinc-700 text-[10px] text-zinc-300 normal-case tracking-normal whitespace-nowrap">Alle auf</button>
           </div>
-          <div class="flex items-center gap-3 shrink-0">
-            <span class="hidden sm:block w-56 text-right">Gegenkonto</span>
-            <span class="sm:w-24 sm:text-right shrink-0 pr-1">Betrag</span>
+          <label class="hidden sm:flex journal-check-col journal-header-check-col items-center cursor-pointer" title="Alle sichtbaren Belege auswählen">
+            <input id="select-all-docs" type="checkbox" class="rounded border-zinc-600 bg-zinc-950 text-emerald-500 focus:ring-0 cursor-pointer">
+          </label>
+          <span class="sm:hidden pr-1">Betrag</span>
+          <div class="journal-desktop-cols journal-desktop-header-cols flex-1 min-w-0">
+            <span>Datum</span>
+            <span>Konto</span>
+            <span>Geschäftspartner</span>
+            <span>Verwendungszweck</span>
+            <span class="text-right">Gegenkonto</span>
+            <span class="text-right pr-1">Betrag</span>
           </div>
         </div>
         <div id="doc-list" class="divide-y divide-zinc-800/80">
@@ -2702,7 +2708,7 @@ export class JournalController {
     this.bindViewOptionsPopover();
     this.bindRowClicks();
     this.updateMobileToggleAllLabel();
-    this.container.querySelector('#select-all-docs')?.addEventListener('change', (e) => {
+    this.container.querySelectorAll('#select-all-docs, #select-all-docs-mobile').forEach(el => el.addEventListener('change', (e) => {
       if (this._bulkReversing) return;
       this.lastSelectedDocId = null;
       const checked = e.target.checked;
@@ -2717,7 +2723,7 @@ export class JournalController {
         cb.closest('.doc-row')?.classList.toggle('bg-zinc-800/60', checked);
       });
       this.updateSelectionUi();
-    });
+    }));
     this.updateSelectionUi();
   }
 
@@ -3209,9 +3215,9 @@ export class JournalController {
       : '';
 
     return `
-      <div data-doc-id="${esc(doc.id)}" aria-expanded="${isMobileExpanded ? 'true' : 'false'}" class="doc-row journal-mobile-row py-2 sm:py-3 px-2 flex flex-col sm:flex-row sm:items-center gap-0 sm:gap-4 hover:bg-zinc-800/40 rounded-lg cursor-pointer transition ${groupBorderClass} ${isReversed ? 'opacity-50' : ''} ${isSelected ? 'bg-zinc-800/60' : ''}">
-        <div class="flex items-center gap-2 sm:gap-4 w-full min-w-0">
-          <label class="doc-select-wrap select-none flex items-center shrink-0 p-0.5 sm:p-0 ${isReversed ? 'cursor-not-allowed' : 'cursor-pointer'}" title="${isReversed ? 'Bereits storniert' : 'Beleg auswählen (Shift+Klick für Bereich)'}">
+      <div data-doc-id="${esc(doc.id)}" aria-expanded="${isMobileExpanded ? 'true' : 'false'}" class="doc-row journal-mobile-row py-2 sm:py-2.5 px-2 flex flex-col sm:flex-row sm:items-start gap-0 sm:gap-3 hover:bg-zinc-800/40 rounded-lg cursor-pointer transition ${groupBorderClass} ${isReversed ? 'opacity-50' : ''} ${isSelected ? 'bg-zinc-800/60' : ''}">
+        <div class="flex items-center sm:items-start gap-2 sm:gap-3 w-full min-w-0">
+          <label class="doc-select-wrap journal-check-col select-none flex items-center shrink-0 p-0.5 sm:p-0 ${isReversed ? 'cursor-not-allowed' : 'cursor-pointer'}" title="${isReversed ? 'Bereits storniert' : 'Beleg auswählen (Shift+Klick für Bereich)'}">
             <input type="checkbox" data-doc-id="${esc(doc.id)}" ${isReversed ? 'disabled' : ''} ${isSelected ? 'checked' : ''} class="doc-select rounded border-zinc-600 bg-zinc-950 text-emerald-500 focus:ring-0 ${isReversed ? 'opacity-30 cursor-not-allowed' : 'cursor-pointer'}">
           </label>
 
@@ -3235,32 +3241,30 @@ export class JournalController {
             </div>
           </div>
 
-          <div class="hidden sm:flex items-center justify-between gap-4 flex-1 min-w-0">
-            <div class="flex items-center gap-4 min-w-0 flex-1 overflow-hidden">
-              <div class="shrink-0 w-[5.5rem] flex flex-col leading-tight"${dateTitle}>
-                <span class="text-xs font-mono text-zinc-400">${esc(displayDate)}</span>
-                ${createdTime ? `<span class="text-[10px] font-mono text-zinc-500">${esc(createdTime)} Uhr</span>` : ''}
-              </div>
-              <span class="text-xs text-zinc-400 w-24 truncate shrink-0">${esc(bankShort)}</span>
-              <div class="w-48 shrink-0 min-w-0" title="${esc(creditor)}">${creditorHtml}</div>
-              <div class="min-w-0 flex-1 flex flex-col justify-center">
-                <div class="min-w-0 flex items-center gap-2">
-                  ${descPurpose ? `<div class="text-xs text-zinc-400 truncate" title="${esc(descTitle)}">${esc(descPurpose)}</div>` : ''}
-                  ${amznBtnDesktop}
-                  ${dbBtnDesktop}
-                  ${dmsBtnDesktop}
-                  ${verBadge}
-                  ${clearingStatusBadge}
-                  ${clearingChipHtml}
-                  ${isReversed ? `<span class="text-[10px] uppercase bg-red-950 text-red-400 px-1.5 py-0.5 rounded shrink-0">${esc(revBadgeText)}</span>` : ''}
-                </div>
-                ${docNote ? `<div class="text-xs text-sky-300/90 truncate mt-0.5" title="${esc(docNote)}"><span class="text-[10px] uppercase tracking-wide text-sky-400/80 mr-1">Notiz:</span>${esc(docNote)}</div>` : ''}
-              </div>
+          <div class="journal-desktop-cols flex-1 min-w-0">
+            <div class="flex flex-col leading-tight whitespace-nowrap"${dateTitle}>
+              <span class="text-xs font-mono text-zinc-400">${esc(displayDate)}</span>
+              ${createdTime ? `<span class="text-[10px] font-mono text-zinc-500">${esc(createdTime)} Uhr</span>` : ''}
             </div>
-            <div class="flex items-center gap-3 shrink-0">
-              <div class="w-56 flex flex-wrap gap-1 justify-end min-w-0" title="${esc(counterTooltip)}">${categoryBadges}</div>
-              <span class="font-mono text-sm font-semibold w-24 text-right tabular-nums ${amountColor}">${amountText}</span>
+            <span class="text-xs text-zinc-400 whitespace-normal break-words leading-snug min-w-0" title="${esc(this.getAccountName(bankItem.account_id))}">${esc(bankShort)}</span>
+            <div class="min-w-0" title="${esc(creditor)}">
+              <span class="block text-sm font-semibold leading-snug break-words ${creditor ? 'text-white' : 'text-amber-300'}">${esc(creditor || 'Geschäftspartner unbekannt')}</span>
             </div>
+            <div class="min-w-0 flex flex-col gap-1">
+              ${descPurpose ? `<div class="text-xs text-zinc-400 leading-snug break-words" title="${esc(descTitle)}">${esc(descPurpose)}</div>` : ''}
+              ${(amznBtnDesktop || dbBtnDesktop || dmsBtnDesktop || verBadge || clearingStatusBadge || clearingChipHtml || isReversed) ? `<div class="journal-desktop-badge-wrap">
+                ${amznBtnDesktop}
+                ${dbBtnDesktop}
+                ${dmsBtnDesktop}
+                ${verBadge}
+                ${clearingStatusBadge}
+                ${clearingChipHtml}
+                ${isReversed ? `<span class="text-[10px] uppercase bg-red-950 text-red-400 px-1.5 py-0.5 rounded shrink-0">${esc(revBadgeText)}</span>` : ''}
+              </div>` : ''}
+              ${docNote ? `<div class="text-xs text-sky-300/90 leading-snug break-words" title="${esc(docNote)}"><span class="text-[10px] uppercase tracking-wide text-sky-400/80 mr-1">Notiz:</span>${esc(docNote)}</div>` : ''}
+            </div>
+            <div class="flex flex-wrap gap-1 justify-end min-w-0" title="${esc(counterTooltip)}">${categoryBadges}</div>
+            <span class="font-mono text-sm font-semibold text-right tabular-nums whitespace-nowrap pr-1 ${amountColor}">${amountText}</span>
           </div>
         </div>
 
