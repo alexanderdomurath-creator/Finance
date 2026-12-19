@@ -330,6 +330,16 @@
     return true;
   }
 
+  function isValidIsoDate(val) {
+    const s = String(val || '').trim();
+    const m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return false;
+    const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+    if (mo < 1 || mo > 12 || d < 1 || d > 31) return false;
+    const dt = new Date(Date.UTC(y, mo - 1, d));
+    return dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d;
+  }
+
   function expandAccountIds(rootId, accounts) {
     const rootStr = String(rootId || '').trim();
     if (!rootStr) return new Set();
@@ -347,6 +357,35 @@
       }
     }
     return res;
+  }
+
+  /**
+   * Erweitert eine Liste von Kontonummern anhand des Kontenrahmens (parent_id)
+   * um ihre Unterkonten (nur für Read-/Filter-Abfragen, nie für Buchungen!).
+   */
+  function expandAccountIdList(ids, accounts, opts) {
+    const includeChildren = !opts || opts.includeChildren !== false;
+    const list = Array.isArray(ids) ? ids : (ids != null && String(ids).trim() ? [ids] : []);
+    const out = new Set();
+    const expanded = [];
+    for (const raw of list) {
+      const rootStr = String(raw || '').trim();
+      if (!rootStr) continue;
+      if (!includeChildren) {
+        out.add(rootStr);
+        continue;
+      }
+      const exp = expandAccountIds(rootStr, accounts);
+      const children = [];
+      for (const id of exp) {
+        out.add(id);
+        if (id !== rootStr) children.push(id);
+      }
+      if (children.length) {
+        expanded.push({ root: rootStr, children });
+      }
+    }
+    return { ids: [...out], expanded };
   }
 
   function normalizeAccountId(val) {
@@ -372,7 +411,10 @@
     const f = filters || {};
     const credQ = String(f.creditor || '').trim().toLowerCase();
     const purpQ = String(f.purpose || '').trim().toLowerCase();
+    const textQ = String(f.textQuery || '').trim().toLowerCase();
     const amtParsed = parseAmountFilter(f.amount);
+    const minAmt = (f.minAmount !== '' && f.minAmount != null && Number.isFinite(Number(f.minAmount))) ? Number(f.minAmount) : null;
+    const maxAmt = (f.maxAmount !== '' && f.maxAmount != null && Number.isFinite(Number(f.maxAmount))) ? Number(f.maxAmount) : null;
     const yearList = Array.isArray(f.year) ? f.year.map(String).filter(Boolean)
       : (String(f.year || '').trim() ? [String(f.year).trim()] : []);
     const yearSet = yearList.length ? new Set(yearList) : null;
@@ -397,7 +439,7 @@
         : Array.isArray(f.accountClassIds) ? new Set(f.accountClassIds.map(String))
         : null)
       : null;
-    if (!credQ && !purpQ && !amtParsed && !yearSet && !fromQ && !toQ && !accSet && !catSet && !clsSet) return docs;
+    if (!credQ && !purpQ && !textQ && !amtParsed && minAmt === null && maxAmt === null && !yearSet && !fromQ && !toQ && !accSet && !catSet && !clsSet) return docs;
 
     return docs.filter(doc => {
       const bankItem = findBankItem ? findBankItem(doc) : ((doc.fin_document_items || [])[0] || {});
@@ -422,10 +464,19 @@
         if (!hasCls) return false;
       }
       if (amtParsed && !matchesAmountFilter(doc, bankItem, amtParsed)) return false;
-      if (credQ || purpQ) {
+      if (minAmt !== null || maxAmt !== null) {
+        const absBank = Math.abs(Number(bankItem?.amount) || 0);
+        if (minAmt !== null && absBank < minAmt - 0.005) return false;
+        if (maxAmt !== null && absBank > maxAmt + 0.005) return false;
+      }
+      if (credQ || purpQ || textQ) {
         const info = extractCreditorAndPurpose(doc, bankItem);
         if (credQ && !info.creditor.toLowerCase().includes(credQ) && !info.descParty.toLowerCase().includes(credQ)) return false;
         if (purpQ && !info.purposes.some(p => p.toLowerCase().includes(purpQ))) return false;
+        if (textQ) {
+          const hay = [info.creditor, info.descParty, ...info.purposes].join(' ').toLowerCase();
+          if (!hay.includes(textQ)) return false;
+        }
       }
       return true;
     });
@@ -886,7 +937,7 @@
 
   const api = {
     PROFILES, parseNumber, parseDate, shiftDate, extractPurposeDate, effectiveDocDate, stripSensitive, detectProfile, parseRows, looksLikeTransfer, pairTransfers, pairDepotTransfers,
-    extractCreditorAndPurpose, parseAmountFilter, matchesAmountFilter, expandAccountIds, isClearing4990Doc, filterDocuments, filterDocumentsByCostObjects,
+    extractCreditorAndPurpose, parseAmountFilter, matchesAmountFilter, isValidIsoDate, expandAccountIds, expandAccountIdList, isClearing4990Doc, filterDocuments, filterDocumentsByCostObjects,
     GROUP_DEFS, buildDocumentGroups, summarizeDocuments,
     findDuplicateGroups, findImportDuplicates
   };

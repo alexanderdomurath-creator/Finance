@@ -1,22 +1,22 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
-import { LedgerService, diag } from './ledger.js?v=20261219-009';
-import { BankImporter, BANK_PROFILES } from './importer.js?v=20261219-009';
-import { JournalController } from './journalView.js?v=20261219-009';
-import { DashboardController } from './dashboard.js?v=20261219-009';
-import { StatementsController } from './statements.js?v=20261219-009';
-import { CostObjectController } from './costObjects.js?v=20261219-009';
-import { AssetsController } from './assetsView.js?v=20261219-009';
-import { CarbonController } from './carbonView.js?v=20261219-009';
-import { ChatController } from './chatView.js?v=20261219-009';
-import { loadUserProfile, clearProfileLocalCache, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile } from './profile.js?v=20261219-009';
-import { createImportView } from './importView.js?v=20261219-009';
-import { createInvoiceView } from './invoiceView.js?v=20261219-009';
-import { createAccountsView } from './accountsView.js?v=20261219-009';
-import { DemoStorage, isDemoMode, DEMO_FLAG_KEY, DEMO_STATE_KEY } from './demoStorage.js?v=20261219-009';
-import { confirmDialog } from './confirmDialog.js?v=20261219-009';
+import { LedgerService, diag } from './ledger.js?v=20261219-010';
+import { BankImporter, BANK_PROFILES } from './importer.js?v=20261219-010';
+import { JournalController } from './journalView.js?v=20261219-010';
+import { DashboardController } from './dashboard.js?v=20261219-010';
+import { StatementsController } from './statements.js?v=20261219-010';
+import { CostObjectController } from './costObjects.js?v=20261219-010';
+import { AssetsController } from './assetsView.js?v=20261219-010';
+import { CarbonController } from './carbonView.js?v=20261219-010';
+import { ChatController } from './chatView.js?v=20261219-010';
+import { loadUserProfile, clearProfileLocalCache, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile } from './profile.js?v=20261219-010';
+import { createImportView } from './importView.js?v=20261219-010';
+import { createInvoiceView } from './invoiceView.js?v=20261219-010';
+import { createAccountsView } from './accountsView.js?v=20261219-010';
+import { DemoStorage, isDemoMode, DEMO_FLAG_KEY, DEMO_STATE_KEY } from './demoStorage.js?v=20261219-010';
+import { confirmDialog } from './confirmDialog.js?v=20261219-010';
 
-const APP_VERSION = 'v20261219-009';
-const CACHE_VER = '20261219-009';
+const APP_VERSION = 'v20261219-010';
+const CACHE_VER = '20261219-010';
 
 const SUPABASE_URL = 'https://odaxtofsxgzptrmwmpge.supabase.co';           // gleiches Projekt wie Fuel & Flow
 const SUPABASE_ANON_KEY = 'sb_publishable_g6QltrJ_o277vLibdAx8AQ_XY74jXcq'; // publishable Key, Schutz liegt in RLS
@@ -193,7 +193,43 @@ function handleReportNavigate(tab, navOpts) {
 
 const dashboard = new DashboardController(sb, toast, handleReportNavigate);
 const statements = new StatementsController(sb, toast, handleReportNavigate);
-const chat = new ChatController(sb, toast, () => window.FinPrivacy.filterAccounts(accounts));
+const chat = new ChatController(
+  sb,
+  toast,
+  () => window.FinPrivacy.filterAccounts(accounts),
+  {
+    onApplyJournalFilter: async (patch, source) => {
+      if (currentTab !== 'tx') {
+        journal.pendingAiFilter = { patch, source };
+        currentTab = 'tx';
+        try { history.pushState({ tab: 'tx' }, '', '#tx'); } catch {}
+        updateTabStates();
+        updateBackToTop();
+        await renderTx();
+        window.scrollTo({ top: 0 });
+        return {
+          reset: Boolean(patch?.reset),
+          source: journal.filterSource,
+          matchedCount: journal.documents.length,
+          expandedAccounts: journal.aiFilterMeta?.expandedAccounts || [],
+          appliedFilters: {
+            account: journal.filters.account,
+            category: journal.filters.category,
+            costCenter: journal.filters.costCenter,
+            internalOrder: journal.filters.internalOrder,
+            dateFrom: journal.filters.dateFrom,
+            dateTo: journal.filters.dateTo,
+            minAmount: journal.filters.minAmount,
+            maxAmount: journal.filters.maxAmount,
+            textQuery: journal.filters.textQuery,
+            includeChildren: journal.filters.includeChildren
+          }
+        };
+      }
+      return journal.applyJournalFilter(patch, source);
+    }
+  }
+);
 
 let accounts = [];
 const VALID_TABS = new Set(['dash', 'import', 'invoices', 'tx', 'depot', 'assets', 'statements', 'co', 'co2', 'closing', 'accounts']);
@@ -1099,7 +1135,7 @@ async function renderClosing() {
   const root = $('tab-content');
   try {
     if (!closingWizard) {
-      const { ClosingWizardController } = await import('./closingWizard.js?v=20261219-009');
+      const { ClosingWizardController } = await import('./closingWizard.js?v=20261219-010');
       closingWizard = new ClosingWizardController(sb, { toast, esc, eur });
     }
     await closingWizard.init(root);

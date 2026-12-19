@@ -149,4 +149,81 @@ const chat = new ChatController(createMockSb(), () => {}, () => accounts);
   assert.equal(res.by_child_order.length, 2);
 }
 
+// 6. set_journal_filter: Sammelkonto-Expansion, Validierung & Reset
+{
+  const calls = [];
+  const filterAccounts = [
+    { id: '1010', name: 'DKB Giro', account_class: 'ASSET', parent_id: '1000' },
+    { id: '4500', name: 'Freizeit', account_class: 'EXPENSE', parent_id: null },
+    { id: '4510', name: 'Urlaub', account_class: 'EXPENSE', parent_id: '4500' },
+    { id: '4520', name: 'Reisekosten', account_class: 'EXPENSE', parent_id: '4500' },
+    { id: '4530', name: 'Gastronomie', account_class: 'EXPENSE', parent_id: '4500' }
+  ];
+  const chatFilter = new ChatController(
+    createMockSb(),
+    () => {},
+    () => filterAccounts,
+    {
+      onApplyJournalFilter: async (patch, source) => {
+        calls.push({ patch, source });
+        return { matchedCount: patch.reset ? 12 : 4, appliedFilters: patch };
+      }
+    }
+  );
+
+  // 6a. Sammelkonto 4500 mit includeChildren: true
+  const r1 = await chatFilter.runTool('set_journal_filter', {
+    accounts: ['4500'],
+    includeChildren: true
+  });
+  assert.equal(r1.ok, true);
+  assert.equal(r1.source, 'ai');
+  assert.equal(r1.matchedCount, 4);
+  assert.equal(r1.expandedAccounts.length, 1);
+  assert.equal(r1.expandedAccounts[0].root, '4500');
+  assert.deepEqual(r1.expandedAccounts[0].children, ['4510', '4520', '4530']);
+  assert.equal(calls.length, 1);
+
+  // 6b. Kombination Kostenstelle + Innenauftrag + Zeitraum
+  const r2 = await chatFilter.runTool('set_journal_filter', {
+    costCenter: '5000-REISEN',
+    internalOrder: '10002',
+    dateFrom: '2025-11-01',
+    dateTo: '2025-11-30'
+  });
+  assert.equal(r2.ok, true);
+  assert.equal(calls[1].patch.costCenter, '5000-REISEN');
+  assert.equal(calls[1].patch.internalOrder, '10002');
+  assert.equal(calls[1].source, 'ai');
+
+  // 6c. Ungültige Kontonummer wird sauber abgewiesen (kein State-Update!)
+  const rBadAcc = await chatFilter.runTool('set_journal_filter', { accounts: ['9999'] });
+  assert.ok(rBadAcc.error);
+  assert.deepEqual(rBadAcc.invalid_accounts, ['9999']);
+  assert.equal(calls.length, 2);
+
+  // 6d. Ungültiges ISO-Datum & umgedrehter Zeitraum werden abgewiesen
+  const rBadDate = await chatFilter.runTool('set_journal_filter', { dateFrom: '2025-02-31' });
+  assert.ok(rBadDate.error);
+  const rBadRange = await chatFilter.runTool('set_journal_filter', { dateFrom: '2025-12-01', dateTo: '2025-11-01' });
+  assert.ok(rBadRange.error);
+  const rBadAmt = await chatFilter.runTool('set_journal_filter', { minAmount: 100, maxAmount: 20 });
+  assert.ok(rBadAmt.error);
+  assert.equal(calls.length, 2);
+
+  // 6e. Unbekanntes Tool wird abgewiesen
+  const rUnknown = await chatFilter.runTool('delete_all_documents', {});
+  assert.ok(rUnknown.error);
+  assert.equal(calls.length, 2);
+
+  // 6f. Reset-Tool setzt Filter zurück
+  const rReset = await chatFilter.runTool('reset_journal_filters', {});
+  assert.equal(rReset.ok, true);
+  assert.equal(rReset.reset, true);
+  assert.equal(rReset.source, 'manual');
+  assert.equal(rReset.matchedCount, 12);
+  assert.equal(calls.length, 3);
+  assert.equal(calls[2].patch.reset, true);
+}
+
 console.log('chatView: alle Tests ok');

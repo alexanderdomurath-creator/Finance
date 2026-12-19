@@ -1,6 +1,6 @@
 // chatView.js – Schwebender Stash-Chat mit Live-Zugriff auf public.timeline_visits & Hauptbuch
-import { getAiConfig, AI_DEFAULTS } from './aiSuggest.js?v=20261219-009';
-import { saveTimelineSyncKeyToProfile } from './profile.js?v=20261219-009';
+import { getAiConfig, AI_DEFAULTS } from './aiSuggest.js?v=20261219-010';
+import { saveTimelineSyncKeyToProfile } from './profile.js?v=20261219-010';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -98,17 +98,125 @@ const TOOL_SPECS = [
         to_date: { type: 'string', description: 'Optionales Enddatum YYYY-MM-DD' }
       }
     }
+  },
+  {
+    name: 'set_journal_filter',
+    description: 'Setzt interaktiv Filter im Buchungsjournal und wechselt in die Journal-Ansicht. Nur aufrufen, wenn der Nutzer das Journal filtern, anzeigen oder einschränken möchte.',
+    parameters: {
+      type: 'object',
+      properties: {
+        accounts: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Liste von Sachkontonummern (z. B. ["4500"], ["1010", "4310"]). Sammelkonten werden bei includeChildren=true automatisch auf ihre Unterkonten erweitert.'
+        },
+        includeChildren: {
+          type: 'boolean',
+          description: 'Ob Sammelkonten auf alle zugehörigen Unterkonten erweitert werden sollen (Standard: true).'
+        },
+        costCenter: {
+          type: 'string',
+          description: 'Optionale Kostenstelle (Code, Name oder ID, z. B. "5000-REISEN" oder "Reisen").'
+        },
+        internalOrder: {
+          type: 'string',
+          description: 'Optionaler statistischer Innenauftrag (Nummer, Name oder ID, z. B. "10001" oder "Köln").'
+        },
+        dateFrom: {
+          type: 'string',
+          description: 'Optionales Startdatum im ISO-Format YYYY-MM-DD.'
+        },
+        dateTo: {
+          type: 'string',
+          description: 'Optionales Enddatum im ISO-Format YYYY-MM-DD.'
+        },
+        minAmount: {
+          type: 'number',
+          description: 'Optionaler Mindestbetrag (absolut in EUR).'
+        },
+        maxAmount: {
+          type: 'number',
+          description: 'Optionaler Höchstbetrag (absolut in EUR).'
+        },
+        textQuery: {
+          type: 'string',
+          description: 'Optionaler Freitext-Suchbegriff für Geschäftspartner, Verwendungszweck oder Notizen.'
+        },
+        reset: {
+          type: 'boolean',
+          description: 'Wenn true, werden alle Journal-Filter zurückgesetzt.'
+        }
+      }
+    }
+  },
+  {
+    name: 'reset_journal_filters',
+    description: 'Setzt alle aktiven Filter im Buchungsjournal zurück und zeigt wieder alle aktiven Belege.',
+    parameters: {
+      type: 'object',
+      properties: {}
+    }
   }
 ];
+
+const ALLOWED_TOOL_NAMES = new Set(TOOL_SPECS.map(t => t.name));
+
+function isValidIsoDateStrict(val) {
+  if (typeof window !== 'undefined' && window.FinParse?.isValidIsoDate) {
+    return window.FinParse.isValidIsoDate(val);
+  }
+  const s = String(val || '').trim();
+  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return false;
+  const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+  if (mo < 1 || mo > 12 || d < 1 || d > 31) return false;
+  const dt = new Date(Date.UTC(y, mo - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d;
+}
+
+function expandAccountsReadOnly(ids, accounts, includeChildren = true) {
+  if (typeof window !== 'undefined' && window.FinParse?.expandAccountIdList) {
+    return window.FinParse.expandAccountIdList(ids, accounts, { includeChildren });
+  }
+  const out = new Set();
+  const expanded = [];
+  for (const raw of ids) {
+    const rootStr = String(raw || '').trim();
+    if (!rootStr) continue;
+    if (!includeChildren) { out.add(rootStr); continue; }
+    const branch = new Set([rootStr]);
+    let added = true;
+    while (added) {
+      added = false;
+      for (const a of accounts || []) {
+        const id = String(a?.id || '');
+        const pid = a?.parent_id != null ? String(a.parent_id) : '';
+        if (id && pid && branch.has(pid) && !branch.has(id)) {
+          branch.add(id);
+          added = true;
+        }
+      }
+    }
+    const children = [];
+    for (const id of branch) {
+      out.add(id);
+      if (id !== rootStr) children.push(id);
+    }
+    if (children.length) expanded.push({ root: rootStr, children });
+  }
+  return { ids: [...out], expanded };
+}
 
 const MIC_ICON_SVG = `<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>`;
 const STOP_ICON_SVG = `<svg class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>`;
 
 export class ChatController {
-  constructor(sb, toast, getAccounts) {
+  constructor(sb, toast, getAccounts, opts = {}) {
     this.sb = sb;
     this.toast = toast;
     this.getAccounts = getAccounts;
+    this.onApplyJournalFilter = typeof opts?.onApplyJournalFilter === 'function' ? opts.onApplyJournalFilter : null;
+    this._turnFilterAction = null;
     this.visible = false;
     this.open = false;
     this.settingsOpen = false;
@@ -327,12 +435,32 @@ export class ChatController {
       return;
     }
 
-    box.innerHTML = this.messages.map(m => {
+    box.innerHTML = this.messages.map((m, idx) => {
       if (m.role === 'user') {
         return `<div class="flex justify-end"><div class="max-w-[85%] rounded-2xl rounded-br-sm px-3.5 py-2 bg-emerald-600/25 border border-emerald-500/30 text-zinc-100 leading-relaxed">${formatChatText(m.text)}</div></div>`;
       }
-      return `<div class="flex justify-start"><div class="max-w-[92%] rounded-2xl rounded-bl-sm px-3.5 py-2 bg-zinc-800/90 border border-zinc-700/60 text-zinc-200 leading-relaxed">${formatChatText(m.text)}</div></div>`;
+      const fa = m.filterAction;
+      const actionHtml = fa ? `
+        <div class="mt-2 pt-2 border-t border-zinc-700/60 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+          <span class="text-emerald-300 font-medium">${esc(fa.summary)}</span>
+          ${!fa.reset && this.onApplyJournalFilter
+            ? `<button type="button" data-chat-reset-filter="${idx}" class="px-2 py-0.5 rounded-full bg-zinc-900 hover:bg-zinc-950 border border-zinc-600 text-zinc-200 hover:text-white transition shrink-0">Zurücksetzen ✕</button>`
+            : ''}
+        </div>
+      ` : '';
+      return `<div class="flex justify-start"><div class="max-w-[92%] rounded-2xl rounded-bl-sm px-3.5 py-2 bg-zinc-800/90 border border-zinc-700/60 text-zinc-200 leading-relaxed">${formatChatText(m.text)}${actionHtml}</div></div>`;
     }).join('');
+    box.querySelectorAll('[data-chat-reset-filter]').forEach(btn => {
+      btn.onclick = async () => {
+        if (!this.onApplyJournalFilter) return;
+        try {
+          await this.onApplyJournalFilter({ reset: true }, 'manual');
+          this.toast('Journal-Filter zurückgesetzt.');
+        } catch (err) {
+          this.toast('Filter zurücksetzen fehlgeschlagen: ' + (err?.message || err));
+        }
+      };
+    });
     box.scrollTop = box.scrollHeight;
   }
 
@@ -631,8 +759,136 @@ export class ChatController {
     return (data?.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('');
   }
 
-  async runTool(name, args) {
+  validateAndNormalizeJournalFilter(args = {}) {
     const a = args && typeof args === 'object' ? args : {};
+    if (a.reset === true) {
+      return { ok: true, patch: { reset: true }, expandedAccounts: [], summaryParts: ['Filter zurückgesetzt'] };
+    }
+
+    const accounts = this.getAccounts() || [];
+    const validAccountMap = new Map(accounts.map(acc => [String(acc.id), acc]));
+    const includeChildren = a.includeChildren !== false;
+    const patch = { includeChildren };
+    const summaryParts = [];
+    let expandedAccounts = [];
+
+    if (a.accounts !== undefined && a.accounts !== null) {
+      const rawAccs = Array.isArray(a.accounts) ? a.accounts : [a.accounts];
+      const cleaned = rawAccs.map(x => String(x ?? '').trim()).filter(Boolean);
+      const invalid = cleaned.filter(id => validAccountMap.size > 0 && !validAccountMap.has(id));
+      if (invalid.length) {
+        return {
+          ok: false,
+          error: `Ungültige oder unbekannte Kontonummer(n): ${invalid.join(', ')}.`,
+          invalid_accounts: invalid
+        };
+      }
+      if (cleaned.length) {
+        const expRes = expandAccountsReadOnly(cleaned, accounts, includeChildren);
+        expandedAccounts = expRes.expanded;
+        patch.accounts = cleaned;
+        patch.expandedAccounts = expandedAccounts;
+        const expLabel = cleaned.map(id => {
+          const hit = expandedAccounts.find(e => e.root === id);
+          return hit ? `${id} (↳ ${hit.children.length})` : id;
+        }).join(', ');
+        summaryParts.push(`Konten: ${expLabel}`);
+      }
+    }
+
+    if (a.costCenter !== undefined && a.costCenter !== null && String(a.costCenter).trim() !== '') {
+      patch.costCenter = String(a.costCenter).trim();
+      summaryParts.push(`Kostenstelle: ${patch.costCenter}`);
+    }
+    if (a.internalOrder !== undefined && a.internalOrder !== null && String(a.internalOrder).trim() !== '') {
+      patch.internalOrder = String(a.internalOrder).trim();
+      summaryParts.push(`Innenauftrag: ${patch.internalOrder}`);
+    }
+
+    if (a.dateFrom !== undefined && a.dateFrom !== null && String(a.dateFrom).trim() !== '') {
+      const d = String(a.dateFrom).trim();
+      if (!isValidIsoDateStrict(d)) {
+        return { ok: false, error: `Ungültiges Startdatum dateFrom: „${d}“ (erwartet YYYY-MM-DD).` };
+      }
+      patch.dateFrom = d;
+    }
+    if (a.dateTo !== undefined && a.dateTo !== null && String(a.dateTo).trim() !== '') {
+      const d = String(a.dateTo).trim();
+      if (!isValidIsoDateStrict(d)) {
+        return { ok: false, error: `Ungültiges Enddatum dateTo: „${d}“ (erwartet YYYY-MM-DD).` };
+      }
+      patch.dateTo = d;
+    }
+    if (patch.dateFrom && patch.dateTo && patch.dateFrom > patch.dateTo) {
+      return { ok: false, error: `Ungültiger Zeitraum: dateFrom (${patch.dateFrom}) liegt nach dateTo (${patch.dateTo}).` };
+    }
+    if (patch.dateFrom || patch.dateTo) {
+      summaryParts.push(`Zeitraum: ${patch.dateFrom || '…'}–${patch.dateTo || '…'}`);
+    }
+
+    if (a.minAmount !== undefined && a.minAmount !== null && a.minAmount !== '') {
+      const n = Number(a.minAmount);
+      if (!Number.isFinite(n)) return { ok: false, error: `Ungültiger minAmount: „${a.minAmount}“.` };
+      patch.minAmount = n;
+    }
+    if (a.maxAmount !== undefined && a.maxAmount !== null && a.maxAmount !== '') {
+      const n = Number(a.maxAmount);
+      if (!Number.isFinite(n)) return { ok: false, error: `Ungültiger maxAmount: „${a.maxAmount}“.` };
+      patch.maxAmount = n;
+    }
+    if (patch.minAmount !== undefined && patch.maxAmount !== undefined && patch.minAmount > patch.maxAmount) {
+      return { ok: false, error: `Ungültiger Betragsbereich: minAmount (${patch.minAmount}) > maxAmount (${patch.maxAmount}).` };
+    }
+    if (patch.minAmount !== undefined || patch.maxAmount !== undefined) {
+      summaryParts.push(`Betrag: ${patch.minAmount ?? '0'}–${patch.maxAmount ?? '∞'} €`);
+    }
+
+    if (a.textQuery !== undefined && a.textQuery !== null && String(a.textQuery).trim() !== '') {
+      patch.textQuery = String(a.textQuery).trim();
+      summaryParts.push(`Suche: „${patch.textQuery}“`);
+    }
+
+    return { ok: true, patch, expandedAccounts, summaryParts };
+  }
+
+  async runTool(name, args) {
+    if (!ALLOWED_TOOL_NAMES.has(name)) {
+      return { error: `Unbekanntes Tool: ${name}` };
+    }
+    const a = args && typeof args === 'object' ? args : {};
+    if (name === 'reset_journal_filters') {
+      return await this.runTool('set_journal_filter', { reset: true });
+    }
+    if (name === 'set_journal_filter') {
+      this.setBusy(true, '🔎 Journal-Filter wird angewendet…');
+      const check = this.validateAndNormalizeJournalFilter(a);
+      if (!check.ok) {
+        return { error: check.error, ...(check.invalid_accounts ? { invalid_accounts: check.invalid_accounts } : {}) };
+      }
+      if (!this.onApplyJournalFilter) {
+        return { error: 'Journal-Filter-Schnittstelle ist derzeit nicht verfügbar.' };
+      }
+      const source = check.patch.reset ? 'manual' : 'ai';
+      const res = await this.onApplyJournalFilter(check.patch, source);
+      const matched = typeof res?.matchedCount === 'number' ? res.matchedCount : null;
+      const summary = check.patch.reset
+        ? 'Journal-Filter zurückgesetzt'
+        : `Filter gesetzt${check.summaryParts.length ? ': ' + check.summaryParts.join(' · ') : ''}${matched !== null ? ` (${matched} Treffer)` : ''}`;
+      this._turnFilterAction = {
+        reset: Boolean(check.patch.reset),
+        summary,
+        matchedCount: matched,
+        expandedAccounts: check.expandedAccounts
+      };
+      return {
+        ok: true,
+        reset: Boolean(check.patch.reset),
+        source,
+        matchedCount: matched,
+        expandedAccounts: check.expandedAccounts,
+        appliedFilters: res?.appliedFilters || check.patch
+      };
+    }
     if (name === 'timeline_by_date') {
       this.setBusy(true, '📍 Timeline-Datum wird abgefragt…');
       const key = window.FinTimeline.getTimelineSyncKey();
@@ -1045,8 +1301,10 @@ export class ChatController {
       '1. Google-Timeline-Standortdaten (`public.timeline_visits`) über `timeline_by_date` und `timeline_search_place` (mit `sync_key`).',
       '2. Das Stash-Hauptbuch über `ledger_search_documents` und `ledger_summary`.',
       '3. Kostenstellen, Innenaufträge & Profit Center (`fin_cost_objects`) über `ledger_list_cost_objects` und `ledger_cost_object_summary`.',
+      '4. Interaktive Journal-Filter über `set_journal_filter` (mit `accounts`, `includeChildren`, `costCenter`, `internalOrder`, `dateFrom`, `dateTo`, `minAmount`, `maxAmount`, `textQuery`, `reset`) und `reset_journal_filters`.',
       'Regeln:',
       '- Rufe bei Fragen nach Orten, Besuchen, Daten, Innenaufträgen oder Ausgaben immer zuerst die passenden Live-Tools auf und erfinde niemals Orte, Uhrzeiten oder Beträge.',
+      '- Wenn der Nutzer Buchungen im Journal filtern, anzeigen oder einschränken möchte (z. B. „Zeige mir alle Freizeit-Ausgaben“ oder „Filtere auf Köln im November“), rufe `set_journal_filter` auf (bei Sammelkonten wie 4500 mit `includeChildren: true`). Zum Zurücksetzen rufe `reset_journal_filters` auf.',
       '- Bei Fragen zu Reisen, Projekten, Events oder Innenaufträgen (z. B. „Wie viel hat mich … gekostet?“) zuerst mit `ledger_list_cost_objects` das passende Objekt suchen (inkl. abgeschlossener Objekte) und dann mit `ledger_cost_object_summary` (zunächst ohne `from_date`/`to_date`, damit auch vorab bezahlte Buchungen wie Zug/Hotel erfasst werden) die Gesamtkosten und Einzelpositionen abrufen.',
       '- Timeline-Einträge enthalten oft ein automatisch aufgelöstes Feld `address` (Straße/Ort). Nenne immer diese Adresse/den Ortsnamen statt roher Koordinaten (Koordinaten nur falls `address` leer ist).',
       '- Kombiniere bei Bedarf beide Quellen (z. B. erst Belegdatum per `ledger_search_documents` finden, dann `timeline_by_date` für dieses Datum abrufen).',
@@ -1065,6 +1323,7 @@ export class ChatController {
     }
 
     this.messages.push({ role: 'user', text });
+    this._turnFilterAction = null;
     this.renderMessages();
     this.setBusy(true, 'Denke nach…');
 
@@ -1072,10 +1331,13 @@ export class ChatController {
       const reply = cfg.provider === 'openai'
         ? await this.runOpenAiLoop(cfg)
         : await this.runGeminiLoop(cfg);
-      this.messages.push({ role: 'assistant', text: reply || '(Keine Antwort erhalten)' });
+      const msg = { role: 'assistant', text: reply || '(Keine Antwort erhalten)' };
+      if (this._turnFilterAction) msg.filterAction = this._turnFilterAction;
+      this.messages.push(msg);
     } catch (e) {
       this.messages.push({ role: 'assistant', text: `Fehler: ${e?.message || e}` });
     } finally {
+      this._turnFilterAction = null;
       this.setBusy(false, '');
       this.renderMessages();
     }

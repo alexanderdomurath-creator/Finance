@@ -1,14 +1,14 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { confirmDialog } from './confirmDialog.js?v=20261219-009';
-import { makePicker } from './picker.js?v=20261219-009';
-import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch, rematchDetailResult } from './journalDetailMatcher.js?v=20261219-009';
-import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261219-009';
-import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261219-009';
-import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261219-009';
-import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl } from './journalSplitModal.js?v=20261219-009';
-import { openDepositModal } from './depositModal.js?v=20261219-009';
-import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261219-009';
-import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261219-009';
+import { confirmDialog } from './confirmDialog.js?v=20261219-010';
+import { makePicker } from './picker.js?v=20261219-010';
+import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch, rematchDetailResult } from './journalDetailMatcher.js?v=20261219-010';
+import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261219-010';
+import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261219-010';
+import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261219-010';
+import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl } from './journalSplitModal.js?v=20261219-010';
+import { openDepositModal } from './depositModal.js?v=20261219-010';
+import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261219-010';
+import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261219-010';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v2';
@@ -49,6 +49,9 @@ export class JournalController {
     this.loadLimit = this.loadLoadLimit(); // '300' | '1000' | '3000' | 'all'
     this.renderLimit = RENDER_CHUNK_SIZE;
     this.filters = this.emptyFilters();
+    this.filterSource = 'manual'; // 'manual' | 'ai' | 'mixed'
+    this.aiFilterMeta = null;     // { expandedAccounts: [{ root, children }], includeChildren: boolean } | null
+    this.pendingAiFilter = null;  // { patch, source } falls Tab noch nicht initialisiert
     this.visibleFilters = this.loadVisibleFilters();
     this.filterConfigOpen = false;
     this.mobileFiltersOpen = false;
@@ -263,8 +266,10 @@ export class JournalController {
 
   emptyFilters() {
     return {
-      creditor: '', purpose: '', amount: '', dateFrom: '', dateTo: '',
+      creditor: '', purpose: '', amount: '', minAmount: '', maxAmount: '', textQuery: '',
+      dateFrom: '', dateTo: '',
       year: [], account: [], accountExclude: false, category: [], categoryExclude: false,
+      includeChildren: true,
       accountClass: [], costCenter: [], internalOrder: [], profitCenter: []
     };
   }
@@ -304,12 +309,17 @@ export class JournalController {
   activateClearingMode() {
     this.filterMode = 'unassigned';
     this.pendingFilters = null;
+    this.pendingAiFilter = null;
     this.openItems = null;
     this.filters = this.emptyFilters();
+    this.filterSource = 'manual';
+    this.aiFilterMeta = null;
   }
 
   applyExternalFilters(f = {}) {
     this.filters = this.emptyFilters();
+    this.filterSource = 'manual';
+    this.aiFilterMeta = null;
     const toArr = v => Array.isArray(v) ? v.map(String).filter(Boolean) : (v ? [String(v)] : []);
     if (f.dateFrom) { this.filters.dateFrom = f.dateFrom; this.visibleFilters.add('dateFrom'); }
     if (f.dateTo) { this.filters.dateTo = f.dateTo; this.visibleFilters.add('dateTo'); }
@@ -323,12 +333,336 @@ export class JournalController {
     this.filterMode = 'active';
   }
 
+  resolveCostObjectIds(input, type) {
+    const arr = Array.isArray(input) ? input : (input != null && String(input).trim() ? [input] : []);
+    const pool = (this.costObjects || []).filter(c => !type || c.type === type);
+    const out = new Set();
+    const unmatched = [];
+    for (const raw of arr) {
+      const s = String(raw || '').trim();
+      if (!s) continue;
+      if (s === 'none') { out.add('none'); continue; }
+      const low = s.toLowerCase();
+      const exact = pool.find(c => String(c.id) === s || String(c.code || '').toLowerCase() === low || String(c.name || '').toLowerCase() === low);
+      if (exact) { out.add(String(exact.id)); continue; }
+      const partial = pool.filter(c => [c.code, c.name].filter(Boolean).join(' ').toLowerCase().includes(low));
+      if (partial.length === 1) { out.add(String(partial[0].id)); continue; }
+      if (partial.length > 1) {
+        for (const p of partial) out.add(String(p.id));
+        continue;
+      }
+      unmatched.push(s);
+    }
+    return { ids: [...out], unmatched };
+  }
+
+  markManualFilterMutation() {
+    if (this.filterSource === 'ai') {
+      this.filterSource = 'mixed';
+    }
+    if (!this.hasActiveSearch() && this.filterSource !== 'manual') {
+      this.filterSource = 'manual';
+      this.aiFilterMeta = null;
+    }
+    this.updateAiFilterBanner();
+  }
+
+  /**
+   * Zentraler Handler zum Setzen/Zurücksetzen von Journal-Filtern (u. a. für KI-Tool-Calls).
+   * Quelle: 'manual' | 'ai' | 'mixed'.
+   */
+  applyJournalFilter(patch = {}, source = 'manual') {
+    const p = patch && typeof patch === 'object' ? patch : {};
+    if (p.reset) {
+      this.filters = this.emptyFilters();
+      this.filterSource = 'manual';
+      this.aiFilterMeta = null;
+      this.clearingGroupFilter = null;
+      this.refreshFilterUi();
+      this.applyFilters(true);
+      return {
+        reset: true,
+        source: this.filterSource,
+        matchedCount: this.documents.length,
+        totalCount: this.getVisibleRawDocuments().filter(d => this.filterMode === 'all' || !this.isDocReversed(d)).length,
+        expandedAccounts: []
+      };
+    }
+
+    const next = this.emptyFilters();
+    const includeChildren = p.includeChildren !== false;
+    next.includeChildren = includeChildren;
+
+    const requestedAccounts = Array.isArray(p.accounts)
+      ? p.accounts.map(String).map(s => s.trim()).filter(Boolean)
+      : (p.accounts ? [String(p.accounts).trim()].filter(Boolean) : []);
+    let expandedAccounts = [];
+
+    if (requestedAccounts.length) {
+      const expandRes = window.FinParse?.expandAccountIdList
+        ? window.FinParse.expandAccountIdList(requestedAccounts, this.accounts, { includeChildren })
+        : { ids: [...new Set(requestedAccounts)], expanded: [] };
+      expandedAccounts = expandRes.expanded || [];
+      const sumIds = this.getSummaryIds();
+      const payAccs = [];
+      const catAccs = [];
+      for (const id of expandRes.ids) {
+        if (this.isPaymentAccount(id)) payAccs.push(id);
+        else if (!sumIds.has(id) || !includeChildren) catAccs.push(id);
+      }
+      // Falls ein reines Zahlungs-Sammelkonto (z. B. 1000) ohne direkte Gegenkonten gewählt wurde,
+      // werden nur seine Zahlungs-Unterkonten in `account` gesetzt.
+      if (payAccs.length) {
+        next.account = [...new Set(payAccs)];
+        this.visibleFilters.add('account');
+      }
+      if (catAccs.length) {
+        next.category = [...new Set(catAccs)];
+        this.visibleFilters.add('category');
+      }
+      // Sonderfall: Sammelkonto ohne aufgelöste Kinder behalten (wenn includeChildren: false)
+      if (!payAccs.length && !catAccs.length) {
+        next.category = [...new Set(expandRes.ids)];
+        this.visibleFilters.add('category');
+      }
+    }
+
+    if (p.costCenter != null && String(Array.isArray(p.costCenter) ? p.costCenter.join('') : p.costCenter).trim()) {
+      const ccRes = this.resolveCostObjectIds(p.costCenter, 'COST_CENTER');
+      if (ccRes.ids.length) {
+        next.costCenter = ccRes.ids;
+        this.visibleFilters.add('costCenter');
+      }
+    }
+
+    if (p.internalOrder != null && String(Array.isArray(p.internalOrder) ? p.internalOrder.join('') : p.internalOrder).trim()) {
+      const ioRes = this.resolveCostObjectIds(p.internalOrder, 'INTERNAL_ORDER');
+      if (ioRes.ids.length) {
+        next.internalOrder = ioRes.ids;
+        this.visibleFilters.add('internalOrder');
+      }
+    }
+
+    const isIso = (v) => window.FinParse?.isValidIsoDate
+      ? window.FinParse.isValidIsoDate(v)
+      : /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
+
+    if (p.dateFrom && isIso(p.dateFrom)) {
+      next.dateFrom = String(p.dateFrom).trim();
+      this.visibleFilters.add('dateFrom');
+    }
+    if (p.dateTo && isIso(p.dateTo)) {
+      next.dateTo = String(p.dateTo).trim();
+      this.visibleFilters.add('dateTo');
+    }
+
+    if (p.minAmount !== undefined && p.minAmount !== null && p.minAmount !== '' && Number.isFinite(Number(p.minAmount))) {
+      next.minAmount = String(Number(p.minAmount));
+      this.visibleFilters.add('amount');
+    }
+    if (p.maxAmount !== undefined && p.maxAmount !== null && p.maxAmount !== '' && Number.isFinite(Number(p.maxAmount))) {
+      next.maxAmount = String(Number(p.maxAmount));
+      this.visibleFilters.add('amount');
+    }
+    // Spiegelung im lesbaren Betragsfeld für den Nutzer
+    if (next.minAmount !== '' && next.maxAmount !== '') next.amount = `${next.minAmount}-${next.maxAmount}`;
+    else if (next.minAmount !== '') next.amount = `>=${next.minAmount}`;
+    else if (next.maxAmount !== '') next.amount = `<=${next.maxAmount}`;
+
+    if (p.textQuery != null && String(p.textQuery).trim()) {
+      next.textQuery = String(p.textQuery).trim();
+    }
+
+    this.filters = next;
+    this.filterMode = 'active';
+    this.clearingGroupFilter = null;
+    this.filterSource = source === 'ai' ? 'ai' : 'manual';
+    this.aiFilterMeta = source === 'ai'
+      ? { requestedAccounts, expandedAccounts, includeChildren }
+      : null;
+
+    this.refreshFilterUi();
+    this.applyFilters(true);
+
+    if (this.hasActiveSearch() && this.hasMoreDocs) {
+      this.ensureAllDocumentsLoaded().catch(err => this.onNotify('Fehler beim Laden: ' + (err.message || err)));
+    }
+
+    return {
+      reset: false,
+      source: this.filterSource,
+      matchedCount: this.documents.length,
+      totalCount: this.getVisibleRawDocuments().filter(d => this.filterMode === 'all' || !this.isDocReversed(d)).length,
+      hasMoreDocs: Boolean(this.hasMoreDocs),
+      expandedAccounts,
+      appliedFilters: {
+        account: next.account,
+        category: next.category,
+        costCenter: next.costCenter,
+        internalOrder: next.internalOrder,
+        dateFrom: next.dateFrom,
+        dateTo: next.dateTo,
+        minAmount: next.minAmount,
+        maxAmount: next.maxAmount,
+        textQuery: next.textQuery,
+        includeChildren
+      }
+    };
+  }
+
+  refreshFilterUi() {
+    const bar = this.container?.querySelector('#journal-filter-bar');
+    if (bar) {
+      bar.innerHTML = this.renderFilterBar();
+      this.bindFilterBar();
+    }
+    this.updateAiFilterBanner();
+  }
+
+  removeFilterDimension(dim) {
+    if (!dim) return;
+    if (dim === 'account') { this.filters.account = []; this.filters.accountExclude = false; }
+    else if (dim === 'category') { this.filters.category = []; this.filters.categoryExclude = false; }
+    else if (dim === 'costCenter') { this.filters.costCenter = []; }
+    else if (dim === 'internalOrder') { this.filters.internalOrder = []; }
+    else if (dim === 'profitCenter') { this.filters.profitCenter = []; }
+    else if (dim === 'dateRange') { this.filters.dateFrom = ''; this.filters.dateTo = ''; }
+    else if (dim === 'amount') { this.filters.amount = ''; this.filters.minAmount = ''; this.filters.maxAmount = ''; }
+    else if (dim === 'textQuery') { this.filters.textQuery = ''; }
+    else if (dim === 'creditor') { this.filters.creditor = ''; }
+    else if (dim === 'purpose') { this.filters.purpose = ''; }
+    else if (dim === 'year') { this.filters.year = []; }
+    else if (dim === 'accountClass') { this.filters.accountClass = []; }
+    this.markManualFilterMutation();
+    this.refreshFilterUi();
+    this.applyFilters(true);
+  }
+
+  buildActiveFilterChips() {
+    const f = this.filters;
+    const chips = [];
+    const expMap = new Map((this.aiFilterMeta?.expandedAccounts || []).map(e => [e.root, e.children]));
+
+    if (f.account.length) {
+      const lbl = f.account.length <= 3
+        ? f.account.map(id => `${id} ${this.getAccountName(id)}`.trim()).join(', ')
+        : `${f.account.length} Zahlungskonten`;
+      chips.push({ dim: 'account', label: `${f.accountExclude ? 'Ohne Konto' : 'Konto'}: ${lbl}` });
+    }
+    if (f.category.length) {
+      const expSummary = [];
+      for (const [root, children] of expMap.entries()) {
+        if (children.length && children.some(c => f.category.includes(c))) {
+          expSummary.push(`${root} ${this.getAccountName(root)} (↳ ${children.length})`);
+        }
+      }
+      const lbl = expSummary.length
+        ? expSummary.join(', ')
+        : (f.category.length <= 3
+          ? f.category.map(id => `${id} ${this.getAccountName(id)}`.trim()).join(', ')
+          : `${f.category.length} Gegenkonten`);
+      chips.push({ dim: 'category', label: `${f.categoryExclude ? 'Ohne Gegenkonto' : 'Gegenkonto'}: ${lbl}` });
+    }
+    if (f.costCenter.length) {
+      const lbl = f.costCenter.map(id => id === 'none' ? 'Ohne Kostenstelle' : this.costObjectLabel(id)).join(', ');
+      chips.push({ dim: 'costCenter', label: `Kostenstelle: ${lbl}` });
+    }
+    if (f.internalOrder.length) {
+      const lbl = f.internalOrder.map(id => id === 'none' ? 'Ohne Innenauftrag' : this.costObjectLabel(id)).join(', ');
+      chips.push({ dim: 'internalOrder', label: `Innenauftrag: ${lbl}` });
+    }
+    if (f.profitCenter.length) {
+      const lbl = f.profitCenter.map(id => id === 'none' ? 'Ohne Profit Center' : this.costObjectLabel(id)).join(', ');
+      chips.push({ dim: 'profitCenter', label: `Profit Center: ${lbl}` });
+    }
+    if (f.dateFrom || f.dateTo) {
+      const lbl = f.dateFrom && f.dateTo ? `${f.dateFrom} bis ${f.dateTo}`
+        : f.dateFrom ? `ab ${f.dateFrom}`
+        : `bis ${f.dateTo}`;
+      chips.push({ dim: 'dateRange', label: `Zeitraum: ${lbl}` });
+    }
+    if (f.minAmount !== '' || f.maxAmount !== '' || f.amount.trim()) {
+      const lbl = f.minAmount !== '' && f.maxAmount !== '' ? `${f.minAmount}–${f.maxAmount} €`
+        : f.minAmount !== '' ? `≥ ${f.minAmount} €`
+        : f.maxAmount !== '' ? `≤ ${f.maxAmount} €`
+        : f.amount.trim();
+      chips.push({ dim: 'amount', label: `Betrag: ${lbl}` });
+    }
+    if (f.textQuery.trim()) {
+      chips.push({ dim: 'textQuery', label: `Suche: „${f.textQuery.trim()}“` });
+    }
+    if (f.creditor.trim()) {
+      chips.push({ dim: 'creditor', label: `Partner: „${f.creditor.trim()}“` });
+    }
+    if (f.purpose.trim()) {
+      chips.push({ dim: 'purpose', label: `Zweck: „${f.purpose.trim()}“` });
+    }
+    if (f.year.length) {
+      chips.push({ dim: 'year', label: `Jahr: ${f.year.join(', ')}` });
+    }
+    return chips;
+  }
+
+  renderAiFilterBanner() {
+    if (this.filterSource !== 'ai' && this.filterSource !== 'mixed') return '';
+    if (!this.hasActiveSearch()) return '';
+    const isMixed = this.filterSource === 'mixed';
+    const chips = this.buildActiveFilterChips();
+    const wrapCls = isMixed
+      ? 'mb-3 px-3 py-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-100'
+      : 'mb-3 px-3 py-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-100';
+    const badgeCls = isMixed
+      ? 'bg-amber-500/20 text-amber-200 border border-amber-400/40'
+      : 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/40';
+    const chipCls = isMixed
+      ? 'bg-zinc-900/80 border border-amber-500/30 text-amber-100'
+      : 'bg-zinc-900/80 border border-emerald-500/30 text-emerald-100';
+    const title = isMixed ? 'KI-Filter · manuell angepasst' : 'KI-Filter aktiv';
+    const countText = this.loadingAll
+      ? 'Lade alle Belege…'
+      : `${this.documents.length} Treffer${this.hasMoreDocs ? ' (Teilbestand)' : ''}`;
+
+    return `
+      <div class="${wrapCls} flex flex-wrap items-center gap-2 text-xs" role="status" aria-live="polite">
+        <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold shrink-0 ${badgeCls}">${esc(title)}</span>
+        <span class="text-zinc-300 font-medium shrink-0">${esc(countText)}</span>
+        <div class="flex flex-wrap items-center gap-1.5 flex-1 min-w-0">
+          ${chips.map(c => `
+            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] ${chipCls}">
+              <span>${esc(c.label)}</span>
+              <button type="button" data-ai-remove-dim="${esc(c.dim)}" aria-label="${esc(c.label)} entfernen" class="hover:text-white opacity-75 hover:opacity-100 leading-none">×</button>
+            </span>
+          `).join('')}
+        </div>
+        <button type="button" id="btn-ai-filter-reset" class="px-2.5 py-1 rounded-full bg-zinc-900 hover:bg-zinc-800 border border-zinc-600 text-zinc-100 text-[11px] font-semibold shrink-0 transition">
+          Filter zurücksetzen ✕
+        </button>
+      </div>
+    `;
+  }
+
+  updateAiFilterBanner() {
+    const el = this.container?.querySelector('#ai-filter-banner');
+    if (!el) return;
+    el.innerHTML = this.renderAiFilterBanner();
+    el.querySelector('#btn-ai-filter-reset')?.addEventListener('click', () => {
+      this.applyJournalFilter({ reset: true }, 'manual');
+    });
+    el.querySelectorAll('[data-ai-remove-dim]').forEach(btn => {
+      btn.addEventListener('click', () => this.removeFilterDimension(btn.dataset.aiRemoveDim));
+    });
+  }
+
   async init(containerEl) {
     this.container = containerEl;
     await this.loadAccounts();
     await this.loadCostObjects();
     await this.loadRules();
-    if (this.pendingFilters) {
+    if (this.pendingAiFilter) {
+      const req = this.pendingAiFilter;
+      this.pendingAiFilter = null;
+      this.applyJournalFilter(req.patch, req.source);
+    } else if (this.pendingFilters) {
       this.applyExternalFilters(this.pendingFilters);
       this.pendingFilters = null;
     }
@@ -664,6 +998,9 @@ export class JournalController {
     const has = v => Array.isArray(v) ? v.length > 0 : Boolean(v);
     return !!(
       f.creditor.trim() || f.purpose.trim() || f.amount.trim() ||
+      (f.minAmount !== '' && f.minAmount != null) ||
+      (f.maxAmount !== '' && f.maxAmount != null) ||
+      String(f.textQuery || '').trim() ||
       f.dateFrom || f.dateTo ||
       has(f.year) || has(f.account) || has(f.category) || has(f.accountClass) ||
       has(f.costCenter) || has(f.internalOrder) || has(f.profitCenter)
@@ -909,7 +1246,7 @@ export class JournalController {
       const catIds = Array.isArray(this.filters.category)
         ? this.filters.category
         : (this.filters.category ? [this.filters.category] : []);
-      if (catIds.length && window.FinParse.expandAccountIds) {
+      if (catIds.length && window.FinParse.expandAccountIds && this.filters.includeChildren !== false) {
         const merged = new Set();
         for (const id of catIds) {
           for (const exp of window.FinParse.expandAccountIds(id, this.accounts)) merged.add(exp);
@@ -1583,6 +1920,16 @@ export class JournalController {
           </div>
         `;
       }
+      if (this.hasActiveSearch()) {
+        return `
+          <div class="my-3 p-4 rounded-xl bg-zinc-950/70 border border-zinc-800 text-center space-y-2.5">
+            <p class="text-sm text-zinc-400">Keine Belege für die aktuellen Filter gefunden.</p>
+            <button type="button" id="btn-empty-filter-reset" class="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 text-zinc-100 text-xs font-medium transition">
+              Filter zurücksetzen
+            </button>
+          </div>
+        `;
+      }
       return '<p class="text-sm text-zinc-500 py-4">Keine Belege für diesen Filter vorhanden.</p>';
     }
     const tree = this.getGroupTree();
@@ -1650,6 +1997,7 @@ export class JournalController {
     this.updateUnassignedBadgeUi();
     const summaryEl = this.container?.querySelector('#journal-summary-bar');
     if (summaryEl) summaryEl.innerHTML = this.renderSummaryBar();
+    this.updateAiFilterBanner();
     const hasSearch = this.hasActiveSearch();
     const resetBtn = this.container?.querySelector('#btn-filter-reset');
     if (resetBtn) resetBtn.classList.toggle('hidden', !hasSearch);
@@ -1676,6 +2024,9 @@ export class JournalController {
   bindRowClicks() {
     this.container?.querySelector('#btn-expand-4990-scope')?.addEventListener('click', () => {
       this.ensureAllDocumentsLoaded().catch(err => this.onNotify('Fehler beim Laden: ' + (err.message || err)));
+    });
+    this.container?.querySelector('#btn-empty-filter-reset')?.addEventListener('click', () => {
+      this.applyJournalFilter({ reset: true }, 'manual');
     });
     this.container?.querySelector('#btn-load-more-rows')?.addEventListener('click', () => {
       this.renderLimit += RENDER_CHUNK_SIZE;
@@ -2537,6 +2888,7 @@ export class JournalController {
           <input id="pp-file" type="file" accept=".csv,.json,text/csv,application/json" class="hidden">
         </div>
         <div id="journal-filter-bar">${this.renderFilterBar()}</div>
+        <div id="ai-filter-banner">${this.renderAiFilterBanner()}</div>
         <div id="journal-group-bar" class="hidden sm:block">${this.renderGroupBar()}</div>
         <div id="journal-progress" class="hidden mb-3 p-2.5 rounded-lg border border-zinc-800 bg-zinc-950/70 space-y-1">
           <div class="flex justify-between text-[11px] text-zinc-400">
@@ -2709,6 +3061,7 @@ export class JournalController {
     });
 
     this.bindFilterBar();
+    this.updateAiFilterBanner();
     this.bindGroupBar();
     this.bindViewOptionsPopover();
     this.bindRowClicks();
@@ -2734,6 +3087,7 @@ export class JournalController {
 
   bindFilterBar() {
     const onSearchChange = () => {
+      this.markManualFilterMutation();
       this.applyFilters(true);
       if (this.hasActiveSearch() && this.hasMoreDocs) {
         this.ensureAllDocumentsLoaded().catch(err => this.onNotify('Fehler beim Laden: ' + (err.message || err)));
@@ -2742,6 +3096,10 @@ export class JournalController {
     const bindSearch = (id, key, evt = 'input') => {
       this.container.querySelector(id)?.addEventListener(evt, (e) => {
         this.filters[key] = e.target.value;
+        if (key === 'amount') {
+          this.filters.minAmount = '';
+          this.filters.maxAmount = '';
+        }
         onSearchChange();
       });
     };
@@ -2802,9 +3160,7 @@ export class JournalController {
     });
 
     const resetFilters = () => {
-      this.filters = this.emptyFilters();
-      refreshFilterBar();
-      this.applyFilters(true);
+      this.applyJournalFilter({ reset: true }, 'manual');
     };
     this.container.querySelector('#btn-filter-reset')?.addEventListener('click', resetFilters);
     this.container.querySelector('#btn-filter-reset-mobile')?.addEventListener('click', resetFilters);

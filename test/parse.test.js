@@ -438,5 +438,42 @@ const P = require('../parse.js');
     fin_document_items: [{ account_id: '1010', amount: -5 }, { account_id: '4990', amount: 5 }]
   }), false, 'Beleg mit reversed_by_doc_id wird trotz status=open ausgeschlossen');
 
+  // --- KI-Filter-Helfer: isValidIsoDate, expandAccountIdList, minAmount/maxAmount/textQuery ---
+  assert.strictEqual(P.isValidIsoDate('2026-12-19'), true);
+  assert.strictEqual(P.isValidIsoDate('2026-02-28'), true);
+  assert.strictEqual(P.isValidIsoDate('2026-02-31'), false);
+  assert.strictEqual(P.isValidIsoDate('2026-13-01'), false);
+  assert.strictEqual(P.isValidIsoDate('19.12.2026'), false);
+  assert.strictEqual(P.isValidIsoDate(''), false);
+
+  const testAccs = [
+    { id: '4500', name: 'Freizeit', parent_id: null },
+    { id: '4510', name: 'Urlaub', parent_id: '4500' },
+    { id: '4520', name: 'Reisekosten', parent_id: '4500' },
+    { id: '4521', name: 'Bahn', parent_id: '4520' },
+    { id: '4310', name: 'Miete', parent_id: '4300' }
+  ];
+  const expOn = P.expandAccountIdList(['4500', '4520', '4310'], testAccs, { includeChildren: true });
+  assert.deepStrictEqual(expOn.ids, ['4500', '4510', '4520', '4521', '4310']);
+  assert.deepStrictEqual(expOn.expanded[0].root, '4500');
+  assert.deepStrictEqual(expOn.expanded[0].children, ['4510', '4520', '4521']);
+  const expOff = P.expandAccountIdList(['4500', '4500'], testAccs, { includeChildren: false });
+  assert.deepStrictEqual(expOff.ids, ['4500']);
+  assert.deepStrictEqual(expOff.expanded, []);
+
+  const rangeDocs = [
+    { id: 'r1', posting_date: '2026-10-01', fin_merchants: { name: 'Kino Cinemaxx' }, fin_document_items: [{ id: 'ri1', account_id: '1010', amount: -25, description: 'Tickets' }] },
+    { id: 'r2', posting_date: '2026-10-02', fin_merchants: { name: 'Hotel Adlon' }, fin_document_items: [{ id: 'ri2', account_id: '1010', amount: -180, description: '2 Nächte' }] },
+    { id: 'r3', posting_date: '2026-10-03', fin_merchants: { name: 'Bäcker' }, fin_document_items: [{ id: 'ri3', account_id: '1010', amount: -4.5, description: 'Brötchen' }] }
+  ];
+  assert.deepStrictEqual(
+    P.filterDocuments(rangeDocs, { minAmount: 10, maxAmount: 100 }, d => d.fin_document_items[0]).map(d => d.id),
+    ['r1']
+  );
+  assert.deepStrictEqual(
+    P.filterDocuments(rangeDocs, { textQuery: 'adlon' }, d => d.fin_document_items[0]).map(d => d.id),
+    ['r2']
+  );
+
   console.log('alle Tests ok');
 })().catch(e => { console.error(e); process.exit(1); });
