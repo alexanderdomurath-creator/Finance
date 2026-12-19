@@ -1,14 +1,14 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { confirmDialog } from './confirmDialog.js?v=20261219-003';
-import { makePicker } from './picker.js?v=20261219-003';
-import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch } from './journalDetailMatcher.js?v=20261219-003';
-import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261219-003';
-import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261219-003';
-import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261219-003';
-import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl } from './journalSplitModal.js?v=20261219-003';
-import { openDepositModal } from './depositModal.js?v=20261219-003';
-import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261219-003';
-import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261219-003';
+import { confirmDialog } from './confirmDialog.js?v=20261219-004';
+import { makePicker } from './picker.js?v=20261219-004';
+import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch } from './journalDetailMatcher.js?v=20261219-004';
+import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261219-004';
+import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261219-004';
+import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261219-004';
+import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl } from './journalSplitModal.js?v=20261219-004';
+import { openDepositModal } from './depositModal.js?v=20261219-004';
+import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261219-004';
+import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261219-004';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v2';
@@ -53,6 +53,8 @@ export class JournalController {
     this.filterConfigOpen = false;
     this.mobileFiltersOpen = false;
     this.actionsMenuOpen = false;
+    this.viewOptionsOpen = false;
+    this.expandedMobileDocs = new Set();
     this.groupBy = this.loadGroupBy();
     this.recentIoIds = this.loadRecentIoIds();
     this.collapsedGroups = new Set();
@@ -127,6 +129,10 @@ export class JournalController {
         if (this.actionsMenuOpen && !e.target.closest('#actions-menu-wrap')) {
           this.actionsMenuOpen = false;
           this.container?.querySelector('#actions-menu-popover')?.classList.add('hidden');
+        }
+        if (this.viewOptionsOpen && !e.target.closest('#view-options-wrap')) {
+          this.viewOptionsOpen = false;
+          this.container?.querySelector('#view-options-popover')?.classList.add('hidden');
         }
       });
     }
@@ -1193,6 +1199,169 @@ export class JournalController {
     return this.hasMoreDocs ? `Letzte ${this.documents.length} Belege` : `${this.documents.length} Belege`;
   }
 
+  renderViewOptionsPopover() {
+    const defs = this.availableGroupDefs();
+    const defMap = new Map(defs.map(d => [d.key, d]));
+    const activeLevels = this.groupBy.filter(k => defMap.has(k));
+    const activeSet = new Set(activeLevels);
+    const remainingDefs = defs.filter(d => !activeSet.has(d.key));
+    const visibleIds = this.documents.slice(0, this.renderLimit).map(d => String(d.id));
+    const allExpanded = visibleIds.length > 0 && visibleIds.every(id => this.expandedMobileDocs.has(id));
+
+    const pillsHtml = activeLevels.map((key, idx) => {
+      const def = defMap.get(key);
+      return `
+        <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-[11px] text-emerald-200">
+          <span class="text-[10px] text-emerald-400 font-mono">${idx + 1}.</span>
+          <span class="font-medium">${esc(def.label)}</span>
+          <button type="button" data-idx="${idx}" title="Ebene entfernen" aria-label="${esc(def.label)} entfernen" class="vo-group-remove-btn ml-0.5 text-zinc-400 hover:text-red-300 leading-none">×</button>
+        </span>
+      `;
+    }).join('');
+
+    return `
+      <div class="px-2.5 py-2 border-b border-zinc-800 flex items-center justify-between">
+        <span class="text-xs font-semibold text-zinc-200">Ansichtsoptionen</span>
+        ${activeLevels.length ? `<button id="vo-groups-clear" type="button" class="text-[11px] text-emerald-400 hover:text-emerald-300">Reset</button>` : ''}
+      </div>
+      <div class="p-2.5 space-y-2.5">
+        ${defs.length ? `
+        <div class="space-y-1.5">
+          <label for="vo-group-select" class="block text-[11px] uppercase tracking-wide text-zinc-400 font-medium">Gruppierung</label>
+          ${activeLevels.length ? `<div class="flex flex-wrap gap-1">${pillsHtml}</div>` : ''}
+          ${remainingDefs.length ? `
+            <select id="vo-group-select" aria-label="Gruppierung wählen" class="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-2 py-1.5 text-xs text-zinc-200 focus:outline-none focus:border-emerald-500">
+              <option value="">${activeLevels.length ? '+ Ebene hinzufügen…' : 'Keine (flache Liste)'}</option>
+              ${remainingDefs.map(d => `<option value="${esc(d.key)}">${esc(d.label)}</option>`).join('')}
+            </select>
+          ` : ''}
+          ${activeLevels.length ? `
+            <div class="flex items-center gap-1.5 pt-0.5">
+              <button id="vo-groups-expand-all" type="button" class="flex-1 px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-[11px] text-zinc-300 transition">Gruppen auf</button>
+              <button id="vo-groups-collapse-all" type="button" class="flex-1 px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-[11px] text-zinc-300 transition">Gruppen zu</button>
+            </div>
+          ` : ''}
+        </div>` : ''}
+        <div class="${defs.length ? 'pt-2 border-t border-zinc-800' : ''}">
+          <button id="vo-toggle-all-docs" type="button" class="w-full px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs text-zinc-200 transition text-left flex items-center justify-between">
+            <span>${allExpanded ? 'Alle Belege einklappen' : 'Alle Belege ausklappen'}</span>
+            <span class="text-[10px] text-zinc-400">${allExpanded ? '▴' : '▾'}</span>
+          </button>
+        </div>
+      </div>
+    `;
+  }
+
+  refreshGroupBars() {
+    const bar = this.container?.querySelector('#journal-group-bar');
+    if (bar) {
+      bar.innerHTML = this.renderGroupBar();
+      this.bindGroupBar();
+    }
+    const voPop = this.container?.querySelector('#view-options-popover');
+    if (voPop) {
+      voPop.innerHTML = this.renderViewOptionsPopover();
+      this.bindViewOptionsPopover();
+    }
+    const dot = this.container?.querySelector('#btn-view-options .journal-gear-dot');
+    const gearBtn = this.container?.querySelector('#btn-view-options');
+    const hasGrp = this.groupBy.length > 0;
+    if (gearBtn) {
+      gearBtn.classList.toggle('border-emerald-500/60', hasGrp || this.viewOptionsOpen);
+      gearBtn.classList.toggle('text-emerald-300', hasGrp || this.viewOptionsOpen);
+      gearBtn.classList.toggle('border-zinc-700', !hasGrp && !this.viewOptionsOpen);
+      gearBtn.classList.toggle('text-zinc-300', !hasGrp && !this.viewOptionsOpen);
+    }
+    if (hasGrp && !dot && gearBtn) {
+      gearBtn.insertAdjacentHTML('beforeend', '<span class="journal-gear-dot" aria-hidden="true"></span>');
+    } else if (!hasGrp && dot) {
+      dot.remove();
+    }
+  }
+
+  bindViewOptionsPopover() {
+    const pop = this.container?.querySelector('#view-options-popover');
+    if (!pop) return;
+    pop.querySelector('#vo-group-select')?.addEventListener('change', (e) => {
+      const key = e.target.value;
+      if (!key) return;
+      if (!this.groupBy.includes(key)) {
+        this.groupBy = [...this.groupBy, key];
+        this.collapsedGroups.clear();
+        this.saveGroupBy();
+      }
+      this.refreshGroupBars();
+      this.renderRowsOnly();
+    });
+    pop.querySelectorAll('.vo-group-remove-btn').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const idx = Number(btn.dataset.idx);
+        this.groupBy = this.groupBy.filter((_, i) => i !== idx);
+        this.collapsedGroups.clear();
+        this.saveGroupBy();
+        this.refreshGroupBars();
+        this.renderRowsOnly();
+      });
+    });
+    pop.querySelector('#vo-groups-expand-all')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.collapsedGroups.clear();
+      this.renderRowsOnly();
+    });
+    pop.querySelector('#vo-groups-collapse-all')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const tree = this.getGroupTree();
+      if (tree) {
+        const walk = (nodes) => {
+          for (const n of nodes) {
+            this.collapsedGroups.add(n.path);
+            if (n.children) walk(n.children);
+          }
+        };
+        walk(tree);
+      }
+      this.renderRowsOnly();
+    });
+    pop.querySelector('#vo-groups-clear')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.groupBy = [];
+      this.collapsedGroups.clear();
+      this.saveGroupBy();
+      this.refreshGroupBars();
+      this.renderRowsOnly();
+    });
+    pop.querySelector('#vo-toggle-all-docs')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.toggleAllMobileDocs();
+      this.viewOptionsOpen = false;
+      pop.classList.add('hidden');
+      this.refreshGroupBars();
+    });
+  }
+
+  toggleAllMobileDocs() {
+    const visibleIds = this.documents.slice(0, this.renderLimit).map(d => String(d.id));
+    if (!visibleIds.length) return;
+    const allExpanded = visibleIds.every(id => this.expandedMobileDocs.has(id));
+    if (allExpanded) {
+      visibleIds.forEach(id => this.expandedMobileDocs.delete(id));
+    } else {
+      visibleIds.forEach(id => this.expandedMobileDocs.add(id));
+    }
+    this.renderRowsOnly();
+    this.updateMobileToggleAllLabel();
+  }
+
+  updateMobileToggleAllLabel() {
+    const btn = this.container?.querySelector('#btn-mobile-toggle-all');
+    if (!btn) return;
+    const visibleIds = this.documents.slice(0, this.renderLimit).map(d => String(d.id));
+    const allExpanded = visibleIds.length > 0 && visibleIds.every(id => this.expandedMobileDocs.has(id));
+    btn.textContent = allExpanded ? 'Alle zu' : 'Alle auf';
+    btn.title = allExpanded ? 'Alle Belege einklappen' : 'Alle Belege ausklappen';
+  }
+
   renderGroupBar() {
     const defs = this.availableGroupDefs();
     if (!defs.length) return '';
@@ -1239,11 +1408,7 @@ export class JournalController {
 
   bindGroupBar() {
     const refreshGroupView = () => {
-      const bar = this.container?.querySelector('#journal-group-bar');
-      if (bar) {
-        bar.innerHTML = this.renderGroupBar();
-        this.bindGroupBar();
-      }
+      this.refreshGroupBars();
       this.renderRowsOnly();
     };
 
@@ -1315,6 +1480,18 @@ export class JournalController {
     return `${n >= 0 ? '+' : '-'}${Math.abs(n).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
   }
 
+  formatCompactEur(val) {
+    const n = Math.round((Number(val) || 0) * 100) / 100 || 0;
+    const sign = n >= 0 ? '+' : '-';
+    const abs = Math.abs(n);
+    if (abs >= 1000) {
+      const k = (abs / 1000).toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+      return `${sign}${k}k`;
+    }
+    const decimals = abs >= 100 ? 0 : 2;
+    return `${sign}${abs.toLocaleString('de-DE', { minimumFractionDigits: decimals, maximumFractionDigits: decimals })}`;
+  }
+
   computeSummary(docs) {
     if (window.FinParse?.summarizeDocuments) {
       return window.FinParse.summarizeDocuments(docs, (d) => this.findBankItem(d));
@@ -1336,8 +1513,18 @@ export class JournalController {
     if (!this.documents.length) return grpBanner;
     const s = this.computeSummary(this.documents);
     const saldoCls = s.sum >= 0 ? 'text-emerald-400' : 'text-rose-400';
+    const exactHint = `Gesamtsumme (${s.activeCount} ${s.activeCount === 1 ? 'Beleg' : 'Belege'}): Einnahmen ${this.formatSignedEur(s.inflow)} · Ausgaben ${this.formatSignedEur(s.outflow)} · Saldo ${this.formatSignedEur(s.sum)}`;
     return `${grpBanner}
-      <div class="mb-2.5 px-3 py-2 rounded-lg bg-zinc-950/70 border border-zinc-800 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs">
+      <div id="journal-summary-mobile" role="button" tabindex="0" title="${esc(exactHint)}"
+        data-summary-hint="${esc(exactHint)}"
+        class="sm:hidden mb-1.5 px-2.5 py-1.5 rounded-lg bg-zinc-950/70 border border-zinc-800 journal-summary-compact flex items-center justify-between gap-1.5 text-[11px] font-mono tabular-nums whitespace-nowrap cursor-pointer">
+        <span class="text-zinc-400 shrink-0">∑ ${s.activeCount}</span>
+        <span class="text-zinc-600 shrink-0">·</span>
+        <span class="shrink-0"><span class="text-emerald-400 font-medium">${this.formatCompactEur(s.inflow)}</span> <span class="text-zinc-500">/</span> <span class="text-zinc-300 font-medium">${this.formatCompactEur(s.outflow)}</span></span>
+        <span class="text-zinc-600 shrink-0">·</span>
+        <span class="font-semibold shrink-0 ${saldoCls}">= ${this.formatCompactEur(s.sum)} €</span>
+      </div>
+      <div class="hidden sm:flex mb-2.5 px-3 py-2 rounded-lg bg-zinc-950/70 border border-zinc-800 flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs">
         <span class="text-zinc-400 font-medium">Gesamtsumme <span class="text-zinc-500">(${s.activeCount} ${s.activeCount === 1 ? 'Beleg' : 'Belege'})</span></span>
         <div class="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono tabular-nums">
           <span class="text-zinc-400">Einnahmen <span class="text-emerald-400 font-medium">${this.formatSignedEur(s.inflow)}</span></span>
@@ -1473,6 +1660,7 @@ export class JournalController {
     const listEl = this.container?.querySelector('#doc-list');
     if (!listEl) return;
     listEl.innerHTML = this.renderDocListHtml();
+    this.updateMobileToggleAllLabel();
     this.bindRowClicks();
     this.updateSelectionUi();
   }
@@ -1529,6 +1717,10 @@ export class JournalController {
         }
       });
     });
+    this.container?.querySelector('#journal-summary-mobile')?.addEventListener('click', (e) => {
+      const hint = e.currentTarget?.dataset?.summaryHint;
+      if (hint) this.onNotify(hint);
+    });
     this.container?.querySelectorAll('.doc-row').forEach(row => {
       row.addEventListener('click', (e) => {
         if (e.target.closest('.doc-select-wrap')) return;
@@ -1572,8 +1764,30 @@ export class JournalController {
           if (dmsDoc?.dms_ref) openDmsPreviewModal(dmsDoc.dms_ref, { sb: this.sb, title: dmsDoc.fin_merchants?.name || dmsDoc.dms_ref.fileName });
           return;
         }
+        const openModalBtn = e.target.closest('.doc-mobile-open-btn');
+        if (openModalBtn) {
+          e.stopPropagation();
+          const targetDoc = this.documents.find(d => String(d.id) === row.dataset.docId);
+          if (targetDoc && targetDoc.status !== 'reversed') this.openModal(targetDoc);
+          return;
+        }
         const doc = this.documents.find(d => String(d.id) === row.dataset.docId);
-        if (doc && doc.status !== 'reversed') this.openModal(doc);
+        if (!doc) return;
+        const isMobile = typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(max-width: 639px)').matches;
+        if (isMobile) {
+          const idStr = String(doc.id);
+          const nextOpen = !this.expandedMobileDocs.has(idStr);
+          if (nextOpen) this.expandedMobileDocs.add(idStr);
+          else this.expandedMobileDocs.delete(idStr);
+          const detailEl = row.querySelector('.doc-mobile-detail');
+          const chevEl = row.querySelector('.doc-mobile-chevron');
+          if (detailEl) detailEl.classList.toggle('hidden', !nextOpen);
+          if (chevEl) chevEl.classList.toggle('is-open', nextOpen);
+          row.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
+          this.updateMobileToggleAllLabel();
+          return;
+        }
+        if (doc.status !== 'reversed') this.openModal(doc);
       });
     });
     this.container?.querySelectorAll('.doc-select-wrap').forEach(wrap => {
@@ -2228,38 +2442,53 @@ export class JournalController {
     const toolActive = `${toolBtn} bg-zinc-800 border-emerald-500/60 text-emerald-300`;
 
     this.container.innerHTML = `
-      ${this.returnTo ? `<div class="mb-3"><button type="button" id="btn-journal-return" class="inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-zinc-800 transition-colors">← Zurück zu ${esc(this.returnTo.label)}</button></div>` : ''}
-      <div class="bg-zinc-900/90 border border-zinc-800 rounded-xl p-3 sm:p-5">
-        <div class="mb-2.5 sm:mb-3">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-              <div class="flex items-center justify-between gap-2 w-full sm:w-auto">
-                <div class="flex items-center gap-2 min-w-0">
+      ${this.returnTo ? `<div class="mb-2 sm:mb-3"><button type="button" id="btn-journal-return" class="inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-zinc-800 transition-colors">← Zurück zu ${esc(this.returnTo.label)}</button></div>` : ''}
+      <div class="bg-zinc-900/90 border border-zinc-800 rounded-xl p-2 sm:p-5">
+        <div class="mb-1.5 sm:mb-3">
+          <div class="flex flex-wrap items-center justify-between gap-1.5 sm:gap-2">
+            <div class="flex flex-wrap items-center gap-1.5 sm:gap-2 w-full sm:w-auto">
+              <div class="flex items-center justify-between gap-1.5 w-full sm:w-auto">
+                <div class="flex items-center gap-1.5 sm:gap-2 min-w-0">
                   <span id="doc-count" class="text-xs sm:text-sm text-zinc-300 font-medium truncate">${this.countLabel()}</span>
-                  <select id="doc-load-limit" aria-label="Anzahl zu ladender Belege" class="py-1.5 bg-zinc-950 border border-zinc-800 rounded-lg px-2 text-xs text-zinc-300 focus:outline-none focus:border-emerald-500 shrink-0">
+                  <select id="doc-load-limit" aria-label="Anzahl zu ladender Belege" class="py-1 sm:py-1.5 bg-zinc-950 border border-zinc-800 rounded-lg px-2 text-xs text-zinc-300 focus:outline-none focus:border-emerald-500 shrink-0">
                     <option value="300" ${this.loadLimit === '300' ? 'selected' : ''}>Letzte 300</option>
                     <option value="1000" ${this.loadLimit === '1000' ? 'selected' : ''}>Letzte 1.000</option>
                     <option value="3000" ${this.loadLimit === '3000' ? 'selected' : ''}>Letzte 3.000</option>
                     <option value="all" ${this.loadLimit === 'all' ? 'selected' : ''}>Alle laden</option>
                   </select>
                 </div>
-                <div id="actions-menu-wrap" class="relative sm:hidden shrink-0">
-                  <button id="btn-actions-menu" type="button" aria-label="Weitere Aktionen" class="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border ${this.actionsMenuOpen || this.mass.open || this.showRules || this.openItems ? 'border-emerald-500 text-emerald-300' : 'border-zinc-700 text-zinc-200'} text-xs font-bold leading-none transition">⋯</button>
-                  <div id="actions-menu-popover" class="${this.actionsMenuOpen ? '' : 'hidden '}absolute right-0 top-full mt-1.5 w-56 z-40 bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl p-1 space-y-0.5">
-                    <button type="button" data-action="undo" id="btn-undo-mobile" ${this._undoing || !this.undoStack.length ? 'disabled' : ''} class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs text-zinc-200 hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-between"><span>↩ Rückgängig</span><span class="undo-count text-zinc-400">${this.undoStack.length || ''}</span></button>
-                    <button type="button" data-action="open-items" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs text-zinc-200 hover:bg-zinc-800">Offene Posten</button>
-                    <button type="button" data-action="paypal" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs text-zinc-200 hover:bg-zinc-800">PayPal / Amazon / DB / Myprotein</button>
-                    <button type="button" data-action="deposit" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs text-zinc-200 hover:bg-zinc-800">Pfand-Foto</button>
-                    <button type="button" data-action="mass" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs ${this.mass.open ? 'bg-zinc-800 text-emerald-300' : 'text-zinc-200 hover:bg-zinc-800'}">Massenzuordnung</button>
-                    ${this.hasRules ? `<button type="button" data-action="rules" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs ${this.showRules ? 'bg-zinc-800 text-emerald-300' : 'text-zinc-200 hover:bg-zinc-800'} flex items-center justify-between"><span>Regeln</span><span class="text-zinc-400">${this.rules.length}</span></button>` : ''}
-                    <button type="button" data-action="dedupe" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs ${this.dedupe ? 'bg-zinc-800 text-amber-300' : 'text-zinc-200 hover:bg-zinc-800'}">Dubletten prüfen</button>
-                    <button type="button" data-action="import-coverage" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs text-zinc-300 hover:bg-zinc-800 flex items-center justify-between"><span>Import-Vollständigkeit</span><span aria-hidden="true" class="text-zinc-500">↗</span></button>
-                    <button type="button" data-action="reconcile" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs text-emerald-400 hover:bg-zinc-800 font-medium">Umbuchungen abgleichen</button>
+                <div class="flex items-center gap-1 sm:hidden shrink-0">
+                  <div id="view-options-wrap" class="relative shrink-0">
+                    <button id="btn-view-options" type="button" aria-label="Ansichtsoptionen" title="Gruppierung &amp; Ansicht"
+                      class="relative p-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border ${this.groupBy.length || this.viewOptionsOpen ? 'border-emerald-500/60 text-emerald-300' : 'border-zinc-700 text-zinc-300'} transition inline-flex items-center justify-center">
+                      <svg class="w-4 h-4" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <circle cx="10" cy="10" r="2.75"/>
+                        <path d="M16.2 12.1a1.3 1.3 0 0 0 .26 1.43l.05.05a1.58 1.58 0 1 1-2.23 2.23l-.05-.05a1.3 1.3 0 0 0-1.43-.26 1.3 1.3 0 0 0-.79 1.19v.14a1.58 1.58 0 1 1-3.16 0v-.07a1.3 1.3 0 0 0-.85-1.19 1.3 1.3 0 0 0-1.43.26l-.05.05a1.58 1.58 0 1 1-2.23-2.23l.05-.05a1.3 1.3 0 0 0 .26-1.43 1.3 1.3 0 0 0-1.19-.79h-.14a1.58 1.58 0 1 1 0-3.16h.07a1.3 1.3 0 0 0 1.19-.85 1.3 1.3 0 0 0-.26-1.43l-.05-.05a1.58 1.58 0 1 1 2.23-2.23l.05.05a1.3 1.3 0 0 0 1.43.26h.06a1.3 1.3 0 0 0 .79-1.19v-.14a1.58 1.58 0 1 1 3.16 0v.07a1.3 1.3 0 0 0 .79 1.19 1.3 1.3 0 0 0 1.43-.26l.05-.05a1.58 1.58 0 1 1 2.23 2.23l-.05.05a1.3 1.3 0 0 0-.26 1.43v.06a1.3 1.3 0 0 0 1.19.79h.14a1.58 1.58 0 1 1 0 3.16h-.07a1.3 1.3 0 0 0-1.19.79z"/>
+                      </svg>
+                      ${this.groupBy.length ? '<span class="journal-gear-dot" aria-hidden="true"></span>' : ''}
+                    </button>
+                    <div id="view-options-popover" class="${this.viewOptionsOpen ? '' : 'hidden '}absolute right-0 top-full mt-1.5 w-60 z-40 bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl overflow-hidden">
+                      ${this.renderViewOptionsPopover()}
+                    </div>
+                  </div>
+                  <div id="actions-menu-wrap" class="relative shrink-0">
+                    <button id="btn-actions-menu" type="button" aria-label="Weitere Aktionen" class="px-2 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border ${this.actionsMenuOpen || this.mass.open || this.showRules || this.openItems ? 'border-emerald-500 text-emerald-300' : 'border-zinc-700 text-zinc-200'} text-xs font-bold leading-none transition">⋯</button>
+                    <div id="actions-menu-popover" class="${this.actionsMenuOpen ? '' : 'hidden '}absolute right-0 top-full mt-1.5 w-56 z-40 bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl p-1 space-y-0.5">
+                      <button type="button" data-action="undo" id="btn-undo-mobile" ${this._undoing || !this.undoStack.length ? 'disabled' : ''} class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs text-zinc-200 hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-between"><span>↩ Rückgängig</span><span class="undo-count text-zinc-400">${this.undoStack.length || ''}</span></button>
+                      <button type="button" data-action="open-items" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs text-zinc-200 hover:bg-zinc-800">Offene Posten</button>
+                      <button type="button" data-action="paypal" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs text-zinc-200 hover:bg-zinc-800">PayPal / Amazon / DB / Myprotein</button>
+                      <button type="button" data-action="deposit" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs text-zinc-200 hover:bg-zinc-800">Pfand-Foto</button>
+                      <button type="button" data-action="mass" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs ${this.mass.open ? 'bg-zinc-800 text-emerald-300' : 'text-zinc-200 hover:bg-zinc-800'}">Massenzuordnung</button>
+                      ${this.hasRules ? `<button type="button" data-action="rules" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs ${this.showRules ? 'bg-zinc-800 text-emerald-300' : 'text-zinc-200 hover:bg-zinc-800'} flex items-center justify-between"><span>Regeln</span><span class="text-zinc-400">${this.rules.length}</span></button>` : ''}
+                      <button type="button" data-action="dedupe" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs ${this.dedupe ? 'bg-zinc-800 text-amber-300' : 'text-zinc-200 hover:bg-zinc-800'}">Dubletten prüfen</button>
+                      <button type="button" data-action="import-coverage" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs text-zinc-300 hover:bg-zinc-800 flex items-center justify-between"><span>Import-Vollständigkeit</span><span aria-hidden="true" class="text-zinc-500">↗</span></button>
+                      <button type="button" data-action="reconcile" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs text-emerald-400 hover:bg-zinc-800 font-medium">Umbuchungen abgleichen</button>
+                    </div>
                   </div>
                 </div>
               </div>
               <div class="flex items-center justify-between gap-1.5 w-full sm:w-auto">
-                <div class="flex bg-zinc-950 p-1 rounded-lg border border-zinc-800 text-xs items-center">
+                <div class="flex bg-zinc-950 p-0.5 sm:p-1 rounded-lg border border-zinc-800 text-xs items-center">
                   <button data-filter="active" class="filter-btn px-2 sm:px-2.5 py-1 rounded whitespace-nowrap transition-colors ${this.filterMode === 'active' ? 'stash-brand-grad font-semibold' : 'text-zinc-400 hover:text-zinc-200'}">Aktiv</button>
                   <button data-filter="unassigned" title="${esc(clearingUi.title)}" class="filter-btn px-2 sm:px-2.5 py-1 rounded whitespace-nowrap transition-colors ${this.filterMode === 'unassigned' ? 'stash-brand-grad font-semibold' : 'text-zinc-400 hover:text-zinc-200'}">
                     <span class="sm:hidden">${clearingUi.mobile}</span><span class="hidden sm:inline">${clearingUi.desktop}</span>
@@ -2268,7 +2497,7 @@ export class JournalController {
                     <span class="sm:hidden">Alle</span><span class="hidden sm:inline">Inkl. Stornos</span>
                   </button>
                 </div>
-                <button id="btn-mobile-filters" type="button" class="sm:hidden flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-800/90 hover:bg-zinc-700 border ${activeFilterCount > 0 || this.mobileFiltersOpen ? 'border-emerald-500/60 text-emerald-300' : 'border-zinc-700 text-zinc-300'} text-xs font-medium shrink-0 transition">
+                <button id="btn-mobile-filters" type="button" class="sm:hidden flex items-center gap-1 px-2 py-1 rounded-lg bg-zinc-800/90 hover:bg-zinc-700 border ${activeFilterCount > 0 || this.mobileFiltersOpen ? 'border-emerald-500/60 text-emerald-300' : 'border-zinc-700 text-zinc-300'} text-xs font-medium shrink-0 transition">
                   <span>Filter${activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}</span>
                   <span class="text-[10px] text-zinc-400">${this.mobileFiltersOpen ? '▲' : '▼'}</span>
                 </button>
@@ -2301,7 +2530,7 @@ export class JournalController {
           <input id="pp-file" type="file" accept=".csv,.json,text/csv,application/json" class="hidden">
         </div>
         <div id="journal-filter-bar">${this.renderFilterBar()}</div>
-        <div id="journal-group-bar">${this.renderGroupBar()}</div>
+        <div id="journal-group-bar" class="hidden sm:block">${this.renderGroupBar()}</div>
         <div id="journal-progress" class="hidden mb-3 p-2.5 rounded-lg border border-zinc-800 bg-zinc-950/70 space-y-1">
           <div class="flex justify-between text-[11px] text-zinc-400">
             <span id="journal-progress-label">Wird verarbeitet…</span>
@@ -2317,12 +2546,13 @@ export class JournalController {
         <div id="bulk-action-bar"></div>
         <div id="journal-summary-bar">${this.renderSummaryBar()}</div>
 
-        <div class="flex items-center justify-between gap-2 sm:gap-4 px-2 pb-2 text-[11px] uppercase tracking-wide text-zinc-500 border-b border-zinc-800">
+        <div class="flex items-center justify-between gap-2 sm:gap-4 px-2 pb-1.5 sm:pb-2 text-[11px] uppercase tracking-wide text-zinc-500 border-b border-zinc-800">
           <div class="flex items-center gap-2 sm:gap-4 min-w-0">
             <label class="flex items-center gap-2 shrink-0 cursor-pointer" title="Alle sichtbaren Belege auswählen">
               <input id="select-all-docs" type="checkbox" class="rounded border-zinc-600 bg-zinc-950 text-emerald-500 focus:ring-0 cursor-pointer">
               <span class="sm:hidden">Alle</span>
             </label>
+            <button id="btn-mobile-toggle-all" type="button" class="sm:hidden px-1.5 py-0.5 rounded bg-zinc-800/80 border border-zinc-700 text-[10px] text-zinc-300 normal-case tracking-normal whitespace-nowrap">Alle auf</button>
             <span class="hidden sm:block w-[5.5rem] shrink-0">Datum</span>
             <span class="hidden sm:block w-24 shrink-0">Konto</span>
             <span class="hidden sm:block w-48 shrink-0">Geschäftspartner</span>
@@ -2358,10 +2588,23 @@ export class JournalController {
       const f = ppFile.files[0];
       if (f) this.loadPaypalFile(f).catch(e => this.onNotify('Detail-Abgleich fehlgeschlagen: ' + (e.message || e)));
     });
+    this.container.querySelector('#btn-view-options')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.actionsMenuOpen = false;
+      this.container.querySelector('#actions-menu-popover')?.classList.add('hidden');
+      this.viewOptionsOpen = !this.viewOptionsOpen;
+      this.container.querySelector('#view-options-popover')?.classList.toggle('hidden', !this.viewOptionsOpen);
+      this.refreshGroupBars();
+    });
     this.container.querySelector('#btn-actions-menu')?.addEventListener('click', (e) => {
       e.stopPropagation();
+      this.viewOptionsOpen = false;
+      this.container.querySelector('#view-options-popover')?.classList.add('hidden');
       this.actionsMenuOpen = !this.actionsMenuOpen;
       this.container.querySelector('#actions-menu-popover')?.classList.toggle('hidden', !this.actionsMenuOpen);
+    });
+    this.container.querySelector('#btn-mobile-toggle-all')?.addEventListener('click', () => {
+      this.toggleAllMobileDocs();
     });
     this.container.querySelectorAll('.journal-action-btn').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -2411,7 +2654,9 @@ export class JournalController {
 
     this.bindFilterBar();
     this.bindGroupBar();
+    this.bindViewOptionsPopover();
     this.bindRowClicks();
+    this.updateMobileToggleAllLabel();
     this.container.querySelector('#select-all-docs')?.addEventListener('change', (e) => {
       if (this._bulkReversing) return;
       this.lastSelectedDocId = null;
@@ -2888,35 +3133,101 @@ export class JournalController {
         && this.isExpenseAccount(ci.account_id)
         && !ci.cost_object_id;
       return `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] leading-tight border ${badgeStyle}">
-        ${esc(this.getAccountName(ci.account_id))}${counterItems.length > 1 ? ` (${isSalary ? mask : `${Math.abs(Number(ci.amount)).toFixed(2)} €`})` : ''}
+        ${esc(this.getAccountName(ci.account_id))}${counterItems.length > 1 ? ` (${isSalary ? mask : `${Math.abs(Number(ci.amount)).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`})` : ''}
       </span>${co ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] leading-tight border bg-sky-500/10 text-sky-300 border-sky-500/30">${esc(co)}</span>` : (coOpen ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] leading-tight border bg-amber-500/15 text-amber-300 border-amber-500/30">Kontierung offen</span>` : '')}`;
     }).join('');
 
-    return `
-      <div data-doc-id="${esc(doc.id)}" class="doc-row py-2.5 sm:py-3 px-2 flex items-start sm:items-center gap-2.5 sm:gap-4 hover:bg-zinc-800/40 rounded-lg cursor-pointer transition ${groupBorderClass} ${isReversed ? 'opacity-50' : ''} ${isSelected ? 'bg-zinc-800/60' : ''}">
-        <label class="doc-select-wrap select-none flex items-center shrink-0 pt-0.5 sm:pt-0 ${isReversed ? 'cursor-not-allowed' : 'cursor-pointer'}" title="${isReversed ? 'Bereits storniert' : 'Beleg auswählen (Shift+Klick für Bereich)'}">
-          <input type="checkbox" data-doc-id="${esc(doc.id)}" ${isReversed ? 'disabled' : ''} ${isSelected ? 'checked' : ''} class="doc-select rounded border-zinc-600 bg-zinc-950 text-emerald-500 focus:ring-0 ${isReversed ? 'opacity-30 cursor-not-allowed' : 'cursor-pointer'}">
-        </label>
+    const isMobileExpanded = this.expandedMobileDocs.has(docIdStr);
+    const displayDate = this.getDisplayDate(doc, bankItem);
+    const shortDate = /^\d{4}-\d{2}-\d{2}$/.test(displayDate) ? displayDate.slice(5) : displayDate;
+    const createdTime = this.formatCreatedTime(doc);
+    const createdFull = this.formatCreatedTooltip(doc);
+    const dateTipParts = [];
+    if (displayDate && doc.posting_date && displayDate !== doc.posting_date) dateTipParts.push(`Buchungsdatum: ${doc.posting_date}`);
+    if (createdFull) dateTipParts.push(`Erfasst: ${createdFull}`);
+    const dateTitle = dateTipParts.length ? ` title="${esc(dateTipParts.join(' · '))}"` : '';
+    const primaryCounter = counterItems[0] || null;
+    const primaryCode = primaryCounter ? String(primaryCounter.account_id || '') : '';
+    const extraSplitCount = Math.max(0, counterItems.length - 1);
+    const isOpen1900 = isEmber1900 && doc.source === 'ember_receipt' && doc.status === 'open';
+    const compactSplitIndicator = extraSplitCount > 0
+      ? `<span class="inline-flex items-center px-1 rounded text-[9px] font-mono bg-zinc-800 border border-zinc-700 text-zinc-400 shrink-0" title="${counterItems.length} Split-Positionen">×${counterItems.length}</span>`
+      : '';
+    const compactDmsIndicator = dmsRef
+      ? `<span class="text-[10px] shrink-0" title="Beleg angehängt" aria-label="Beleg angehängt">📎</span>`
+      : '';
+    const compactOpenDot = isOpen1900
+      ? `<span class="rounded-full shrink-0" style="width:6px;height:6px;background:#fb923c;display:inline-block" title="Offen 1900"></span>`
+      : '';
+    const compactRevIndicator = isReversed
+      ? `<span class="text-[9px] uppercase bg-red-950 text-red-400 px-1 rounded shrink-0">Storno</span>`
+      : '';
 
-        <div class="sm:hidden flex-1 min-w-0">
-          <div class="flex items-baseline justify-between gap-2">
-            <div class="min-w-0 flex-1" title="${esc(creditor)}">${creditorHtml}</div>
-            <span class="font-mono text-sm font-semibold shrink-0 tabular-nums ${amountColor}">${amountText}</span>
+    return `
+      <div data-doc-id="${esc(doc.id)}" aria-expanded="${isMobileExpanded ? 'true' : 'false'}" class="doc-row journal-mobile-row py-2 sm:py-3 px-2 flex flex-col sm:flex-row sm:items-center gap-0 sm:gap-4 hover:bg-zinc-800/40 rounded-lg cursor-pointer transition ${groupBorderClass} ${isReversed ? 'opacity-50' : ''} ${isSelected ? 'bg-zinc-800/60' : ''}">
+        <div class="flex items-center gap-2 sm:gap-4 w-full min-w-0">
+          <label class="doc-select-wrap select-none flex items-center shrink-0 p-0.5 sm:p-0 ${isReversed ? 'cursor-not-allowed' : 'cursor-pointer'}" title="${isReversed ? 'Bereits storniert' : 'Beleg auswählen (Shift+Klick für Bereich)'}">
+            <input type="checkbox" data-doc-id="${esc(doc.id)}" ${isReversed ? 'disabled' : ''} ${isSelected ? 'checked' : ''} class="doc-select rounded border-zinc-600 bg-zinc-950 text-emerald-500 focus:ring-0 ${isReversed ? 'opacity-30 cursor-not-allowed' : 'cursor-pointer'}">
+          </label>
+
+          <div class="sm:hidden flex-1 min-w-0 flex items-center justify-between gap-2">
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-1 min-w-0">
+                <span class="text-sm font-semibold truncate ${creditor ? 'text-white' : 'text-amber-300'}" title="${esc(creditor)}">${esc(creditor || 'Geschäftspartner unbekannt')}</span>
+                ${compactOpenDot}
+                ${compactDmsIndicator}
+                ${compactSplitIndicator}
+                ${compactRevIndicator}
+              </div>
+              <div class="flex items-center gap-1.5 text-[11px] leading-tight text-zinc-500 whitespace-nowrap overflow-hidden">
+                <span class="font-mono shrink-0">${esc(shortDate)}</span>
+                ${primaryCode ? `<span class="text-zinc-600 shrink-0">·</span><span class="font-mono truncate ${primaryCode === '4990' ? 'text-amber-400' : 'text-zinc-400'}">${esc(primaryCode)}${extraSplitCount > 0 ? ` +${extraSplitCount}` : ''}</span>` : ''}
+              </div>
+            </div>
+            <div class="flex items-center gap-1 shrink-0">
+              <span class="font-mono text-sm font-semibold tabular-nums whitespace-nowrap ${amountColor}">${amountText}</span>
+              <span class="doc-mobile-chevron text-xs text-zinc-500 ${isMobileExpanded ? 'is-open' : ''}" aria-hidden="true">▸</span>
+            </div>
           </div>
-          ${descPurpose ? `<div class="text-xs text-zinc-400 truncate mt-0.5" title="${esc(descTitle)}">${esc(descPurpose)}</div>` : ''}
-          ${docNote ? `<div class="text-xs text-sky-300/90 truncate mt-0.5" title="${esc(docNote)}"><span class="text-[10px] uppercase tracking-wide text-sky-400/80 mr-1">Notiz:</span>${esc(docNote)}</div>` : ''}
-          <div class="flex flex-wrap items-center gap-1.5 mt-1.5">
-            ${(() => {
-              const displayDate = this.getDisplayDate(doc, bankItem);
-              const createdTime = this.formatCreatedTime(doc);
-              const createdFull = this.formatCreatedTooltip(doc);
-              const tipParts = [];
-              if (displayDate && doc.posting_date && displayDate !== doc.posting_date) tipParts.push(`Buchungsdatum: ${doc.posting_date}`);
-              if (createdFull) tipParts.push(`Erfasst: ${createdFull}`);
-              const dateTitle = tipParts.length ? ` title="${esc(tipParts.join(' · '))}"` : '';
-              return `<span class="text-[11px] font-mono text-zinc-500"${dateTitle}>${esc(displayDate)}${createdTime ? ` · ${esc(createdTime)}` : ''}</span>`;
-            })()}
-            ${bankShort ? `<span class="text-[11px] text-zinc-500">· ${esc(bankShort)}</span>` : ''}
+
+          <div class="hidden sm:flex items-center justify-between gap-4 flex-1 min-w-0">
+            <div class="flex items-center gap-4 min-w-0 flex-1 overflow-hidden">
+              <div class="shrink-0 w-[5.5rem] flex flex-col leading-tight"${dateTitle}>
+                <span class="text-xs font-mono text-zinc-400">${esc(displayDate)}</span>
+                ${createdTime ? `<span class="text-[10px] font-mono text-zinc-500">${esc(createdTime)} Uhr</span>` : ''}
+              </div>
+              <span class="text-xs text-zinc-400 w-24 truncate shrink-0">${esc(bankShort)}</span>
+              <div class="w-48 shrink-0 min-w-0" title="${esc(creditor)}">${creditorHtml}</div>
+              <div class="min-w-0 flex-1 flex flex-col justify-center">
+                <div class="min-w-0 flex items-center gap-2">
+                  ${descPurpose ? `<div class="text-xs text-zinc-400 truncate" title="${esc(descTitle)}">${esc(descPurpose)}</div>` : ''}
+                  ${amznBtnDesktop}
+                  ${dbBtnDesktop}
+                  ${dmsBtnDesktop}
+                  ${verBadge}
+                  ${clearingStatusBadge}
+                  ${clearingChipHtml}
+                  ${isReversed ? `<span class="text-[10px] uppercase bg-red-950 text-red-400 px-1.5 py-0.5 rounded shrink-0">${esc(revBadgeText)}</span>` : ''}
+                </div>
+                ${docNote ? `<div class="text-xs text-sky-300/90 truncate mt-0.5" title="${esc(docNote)}"><span class="text-[10px] uppercase tracking-wide text-sky-400/80 mr-1">Notiz:</span>${esc(docNote)}</div>` : ''}
+              </div>
+            </div>
+            <div class="flex items-center gap-3 shrink-0">
+              <div class="w-56 flex flex-wrap gap-1 justify-end min-w-0" title="${esc(counterTooltip)}">${categoryBadges}</div>
+              <span class="font-mono text-sm font-semibold w-24 text-right tabular-nums ${amountColor}">${amountText}</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="doc-mobile-detail sm:hidden ${isMobileExpanded ? '' : 'hidden'} mt-2 ml-6 rounded-lg px-2.5 py-2 space-y-1.5 text-xs">
+          <div class="font-semibold text-white break-words">${esc(creditor || 'Geschäftspartner unbekannt')}</div>
+          ${descPurpose ? `<div class="text-zinc-300 break-words leading-snug">${esc(descPurpose)}</div>` : ''}
+          ${docNote ? `<div class="text-sky-300/90 break-words"><span class="text-[10px] uppercase tracking-wide text-sky-400/80 mr-1">Notiz:</span>${esc(docNote)}</div>` : ''}
+          <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-zinc-400">
+            <span class="font-mono"${dateTitle}>${esc(displayDate)}${createdTime ? ` · ${esc(createdTime)} Uhr` : ''}</span>
+            ${bankShort ? `<span>· ${esc(this.getAccountName(bankItem.account_id))}</span>` : ''}
+          </div>
+          <div class="flex flex-wrap items-center gap-1.5 pt-0.5">
             ${verBadge}
             ${isReversed ? `<span class="text-[10px] uppercase bg-red-950 text-red-400 px-1.5 py-0.5 rounded">${esc(revBadgeText)}</span>` : ''}
             ${dbBtnMobile}
@@ -2924,45 +3235,9 @@ export class JournalController {
             ${dmsBtnMobile}
             ${clearingStatusBadge}
             ${clearingChipHtml}
-            ${mobileBadges}
           </div>
-        </div>
-
-        <div class="hidden sm:flex items-center justify-between gap-4 flex-1 min-w-0">
-          <div class="flex items-center gap-4 min-w-0 flex-1 overflow-hidden">
-            ${(() => {
-              const displayDate = this.getDisplayDate(doc, bankItem);
-              const createdTime = this.formatCreatedTime(doc);
-              const createdFull = this.formatCreatedTooltip(doc);
-              const tipParts = [];
-              if (displayDate && doc.posting_date && displayDate !== doc.posting_date) tipParts.push(`Buchungsdatum: ${doc.posting_date}`);
-              if (createdFull) tipParts.push(`Erfasst: ${createdFull}`);
-              const dateTitle = tipParts.length ? ` title="${esc(tipParts.join(' · '))}"` : '';
-              return `<div class="shrink-0 w-[5.5rem] flex flex-col leading-tight"${dateTitle}>
-                <span class="text-xs font-mono text-zinc-400">${esc(displayDate)}</span>
-                ${createdTime ? `<span class="text-[10px] font-mono text-zinc-500">${esc(createdTime)} Uhr</span>` : ''}
-              </div>`;
-            })()}
-            <span class="text-xs text-zinc-400 w-24 truncate shrink-0">${esc(bankShort)}</span>
-            <div class="w-48 shrink-0 min-w-0" title="${esc(creditor)}">${creditorHtml}</div>
-            <div class="min-w-0 flex-1 flex flex-col justify-center">
-              <div class="min-w-0 flex items-center gap-2">
-                ${descPurpose ? `<div class="text-xs text-zinc-400 truncate" title="${esc(descTitle)}">${esc(descPurpose)}</div>` : ''}
-                ${amznBtnDesktop}
-                ${dbBtnDesktop}
-                ${dmsBtnDesktop}
-                ${verBadge}
-                ${clearingStatusBadge}
-                ${clearingChipHtml}
-                ${isReversed ? `<span class="text-[10px] uppercase bg-red-950 text-red-400 px-1.5 py-0.5 rounded shrink-0">${esc(revBadgeText)}</span>` : ''}
-              </div>
-              ${docNote ? `<div class="text-xs text-sky-300/90 truncate mt-0.5" title="${esc(docNote)}"><span class="text-[10px] uppercase tracking-wide text-sky-400/80 mr-1">Notiz:</span>${esc(docNote)}</div>` : ''}
-            </div>
-          </div>
-          <div class="flex items-center gap-3 shrink-0">
-            <div class="w-56 flex flex-wrap gap-1 justify-end min-w-0" title="${esc(counterTooltip)}">${categoryBadges}</div>
-            <span class="font-mono text-sm font-semibold w-24 text-right tabular-nums ${amountColor}">${amountText}</span>
-          </div>
+          ${mobileBadges ? `<div class="flex flex-wrap items-center gap-1 pt-0.5">${mobileBadges}</div>` : ''}
+          ${!isReversed ? `<div class="pt-1 flex justify-end"><button type="button" class="doc-mobile-open-btn px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-[11px] font-medium text-emerald-300 transition">Bearbeiten / Aufteilen →</button></div>` : ''}
         </div>
       </div>
       ${clearingGroup && this.expandedClearingGroups.has(clearingGroup.groupId) ? this.renderClearingThreadHtml(clearingGroup) : ''}
