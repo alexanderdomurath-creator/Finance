@@ -248,7 +248,15 @@ assert.strictEqual(opts[4].group, 'Weitere Aufträge');
 assert.strictEqual(opts[5].value, 'io_none');
 assert.strictEqual(opts[5].group, 'Ohne Monatsbezug');
 assert.deepStrictEqual(opts[5].facets.month, { value: '__none__', label: 'Ohne Monatsbezug' });
-assert.ok(!opts.some(o => o.value === 'io_closed')); // abgeschlossener Auftrag ausgeblendet
+assert.ok(!opts.some(o => o.value === 'io_closed')); // abgeschlossener Auftrag standardmäßig ausgeblendet
+
+// Option includeAllCc & includeClosed: vollständige Sichtbarkeit (geschlossene Aufträge disabled, außer selectedId)
+const optsAllCc = R.buildInternalOrderOptions(periodCos, { refDate: '2026-12-06', parentCcId: 'cc1', includeAllCc: true, includeClosed: true });
+assert.ok(optsAllCc.some(o => o.value === 'io_next'), 'Auftrag anderer Kostenstelle enthalten');
+const closedOpt = optsAllCc.find(o => o.value === 'io_closed');
+assert.ok(closedOpt && closedOpt.disabled === true, 'Abgeschlossener Auftrag ist sichtbar aber disabled');
+const closedSelectedOpt = R.buildInternalOrderOptions(periodCos, { refDate: '2026-12-06', selectedId: 'io_closed', includeAllCc: true, includeClosed: true }).find(o => o.value === 'io_closed');
+assert.ok(closedSelectedOpt && !closedSelectedOpt.disabled, 'Bereits gewählter abgeschlossener Auftrag bleibt aktiv');
 
 const nearby = R.suggestNearbyInternalOrders(periodCos, { refDate: '2026-12-06', parentCcId: 'cc1', limit: 3 });
 assert.deepStrictEqual(nearby.map(o => o.id), ['io_exact', 'io_prev']);

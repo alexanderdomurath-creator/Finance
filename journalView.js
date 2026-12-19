@@ -1,14 +1,14 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { confirmDialog } from './confirmDialog.js?v=20261219-016';
-import { makePicker } from './picker.js?v=20261219-016';
-import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch, rematchDetailResult } from './journalDetailMatcher.js?v=20261219-016';
-import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261219-016';
-import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261219-016';
-import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261219-016';
-import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl, bindRowSplitDelegation } from './journalSplitModal.js?v=20261219-016';
-import { openDepositModal } from './depositModal.js?v=20261219-016';
-import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261219-016';
-import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261219-016';
+import { confirmDialog } from './confirmDialog.js?v=20261219-017';
+import { makePicker } from './picker.js?v=20261219-017';
+import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch, rematchDetailResult } from './journalDetailMatcher.js?v=20261219-017';
+import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261219-017';
+import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261219-017';
+import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261219-017';
+import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl, bindRowSplitDelegation } from './journalSplitModal.js?v=20261219-017';
+import { openDepositModal } from './depositModal.js?v=20261219-017';
+import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261219-017';
+import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261219-017';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v2';
@@ -854,15 +854,15 @@ export class JournalController {
         .filter(c => c.type === 'COST_CENTER' && isAllowed(c, state.cc))
         .map(c => ({ value: c.id, label: `${c.code} – ${c.name}${closedTag(c)}` })));
       const ioOpts = window.FinReport?.buildInternalOrderOptions
-        ? window.FinReport.buildInternalOrderOptions(this.costObjects, { selectedId: allowClosed ? state.io : '', parentCcId: state.cc, refDate })
+        ? window.FinReport.buildInternalOrderOptions(this.costObjects, { selectedId: allowClosed ? state.io : '', parentCcId: state.cc, refDate, includeAllCc: true, includeClosed: true })
         : [{ value: '', label: 'Kein Innenauftrag' }].concat(this.costObjects
-            .filter(c => c.type === 'INTERNAL_ORDER' && isAllowed(c, state.io) && (!state.cc || c.parent_cost_object_id === state.cc || c.id === state.io))
-            .map(c => ({ value: c.id, label: `${c.code} · ${c.name}${closedTag(c)}` })));
+            .filter(c => c.type === 'INTERNAL_ORDER')
+            .map(c => ({ value: c.id, label: `${c.code} · ${c.name}${closedTag(c)}`, ...(c.status === 'CLOSED' && !(allowClosed && c.id === state.io) ? { disabled: true } : {}) })));
       const pcOpts = [{ value: '', label: 'Kein Profit Center' }].concat(this.costObjects
         .filter(c => c.type === 'PROFIT_CENTER' && isAllowed(c, state.pc))
         .map(c => ({ value: c.id, label: `${c.code} – ${c.name}${closedTag(c)}` })));
       const ccP = makePicker({ cls: 'co-cc', options: ccOpts, value: state.cc, wrapCls: `cc-wrap ${wrapCls}`, btnCls: 'text-xs text-sky-200' });
-      const ioP = makePicker({ cls: 'co-io', options: ioOpts, value: state.io, wrapCls: `io-wrap ${wrapCls}`, btnCls: 'text-xs text-sky-200' });
+      const ioP = makePicker({ cls: 'co-io', options: ioOpts, value: state.io, wrapCls: `io-wrap ${wrapCls}`, btnCls: 'text-xs text-sky-200', initialFacets: state.cc ? { cc: state.cc } : null });
       const pcP = makePicker({ cls: 'co-pc', options: pcOpts, value: state.pc, wrapCls: `pc-wrap ${wrapCls}`, btnCls: 'text-xs text-sky-200' });
       ccP.querySelector('input').addEventListener('change', ev => {
         state.cc = ev.target.value;

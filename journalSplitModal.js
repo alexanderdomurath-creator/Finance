@@ -1,8 +1,8 @@
 // journalSplitModal.js – Split- & Kategorisierungs-Modal inkl. KI-/Historien-Vorschläge, Bon-Positionen und Storno
-import { confirmDialog } from './confirmDialog.js?v=20261219-016';
-import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261219-016';
-import { makePicker, closePicker } from './picker.js?v=20261219-016';
-import { uploadDmsFile, openDmsPreviewModal, enqueueOfflineDms, hasPendingDmsForDoc, normalizeDmsRef } from './dms.js?v=20261219-016';
+import { confirmDialog } from './confirmDialog.js?v=20261219-017';
+import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261219-017';
+import { makePicker, closePicker } from './picker.js?v=20261219-017';
+import { uploadDmsFile, openDmsPreviewModal, enqueueOfflineDms, hasPendingDmsForDoc, normalizeDmsRef } from './dms.js?v=20261219-017';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const isReversedDoc = doc => Boolean(doc && (String(doc.status || '').toLowerCase() === 'reversed' || doc.reversed_by_doc_id));
@@ -709,15 +709,15 @@ export function appendSplitRow(ctx, selectedAccountId = '4100', absAmount = 0, n
         .filter(c => c.type === 'COST_CENTER' && (c.status !== 'CLOSED' || c.id === state.cc))
         .map(c => ({ value: c.id, label: `${c.code} – ${c.name}${closedTag(c)}` })));
       const ioOpts = window.FinReport?.buildInternalOrderOptions
-        ? window.FinReport.buildInternalOrderOptions(ctx.costObjects, { selectedId: state.io, parentCcId: state.cc, refDate })
+        ? window.FinReport.buildInternalOrderOptions(ctx.costObjects, { selectedId: state.io, parentCcId: state.cc, refDate, includeAllCc: true, includeClosed: true })
         : [{ value: '', label: 'Kein Innenauftrag' }].concat(ctx.costObjects
-            .filter(c => c.type === 'INTERNAL_ORDER' && (c.status !== 'CLOSED' || c.id === state.io) && (!state.cc || c.parent_cost_object_id === state.cc || c.id === state.io))
-            .map(c => ({ value: c.id, label: `${c.code} · ${c.name}${closedTag(c)}` })));
+            .filter(c => c.type === 'INTERNAL_ORDER')
+            .map(c => ({ value: c.id, label: `${c.code} · ${c.name}${closedTag(c)}`, ...(c.status === 'CLOSED' && c.id !== state.io ? { disabled: true } : {}) })));
       const pcOpts = [{ value: '', label: 'Kein Profit Center' }].concat(ctx.costObjects
         .filter(c => c.type === 'PROFIT_CENTER' && (c.status !== 'CLOSED' || c.id === state.pc))
         .map(c => ({ value: c.id, label: `${c.code} – ${c.name}${closedTag(c)}` })));
       const ccP = makePicker({ cls: 'split-cc', options: ccOpts, value: state.cc, wrapCls: 'cc-wrap flex-1 min-w-[7.5rem]', btnCls: 'text-xs text-sky-200' });
-      const ioP = makePicker({ cls: 'split-io', options: ioOpts, value: state.io, wrapCls: 'io-wrap flex-1 min-w-[7.5rem]', btnCls: 'text-xs text-sky-200' });
+      const ioP = makePicker({ cls: 'split-io', options: ioOpts, value: state.io, wrapCls: 'io-wrap flex-1 min-w-[7.5rem]', btnCls: 'text-xs text-sky-200', initialFacets: state.cc ? { cc: state.cc } : null });
       const pcP = makePicker({ cls: 'split-pc', options: pcOpts, value: state.pc, wrapCls: 'pc-wrap flex-1 min-w-[7.5rem]', btnCls: 'text-xs text-sky-200' });
       ccP.querySelector('input').addEventListener('change', ev => {
         state.cc = ev.target.value;

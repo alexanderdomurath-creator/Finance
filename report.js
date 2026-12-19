@@ -781,14 +781,14 @@
     });
   }
 
-  function buildInternalOrderOptions(costObjects, { selectedId = '', parentCcId = '', refDate = '', emptyLabel = 'Kein Innenauftrag' } = {}) {
+  function buildInternalOrderOptions(costObjects, { selectedId = '', parentCcId = '', refDate = '', emptyLabel = 'Kein Innenauftrag', includeAllCc = false, includeClosed = false } = {}) {
     const list = costObjects || [];
     const ccById = new Map(list.filter(c => c.type === 'COST_CENTER').map(c => [c.id, c]));
     const ref = parseYearMonth(refDate);
     const filtered = list.filter(c =>
       c.type === 'INTERNAL_ORDER' &&
-      (c.status !== 'CLOSED' || c.id === selectedId) &&
-      (!parentCcId || c.parent_cost_object_id === parentCcId || c.id === selectedId)
+      (includeClosed || c.status !== 'CLOSED' || c.id === selectedId) &&
+      (includeAllCc || !parentCcId || c.parent_cost_object_id === parentCcId || c.id === selectedId)
     );
     const sorted = sortInternalOrdersByProximity(filtered, refDate);
     const opts = sorted.map(c => {
@@ -797,11 +797,12 @@
       const d = orderDateDistance(c, refDate);
       const p = orderPeriodYM(c);
       const parent = c.parent_cost_object_id ? ccById.get(c.parent_cost_object_id) : null;
+      const isClosed = c.status === 'CLOSED';
       const subParts = [];
       if (periodShort) subParts.push(periodShort);
       if (ref && d.exact && c.period_month) subParts.push('Passender Monat');
       else if (ref && d.near && c.period_month) subParts.push(d.diffMonths < 0 ? `${Math.abs(d.diffMonths)} Mon. vorher` : `${d.diffMonths} Mon. danach`);
-      if (!parentCcId && parent) subParts.push(parent.code);
+      if ((includeAllCc || !parentCcId) && parent) subParts.push(parent.code);
       const group = ref
         ? (d.near ? `In der Nähe (${ref.label})` : d.hasDate ? 'Weitere Aufträge' : 'Ohne Monatsbezug')
         : (c.period_year ? `Jahr ${c.period_year}` : 'Ohne Monatsbezug');
@@ -809,10 +810,11 @@
       const statusLabel = statusKey === 'CLOSED' ? 'Abgeschlossen' : statusKey === 'PLANNED' ? 'Geplant' : 'Aktiv';
       return {
         value: c.id,
-        label: `${c.code} · ${c.name}${c.status === 'CLOSED' ? ' (abgeschlossen)' : ''}`,
+        label: `${c.code} · ${c.name}${isClosed ? ' (abgeschlossen)' : ''}`,
         sub: subParts.join(' · '),
         search: [periodNum, c.period_year ? `${c.period_year}${c.period_month ? `-${pad(c.period_month)}` : ''}` : '', parent?.name || ''].filter(Boolean).join(' '),
         group,
+        ...(isClosed && c.id !== selectedId ? { disabled: true } : {}),
         facets: {
           month: (p.year && p.month)
             ? { value: `${p.year}-${pad(p.month)}`, label: `${MONTH_NAMES[p.month - 1].slice(0, 3)} ${p.year}` }
