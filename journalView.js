@@ -1,14 +1,14 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { confirmDialog } from './confirmDialog.js?v=20261219-004';
-import { makePicker } from './picker.js?v=20261219-004';
-import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch } from './journalDetailMatcher.js?v=20261219-004';
-import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261219-004';
-import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261219-004';
-import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261219-004';
-import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl } from './journalSplitModal.js?v=20261219-004';
-import { openDepositModal } from './depositModal.js?v=20261219-004';
-import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261219-004';
-import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261219-004';
+import { confirmDialog } from './confirmDialog.js?v=20261219-005';
+import { makePicker } from './picker.js?v=20261219-005';
+import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch, rematchDetailResult } from './journalDetailMatcher.js?v=20261219-005';
+import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261219-005';
+import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261219-005';
+import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261219-005';
+import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl } from './journalSplitModal.js?v=20261219-005';
+import { openDepositModal } from './depositModal.js?v=20261219-005';
+import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261219-005';
+import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261219-005';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v2';
@@ -2632,6 +2632,51 @@ export class JournalController {
     });
     this.bindRulesPanel();
     this.container.querySelector('#pp-close')?.addEventListener('click', () => { this.ppResult = null; this.ppBatch.selected.clear(); this.renderList(); });
+    this.container.querySelector('#pp-diag-toggle')?.addEventListener('click', () => {
+      if (!this.ppResult) return;
+      this.ppResult.diagOpen = !this.ppResult.diagOpen;
+      this.renderList();
+    });
+    this.container.querySelector('#pp-kpi-matches')?.addEventListener('click', () => {
+      this.container.querySelector('#pp-matches-list')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    });
+    this.container.querySelector('#pp-kpi-unmatched')?.addEventListener('click', () => {
+      if (!this.ppResult) return;
+      this.ppResult.diagOpen = true;
+      this.ppResult.diagView = 'unmatched';
+      this.ppResult.diagFilter = 'all';
+      this.renderList();
+    });
+    this.container.querySelector('#pp-kpi-excluded')?.addEventListener('click', () => {
+      if (!this.ppResult) return;
+      this.ppResult.diagOpen = true;
+      this.ppResult.diagView = 'excluded';
+      this.renderList();
+    });
+    this.container.querySelector('#pp-max-days')?.addEventListener('change', (e) => {
+      rematchDetailResult(this, Number(e.target.value) || 5);
+    });
+    this.container.querySelectorAll('.pp-diag-tab').forEach(btn => btn.addEventListener('click', () => {
+      if (!this.ppResult) return;
+      this.ppResult.diagView = btn.dataset.view || 'unmatched';
+      this.ppResult.diagFilter = 'all';
+      this.renderList();
+    }));
+    this.container.querySelectorAll('.pp-reason-chip').forEach(btn => btn.addEventListener('click', () => {
+      if (!this.ppResult) return;
+      this.ppResult.diagFilter = btn.dataset.reason || 'all';
+      this.renderList();
+    }));
+    this.container.querySelectorAll('.pp-highlight').forEach(btn => btn.addEventListener('click', () => {
+      this.filters.amount = btn.dataset.amount || '';
+      this.filters.dateFrom = btn.dataset.from || '';
+      this.filters.dateTo = btn.dataset.to || '';
+      this.visibleFilters.add('amount');
+      if (this.filters.dateFrom) this.visibleFilters.add('dateFrom');
+      if (this.filters.dateTo) this.visibleFilters.add('dateTo');
+      this.renderLimit = RENDER_CHUNK_SIZE;
+      this.applyFilters(true);
+    }));
     this.mountPaypalBatchBar();
     this.container.querySelectorAll('.pp-split').forEach(btn => btn.addEventListener('click', () => {
       const m = this.ppResult?.matches.find(x => x.payment.code === btn.dataset.code && x.payment.date === btn.dataset.date);

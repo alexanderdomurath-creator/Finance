@@ -85,18 +85,23 @@
     if (!parser || typeof parser.parse !== 'function') {
       throw new Error('Detail-Abgleichsmodul nicht geladen.');
     }
-    const rows = parser.parse(text, { skipEmptyLines: true }).data;
+    const parseCsv = (delimiter) => parser.parse(text, delimiter ? { skipEmptyLines: true, delimiter } : { skipEmptyLines: true }).data;
+    const candidates = [undefined, ';', ','];
     const csvOrder = ['paypal', 'myprotein', 'booking', 'amazon', 'bahn'];
-    for (const id of csvOrder) {
-      const p = providers.find(x => x.id === id);
-      if (p && p.mod && p.findHeader(rows, p.mod) >= 0) {
-        return {
-          providerId: p.id,
-          label: p.label,
-          mod: p.mod,
-          provider: p,
-          parsed: p.parseRows(rows, p.mod)
-        };
+    for (const delim of candidates) {
+      const rows = parseCsv(delim);
+      if (!rows || !rows.length) continue;
+      for (const id of csvOrder) {
+        const p = providers.find(x => x.id === id);
+        if (p && p.mod && p.findHeader(rows, p.mod) >= 0) {
+          return {
+            providerId: p.id,
+            label: p.label,
+            mod: p.mod,
+            provider: p,
+            parsed: p.parseRows(rows, p.mod)
+          };
+        }
       }
     }
     throw new Error('Weder PayPal-, Amazon-, Myprotein-, DB- noch Booking.com-Export erkannt.');

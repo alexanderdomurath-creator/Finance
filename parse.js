@@ -5,7 +5,9 @@
   // ---------- Hilfsfunktionen ----------
   function parseNumber(s) {
     if (typeof s === 'number') return s;
-    let t = String(s == null ? '' : s).replace(/[€\s+]/g, '');
+    let t = String(s == null ? '' : s)
+      .replace(/[\u2212\u2013\u2014]/g, '-')
+      .replace(/[€\s+]/g, '');
     if (!t) return NaN;
     const hasC = t.includes(','), hasD = t.includes('.');
     if (hasC && hasD) {

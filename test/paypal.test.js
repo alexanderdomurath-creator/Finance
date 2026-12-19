@@ -65,4 +65,90 @@ const mp = PP.matchPayments(rp.payments, [
 ]);
 assert.deepStrictEqual(mp.matches.map(x => [x.payment.code, x.docId]), [['P1', 'bank2'], ['P2', 'bank1']]);
 
+// (a) Exakter Match mit ±2 Tagen Versatz und konfigurierbarem Toleranzfenster maxDays: 3
+const mOffset2 = PP.matchPayments(
+  [{ code: 'OFF2', date: '2026-04-10', name: 'Buchhandlung', amount: -42.50, amountCents: -4250, positions: [{ amount: -42.50, description: 'Buch' }] }],
+  [{ id: 'dOff2', posting_date: '2026-04-12', amount: -42.50, text: 'PayPal (Europe) S.a.r.l.' }],
+  { maxDays: 3 }
+);
+assert.strictEqual(mOffset2.matches.length, 1);
+assert.strictEqual(mOffset2.matches[0].docId, 'dOff2');
+assert.strictEqual(mOffset2.maxDays, 3);
+
+// (b) Deutsches Zahlenformat (1.234,56), Unicode-Minus, Netto=0,00 mit Brutto gesetzt & Fallback-Token-Match
+const rowsDe = [
+  H,
+  ['01.05.2026','09:00:00','CEST','Elektronik Markt','Zahlung','Abgeschlossen','EUR','-1.234,56','0,00','-1.234,56','DE1','','Monitor','',''],
+  ['02.05.2026','10:00:00','CEST','Gross Shop','Zahlung','Abgeschlossen','EUR','−25,00','0,00','0,00','DE2','','Kabel','',''],
+  ['03.05.2026','11:00:00','CEST','Gebuehren Shop','Zahlung','Abgeschlossen','EUR','-50,00','1,50','-51,50','DE3','','Service','',''],
+  ['04.05.2026','12:00:00','CEST','Storno Shop','Zahlung','Storniert','EUR','-19,00','0,00','-19,00','DE4','','','',''],
+  ['05.05.2026','13:00:00','CEST','US Store','Zahlung','Abgeschlossen','USD','-10,00','0,00','-10,00','DE5','','','','']
+];
+const rDe = PP.parseRows(rowsDe);
+assert.strictEqual(rDe.payments.length, 3);
+assert.strictEqual(rDe.payments[0].amount, -1234.56);
+assert.strictEqual(rDe.payments[0].amountCents, -123456);
+assert.strictEqual(rDe.payments[1].amount, -25.00); // Netto 0,00 fällt sauber auf Brutto zurück
+assert.strictEqual(rDe.payments[2].feeAmount, 1.50);
+// (c) Ausgeschlossene Statuszeilen
+assert.strictEqual(rDe.skipped, 1);
+assert.strictEqual(rDe.foreignCurrency, 1);
+assert.deepStrictEqual(rDe.excluded.map(e => [e.code, e.reason]), [['DE4', 'Storniert'], ['DE5', 'Fremdwährung']]);
+
+// Fallback-Token-Match: kein "PayPal" im Text, aber Händler-Token "elektronik"
+const mToken = PP.matchPayments(
+  [rDe.payments[0]],
+  [{ id: 'el1', posting_date: '2026-05-02', amount: -1234.56, text: 'Elektronik Markt SEPA' }],
+  { maxDays: 3 }
+);
+assert.strictEqual(mToken.matches.length, 1);
+assert.strictEqual(mToken.matches[0].matchMode, 'fallback_token');
+
+// (d) Mismatch-Diagnose & reasonCounts für Reason-Chip-Filterung
+const diagPayments = [
+  { code: 'M1', date: '2026-06-01', name: 'DatumShop', amount: -15.00, amountCents: -1500, positions: [{ amount: -15.00, description: 'A' }] },
+  { code: 'M2', date: '2026-06-02', name: 'SignShop', amount: -20.00, amountCents: -2000, positions: [{ amount: -20.00, description: 'B' }] },
+  { code: 'M3', date: '2026-06-03', name: 'DoneShop', amount: -30.00, amountCents: -3000, positions: [{ amount: -30.00, description: 'C' }] },
+  { code: 'M4', date: '2026-06-04', name: 'MissingShop', amount: -99.99, amountCents: -9999, positions: [{ amount: -99.99, description: 'D' }] }
+];
+const mDiag = PP.matchPayments(
+  diagPayments,
+  [
+    { id: 'od1', posting_date: '2026-06-10', amount: -15.00, text: 'PayPal DatumShop' },
+    { id: 'od2', posting_date: '2026-06-02', amount: 20.00, text: 'PayPal SignShop' }
+  ],
+  {
+    maxDays: 3,
+    assignedDocs: [
+      { id: 'ad1', posting_date: '2026-06-03', amount: -30.00, account_id: '4310', text: 'PayPal DoneShop' }
+    ]
+  }
+);
+assert.strictEqual(mDiag.matches.length, 0);
+assert.strictEqual(mDiag.unmatched.length, 4);
+assert.deepStrictEqual(mDiag.reasonCounts, {
+  'Datum > ±3d': 1,
+  'Vorzeichen/Gebühr': 1,
+  'Bereits zugeordnet': 1,
+  'Kein Betragstreffer': 1
+});
+assert.deepStrictEqual(mDiag.diagnostics.map(d => [d.payment.code, d.shortReason]), [
+  ['M1', 'Datum'],
+  ['M2', 'Vorzeichen'],
+  ['M3', 'Zugeordnet'],
+  ['M4', 'Betrag']
+]);
+
+// Keine doppelte Zuordnung: 1 Bankumsatz darf nur 1 PayPal-Zahlung bedienen
+const mNoDup = PP.matchPayments(
+  [
+    { code: 'DUP1', date: '2026-07-01', name: 'Cafe', amount: -5.00, amountCents: -500, positions: [{ amount: -5.00, description: 'Kaffee' }] },
+    { code: 'DUP2', date: '2026-07-01', name: 'Cafe', amount: -5.00, amountCents: -500, positions: [{ amount: -5.00, description: 'Kaffee' }] }
+  ],
+  [{ id: 'only1', posting_date: '2026-07-01', amount: -5.00, text: 'PayPal Cafe' }],
+  { maxDays: 3 }
+);
+assert.strictEqual(mNoDup.matches.length, 1);
+assert.strictEqual(mNoDup.unmatched.length, 1);
+
 console.log('paypal: alle Tests ok');

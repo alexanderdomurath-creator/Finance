@@ -1,8 +1,92 @@
 // journalDetailMatcher.js – Detail-Export-Abgleich (PayPal, Amazon, Myprotein, DB, Booking.com) & Sammelbuchung
-import { decodeFileSmart } from './importer.js?v=20261219-004';
-import { makePicker } from './picker.js?v=20261219-004';
+import { decodeFileSmart } from './importer.js?v=20261219-005';
+import { makePicker } from './picker.js?v=20261219-005';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const isDev = () => typeof location !== 'undefined' && /^(localhost|127\.0\.0\.1|::1)$/.test(location.hostname);
+
+function runMatchForResult(ctx, { label, mod, parsed, openDocs, assignedDocs, maxDays }) {
+  const byId = new Map(openDocs.map(d => [d.id, d]));
+  const openMapped = openDocs.map(d => {
+    const bank = ctx.findBankItem(d);
+    return {
+      id: d.id,
+      posting_date: d.posting_date,
+      amount: Number(bank.amount) || 0,
+      text: `${d.fin_merchants?.name || ''} ${bank.description || ''}`
+    };
+  });
+  const assignedMapped = assignedDocs.map(d => {
+    const bank = ctx.findBankItem(d);
+    const items = d.fin_document_items || [];
+    const contra = items.find(i => i !== bank && !ctx.isPaymentAccount(i.account_id));
+    return {
+      id: d.id,
+      posting_date: d.posting_date,
+      amount: Number(bank.amount) || 0,
+      account_id: contra ? String(contra.account_id ?? '').trim() : '',
+      text: `${d.fin_merchants?.name || ''} ${bank.description || ''} ${contra?.description || ''}`
+    };
+  });
+
+  const res = label === 'PayPal'
+    ? mod.matchPayments(parsed.payments, openMapped, { maxDays, assignedDocs: assignedMapped })
+    : mod.matchPayments(parsed.payments, openMapped);
+
+  const diagnostics = Array.isArray(res.diagnostics) ? res.diagnostics : res.unmatched.map(p => ({
+    payment: p,
+    reason: 'no_amount',
+    reasonLabel: 'Kein Betragstreffer',
+    shortReason: 'Betrag',
+    detail: 'Kein offener 4990-Bankumsatz mit passendem Betrag gefunden',
+    candidate: null
+  }));
+  const reasonCounts = res.reasonCounts || {};
+  if (!Object.keys(reasonCounts).length && diagnostics.length) {
+    for (const dg of diagnostics) {
+      reasonCounts[dg.reasonLabel] = (reasonCounts[dg.reasonLabel] || 0) + 1;
+    }
+  }
+
+  return {
+    matches: res.matches.map(m => ({ payment: m.payment, doc: byId.get(m.docId), ambiguous: m.ambiguous, matchMode: m.matchMode || 'primary' })),
+    unmatched: res.unmatched,
+    diagnostics,
+    reasonCounts,
+    excluded: Array.isArray(parsed.excluded) ? parsed.excluded : [],
+    skipped: parsed.skipped || 0,
+    foreignCurrency: parsed.foreignCurrency || 0,
+    maxDays: res.maxDays || maxDays || 5,
+    label,
+    mod,
+    parsed,
+    openDocs,
+    assignedDocs,
+    diagOpen: false,
+    diagView: 'unmatched', // 'unmatched' | 'excluded'
+    diagFilter: 'all'
+  };
+}
+
+export function rematchDetailResult(ctx, maxDays) {
+  const r = ctx.ppResult;
+  if (!r || !r.mod || !r.parsed || !r.openDocs) return;
+  const prevOpen = r.diagOpen;
+  const prevView = r.diagView;
+  ctx.ppBatch = { selected: new Set(), accountId: '', coId: '', accrual: 1, busy: false };
+  ctx.ppResult = runMatchForResult(ctx, {
+    label: r.label,
+    mod: r.mod,
+    parsed: r.parsed,
+    openDocs: r.openDocs,
+    assignedDocs: r.assignedDocs || [],
+    maxDays: Number(maxDays) || r.maxDays || 5
+  });
+  ctx.ppResult.diagOpen = prevOpen;
+  ctx.ppResult.diagView = prevView;
+  ctx.ppResult.diagFilter = 'all';
+  ctx.renderList();
+}
 
 export async function loadDetailFile(ctx, file) {
   if (!window.FinDetailProviders || !window.Papa) throw new Error('Detail-Abgleichsmodul nicht geladen.');
@@ -11,39 +95,45 @@ export async function loadDetailFile(ctx, file) {
 
   const { data, error } = await ctx.sb
     .from('fin_documents')
-    .select(`id, doc_date, posting_date, total_amount, status, source, ember_receipt_id,
+    .select(`id, doc_date, posting_date, total_amount, status, reversed_by_doc_id, source, ember_receipt_id,
       fin_merchants ( id, name, default_account_id ),
       fin_document_items ( id, line_no, account_id, amount, description )`)
     .neq('status', 'reversed')
+    .is('reversed_by_doc_id', null)
     .order('posting_date', { ascending: false })
     .limit(1000);
-  if (error) throw error;
+  if (error) {
+    if (isDev()) console.warn('[DetailMatcher] Supabase-Abfrage fehlgeschlagen:', error);
+    throw error;
+  }
 
-  // Nur offene Klärungsbelege (1 Bank- + 1 Klärungszeile 4990)
-  const open = (data || []).filter(d => {
+  const allActive = (data || []).filter(d => String(d.status || '').toLowerCase() !== 'reversed' && !d.reversed_by_doc_id);
+  const has4990 = d => (d.fin_document_items || []).some(i => String(i.account_id ?? '').trim() === '4990');
+  const hasPaymentAcc = d => (d.fin_document_items || []).some(i => ctx.isPaymentAccount(i.account_id));
+
+  // Nur offene Klärungsbelege (1 Bank- + 1 Klärungszeile 4990) im Kandidatenpool
+  const open = allActive.filter(d => {
     const items = d.fin_document_items || [];
-    return items.length === 2 && items.some(i => i.account_id === '4990') && items.some(i => ctx.isPaymentAccount(i.account_id));
+    return items.length === 2 && has4990(d) && hasPaymentAcc(d);
   });
-  const byId = new Map(open.map(d => [d.id, d]));
-  const res = mod.matchPayments(parsed.payments, open.map(d => {
-    const bank = ctx.findBankItem(d);
-    return {
-      id: d.id,
-      posting_date: d.posting_date,
-      amount: Number(bank.amount) || 0,
-      text: `${d.fin_merchants?.name || ''} ${bank.description || ''}`
-    };
-  }));
+  // Bereits geklärte / zugeordnete Belege (nur für Mismatch-Diagnose „Bereits zugeordnet“)
+  const assignedDocs = allActive.filter(d => !has4990(d) && hasPaymentAcc(d));
+
+  if (isDev()) {
+    console.debug(`[DetailMatcher] ${label}: ${parsed.payments.length} Zahlungen, ${parsed.skipped} übersprungen, ${parsed.foreignCurrency} Fremdwährung, ${open.length} offene 4990-Belege.`);
+  }
+
   ctx.ppBatch = { selected: new Set(), accountId: '', coId: '', accrual: 1, busy: false };
-  ctx.ppResult = {
-    matches: res.matches.map(m => ({ payment: m.payment, doc: byId.get(m.docId), ambiguous: m.ambiguous })),
-    unmatched: res.unmatched,
-    skipped: parsed.skipped,
-    foreignCurrency: parsed.foreignCurrency,
-    label
-  };
+  ctx.ppResult = runMatchForResult(ctx, {
+    label,
+    mod,
+    parsed,
+    openDocs: open,
+    assignedDocs,
+    maxDays: label === 'PayPal' ? 5 : 5
+  });
   ctx.renderList();
-  ctx.onNotify(`${res.matches.length} ${label}-Zahlung(en) zugeordnet, ${res.unmatched.length} ohne Treffer.`);
+  ctx.onNotify(`${ctx.ppResult.matches.length} ${label}-Zahlung(en) zugeordnet, ${ctx.ppResult.unmatched.length} ohne Treffer.`);
 }
 
 export function renderDetailPanel(ctx) {
@@ -117,21 +207,91 @@ export function renderDetailPanel(ctx) {
       </div>
     </div>
   </div>` : '';
+  const excludedTotal = (r.skipped || 0) + (r.foreignCurrency || 0);
+  const diagCount = (r.diagnostics || []).length;
+  const activeFilter = r.diagFilter || 'all';
+  const activeView = r.diagView || 'unmatched';
+  const reasonEntries = Object.entries(r.reasonCounts || {}).filter(([, c]) => c > 0);
+  const filteredDiags = activeFilter === 'all'
+    ? (r.diagnostics || [])
+    : (r.diagnostics || []).filter(dg => dg.reasonLabel === activeFilter);
+  const excludedRows = Array.isArray(r.excluded) ? r.excluded : [];
+  const shiftIso = (iso, days) => {
+    const ms = Date.parse(String(iso || '') + 'T00:00:00Z');
+    return Number.isFinite(ms) ? new Date(ms + days * 86400000).toISOString().slice(0, 10) : '';
+  };
+
+  const diagChipsHtml = reasonEntries.length
+    ? `<div class="flex flex-wrap items-center gap-1.5 mt-2">
+        <button type="button" data-reason="all" class="pp-reason-chip px-2 py-0.5 rounded-full text-[11px] border transition ${activeFilter === 'all' ? 'bg-sky-500/20 border-sky-400/50 text-sky-200' : 'bg-zinc-900 border-zinc-700 text-zinc-400 hover:text-zinc-200'}">Alle (${diagCount})</button>
+        ${reasonEntries.map(([label, cnt]) => `<button type="button" data-reason="${esc(label)}" class="pp-reason-chip px-2 py-0.5 rounded-full text-[11px] border transition ${activeFilter === label ? 'bg-amber-500/20 border-amber-400/50 text-amber-200' : 'bg-zinc-900 border-zinc-700 text-zinc-400 hover:text-zinc-200'}">${esc(label)} (${cnt})</button>`).join('')}
+      </div>`
+    : '';
+
+  const diagListHtml = activeView === 'excluded'
+    ? (excludedRows.length
+      ? `<ul class="mt-2 max-h-40 overflow-y-auto divide-y divide-zinc-800/70 rounded-lg border border-zinc-800/80 bg-zinc-950/60">
+          ${excludedRows.map(ex => `<li class="px-2.5 py-1.5 text-[11px] text-zinc-300 flex items-center justify-between gap-2 min-w-0" title="${esc([ex.type, ex.status, ex.currency, ex.code].filter(Boolean).join(' · '))}">
+            <span class="truncate">${esc(ex.date || '—')} · <span class="font-mono">${esc(ex.currency && ex.currency !== 'EUR' ? `${Number(ex.amount || 0).toFixed(2).replace('.', ',')} ${ex.currency}` : eur(ex.amount || 0))}</span> · ${esc(ex.name || ex.code || '—')} → <span class="text-zinc-400 font-medium">${esc(ex.reason)}</span></span>
+          </li>`).join('')}
+        </ul>`
+      : `<p class="mt-2 text-[11px] text-zinc-500">Keine ausgeschlossenen Zeilen vorhanden (${r.skipped} übersprungen${r.foreignCurrency ? `, ${r.foreignCurrency} Fremdwährung` : ''}).</p>`)
+    : (filteredDiags.length
+      ? `<ul class="mt-2 max-h-40 overflow-y-auto divide-y divide-zinc-800/70 rounded-lg border border-zinc-800/80 bg-zinc-950/60">
+          ${filteredDiags.map(dg => {
+            const p = dg.payment;
+            const refDate = dg.candidate?.posting_date || p.date || '';
+            const hlAmt = Math.abs(Number(dg.candidate?.amount ?? p.bankAmount ?? p.amount) || 0).toFixed(2).replace('.', ',');
+            const from = refDate ? shiftIso(refDate, -(r.maxDays || 5)) : '';
+            const to = refDate ? shiftIso(refDate, r.maxDays || 5) : '';
+            const labelId = p.name || p.description || p.code || '—';
+            const u = p.orderId && window.FinAmazon && (r.label === 'Amazon' || window.FinAmazon.extractOrderNumber(p.orderId))
+              ? window.FinAmazon.orderUrl(p.orderId) : '';
+            const oid = u ? ` <a href="${esc(u)}" target="_blank" rel="noopener noreferrer" class="text-amber-300 hover:text-amber-200 underline decoration-amber-500/40">${esc(p.orderId)} ↗</a>` : '';
+            return `<li class="px-2.5 py-1.5 text-[11px] text-zinc-300 flex items-center justify-between gap-2 min-w-0" title="${esc(dg.detail || dg.reasonLabel)}">
+              <span class="truncate">${esc(p.date || '—')} · <span class="font-mono">${eur(p.bankAmount != null ? p.bankAmount : p.amount)}</span> · ${esc(labelId)}${oid} → <span class="text-amber-300 font-medium">${esc(dg.shortReason || dg.reasonLabel)}</span>${dg.detail ? ` <span class="text-zinc-500 hidden sm:inline">(${esc(dg.detail)})</span>` : ''}</span>
+              ${refDate ? `<button type="button" data-amount="${esc(hlAmt)}" data-from="${esc(from)}" data-to="${esc(to)}" class="pp-highlight shrink-0 text-[10px] text-sky-300 hover:text-sky-200 underline decoration-sky-500/40 whitespace-nowrap">In Tabelle highlighten</button>` : ''}
+            </li>`;
+          }).join('')}
+        </ul>`
+      : `<p class="mt-2 text-[11px] text-zinc-500">Keine Einträge für diesen Filter.</p>`);
+
+  const tolHtml = r.label === 'PayPal'
+    ? `<label class="inline-flex items-center gap-1 text-[11px] text-zinc-400" title="Datums-Toleranzfenster für den Bankabgleich">
+        <span>Toleranz</span>
+        <select id="pp-max-days" class="bg-zinc-900 border border-zinc-700 rounded px-1.5 py-0.5 text-[11px] text-zinc-200">
+          ${[3, 5, 7].map(d => `<option value="${d}" ${(r.maxDays || 5) === d ? 'selected' : ''}>±${d} Tage</option>`).join('')}
+        </select>
+      </label>`
+    : '';
+
   return `<div class="mb-4 border border-sky-500/30 bg-sky-500/5 rounded-xl p-3">
-    <div class="flex justify-between items-center mb-2">
-      <span class="text-sm font-medium text-sky-300">${esc(r.label)}-Details: ${r.matches.length} Treffer · ${r.unmatched.length} ohne offenen Bankumsatz</span>
-      <button type="button" id="pp-close" class="text-xs text-zinc-400 hover:text-white px-2 py-1">Schließen</button>
+    <div class="flex flex-wrap justify-between items-center gap-2 mb-2">
+      <div class="flex flex-wrap items-center gap-1.5 text-xs">
+        <span class="font-medium text-sky-300 mr-1">${esc(r.label)}-Details</span>
+        <button type="button" id="pp-kpi-matches" class="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/25 transition tabular-nums">${r.matches.length} Treffer</button>
+        <button type="button" id="pp-kpi-unmatched" class="px-2 py-0.5 rounded-full ${r.unmatched.length ? 'bg-amber-500/15 border-amber-500/35 text-amber-300 hover:bg-amber-500/25' : 'bg-zinc-900 border-zinc-700 text-zinc-400'} border transition tabular-nums">${r.unmatched.length} Ohne Bankumsatz (4990)</button>
+        <button type="button" id="pp-kpi-excluded" class="px-2 py-0.5 rounded-full bg-zinc-900 border border-zinc-700 text-zinc-400 hover:text-zinc-200 transition tabular-nums">${excludedTotal} Ausgeschlossen</button>
+      </div>
+      <div class="flex items-center gap-2 shrink-0">
+        ${tolHtml}
+        <button type="button" id="pp-diag-toggle" class="text-xs px-2.5 py-1 rounded-lg border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-zinc-200 transition">${r.diagOpen ? 'Diagnose ausblenden' : 'Diagnose anzeigen'}</button>
+        <button type="button" id="pp-close" class="text-xs text-zinc-400 hover:text-white px-2 py-1">Schließen</button>
+      </div>
     </div>
+    ${r.diagOpen ? `<div id="pp-diag-panel" class="mb-2.5 p-2.5 rounded-lg border border-zinc-800 bg-zinc-950/50">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-1.5 text-[11px]">
+          <button type="button" data-view="unmatched" class="pp-diag-tab px-2 py-0.5 rounded border transition ${activeView === 'unmatched' ? 'bg-amber-500/15 border-amber-500/40 text-amber-200' : 'bg-zinc-900 border-zinc-700 text-zinc-400 hover:text-zinc-200'}">Ohne Bankumsatz (${r.unmatched.length})</button>
+          <button type="button" data-view="excluded" class="pp-diag-tab px-2 py-0.5 rounded border transition ${activeView === 'excluded' ? 'bg-zinc-700/60 border-zinc-500 text-zinc-100' : 'bg-zinc-900 border-zinc-700 text-zinc-400 hover:text-zinc-200'}">Ausgeschlossen (${excludedTotal})</button>
+        </div>
+        ${r.foreignCurrency ? `<span class="text-[11px] text-zinc-500">davon ${r.foreignCurrency} Fremdwährung</span>` : ''}
+      </div>
+      ${activeView === 'unmatched' ? diagChipsHtml : ''}
+      ${diagListHtml}
+    </div>` : ''}
     ${batchBar}
-    <div class="divide-y divide-zinc-800/80">${rows || '<p class="text-sm text-zinc-400 py-2">Keine Zahlung konnte einem offenen Klärungsumsatz (4990) zugeordnet werden.</p>'}</div>
-    ${r.unmatched.length ? `<details class="mt-2 text-xs text-zinc-400"><summary class="cursor-pointer">Ohne Treffer (${r.unmatched.length})</summary>
-      <ul class="mt-1 space-y-0.5">${r.unmatched.map(p => {
-        const u = p.orderId && window.FinAmazon && (r.label === 'Amazon' || window.FinAmazon.extractOrderNumber(p.orderId))
-          ? window.FinAmazon.orderUrl(p.orderId) : '';
-        const oid = u ? ` · <a href="${esc(u)}" target="_blank" rel="noopener noreferrer" class="text-amber-300 hover:text-amber-200 underline decoration-amber-500/40">${esc(p.orderId)} ↗</a>` : '';
-        return `<li>${esc(p.date)} · ${esc(p.description || p.name)}${oid} · ${eur(p.amount)}</li>`;
-      }).join('')}</ul></details>` : ''}
-    <p class="mt-2 text-[11px] text-zinc-500">Nicht berücksichtigt: ${r.skipped} Zeilen (Umrechnung, Ausstehendes, Storniertes, Einbehalte …)${r.foreignCurrency ? `, ${r.foreignCurrency} Zahlung(en) in Fremdwährung` : ''}.</p>
+    <div id="pp-matches-list" class="divide-y divide-zinc-800/80">${rows || '<p class="text-sm text-zinc-400 py-2">Keine Zahlung konnte einem offenen Klärungsumsatz (4990) zugeordnet werden.</p>'}</div>
   </div>`;
 }
 
