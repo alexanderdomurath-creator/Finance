@@ -1,14 +1,14 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { confirmDialog } from './confirmDialog.js?v=20261220-002';
-import { makePicker } from './picker.js?v=20261220-002';
-import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch, rematchDetailResult } from './journalDetailMatcher.js?v=20261220-002';
-import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261220-002';
-import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261220-002';
-import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261220-002';
-import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl, bindRowSplitDelegation } from './journalSplitModal.js?v=20261220-002';
-import { openDepositModal } from './depositModal.js?v=20261220-002';
-import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261220-002';
-import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261220-002';
+import { confirmDialog } from './confirmDialog.js?v=20261220-003';
+import { makePicker } from './picker.js?v=20261220-003';
+import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch, rematchDetailResult } from './journalDetailMatcher.js?v=20261220-003';
+import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261220-003';
+import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261220-003';
+import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261220-003';
+import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl, bindRowSplitDelegation } from './journalSplitModal.js?v=20261220-003';
+import { openDepositModal } from './depositModal.js?v=20261220-003';
+import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261220-003';
+import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261220-003';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v2';
@@ -208,10 +208,19 @@ export class JournalController {
       const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(COLLAPSED_GROUPS_STORAGE_KEY) : null;
       if (raw) {
         const arr = JSON.parse(raw);
-        if (Array.isArray(arr)) return new Set(arr.filter(v => typeof v === 'string'));
+        if (Array.isArray(arr)) return new Set(arr.filter(v => typeof v === 'string' && !v.includes('\uFFFD')));
       }
     } catch (_) {}
     return new Set();
+  }
+
+  encodeGroupPath(path) {
+    return encodeURIComponent(String(path ?? ''));
+  }
+
+  decodeGroupPath(raw) {
+    const s = String(raw ?? '');
+    try { return decodeURIComponent(s); } catch (_) { return s; }
   }
 
   saveCollapsedGroups() {
@@ -2083,14 +2092,15 @@ export class JournalController {
       const bgCls = node.level === 0
         ? 'bg-zinc-950/90 border-y border-zinc-800/90'
         : 'bg-zinc-900/60 border-b border-zinc-800/60';
+      const encodedPath = esc(this.encodeGroupPath(node.path));
       const headerHtml = `
-        <div data-group-path="${esc(node.path)}" style="padding-left: ${8 + indentPx}px"
+        <div data-group-path="${encodedPath}" style="padding-left: ${8 + indentPx}px"
           class="group-header w-full pr-2 py-2 ${bgCls} hover:bg-zinc-800/70 flex items-center gap-2 sm:gap-3 transition">
           <label class="group-check-wrap journal-check-col flex items-center shrink-0 cursor-pointer" title="Alle Belege dieser Gruppe auswählen">
-            <input type="checkbox" data-group-path="${esc(node.path)}" ${allSel ? 'checked' : ''} ${selectableIds.length === 0 || busy ? 'disabled' : ''}
+            <input type="checkbox" data-group-path="${encodedPath}" ${allSel ? 'checked' : ''} ${selectableIds.length === 0 || busy ? 'disabled' : ''}
               class="group-select rounded border-zinc-600 bg-zinc-950 text-emerald-500 focus:ring-0 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">
           </label>
-          <button type="button" data-group-path="${esc(node.path)}" aria-expanded="${!isCollapsed}"
+          <button type="button" data-group-path="${encodedPath}" aria-expanded="${!isCollapsed}"
             class="group-header-toggle flex-1 min-w-0 text-left flex items-center justify-between gap-2">
             <div class="flex items-center gap-2 min-w-0">
               <span class="text-[10px] text-zinc-400 w-3 shrink-0">${isCollapsed ? '▶' : '▼'}</span>
@@ -2111,7 +2121,9 @@ export class JournalController {
       if (isCollapsed) return headerHtml;
       const bodyHtml = node.children
         ? renderNodes(node.children)
-        : `<div style="padding-left: ${indentPx + 12}px" class="divide-y divide-zinc-800/70">${node.docs.map(doc => this.renderRow(doc)).join('')}</div>`;
+        : (node.docs && node.docs.length
+          ? `<div style="margin-left: ${Math.max(8, indentPx + 12)}px" class="border-l border-zinc-800/80 divide-y divide-zinc-800/70">${node.docs.map(doc => this.renderRow(doc)).join('')}</div>`
+          : `<div style="padding-left: ${indentPx + 24}px" class="py-2.5 text-xs text-zinc-500 border-b border-zinc-800/60">Keine Belege in dieser Gruppe.</div>`);
       return headerHtml + bodyHtml;
     }).join('');
     return renderNodes(tree) + this.renderGrandTotalRow();
@@ -2164,7 +2176,7 @@ export class JournalController {
     });
     this.container?.querySelectorAll('.group-header-toggle').forEach(btn => {
       btn.addEventListener('click', () => {
-        const path = btn.dataset.groupPath;
+        const path = this.decodeGroupPath(btn.dataset.groupPath);
         if (!path) return;
         if (this.collapsedGroups.has(path)) this.collapsedGroups.delete(path);
         else this.collapsedGroups.add(path);
@@ -2178,7 +2190,7 @@ export class JournalController {
     this.container?.querySelectorAll('.group-select').forEach(cb => {
       cb.addEventListener('change', (e) => {
         e.stopPropagation();
-        const path = cb.dataset.groupPath;
+        const path = this.decodeGroupPath(cb.dataset.groupPath);
         const ids = this._renderedGroupDocIds?.get(path) || [];
         if (!ids.length) return;
         const checked = cb.checked;
@@ -2360,7 +2372,7 @@ export class JournalController {
 
     if (this._renderedGroupDocIds && this._renderedGroupDocIds.size > 0) {
       this.container?.querySelectorAll('.group-select').forEach(gcb => {
-        const path = gcb.dataset.groupPath;
+        const path = this.decodeGroupPath(gcb.dataset.groupPath);
         const ids = this._renderedGroupDocIds.get(path) || [];
         const allGrp = ids.length > 0 && ids.every(id => this.selectedDocIds.has(id));
         const someGrp = ids.some(id => this.selectedDocIds.has(id));
