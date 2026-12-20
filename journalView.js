@@ -1,14 +1,14 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { confirmDialog } from './confirmDialog.js?v=20261220-001';
-import { makePicker } from './picker.js?v=20261220-001';
-import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch, rematchDetailResult } from './journalDetailMatcher.js?v=20261220-001';
-import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261220-001';
-import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261220-001';
-import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261220-001';
-import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl, bindRowSplitDelegation } from './journalSplitModal.js?v=20261220-001';
-import { openDepositModal } from './depositModal.js?v=20261220-001';
-import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261220-001';
-import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261220-001';
+import { confirmDialog } from './confirmDialog.js?v=20261220-002';
+import { makePicker } from './picker.js?v=20261220-002';
+import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch, rematchDetailResult } from './journalDetailMatcher.js?v=20261220-002';
+import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261220-002';
+import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261220-002';
+import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261220-002';
+import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl, bindRowSplitDelegation } from './journalSplitModal.js?v=20261220-002';
+import { openDepositModal } from './depositModal.js?v=20261220-002';
+import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261220-002';
+import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261220-002';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v2';
@@ -58,7 +58,6 @@ export class JournalController {
     this.filterConfigOpen = false;
     this.mobileFiltersOpen = false;
     this.actionsMenuOpen = false;
-    this.viewOptionsOpen = false;
     this.expandedMobileDocs = new Set();
     this.groupBy = this.loadGroupBy();
     this.recentIoIds = this.loadRecentIoIds();
@@ -131,14 +130,19 @@ export class JournalController {
         if (this.filterConfigOpen && !e.target.closest('#filter-config-wrap')) {
           this.filterConfigOpen = false;
           this.container?.querySelector('#filter-config-popover')?.classList.add('hidden');
+          const hasGrp = this.groupBy.length > 0;
+          const gearBtn = this.container?.querySelector('#btn-filter-config');
+          if (gearBtn) {
+            gearBtn.classList.toggle('border-emerald-500/60', hasGrp);
+            gearBtn.classList.toggle('border-emerald-500', false);
+            gearBtn.classList.toggle('text-emerald-300', hasGrp);
+            gearBtn.classList.toggle('border-zinc-700', !hasGrp);
+            gearBtn.classList.toggle('text-zinc-300', !hasGrp);
+          }
         }
         if (this.actionsMenuOpen && !e.target.closest('#actions-menu-wrap')) {
           this.actionsMenuOpen = false;
           this.container?.querySelector('#actions-menu-popover')?.classList.add('hidden');
-        }
-        if (this.viewOptionsOpen && !e.target.closest('#view-options-wrap')) {
-          this.viewOptionsOpen = false;
-          this.container?.querySelector('#view-options-popover')?.classList.add('hidden');
         }
       });
     }
@@ -243,6 +247,8 @@ export class JournalController {
     const flatBtn = this.container?.querySelector('#btn-view-mode-flat');
     const monthBtn = this.container?.querySelector('#btn-view-mode-month');
     const monthMobileBtn = this.container?.querySelector('#btn-view-mode-month-mobile');
+    const voFlatBtn = this.container?.querySelector('#vo-mode-flat');
+    const voMonthBtn = this.container?.querySelector('#vo-mode-month');
     if (flatBtn) {
       flatBtn.className = `px-2 py-1 rounded whitespace-nowrap transition-colors ${isFlat ? 'stash-brand-grad font-semibold' : 'text-zinc-400 hover:text-zinc-200'}`;
       flatBtn.setAttribute('aria-pressed', String(isFlat));
@@ -250,6 +256,14 @@ export class JournalController {
     if (monthBtn) {
       monthBtn.className = `px-2 py-1 rounded whitespace-nowrap transition-colors ${isMonth ? 'stash-brand-grad font-semibold' : 'text-zinc-400 hover:text-zinc-200'}`;
       monthBtn.setAttribute('aria-pressed', String(isMonth));
+    }
+    if (voFlatBtn) {
+      voFlatBtn.className = `flex-1 px-2 py-1 rounded whitespace-nowrap transition-colors ${isFlat ? 'stash-brand-grad font-semibold' : 'text-zinc-400 hover:text-zinc-200'}`;
+      voFlatBtn.setAttribute('aria-pressed', String(isFlat));
+    }
+    if (voMonthBtn) {
+      voMonthBtn.className = `flex-1 px-2 py-1 rounded whitespace-nowrap transition-colors ${isMonth ? 'stash-brand-grad font-semibold' : 'text-zinc-400 hover:text-zinc-200'}`;
+      voMonthBtn.setAttribute('aria-pressed', String(isMonth));
     }
     if (monthMobileBtn) {
       monthMobileBtn.className = `sm:hidden px-2 py-1 rounded-lg border text-xs font-medium shrink-0 transition ${isMonth ? 'bg-zinc-800 border-emerald-500/60 text-emerald-300' : 'bg-zinc-800/90 hover:bg-zinc-700 border-zinc-700 text-zinc-300'}`;
@@ -1561,24 +1575,28 @@ export class JournalController {
             : '<div class="flex-1 text-xs text-zinc-500 py-1">Keine Filter eingeblendet – über das Zahnrad aktivieren.</div>'}
           <div id="filter-config-wrap" class="relative flex items-center gap-1.5 shrink-0 ml-auto">
             <button id="btn-filter-reset" type="button" title="Filter zurücksetzen" class="${this.hasActiveSearch() ? '' : 'hidden '}hidden sm:inline-flex px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs text-zinc-300 shrink-0">✕</button>
-            <button id="btn-filter-config" type="button" title="Filter anpassen" aria-label="Filter anpassen" class="p-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border ${this.filterConfigOpen ? 'border-emerald-500 text-emerald-400' : 'border-zinc-700 text-zinc-300'} transition shrink-0">
+            <button id="btn-filter-config" type="button" title="Filter &amp; Gruppierung anpassen" aria-label="Filter &amp; Gruppierung anpassen" class="relative p-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border ${this.filterConfigOpen || this.groupBy.length ? 'border-emerald-500/60 text-emerald-300' : 'border-zinc-700 text-zinc-300'} transition shrink-0">
               <svg class="w-4 h-4" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
                 <circle cx="10" cy="10" r="2.75"/>
                 <path d="M16.2 12.1a1.3 1.3 0 0 0 .26 1.43l.05.05a1.58 1.58 0 1 1-2.23 2.23l-.05-.05a1.3 1.3 0 0 0-1.43-.26 1.3 1.3 0 0 0-.79 1.19v.14a1.58 1.58 0 1 1-3.16 0v-.07a1.3 1.3 0 0 0-.85-1.19 1.3 1.3 0 0 0-1.43.26l-.05.05a1.58 1.58 0 1 1-2.23-2.23l.05-.05a1.3 1.3 0 0 0 .26-1.43 1.3 1.3 0 0 0-1.19-.79h-.14a1.58 1.58 0 1 1 0-3.16h.07a1.3 1.3 0 0 0 1.19-.85 1.3 1.3 0 0 0-.26-1.43l-.05-.05a1.58 1.58 0 1 1 2.23-2.23l.05.05a1.3 1.3 0 0 0 1.43.26h.06a1.3 1.3 0 0 0 .79-1.19v-.14a1.58 1.58 0 1 1 3.16 0v.07a1.3 1.3 0 0 0 .79 1.19 1.3 1.3 0 0 0 1.43-.26l.05-.05a1.58 1.58 0 1 1 2.23 2.23l-.05.05a1.3 1.3 0 0 0-.26 1.43v.06a1.3 1.3 0 0 0 1.19.79h.14a1.58 1.58 0 1 1 0 3.16h-.07a1.3 1.3 0 0 0-1.19.79z"/>
               </svg>
+              ${this.groupBy.length ? '<span class="journal-gear-dot" aria-hidden="true"></span>' : ''}
             </button>
-            <div id="filter-config-popover" class="${this.filterConfigOpen ? '' : 'hidden '}absolute right-0 top-full mt-2 w-56 z-40 bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl p-3">
-              <div class="flex items-center justify-between mb-2 pb-1.5 border-b border-zinc-800">
-                <span class="text-xs font-semibold text-zinc-200">Sichtbare Filter</span>
-                <button id="btn-filter-defaults" type="button" class="text-[11px] text-emerald-400 hover:text-emerald-300">Standard</button>
-              </div>
-              <div class="space-y-1.5 max-h-64 overflow-y-auto">
-                ${defs.map(f => `
-                  <label class="flex items-center gap-2 px-1.5 py-1 rounded hover:bg-zinc-800/70 cursor-pointer text-xs text-zinc-200">
-                    <input type="checkbox" data-filter-key="${esc(f.key)}" ${this.visibleFilters.has(f.key) ? 'checked' : ''} class="rounded border-zinc-600 bg-zinc-950 text-emerald-500 focus:ring-0">
-                    <span>${esc(f.label)}</span>
-                  </label>
-                `).join('')}
+            <div id="filter-config-popover" class="${this.filterConfigOpen ? '' : 'hidden '}absolute right-0 top-full mt-2 w-64 max-w-[calc(100vw-2rem)] z-40 bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl overflow-hidden">
+              <div id="view-options-section">${this.renderViewOptionsPopover()}</div>
+              <div class="p-2.5 border-t border-zinc-800">
+                <div class="flex items-center justify-between mb-2">
+                  <span class="text-[11px] uppercase tracking-wide text-zinc-400 font-medium">Sichtbare Filter</span>
+                  <button id="btn-filter-defaults" type="button" class="text-[11px] text-emerald-400 hover:text-emerald-300">Standard</button>
+                </div>
+                <div class="space-y-1 max-h-56 overflow-y-auto">
+                  ${defs.map(f => `
+                    <label class="flex items-center gap-2 px-1.5 py-1 rounded hover:bg-zinc-800/70 cursor-pointer text-xs text-zinc-200">
+                      <input type="checkbox" data-filter-key="${esc(f.key)}" ${this.visibleFilters.has(f.key) ? 'checked' : ''} class="rounded border-zinc-600 bg-zinc-950 text-emerald-500 focus:ring-0">
+                      <span>${esc(f.label)}</span>
+                    </label>
+                  `).join('')}
+                </div>
               </div>
             </div>
           </div>
@@ -1622,12 +1640,21 @@ export class JournalController {
       `;
     }).join('');
 
+    const isFlat = this.groupBy.length === 0;
+    const isMonth = this.groupBy.length === 1 && this.groupBy[0] === 'month';
     return `
       <div class="px-2.5 py-2 border-b border-zinc-800 flex items-center justify-between">
-        <span class="text-xs font-semibold text-zinc-200">Ansichtsoptionen</span>
+        <span class="text-xs font-semibold text-zinc-200">Ansicht &amp; Filter</span>
         ${activeLevels.length ? `<button id="vo-groups-clear" type="button" class="text-[11px] text-emerald-400 hover:text-emerald-300">Reset</button>` : ''}
       </div>
       <div class="p-2.5 space-y-2.5">
+        <div class="space-y-1.5">
+          <span class="block text-[11px] uppercase tracking-wide text-zinc-400 font-medium">Ansichtsmodus</span>
+          <div class="flex bg-zinc-950 p-0.5 rounded-lg border border-zinc-800 text-xs" role="group" aria-label="Ansichtsmodus">
+            <button id="vo-mode-flat" type="button" aria-pressed="${isFlat}" class="flex-1 px-2 py-1 rounded whitespace-nowrap transition-colors ${isFlat ? 'stash-brand-grad font-semibold' : 'text-zinc-400 hover:text-zinc-200'}">Liste</button>
+            <button id="vo-mode-month" type="button" aria-pressed="${isMonth}" class="flex-1 px-2 py-1 rounded whitespace-nowrap transition-colors ${isMonth ? 'stash-brand-grad font-semibold' : 'text-zinc-400 hover:text-zinc-200'}">Nach Monat</button>
+          </div>
+        </div>
         ${defs.length ? `
         <div class="space-y-1.5">
           <label for="vo-group-select" class="block text-[11px] uppercase tracking-wide text-zinc-400 font-medium">Gruppierung</label>
@@ -1661,19 +1688,19 @@ export class JournalController {
       bar.innerHTML = this.renderGroupBar();
       this.bindGroupBar();
     }
-    const voPop = this.container?.querySelector('#view-options-popover');
-    if (voPop) {
-      voPop.innerHTML = this.renderViewOptionsPopover();
+    const voSec = this.container?.querySelector('#view-options-section');
+    if (voSec) {
+      voSec.innerHTML = this.renderViewOptionsPopover();
       this.bindViewOptionsPopover();
     }
-    const dot = this.container?.querySelector('#btn-view-options .journal-gear-dot');
-    const gearBtn = this.container?.querySelector('#btn-view-options');
+    const dot = this.container?.querySelector('#btn-filter-config .journal-gear-dot');
+    const gearBtn = this.container?.querySelector('#btn-filter-config');
     const hasGrp = this.groupBy.length > 0;
     if (gearBtn) {
-      gearBtn.classList.toggle('border-emerald-500/60', hasGrp || this.viewOptionsOpen);
-      gearBtn.classList.toggle('text-emerald-300', hasGrp || this.viewOptionsOpen);
-      gearBtn.classList.toggle('border-zinc-700', !hasGrp && !this.viewOptionsOpen);
-      gearBtn.classList.toggle('text-zinc-300', !hasGrp && !this.viewOptionsOpen);
+      gearBtn.classList.toggle('border-emerald-500/60', hasGrp || this.filterConfigOpen);
+      gearBtn.classList.toggle('text-emerald-300', hasGrp || this.filterConfigOpen);
+      gearBtn.classList.toggle('border-zinc-700', !hasGrp && !this.filterConfigOpen);
+      gearBtn.classList.toggle('text-zinc-300', !hasGrp && !this.filterConfigOpen);
     }
     if (hasGrp && !dot && gearBtn) {
       gearBtn.insertAdjacentHTML('beforeend', '<span class="journal-gear-dot" aria-hidden="true"></span>');
@@ -1684,8 +1711,16 @@ export class JournalController {
   }
 
   bindViewOptionsPopover() {
-    const pop = this.container?.querySelector('#view-options-popover');
+    const pop = this.container?.querySelector('#view-options-section');
     if (!pop) return;
+    pop.querySelector('#vo-mode-flat')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.setGroupMode('flat');
+    });
+    pop.querySelector('#vo-mode-month')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.setGroupMode('month');
+    });
     pop.querySelector('#vo-group-select')?.addEventListener('change', (e) => {
       const key = e.target.value;
       if (!key) return;
@@ -1743,8 +1778,8 @@ export class JournalController {
     pop.querySelector('#vo-toggle-all-docs')?.addEventListener('click', (e) => {
       e.stopPropagation();
       this.toggleAllMobileDocs();
-      this.viewOptionsOpen = false;
-      pop.classList.add('hidden');
+      this.filterConfigOpen = false;
+      this.container?.querySelector('#filter-config-popover')?.classList.add('hidden');
       this.refreshGroupBars();
     });
   }
@@ -2949,19 +2984,6 @@ export class JournalController {
                   </select>
                 </div>
                 <div class="flex items-center gap-1 shrink-0">
-                  <div id="view-options-wrap" class="relative shrink-0">
-                    <button id="btn-view-options" type="button" aria-label="Ansichtsoptionen" title="Gruppierung &amp; Ansicht"
-                      class="relative p-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border ${this.groupBy.length || this.viewOptionsOpen ? 'border-emerald-500/60 text-emerald-300' : 'border-zinc-700 text-zinc-300'} transition inline-flex items-center justify-center">
-                      <svg class="w-4 h-4" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <circle cx="10" cy="10" r="2.75"/>
-                        <path d="M16.2 12.1a1.3 1.3 0 0 0 .26 1.43l.05.05a1.58 1.58 0 1 1-2.23 2.23l-.05-.05a1.3 1.3 0 0 0-1.43-.26 1.3 1.3 0 0 0-.79 1.19v.14a1.58 1.58 0 1 1-3.16 0v-.07a1.3 1.3 0 0 0-.85-1.19 1.3 1.3 0 0 0-1.43.26l-.05.05a1.58 1.58 0 1 1-2.23-2.23l.05-.05a1.3 1.3 0 0 0 .26-1.43 1.3 1.3 0 0 0-1.19-.79h-.14a1.58 1.58 0 1 1 0-3.16h.07a1.3 1.3 0 0 0 1.19-.85 1.3 1.3 0 0 0-.26-1.43l-.05-.05a1.58 1.58 0 1 1 2.23-2.23l.05.05a1.3 1.3 0 0 0 1.43.26h.06a1.3 1.3 0 0 0 .79-1.19v-.14a1.58 1.58 0 1 1 3.16 0v.07a1.3 1.3 0 0 0 .79 1.19 1.3 1.3 0 0 0 1.43-.26l.05-.05a1.58 1.58 0 1 1 2.23 2.23l-.05.05a1.3 1.3 0 0 0-.26 1.43v.06a1.3 1.3 0 0 0 1.19.79h.14a1.58 1.58 0 1 1 0 3.16h-.07a1.3 1.3 0 0 0-1.19.79z"/>
-                      </svg>
-                      ${this.groupBy.length ? '<span class="journal-gear-dot" aria-hidden="true"></span>' : ''}
-                    </button>
-                    <div id="view-options-popover" class="${this.viewOptionsOpen ? '' : 'hidden '}absolute right-0 top-full mt-1.5 w-60 z-40 bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl overflow-hidden">
-                      ${this.renderViewOptionsPopover()}
-                    </div>
-                  </div>
                   <div id="actions-menu-wrap" class="relative sm:hidden shrink-0">
                     <button id="btn-actions-menu" type="button" aria-label="Weitere Aktionen" class="px-2 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border ${this.actionsMenuOpen || this.mass.open || this.showRules || this.openItems ? 'border-emerald-500 text-emerald-300' : 'border-zinc-700 text-zinc-200'} text-xs font-bold leading-none transition">⋯</button>
                     <div id="actions-menu-popover" class="${this.actionsMenuOpen ? '' : 'hidden '}absolute right-0 top-full mt-1.5 w-56 z-40 bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl p-1 space-y-0.5">
@@ -3100,18 +3122,10 @@ export class JournalController {
       const isMonth = this.groupBy.length === 1 && this.groupBy[0] === 'month';
       this.setGroupMode(isMonth ? 'flat' : 'month');
     });
-    this.container.querySelector('#btn-view-options')?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      this.actionsMenuOpen = false;
-      this.container.querySelector('#actions-menu-popover')?.classList.add('hidden');
-      this.viewOptionsOpen = !this.viewOptionsOpen;
-      this.container.querySelector('#view-options-popover')?.classList.toggle('hidden', !this.viewOptionsOpen);
-      this.refreshGroupBars();
-    });
     this.container.querySelector('#btn-actions-menu')?.addEventListener('click', (e) => {
       e.stopPropagation();
-      this.viewOptionsOpen = false;
-      this.container.querySelector('#view-options-popover')?.classList.add('hidden');
+      this.filterConfigOpen = false;
+      this.container.querySelector('#filter-config-popover')?.classList.add('hidden');
       this.actionsMenuOpen = !this.actionsMenuOpen;
       this.container.querySelector('#actions-menu-popover')?.classList.toggle('hidden', !this.actionsMenuOpen);
     });
@@ -3351,11 +3365,13 @@ export class JournalController {
 
     this.container.querySelector('#btn-filter-config')?.addEventListener('click', (e) => {
       e.stopPropagation();
+      this.actionsMenuOpen = false;
+      this.container.querySelector('#actions-menu-popover')?.classList.add('hidden');
       this.filterConfigOpen = !this.filterConfigOpen;
       this.container.querySelector('#filter-config-popover')?.classList.toggle('hidden', !this.filterConfigOpen);
-      this.container.querySelector('#btn-filter-config')?.classList.toggle('border-emerald-500', this.filterConfigOpen);
-      this.container.querySelector('#btn-filter-config')?.classList.toggle('text-emerald-400', this.filterConfigOpen);
+      this.refreshGroupBars();
     });
+    this.bindViewOptionsPopover();
 
     this.container.querySelector('#btn-filter-defaults')?.addEventListener('click', () => {
       this.visibleFilters = new Set(DEFAULT_VISIBLE_FILTERS);

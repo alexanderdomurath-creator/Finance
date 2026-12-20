@@ -1,5 +1,5 @@
 // journalOpenItemsModal.js – Offene Postenliste (Klärung 4990, Ember 1900, Forderungen 1310, Pfand 1320)
-import { bindRowSplitDelegation } from './journalSplitModal.js?v=20261220-001';
+import { bindRowSplitDelegation } from './journalSplitModal.js?v=20261220-002';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
