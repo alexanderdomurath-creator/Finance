@@ -1,19 +1,21 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { confirmDialog } from './confirmDialog.js?v=20261219-017';
-import { makePicker } from './picker.js?v=20261219-017';
-import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch, rematchDetailResult } from './journalDetailMatcher.js?v=20261219-017';
-import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261219-017';
-import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261219-017';
-import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261219-017';
-import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl, bindRowSplitDelegation } from './journalSplitModal.js?v=20261219-017';
-import { openDepositModal } from './depositModal.js?v=20261219-017';
-import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261219-017';
-import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261219-017';
+import { confirmDialog } from './confirmDialog.js?v=20261220-001';
+import { makePicker } from './picker.js?v=20261220-001';
+import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch, rematchDetailResult } from './journalDetailMatcher.js?v=20261220-001';
+import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261220-001';
+import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261220-001';
+import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261220-001';
+import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl, bindRowSplitDelegation } from './journalSplitModal.js?v=20261220-001';
+import { openDepositModal } from './depositModal.js?v=20261220-001';
+import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261220-001';
+import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261220-001';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v2';
 const LOAD_LIMIT_STORAGE_KEY = 'stash_journal_load_limit_v1';
 const GROUP_STORAGE_KEY = 'stash_journal_group_by_v1';
+const COLLAPSED_GROUPS_STORAGE_KEY = 'stash_journal_collapsed_groups_v1';
+const MONTH_NAMES_DE = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
 const RECENT_IO_STORAGE_KEY = 'stash_recent_internal_orders_v1';
 const RECENT_IO_LIMIT = 15;
 const VALID_LOAD_LIMITS = new Set(['300', '1000', '3000', 'all']);
@@ -60,7 +62,8 @@ export class JournalController {
     this.expandedMobileDocs = new Set();
     this.groupBy = this.loadGroupBy();
     this.recentIoIds = this.loadRecentIoIds();
-    this.collapsedGroups = new Set();
+    this.collapsedGroups = this.loadCollapsedGroups();
+    this._renderedGroupDocIds = new Map();
     this.hasMoreDocs = false;
     this.loadingAll = false;
     this.globalUnassignedCount = null;
@@ -194,6 +197,64 @@ export class JournalController {
         localStorage.setItem(GROUP_STORAGE_KEY, JSON.stringify(this.groupBy));
       }
     } catch (_) {}
+  }
+
+  loadCollapsedGroups() {
+    try {
+      const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(COLLAPSED_GROUPS_STORAGE_KEY) : null;
+      if (raw) {
+        const arr = JSON.parse(raw);
+        if (Array.isArray(arr)) return new Set(arr.filter(v => typeof v === 'string'));
+      }
+    } catch (_) {}
+    return new Set();
+  }
+
+  saveCollapsedGroups() {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(COLLAPSED_GROUPS_STORAGE_KEY, JSON.stringify([...this.collapsedGroups]));
+      }
+    } catch (_) {}
+  }
+
+  formatMonthGroupLabel(ym) {
+    const m = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(String(ym || ''));
+    if (!m) return String(ym || 'Ohne Datum');
+    const name = MONTH_NAMES_DE[Number(m[2]) - 1];
+    return name ? `${m[1]}-${m[2]} · ${name}` : `${m[1]}-${m[2]}`;
+  }
+
+  setGroupMode(mode) {
+    const next = mode === 'month' ? ['month'] : [];
+    const changed = JSON.stringify(this.groupBy) !== JSON.stringify(next);
+    if (!changed) return;
+    this.groupBy = next;
+    this.collapsedGroups.clear();
+    this.saveGroupBy();
+    this.saveCollapsedGroups();
+    this.refreshGroupBars();
+    this.renderRowsOnly();
+  }
+
+  syncGroupModeButtons() {
+    const isFlat = this.groupBy.length === 0;
+    const isMonth = this.groupBy.length === 1 && this.groupBy[0] === 'month';
+    const flatBtn = this.container?.querySelector('#btn-view-mode-flat');
+    const monthBtn = this.container?.querySelector('#btn-view-mode-month');
+    const monthMobileBtn = this.container?.querySelector('#btn-view-mode-month-mobile');
+    if (flatBtn) {
+      flatBtn.className = `px-2 py-1 rounded whitespace-nowrap transition-colors ${isFlat ? 'stash-brand-grad font-semibold' : 'text-zinc-400 hover:text-zinc-200'}`;
+      flatBtn.setAttribute('aria-pressed', String(isFlat));
+    }
+    if (monthBtn) {
+      monthBtn.className = `px-2 py-1 rounded whitespace-nowrap transition-colors ${isMonth ? 'stash-brand-grad font-semibold' : 'text-zinc-400 hover:text-zinc-200'}`;
+      monthBtn.setAttribute('aria-pressed', String(isMonth));
+    }
+    if (monthMobileBtn) {
+      monthMobileBtn.className = `sm:hidden px-2 py-1 rounded-lg border text-xs font-medium shrink-0 transition ${isMonth ? 'bg-zinc-800 border-emerald-500/60 text-emerald-300' : 'bg-zinc-800/90 hover:bg-zinc-700 border-zinc-700 text-zinc-300'}`;
+      monthMobileBtn.setAttribute('aria-pressed', String(isMonth));
+    }
   }
 
   loadRecentIoIds() {
@@ -1619,6 +1680,7 @@ export class JournalController {
     } else if (!hasGrp && dot) {
       dot.remove();
     }
+    this.syncGroupModeButtons();
   }
 
   bindViewOptionsPopover() {
@@ -1631,6 +1693,7 @@ export class JournalController {
         this.groupBy = [...this.groupBy, key];
         this.collapsedGroups.clear();
         this.saveGroupBy();
+        this.saveCollapsedGroups();
       }
       this.refreshGroupBars();
       this.renderRowsOnly();
@@ -1642,6 +1705,7 @@ export class JournalController {
         this.groupBy = this.groupBy.filter((_, i) => i !== idx);
         this.collapsedGroups.clear();
         this.saveGroupBy();
+        this.saveCollapsedGroups();
         this.refreshGroupBars();
         this.renderRowsOnly();
       });
@@ -1649,6 +1713,7 @@ export class JournalController {
     pop.querySelector('#vo-groups-expand-all')?.addEventListener('click', (e) => {
       e.stopPropagation();
       this.collapsedGroups.clear();
+      this.saveCollapsedGroups();
       this.renderRowsOnly();
     });
     pop.querySelector('#vo-groups-collapse-all')?.addEventListener('click', (e) => {
@@ -1663,6 +1728,7 @@ export class JournalController {
         };
         walk(tree);
       }
+      this.saveCollapsedGroups();
       this.renderRowsOnly();
     });
     pop.querySelector('#vo-groups-clear')?.addEventListener('click', (e) => {
@@ -1670,6 +1736,7 @@ export class JournalController {
       this.groupBy = [];
       this.collapsedGroups.clear();
       this.saveGroupBy();
+      this.saveCollapsedGroups();
       this.refreshGroupBars();
       this.renderRowsOnly();
     });
@@ -1762,6 +1829,7 @@ export class JournalController {
         this.groupBy = [...this.groupBy, key];
         this.collapsedGroups.clear();
         this.saveGroupBy();
+        this.saveCollapsedGroups();
       }
       refreshGroupView();
     });
@@ -1777,6 +1845,7 @@ export class JournalController {
         this.groupBy = next;
         this.collapsedGroups.clear();
         this.saveGroupBy();
+        this.saveCollapsedGroups();
         refreshGroupView();
       });
     });
@@ -1787,12 +1856,14 @@ export class JournalController {
         this.groupBy = this.groupBy.filter((_, i) => i !== idx);
         this.collapsedGroups.clear();
         this.saveGroupBy();
+        this.saveCollapsedGroups();
         refreshGroupView();
       });
     });
 
     this.container?.querySelector('#btn-groups-expand-all')?.addEventListener('click', () => {
       this.collapsedGroups.clear();
+      this.saveCollapsedGroups();
       this.renderRowsOnly();
     });
 
@@ -1807,6 +1878,7 @@ export class JournalController {
         };
         walk(tree);
       }
+      this.saveCollapsedGroups();
       this.renderRowsOnly();
     });
 
@@ -1814,6 +1886,7 @@ export class JournalController {
       this.groupBy = [];
       this.collapsedGroups.clear();
       this.saveGroupBy();
+      this.saveCollapsedGroups();
       refreshGroupView();
     });
   }
@@ -1933,6 +2006,7 @@ export class JournalController {
       return '<p class="text-sm text-zinc-500 py-4">Keine Belege für diesen Filter vorhanden.</p>';
     }
     const tree = this.getGroupTree();
+    this._renderedGroupDocIds = new Map();
     if (!tree) {
       const visible = this.documents.slice(0, this.renderLimit);
       const remaining = this.documents.length - visible.length;
@@ -1951,6 +2025,7 @@ export class JournalController {
     }
     const hideSal = !!window.FinPrivacy?.isSalaryHidden();
     const mask = window.FinPrivacy?.MASK || '•••• €';
+    const busy = this._bulkReversing || this._bulkAssigning;
     const nodeHasSalary = (n) => {
       if (n.docs?.some(d => window.FinPrivacy?.isSalaryDoc(d))) return true;
       return Array.isArray(n.children) && n.children.some(nodeHasSalary);
@@ -1958,29 +2033,45 @@ export class JournalController {
     const renderNodes = (nodes) => nodes.map(node => {
       const isCollapsed = this.collapsedGroups.has(node.path);
       const indentPx = node.level * 16;
+      const selectableIds = (node.docs || []).filter(d => d.status !== 'reversed').map(d => String(d.id));
+      this._renderedGroupDocIds.set(node.path, selectableIds);
+      const allSel = selectableIds.length > 0 && selectableIds.every(id => this.selectedDocIds.has(id));
       const maskNode = hideSal && nodeHasSalary(node);
       const sumText = maskNode ? mask : this.formatSignedEur(node.sum);
-      const sumColor = node.sum >= 0 ? 'text-emerald-400' : 'text-zinc-200';
-      const splitInfo = node.inflow > 0 && node.outflow < 0
-        ? `<span class="hidden sm:inline text-[11px] font-normal text-zinc-400 font-mono tabular-nums">${maskNode ? mask : this.formatSignedEur(node.inflow)} / ${this.formatSignedEur(node.outflow)}</span>`
-        : '';
+      const inflowText = maskNode ? mask : this.formatSignedEur(node.inflow);
+      const outflowText = this.formatSignedEur(node.outflow);
+      const sumColor = node.sum >= 0 ? 'text-emerald-400' : 'text-rose-400';
+      const displayLabel = node.colKey === 'month' && !node.empty
+        ? this.formatMonthGroupLabel(node.label)
+        : node.label;
+      const countText = `${node.count} ${node.count === 1 ? 'Beleg' : 'Belege'}`;
       const bgCls = node.level === 0
         ? 'bg-zinc-950/90 border-y border-zinc-800/90'
         : 'bg-zinc-900/60 border-b border-zinc-800/60';
       const headerHtml = `
-        <button type="button" data-group-path="${esc(node.path)}" style="padding-left: ${8 + indentPx}px"
-          class="group-header w-full text-left pr-2 py-2 ${bgCls} hover:bg-zinc-800/70 flex items-center justify-between gap-2 transition">
-          <div class="flex items-center gap-2 min-w-0">
-            <span class="text-[10px] text-zinc-400 w-3 shrink-0">${isCollapsed ? '▶' : '▼'}</span>
-            <span class="text-[11px] text-zinc-500 shrink-0">${esc(node.colLabel)}:</span>
-            <span class="text-xs sm:text-sm font-semibold text-zinc-100 truncate">${esc(node.label)}</span>
-            <span class="text-[11px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400 shrink-0 tabular-nums">${node.count}</span>
-          </div>
-          <div class="flex items-center gap-3 shrink-0">
-            ${splitInfo}
-            <span class="font-mono text-xs sm:text-sm font-semibold tabular-nums ${sumColor}">${sumText}</span>
-          </div>
-        </button>
+        <div data-group-path="${esc(node.path)}" style="padding-left: ${8 + indentPx}px"
+          class="group-header w-full pr-2 py-2 ${bgCls} hover:bg-zinc-800/70 flex items-center gap-2 sm:gap-3 transition">
+          <label class="group-check-wrap journal-check-col flex items-center shrink-0 cursor-pointer" title="Alle Belege dieser Gruppe auswählen">
+            <input type="checkbox" data-group-path="${esc(node.path)}" ${allSel ? 'checked' : ''} ${selectableIds.length === 0 || busy ? 'disabled' : ''}
+              class="group-select rounded border-zinc-600 bg-zinc-950 text-emerald-500 focus:ring-0 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">
+          </label>
+          <button type="button" data-group-path="${esc(node.path)}" aria-expanded="${!isCollapsed}"
+            class="group-header-toggle flex-1 min-w-0 text-left flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2 min-w-0">
+              <span class="text-[10px] text-zinc-400 w-3 shrink-0">${isCollapsed ? '▶' : '▼'}</span>
+              ${node.colKey !== 'month' ? `<span class="text-[11px] text-zinc-500 shrink-0">${esc(node.colLabel)}:</span>` : ''}
+              <span class="text-xs sm:text-sm font-semibold text-zinc-100 truncate">${esc(displayLabel)}</span>
+              <span class="text-[11px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400 shrink-0 tabular-nums">${countText}</span>
+            </div>
+            <div class="flex items-center gap-x-2 sm:gap-x-3 shrink-0 font-mono tabular-nums text-xs whitespace-nowrap">
+              <span class="hidden md:inline text-zinc-400">Einnahmen <span class="text-emerald-400 font-medium">${inflowText}</span></span>
+              <span class="hidden md:inline text-zinc-600">·</span>
+              <span class="hidden md:inline text-zinc-400">Ausgaben <span class="text-zinc-200 font-medium">${outflowText}</span></span>
+              <span class="hidden md:inline text-zinc-600">·</span>
+              <span class="text-zinc-300 font-semibold"><span class="hidden md:inline">Saldo </span><span class="${sumColor}">${sumText}</span></span>
+            </div>
+          </button>
+        </div>
       `;
       if (isCollapsed) return headerHtml;
       const bodyHtml = node.children
@@ -2036,13 +2127,39 @@ export class JournalController {
       this.renderLimit = this.documents.length;
       this.renderRowsOnly();
     });
-    this.container?.querySelectorAll('.group-header').forEach(btn => {
+    this.container?.querySelectorAll('.group-header-toggle').forEach(btn => {
       btn.addEventListener('click', () => {
         const path = btn.dataset.groupPath;
         if (!path) return;
         if (this.collapsedGroups.has(path)) this.collapsedGroups.delete(path);
         else this.collapsedGroups.add(path);
+        this.saveCollapsedGroups();
         this.renderRowsOnly();
+      });
+    });
+    this.container?.querySelectorAll('.group-check-wrap').forEach(wrap => {
+      wrap.addEventListener('click', (e) => e.stopPropagation());
+    });
+    this.container?.querySelectorAll('.group-select').forEach(cb => {
+      cb.addEventListener('change', (e) => {
+        e.stopPropagation();
+        const path = cb.dataset.groupPath;
+        const ids = this._renderedGroupDocIds?.get(path) || [];
+        if (!ids.length) return;
+        const checked = cb.checked;
+        const idSet = new Set(ids);
+        for (const id of ids) {
+          if (checked) this.selectedDocIds.add(id);
+          else this.selectedDocIds.delete(id);
+        }
+        this.container?.querySelectorAll('.doc-select').forEach(docCb => {
+          const id = String(docCb.dataset.docId || '');
+          if (idSet.has(id)) {
+            docCb.checked = checked;
+            docCb.closest('.doc-row')?.classList.toggle('bg-zinc-800/60', checked);
+          }
+        });
+        this.updateSelectionUi();
       });
     });
     this.container?.querySelector('#btn-clear-group-filter')?.addEventListener('click', () => {
@@ -2205,6 +2322,18 @@ export class JournalController {
       selectAll.indeterminate = !allVisibleSelected && someVisibleSelected;
       selectAll.disabled = selectableDocs.length === 0 || busy;
     });
+
+    if (this._renderedGroupDocIds && this._renderedGroupDocIds.size > 0) {
+      this.container?.querySelectorAll('.group-select').forEach(gcb => {
+        const path = gcb.dataset.groupPath;
+        const ids = this._renderedGroupDocIds.get(path) || [];
+        const allGrp = ids.length > 0 && ids.every(id => this.selectedDocIds.has(id));
+        const someGrp = ids.some(id => this.selectedDocIds.has(id));
+        gcb.checked = allGrp;
+        gcb.indeterminate = !allGrp && someGrp;
+        gcb.disabled = ids.length === 0 || busy;
+      });
+    }
 
     const bar = this.container?.querySelector('#bulk-action-bar');
     if (!bar) return;
@@ -2859,6 +2988,7 @@ export class JournalController {
                     <span class="sm:hidden">Alle</span><span class="hidden sm:inline">Inkl. Stornos</span>
                   </button>
                 </div>
+                <button id="btn-view-mode-month-mobile" type="button" aria-pressed="${this.groupBy.length === 1 && this.groupBy[0] === 'month'}" class="sm:hidden px-2 py-1 rounded-lg border text-xs font-medium shrink-0 transition ${this.groupBy.length === 1 && this.groupBy[0] === 'month' ? 'bg-zinc-800 border-emerald-500/60 text-emerald-300' : 'bg-zinc-800/90 hover:bg-zinc-700 border-zinc-700 text-zinc-300'}">Monat</button>
                 <button id="btn-mobile-filters" type="button" class="sm:hidden flex items-center gap-1 px-2 py-1 rounded-lg bg-zinc-800/90 hover:bg-zinc-700 border ${activeFilterCount > 0 || this.mobileFiltersOpen ? 'border-emerald-500/60 text-emerald-300' : 'border-zinc-700 text-zinc-300'} text-xs font-medium shrink-0 transition">
                   <span>Filter${activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}</span>
                   <span class="text-[10px] text-zinc-400">${this.mobileFiltersOpen ? '▲' : '▼'}</span>
@@ -2887,6 +3017,11 @@ export class JournalController {
             <button data-action="mass" id="btn-mass" type="button" class="${this.mass.open ? toolActive : toolIdle}">Massenzuordnung</button>
             ${this.hasRules ? `<button data-action="rules" id="btn-rules" type="button" class="${this.showRules ? toolActive : toolIdle}">Regeln (${this.rules.length})</button>` : ''}
             <button data-action="dedupe" id="btn-dedupe" type="button" class="${this.dedupe ? `${toolBtn} bg-zinc-800 border-amber-500/60 text-amber-300` : toolIdle}">Dubletten prüfen</button>
+            <div class="inline-flex items-center bg-zinc-950 p-0.5 rounded-lg border border-zinc-800 text-xs ml-1" role="group" aria-label="Ansichtsmodus">
+              <span class="px-1.5 text-[11px] text-zinc-500 hidden lg:inline">Ansicht:</span>
+              <button id="btn-view-mode-flat" type="button" aria-pressed="${this.groupBy.length === 0}" class="px-2 py-1 rounded whitespace-nowrap transition-colors ${this.groupBy.length === 0 ? 'stash-brand-grad font-semibold' : 'text-zinc-400 hover:text-zinc-200'}">Liste</button>
+              <button id="btn-view-mode-month" type="button" aria-pressed="${this.groupBy.length === 1 && this.groupBy[0] === 'month'}" class="px-2 py-1 rounded whitespace-nowrap transition-colors ${this.groupBy.length === 1 && this.groupBy[0] === 'month' ? 'stash-brand-grad font-semibold' : 'text-zinc-400 hover:text-zinc-200'}">Nach Monat</button>
+            </div>
             <button data-action="import-coverage" id="btn-import-coverage" type="button" title="Import-Vollständigkeit im Import-Tab öffnen" class="journal-action-btn ml-auto px-2.5 py-1.5 rounded-lg text-xs text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/70 border border-transparent hover:border-zinc-800 transition inline-flex items-center gap-1 whitespace-nowrap"><span>Import-Vollständigkeit</span><span aria-hidden="true" class="text-[11px] opacity-75">↗</span></button>
           </div>
           <input id="pp-file" type="file" accept=".csv,.json,text/csv,application/json" class="hidden">
@@ -2954,6 +3089,16 @@ export class JournalController {
     ppFile?.addEventListener('change', () => {
       const f = ppFile.files[0];
       if (f) this.loadPaypalFile(f).catch(e => this.onNotify('Detail-Abgleich fehlgeschlagen: ' + (e.message || e)));
+    });
+    this.container.querySelector('#btn-view-mode-flat')?.addEventListener('click', () => {
+      this.setGroupMode('flat');
+    });
+    this.container.querySelector('#btn-view-mode-month')?.addEventListener('click', () => {
+      this.setGroupMode('month');
+    });
+    this.container.querySelector('#btn-view-mode-month-mobile')?.addEventListener('click', () => {
+      const isMonth = this.groupBy.length === 1 && this.groupBy[0] === 'month';
+      this.setGroupMode(isMonth ? 'flat' : 'month');
     });
     this.container.querySelector('#btn-view-options')?.addEventListener('click', (e) => {
       e.stopPropagation();

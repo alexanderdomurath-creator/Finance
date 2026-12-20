@@ -373,6 +373,27 @@ const P = require('../parse.js');
   const treeStatus = P.buildDocumentGroups(grpDocs, ['status'], grpCtx);
   assert.deepStrictEqual(treeStatus.map(n => [n.label, n.count]), [['Aktiv', 3], ['Storniert', 1]]);
 
+  // Gruppierung nach Monat (absteigend YYYY-MM, Fallback 'Ohne Datum' bei leerem/ungültigem Datum, Summen konsistent)
+  const monthDocs = [
+    { id: 'm1', posting_date: '2026-11-06', status: 'cleared', fin_document_items: [{ id: 'mi1', account_id: '1010', amount: -45 }] },
+    { id: 'm2', posting_date: '2026-09-30', status: 'cleared', fin_document_items: [{ id: 'mi2', account_id: '1010', amount: -72.58 }] },
+    { id: 'm3', posting_date: '2026-09-07', status: 'cleared', fin_document_items: [{ id: 'mi3', account_id: '1010', amount: -45 }] },
+    { id: 'm4', posting_date: '2026-09-01', status: 'reversed', fin_document_items: [{ id: 'mi4', account_id: '1010', amount: -999 }] },
+    { id: 'm5', posting_date: '2026-10-06', status: 'cleared', fin_document_items: [{ id: 'mi5', account_id: '1010', amount: 100 }] },
+    { id: 'm6', posting_date: '', status: 'cleared', fin_document_items: [{ id: 'mi6', account_id: '1010', amount: -10 }] },
+    { id: 'm7', posting_date: '2026-13-01', status: 'cleared', fin_document_items: [{ id: 'mi7', account_id: '1010', amount: -5 }] }
+  ];
+  const monthTree = P.buildDocumentGroups(monthDocs, ['month'], grpCtx);
+  assert.deepStrictEqual(monthTree.map(n => [n.key, n.label, n.count, n.activeCount, n.sum, n.inflow, n.outflow]), [
+    ['2026-11', '2026-11', 1, 1, -45, 0, -45],
+    ['2026-10', '2026-10', 1, 1, 100, 100, 0],
+    ['2026-09', '2026-09', 3, 2, -117.58, 0, -117.58],
+    ['__empty__', 'Ohne Datum', 2, 2, -15, 0, -15]
+  ]);
+  const monthSum = Math.round(monthTree.reduce((a, n) => a + n.sum, 0) * 100) / 100;
+  const totalSum = P.summarizeDocuments(monthDocs, grpCtx.findBankItem);
+  assert.strictEqual(monthSum, totalSum.sum);
+
   // Belegnotiz (notes) wird bei der Textsuche (purpose) mit durchsucht
   const noteDocs = [
     { id: 'n1', posting_date: '2026-12-01', notes: 'Weihnachtsgeschenk Mama', fin_document_items: [{ id: 'i1', account_id: '1010', amount: -25, description: 'PayPal' }] },

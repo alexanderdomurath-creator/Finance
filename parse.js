@@ -738,9 +738,9 @@
 
       case 'month': {
         const m = dateStr.slice(0, 7);
-        return /^\d{4}-\d{2}$/.test(m)
+        return /^\d{4}-(0[1-9]|1[0-2])$/.test(m)
           ? { key: m, label: m, sortValue: m, empty: false }
-          : { key: '__empty__', label: '(Ohne Monat)', sortValue: '', empty: true };
+          : { key: '__empty__', label: 'Ohne Datum', sortValue: '', empty: true };
       }
 
       case 'year': {
