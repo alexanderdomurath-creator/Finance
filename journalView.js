@@ -1,14 +1,14 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { confirmDialog } from './confirmDialog.js?v=20261220-003';
-import { makePicker } from './picker.js?v=20261220-003';
-import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch, rematchDetailResult } from './journalDetailMatcher.js?v=20261220-003';
-import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261220-003';
-import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261220-003';
-import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261220-003';
-import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl, bindRowSplitDelegation } from './journalSplitModal.js?v=20261220-003';
-import { openDepositModal } from './depositModal.js?v=20261220-003';
-import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261220-003';
-import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261220-003';
+import { confirmDialog } from './confirmDialog.js?v=20261220-004';
+import { makePicker } from './picker.js?v=20261220-004';
+import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch, rematchDetailResult } from './journalDetailMatcher.js?v=20261220-004';
+import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261220-004';
+import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261220-004';
+import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261220-004';
+import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl, bindRowSplitDelegation } from './journalSplitModal.js?v=20261220-004';
+import { openDepositModal } from './depositModal.js?v=20261220-004';
+import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261220-004';
+import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261220-004';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v2';
@@ -127,7 +127,7 @@ export class JournalController {
         }
       });
       document.addEventListener('click', (e) => {
-        if (this.filterConfigOpen && !e.target.closest('#filter-config-wrap')) {
+        if (this.filterConfigOpen && !this._suppressPopoverClose && !e.target.closest('#filter-config-wrap')) {
           this.filterConfigOpen = false;
           this.container?.querySelector('#filter-config-popover')?.classList.add('hidden');
           const hasGrp = this.groupBy.length > 0;
@@ -1638,13 +1638,15 @@ export class JournalController {
     const visibleIds = this.documents.slice(0, this.renderLimit).map(d => String(d.id));
     const allExpanded = visibleIds.length > 0 && visibleIds.every(id => this.expandedMobileDocs.has(id));
 
+    const canReorder = activeLevels.length > 1;
     const pillsHtml = activeLevels.map((key, idx) => {
       const def = defMap.get(key);
       return `
-        <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-[11px] text-emerald-200">
+        <span data-group-key="${esc(key)}" data-idx="${idx}" class="vo-group-chip ${canReorder ? 'is-reorderable ' : ''}inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-[11px] text-emerald-200">
+          ${canReorder ? `<span class="vo-group-drag-handle" role="button" tabindex="0" title="Ziehen oder Pfeiltasten ↑/↓ zum Sortieren" aria-label="${esc(def.label)} verschieben (Ebene ${idx + 1} von ${activeLevels.length})"><svg class="w-2.5 h-3" viewBox="0 0 8 12" fill="currentColor" aria-hidden="true"><circle cx="2" cy="2" r="1"/><circle cx="6" cy="2" r="1"/><circle cx="2" cy="6" r="1"/><circle cx="6" cy="6" r="1"/><circle cx="2" cy="10" r="1"/><circle cx="6" cy="10" r="1"/></svg></span>` : ''}
           <span class="text-[10px] text-emerald-400 font-mono">${idx + 1}.</span>
           <span class="font-medium">${esc(def.label)}</span>
-          <button type="button" data-idx="${idx}" title="Ebene entfernen" aria-label="${esc(def.label)} entfernen" class="vo-group-remove-btn ml-0.5 text-zinc-400 hover:text-red-300 leading-none">×</button>
+          <button type="button" data-idx="${idx}" data-group-key="${esc(key)}" title="Ebene entfernen" aria-label="${esc(def.label)} entfernen" class="vo-group-remove-btn ml-0.5 text-zinc-400 hover:text-red-300 leading-none">×</button>
         </span>
       `;
     }).join('');
@@ -1667,7 +1669,7 @@ export class JournalController {
         ${defs.length ? `
         <div class="space-y-1.5">
           <label for="vo-group-select" class="block text-[11px] uppercase tracking-wide text-zinc-400 font-medium">Gruppierung</label>
-          ${activeLevels.length ? `<div class="flex flex-wrap gap-1">${pillsHtml}</div>` : ''}
+          ${activeLevels.length ? `<div class="vo-group-list" role="list" aria-label="Gruppierungsebenen">${pillsHtml}</div>` : ''}
           ${remainingDefs.length ? `
             <select id="vo-group-select" aria-label="Gruppierung wählen" class="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-2 py-1.5 text-xs text-zinc-200 focus:outline-none focus:border-emerald-500">
               <option value="">${activeLevels.length ? '+ Ebene hinzufügen…' : 'Keine (flache Liste)'}</option>
@@ -1743,10 +1745,13 @@ export class JournalController {
       this.renderRowsOnly();
     });
     pop.querySelectorAll('.vo-group-remove-btn').forEach(btn => {
+      btn.addEventListener('pointerdown', (e) => e.stopPropagation());
+      btn.addEventListener('mousedown', (e) => e.stopPropagation());
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
+        const key = btn.dataset.groupKey;
         const idx = Number(btn.dataset.idx);
-        this.groupBy = this.groupBy.filter((_, i) => i !== idx);
+        this.groupBy = key ? this.groupBy.filter(k => k !== key) : this.groupBy.filter((_, i) => i !== idx);
         this.collapsedGroups.clear();
         this.saveGroupBy();
         this.saveCollapsedGroups();
@@ -1754,6 +1759,7 @@ export class JournalController {
         this.renderRowsOnly();
       });
     });
+    this.bindGroupChipDrag(pop);
     pop.querySelector('#vo-groups-expand-all')?.addEventListener('click', (e) => {
       e.stopPropagation();
       this.collapsedGroups.clear();
@@ -1790,6 +1796,219 @@ export class JournalController {
       this.filterConfigOpen = false;
       this.container?.querySelector('#filter-config-popover')?.classList.add('hidden');
       this.refreshGroupBars();
+    });
+  }
+
+  reorderGroupBy(fromKey, toKey, placeAfter = false) {
+    if (!fromKey || !toKey || fromKey === toKey) return false;
+    const next = [...this.groupBy];
+    const fromIdx = next.indexOf(fromKey);
+    const toIdx = next.indexOf(toKey);
+    if (fromIdx === -1 || toIdx === -1) return false;
+    const [moved] = next.splice(fromIdx, 1);
+    const targetAfterRemoval = next.indexOf(toKey);
+    const insertIdx = placeAfter ? targetAfterRemoval + 1 : targetAfterRemoval;
+    next.splice(insertIdx, 0, moved);
+    if (JSON.stringify(next) === JSON.stringify(this.groupBy)) return false;
+    this.groupBy = next;
+    this.collapsedGroups.clear();
+    this.saveGroupBy();
+    this.saveCollapsedGroups();
+    this.refreshGroupBars();
+    this.renderRowsOnly();
+    return true;
+  }
+
+  bindGroupChipDrag(pop) {
+    const list = pop.querySelector('.vo-group-list');
+    if (!list) return;
+    const chips = [...list.querySelectorAll('.vo-group-chip[data-group-key]')];
+    if (chips.length < 2) return;
+
+    // Tastatur-Sortierung (ArrowUp / ArrowDown) auf dem Handle
+    chips.forEach((chip) => {
+      const handle = chip.querySelector('.vo-group-drag-handle');
+      if (!handle) return;
+      handle.addEventListener('keydown', (e) => {
+        if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+        e.preventDefault();
+        e.stopPropagation();
+        const currentChips = [...list.querySelectorAll('.vo-group-chip[data-group-key]')];
+        const idx = currentChips.indexOf(chip);
+        const dir = e.key === 'ArrowUp' ? -1 : 1;
+        const targetIdx = idx + dir;
+        if (targetIdx < 0 || targetIdx >= currentChips.length) return;
+        const fromKey = chip.dataset.groupKey;
+        const toKey = currentChips[targetIdx].dataset.groupKey;
+        const changed = this.reorderGroupBy(fromKey, toKey, dir > 0);
+        if (changed) {
+          const nextHandle = this.container?.querySelector(`#view-options-section .vo-group-chip[data-group-key="${CSS.escape(fromKey)}"] .vo-group-drag-handle`);
+          nextHandle?.focus();
+        }
+      });
+    });
+
+    let dragState = null;
+
+    const clearIndicators = () => {
+      list.querySelectorAll('.is-drop-before, .is-drop-after').forEach(el => {
+        el.classList.remove('is-drop-before', 'is-drop-after');
+      });
+    };
+
+    const cleanupDrag = () => {
+      if (!dragState) return;
+      const { chip, ghost, pointerId, captureEl, onMove, onUp } = dragState;
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      try {
+        if (captureEl && captureEl.hasPointerCapture?.(pointerId)) {
+          captureEl.releasePointerCapture(pointerId);
+        }
+      } catch (_) {}
+      chip.classList.remove('is-dragging');
+      clearIndicators();
+      ghost?.remove();
+      dragState = null;
+    };
+
+    const updateDropTarget = (clientY) => {
+      clearIndicators();
+      const others = chips.filter(c => c !== dragState.chip);
+      if (!others.length) {
+        dragState.targetChip = null;
+        dragState.placeAfter = false;
+        return;
+      }
+      let target = null;
+      let placeAfter = false;
+      for (const c of others) {
+        const rect = c.getBoundingClientRect();
+        const mid = rect.top + rect.height / 2;
+        if (clientY < mid) {
+          target = c;
+          placeAfter = false;
+          break;
+        }
+        target = c;
+        placeAfter = true;
+      }
+      if (target) {
+        const fromKey = dragState.chip.dataset.groupKey;
+        const toKey = target.dataset.groupKey;
+        const next = [...this.groupBy];
+        const fi = next.indexOf(fromKey);
+        if (fi !== -1) {
+          const [m] = next.splice(fi, 1);
+          const ti = next.indexOf(toKey);
+          if (ti !== -1) {
+            next.splice(placeAfter ? ti + 1 : ti, 0, m);
+          }
+        }
+        const wouldChange = JSON.stringify(next) !== JSON.stringify(this.groupBy);
+        if (wouldChange) {
+          target.classList.add(placeAfter ? 'is-drop-after' : 'is-drop-before');
+          dragState.targetChip = target;
+          dragState.placeAfter = placeAfter;
+        } else {
+          dragState.targetChip = null;
+          dragState.placeAfter = false;
+        }
+      }
+    };
+
+    const startGhost = (state, clientX, clientY) => {
+      const rect = state.chip.getBoundingClientRect();
+      state.offsetX = clientX - rect.left;
+      state.offsetY = clientY - rect.top;
+      const ghost = state.chip.cloneNode(true);
+      ghost.classList.remove('is-reorderable', 'is-dragging', 'is-drop-before', 'is-drop-after');
+      ghost.classList.add('vo-group-drag-ghost');
+      ghost.setAttribute('aria-hidden', 'true');
+      ghost.style.width = `${rect.width}px`;
+      ghost.style.left = `${rect.left}px`;
+      ghost.style.top = `${rect.top}px`;
+      document.body.appendChild(ghost);
+      state.ghost = ghost;
+      state.chip.classList.add('is-dragging');
+    };
+
+    chips.forEach((chip) => {
+      chip.addEventListener('pointerdown', (e) => {
+        if (e.target.closest('.vo-group-remove-btn')) return;
+        if (e.button !== 0 && e.pointerType === 'mouse') return;
+        const onHandle = Boolean(e.target.closest('.vo-group-drag-handle'));
+        // Auf Touch nur über das Drag-Handle ziehen, damit Popover-Scrollen frei bleibt
+        if (e.pointerType !== 'mouse' && !onHandle) return;
+
+        e.stopPropagation();
+        if (onHandle) e.preventDefault();
+
+        const captureEl = onHandle ? e.target.closest('.vo-group-drag-handle') : chip;
+        const state = {
+          chip,
+          captureEl,
+          pointerId: e.pointerId,
+          startX: e.clientX,
+          startY: e.clientY,
+          offsetX: 0,
+          offsetY: 0,
+          active: onHandle,
+          ghost: null,
+          targetChip: null,
+          placeAfter: false,
+          onMove: null,
+          onUp: null,
+        };
+
+        const onMove = (ev) => {
+          if (!dragState || ev.pointerId !== state.pointerId) return;
+          const dx = ev.clientX - state.startX;
+          const dy = ev.clientY - state.startY;
+          if (!state.active) {
+            if (Math.hypot(dx, dy) < 4) return;
+            state.active = true;
+            startGhost(state, ev.clientX, ev.clientY);
+          }
+          ev.preventDefault();
+          if (state.ghost) {
+            state.ghost.style.left = `${ev.clientX - state.offsetX}px`;
+            state.ghost.style.top = `${ev.clientY - state.offsetY}px`;
+          }
+          updateDropTarget(ev.clientY);
+        };
+
+        const onUp = (ev) => {
+          if (!dragState || ev.pointerId !== state.pointerId) return;
+          const wasActive = state.active;
+          const fromKey = state.chip.dataset.groupKey;
+          const toKey = state.targetChip?.dataset.groupKey;
+          const placeAfter = state.placeAfter;
+          const isCancel = ev.type === 'pointercancel';
+          cleanupDrag();
+          if (wasActive) {
+            this._suppressPopoverClose = true;
+            setTimeout(() => { this._suppressPopoverClose = false; }, 0);
+            if (!isCancel && toKey && toKey !== fromKey) {
+              this.reorderGroupBy(fromKey, toKey, placeAfter);
+            }
+          }
+        };
+
+        state.onMove = onMove;
+        state.onUp = onUp;
+        dragState = state;
+
+        if (state.active) {
+          startGhost(state, e.clientX, e.clientY);
+          updateDropTarget(e.clientY);
+        }
+        try { captureEl?.setPointerCapture?.(e.pointerId); } catch (_) {}
+        window.addEventListener('pointermove', onMove, { passive: false });
+        window.addEventListener('pointerup', onUp);
+        window.addEventListener('pointercancel', onUp);
+      });
     });
   }
 
