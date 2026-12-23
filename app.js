@@ -1,23 +1,23 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
-import { LedgerService, diag } from './ledger.js?v=20261223-003';
-import { BankImporter, BANK_PROFILES } from './importer.js?v=20261223-003';
-import { JournalController } from './journalView.js?v=20261223-003';
-import { DashboardController } from './dashboard.js?v=20261223-003';
-import { StatementsController } from './statements.js?v=20261223-003';
-import { CostObjectController } from './costObjects.js?v=20261223-003';
-import { AssetsController } from './assetsView.js?v=20261223-003';
-import { CarbonController } from './carbonView.js?v=20261223-003';
-import { ChatController } from './chatView.js?v=20261223-003';
-import { loadUserProfile, clearProfileLocalCache, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile } from './profile.js?v=20261223-003';
-import { createImportView } from './importView.js?v=20261223-003';
-import { createInvoiceView } from './invoiceView.js?v=20261223-003';
-import { createAccountsView } from './accountsView.js?v=20261223-003';
-import { DemoStorage, isDemoMode, DEMO_FLAG_KEY, DEMO_STATE_KEY } from './demoStorage.js?v=20261223-003';
-import { confirmDialog } from './confirmDialog.js?v=20261223-003';
-import { openCaptureSourceDialog } from './capture.js?v=20261223-003';
+import { LedgerService, diag } from './ledger.js?v=20261223-004';
+import { BankImporter, BANK_PROFILES } from './importer.js?v=20261223-004';
+import { JournalController } from './journalView.js?v=20261223-004';
+import { DashboardController } from './dashboard.js?v=20261223-004';
+import { StatementsController } from './statements.js?v=20261223-004';
+import { CostObjectController } from './costObjects.js?v=20261223-004';
+import { AssetsController } from './assetsView.js?v=20261223-004';
+import { CarbonController } from './carbonView.js?v=20261223-004';
+import { ChatController } from './chatView.js?v=20261223-004';
+import { loadUserProfile, clearProfileLocalCache, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile } from './profile.js?v=20261223-004';
+import { createImportView } from './importView.js?v=20261223-004';
+import { createInvoiceView } from './invoiceView.js?v=20261223-004';
+import { createAccountsView } from './accountsView.js?v=20261223-004';
+import { DemoStorage, isDemoMode, DEMO_FLAG_KEY, DEMO_STATE_KEY } from './demoStorage.js?v=20261223-004';
+import { confirmDialog } from './confirmDialog.js?v=20261223-004';
+import { openCaptureSourceDialog } from './capture.js?v=20261223-004';
 
-const APP_VERSION = 'v20261223-002';
-const CACHE_VER = '20261223-002';
+const APP_VERSION = 'v20261223-004';
+const CACHE_VER = '20261223-004';
 
 const SUPABASE_URL = 'https://odaxtofsxgzptrmwmpge.supabase.co';           // gleiches Projekt wie Fuel & Flow
 const SUPABASE_ANON_KEY = 'sb_publishable_g6QltrJ_o277vLibdAx8AQ_XY74jXcq'; // publishable Key, Schutz liegt in RLS
@@ -451,13 +451,154 @@ function exportDemoSeed() {
 }
 
 const VERSION_CHECK_THROTTLE_MS = 60_000;
+const SW_CURRENT_CACHE = `finance-shell-${APP_VERSION}`;
+const SW_MIGRATION_KEY = 'stash_sw_migration_v1';
+const SW_MIGRATION_VERSION = 1;
+const SW_RELOAD_GUARD_KEY = 'stash_sw_reload_guard_v1';
+const SW_MIGRATION_RELOAD_GUARD_KEY = 'stash_sw_migration_reloaded_v1';
+const SW_CONTROLLER_TIMEOUT_MS = 4000;
+
 let versionState = 'checking';
 let remoteAppVersion = null;
 let lastVersionCheckAt = 0;
 let versionCheckInFlight = null;
+let swRegistration = null;
+let swWaitingWorker = null;
+let swUpdateRequested = false;
+let swTargetVersion = null;
+let swReloading = false;
+let swControllerListenerBound = false;
+let swUpdateFallbackTimer = null;
 
 function formatShortVersion(ver) {
   return String(ver || '').replace(/^v\d{8}-(\d+)$/, 'v$1') || String(ver || '');
+}
+
+function getWaitingWorker(reg = swRegistration) {
+  if (!reg?.waiting) return null;
+  if (!('serviceWorker' in navigator) || !navigator.serviceWorker.controller) return null;
+  return reg.waiting;
+}
+
+function safeReloadOnce(guardKey, tag) {
+  if (swReloading) return false;
+  try {
+    if (sessionStorage.getItem(guardKey) === tag) return false;
+    sessionStorage.setItem(guardKey, tag);
+  } catch {}
+  swReloading = true;
+  location.reload();
+  return true;
+}
+
+function isSwMigrationDone() {
+  try {
+    const raw = localStorage.getItem(SW_MIGRATION_KEY);
+    if (!raw) return false;
+    if (raw === 'done') return true;
+    const parsed = JSON.parse(raw);
+    return parsed?.version === SW_MIGRATION_VERSION && parsed?.status === 'done';
+  } catch {
+    return false;
+  }
+}
+
+function markSwMigrationDone(cleanedCaches = []) {
+  try {
+    localStorage.setItem(SW_MIGRATION_KEY, JSON.stringify({
+      version: SW_MIGRATION_VERSION,
+      status: 'done',
+      appVersion: APP_VERSION,
+      cleanedCaches,
+      at: new Date().toISOString()
+    }));
+  } catch {}
+}
+
+async function runSwSelfHealMigration() {
+  if (isSwMigrationDone()) return;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+
+  const cleanedCaches = [];
+  try {
+    if (window.caches) {
+      const keys = await caches.keys();
+      const stale = keys.filter(k => k !== SW_CURRENT_CACHE);
+      await Promise.all(stale.map(async (k) => {
+        const deleted = await caches.delete(k).catch(() => false);
+        if (deleted) cleanedCaches.push(k);
+      }));
+    }
+    if ('serviceWorker' in navigator) {
+      const expectedScript = new URL('./sw.js', location.href).href;
+      const regs = await navigator.serviceWorker.getRegistrations().catch(() => []);
+      await Promise.all(regs.map(async (reg) => {
+        const scriptUrl = reg.active?.scriptURL || reg.waiting?.scriptURL || reg.installing?.scriptURL || '';
+        const isCurrentScript = scriptUrl && scriptUrl.split('?')[0] === expectedScript.split('?')[0];
+        if (!isCurrentScript) {
+          await reg.unregister().catch(() => {});
+        } else {
+          await reg.update().catch(() => {});
+        }
+      }));
+    }
+  } catch {
+    // Migration darf App-Start niemals blockieren
+    return;
+  }
+
+  markSwMigrationDone(cleanedCaches);
+
+  if (cleanedCaches.length > 0 && 'serviceWorker' in navigator && navigator.serviceWorker.controller) {
+    safeReloadOnce(SW_MIGRATION_RELOAD_GUARD_KEY, `v${SW_MIGRATION_VERSION}`);
+  }
+}
+
+function notifyWaitingWorker(worker, remoteVer = null) {
+  if (!worker || !navigator.serviceWorker?.controller) return;
+  swWaitingWorker = worker;
+  if (remoteVer) remoteAppVersion = remoteVer;
+  versionState = 'outdated';
+  renderVersionBadge();
+}
+
+function watchSwRegistration(reg) {
+  if (!reg) return;
+  swRegistration = reg;
+  const waiting = getWaitingWorker(reg);
+  if (waiting) {
+    notifyWaitingWorker(waiting);
+  }
+  reg.addEventListener('updatefound', () => {
+    const newWorker = reg.installing;
+    if (!newWorker) return;
+    newWorker.addEventListener('statechange', () => {
+      if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
+        notifyWaitingWorker(newWorker);
+      }
+    });
+  });
+}
+
+async function registerServiceWorker() {
+  if (!('serviceWorker' in navigator)) return null;
+  if (!swControllerListenerBound) {
+    swControllerListenerBound = true;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!swUpdateRequested) return;
+      swUpdateRequested = false;
+      clearTimeout(swUpdateFallbackTimer);
+      swUpdateFallbackTimer = null;
+      safeReloadOnce(SW_RELOAD_GUARD_KEY, swTargetVersion || APP_VERSION);
+    });
+  }
+  try {
+    const reg = await navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' });
+    watchSwRegistration(reg);
+    return reg;
+  } catch {
+    return null;
+  }
 }
 
 function renderVersionBadge() {
@@ -470,8 +611,8 @@ function renderVersionBadge() {
   pill.dataset.state = versionState;
   if (versionState === 'outdated') {
     label.textContent = 'Update';
-    pill.title = `Update verfügbar: ${remoteAppVersion} (aktuell: ${APP_VERSION}) – Klicken zum Aktualisieren`;
-    pill.setAttribute('aria-label', `Update verfügbar: ${remoteAppVersion}`);
+    pill.title = `Update verfügbar${remoteAppVersion ? `: ${remoteAppVersion}` : ''} (aktuell: ${APP_VERSION}) – Klicken zum Aktualisieren`;
+    pill.setAttribute('aria-label', `Update verfügbar${remoteAppVersion ? `: ${remoteAppVersion}` : ''}`);
   } else if (versionState === 'current') {
     label.textContent = shortVer;
     pill.title = `Version ${APP_VERSION} (aktuell) – Klicken zum Prüfen`;
@@ -510,24 +651,42 @@ async function checkAppVersion({ force = false, manual = false } = {}) {
     return versionState;
   }
   lastVersionCheckAt = Date.now();
-  versionState = 'checking';
-  renderVersionBadge();
+  if (!getWaitingWorker()) {
+    versionState = 'checking';
+    renderVersionBadge();
+  }
 
   versionCheckInFlight = (async () => {
     const remote = await fetchRemoteVersion();
-    if (!remote) {
+    const waitingNow = getWaitingWorker();
+    if (waitingNow) {
+      swWaitingWorker = waitingNow;
+      if (remote) remoteAppVersion = remote;
+      versionState = 'outdated';
+    } else if (!remote) {
       remoteAppVersion = null;
       versionState = 'offline';
     } else if (remote !== APP_VERSION) {
       remoteAppVersion = remote;
-      versionState = 'outdated';
+      if ('serviceWorker' in navigator && navigator.serviceWorker.controller && swRegistration) {
+        await swRegistration.update().catch(() => {});
+        const updatedWaiting = getWaitingWorker();
+        if (updatedWaiting) {
+          swWaitingWorker = updatedWaiting;
+          versionState = 'outdated';
+        } else {
+          versionState = 'current';
+        }
+      } else {
+        versionState = 'outdated';
+      }
     } else {
       remoteAppVersion = remote;
       versionState = 'current';
     }
     renderVersionBadge();
     if (manual) {
-      if (versionState === 'outdated') toast(`Hinweis: Update verfügbar (${remoteAppVersion})`);
+      if (versionState === 'outdated') toast(`Hinweis: Update verfügbar${remoteAppVersion ? ` (${remoteAppVersion})` : ''}`);
       else if (versionState === 'current') toast(`App ist aktuell (${APP_VERSION})`);
       else toast('Hinweis: Versionsprüfung offline nicht möglich');
     }
@@ -542,24 +701,40 @@ async function checkAppVersion({ force = false, manual = false } = {}) {
 }
 
 async function applyAppUpdate() {
+  const targetVer = remoteAppVersion || APP_VERSION;
   const ok = await confirmDialog({
     title: 'App aktualisieren?',
-    message: `Es ist eine neue Version verfügbar.\n\nAktuell: ${APP_VERSION}\nNeu: ${remoteAppVersion || 'unbekannt'}\n\nDie Seite wird neu geladen.`,
+    message: `Es ist eine neue Version verfügbar.\n\nAktuell: ${APP_VERSION}\nNeu: ${remoteAppVersion || 'bereit'}\n\nDie Seite wird neu geladen.`,
     confirmLabel: 'Aktualisieren',
     cancelLabel: 'Abbrechen'
   });
   if (!ok) return;
+
+  swUpdateRequested = true;
+  swTargetVersion = targetVer;
+
   try {
-    if ('serviceWorker' in navigator) {
-      const regs = await navigator.serviceWorker.getRegistrations();
-      await Promise.all(regs.map(r => r.update().catch(() => {})));
+    let waiting = swWaitingWorker || getWaitingWorker();
+    if (!waiting && swRegistration) {
+      await swRegistration.update().catch(() => {});
+      waiting = getWaitingWorker();
+    }
+    if (waiting) {
+      clearTimeout(swUpdateFallbackTimer);
+      swUpdateFallbackTimer = setTimeout(() => {
+        swUpdateRequested = false;
+        safeReloadOnce(SW_RELOAD_GUARD_KEY, targetVer);
+      }, SW_CONTROLLER_TIMEOUT_MS);
+      waiting.postMessage({ type: 'SKIP_WAITING' });
+      return;
     }
     if (window.caches) {
       const keys = await caches.keys();
-      await Promise.all(keys.filter(k => k.startsWith('finance-shell-')).map(k => caches.delete(k)));
+      await Promise.all(keys.filter(k => k.startsWith('finance-shell-') && k !== SW_CURRENT_CACHE).map(k => caches.delete(k)));
     }
   } catch {}
-  location.reload();
+  swUpdateRequested = false;
+  safeReloadOnce(SW_RELOAD_GUARD_KEY, targetVer);
 }
 
 function initVersionMonitor() {
@@ -1137,7 +1312,7 @@ async function renderClosing() {
   const root = $('tab-content');
   try {
     if (!closingWizard) {
-      const { ClosingWizardController } = await import('./closingWizard.js?v=20261223-003');
+      const { ClosingWizardController } = await import('./closingWizard.js?v=20261223-004');
       closingWizard = new ClosingWizardController(sb, { toast, esc, eur });
     }
     await closingWizard.init(root);
@@ -1205,7 +1380,11 @@ const accountsView = createAccountsView({
 const { renderDepot, renderAccounts } = accountsView;
 
 if ('serviceWorker' in navigator) {
-  window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
+  window.addEventListener('load', async () => {
+    await runSwSelfHealMigration();
+    await registerServiceWorker();
+    checkAppVersion({ force: true });
+  });
 }
 
 boot();

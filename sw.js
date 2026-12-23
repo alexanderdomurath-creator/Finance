@@ -1,6 +1,6 @@
 // Versionierte Assets (?v=...) & gepinnte CDNs: Cache-First; HTML/Shell: Network-First mit Offline-Fallback.
 // Bei Änderungen an app.js/parse.js/index.html: SHELL_CACHE hochzählen UND ?v= in index.html.
-const SHELL_CACHE = 'finance-shell-v20261223-003';
+const SHELL_CACHE = 'finance-shell-v20261223-004';
 const SHELL_ASSETS = [
   './',
   './index.html',
@@ -71,7 +71,7 @@ const CDN_HOSTS = ['cdnjs.cloudflare.com', 'cdn.jsdelivr.net'];
 const cacheable = (res) => !!res && (res.ok || res.type === 'opaque');
 
 self.addEventListener('install', (event) => {
-  self.skipWaiting();
+  // Wartender Worker übernimmt erst nach explizitem SKIP_WAITING-Signal der App.
   event.waitUntil(
     caches.open(SHELL_CACHE).then((cache) =>
       Promise.allSettled([
@@ -80,6 +80,12 @@ self.addEventListener('install', (event) => {
       ])
     )
   );
+});
+
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
 });
 
 self.addEventListener('activate', (event) => {
