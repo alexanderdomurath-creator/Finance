@@ -1,8 +1,9 @@
 // invoiceView.js – Eingangsrechnungen erfassen (Foto/PDF + Gemini Vision), prüfen, buchen & ausgleichen.
-import { callWithRetry } from './ledger.js?v=20261223-002';
-import { getAiConfig } from './aiSuggest.js?v=20261223-002';
-import { confirmDialog } from './confirmDialog.js?v=20261223-002';
-import { makePicker, closePicker } from './picker.js?v=20261223-002';
+import { callWithRetry } from './ledger.js?v=20261223-003';
+import { getAiConfig } from './aiSuggest.js?v=20261223-003';
+import { confirmDialog } from './confirmDialog.js?v=20261223-003';
+import { makePicker, closePicker } from './picker.js?v=20261223-003';
+import { triggerCaptureInput, openCaptureSourceDialog, validateCaptureFile } from './capture.js?v=20261223-003';
 import {
   uploadDmsFile,
   openDmsPreviewModal,
@@ -10,7 +11,7 @@ import {
   computeFileHash,
   lookupDmsRefInStorage,
   getDmsBucket
-} from './dms.js?v=20261223-002';
+} from './dms.js?v=20261223-003';
 
 const PDFJS_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
 const PDFJS_WORKER_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
@@ -675,20 +676,23 @@ export function createInvoiceView(ctx) {
 
   function bindEvents() {
     const dz = $('inv-dropzone');
-    const inpFiles = $('inv-file');
-    const inpCam = $('inv-file-camera');
-    const inpGal = $('inv-file-gallery');
-
-    const onFileChange = async (e) => {
-      const f = e.target.files?.[0];
-      e.target.value = '';
-      if (f) await handleInvoiceFile(f);
+    const captureInvoiceFrom = (source) => {
+      triggerCaptureInput(source, {
+        allowPdf: true,
+        onFile: ({ file }) => { void handleInvoiceFile(file); },
+        onError: (msg) => toast(msg)
+      });
     };
 
-    if (dz && inpFiles) {
-      dz.onclick = (e) => {
+    if (dz) {
+      dz.onclick = async (e) => {
         if (e.target.closest('button')) return;
-        inpFiles.click();
+        const picked = await openCaptureSourceDialog({
+          title: 'Eingangsrechnung erfassen',
+          subtitle: 'Foto mit Kamera aufnehmen, aus Galerie wählen oder PDF/Scan hochladen.',
+          allowPdf: true
+        });
+        if (picked?.file) await handleInvoiceFile(picked.file);
       };
       dz.ondragover = (e) => { e.preventDefault(); dz.classList.add('border-emerald-500'); };
       dz.ondragleave = () => dz.classList.remove('border-emerald-500');
@@ -696,15 +700,15 @@ export function createInvoiceView(ctx) {
         e.preventDefault();
         dz.classList.remove('border-emerald-500');
         const f = e.dataTransfer?.files?.[0];
-        if (f) await handleInvoiceFile(f);
+        if (!f) return;
+        const v = validateCaptureFile(f, { allowPdf: true });
+        if (!v.ok) { toast(v.error); return; }
+        await handleInvoiceFile(f);
       };
-      inpFiles.onchange = onFileChange;
     }
-    if (inpCam) inpCam.onchange = onFileChange;
-    if (inpGal) inpGal.onchange = onFileChange;
-    if ($('inv-btn-camera') && inpCam) $('inv-btn-camera').onclick = () => inpCam.click();
-    if ($('inv-btn-gallery') && inpGal) $('inv-btn-gallery').onclick = () => inpGal.click();
-    if ($('inv-btn-files') && inpFiles) $('inv-btn-files').onclick = () => inpFiles.click();
+    if ($('inv-btn-camera')) $('inv-btn-camera').onclick = () => captureInvoiceFrom('camera');
+    if ($('inv-btn-gallery')) $('inv-btn-gallery').onclick = () => captureInvoiceFrom('gallery');
+    if ($('inv-btn-files')) $('inv-btn-files').onclick = () => captureInvoiceFrom('document');
 
     if ($('inv-manual-btn')) {
       $('inv-manual-btn').onclick = () => {
@@ -1016,32 +1020,32 @@ export function createInvoiceView(ctx) {
       inv.dms_ref = ref;
     };
 
-    const inpAttach = $('inv-attach-file');
-    if (inpAttach) {
-      inpAttach.onchange = async (e) => {
-        const file = e.target.files?.[0];
-        e.target.value = '';
-        const inv = invoices.find((i) => i.id === attachTargetInvoiceId);
-        attachTargetInvoiceId = null;
-        if (!file || !inv) return;
-        try {
-          const fileHash = await computeFileHash(file);
-          const ref = await uploadDmsFile(sb, file, { docId: inv.document_id || inv.id, dateStr: inv.invoice_date, fileHash });
-          await persistInvoiceDmsRef(inv, ref);
-          toast('Beleg in Supabase Storage gespeichert & verknüpft.');
-          render();
-          await openDmsPreviewModal(ref, { sb, title: `${inv.vendor_name || 'Rechnung'}${inv.invoice_number ? ` · #${inv.invoice_number}` : ''}` });
-        } catch (err) {
-          toast(`Beleg-Upload fehlgeschlagen: ${err.message || err}`);
-        }
-      };
-    }
+    const attachInvoiceDmsWithDialog = async (inv) => {
+      if (!inv) return;
+      const title = `${inv.vendor_name || 'Rechnung'}${inv.invoice_number ? ` · #${inv.invoice_number}` : ''}`;
+      const picked = await openCaptureSourceDialog({
+        title: `Beleg zuordnen: ${title}`,
+        subtitle: 'Kamera, Galerie / Fotos oder Dokument (PDF / Scan) für Supabase Storage wählen.',
+        allowPdf: true
+      });
+      if (!picked?.file) return;
+      try {
+        const fileHash = picked.fileHash || await computeFileHash(picked.file);
+        const ref = await uploadDmsFile(sb, picked.file, { docId: inv.document_id || inv.id, dateStr: inv.invoice_date, fileHash });
+        await persistInvoiceDmsRef(inv, ref);
+        toast('Beleg in Supabase Storage gespeichert & verknüpft.');
+        render();
+        await openDmsPreviewModal(ref, { sb, title });
+      } catch (err) {
+        toast(`Beleg-Upload fehlgeschlagen: ${err.message || err}`);
+      }
+    };
 
     document.querySelectorAll('[data-inv-attach]').forEach((btn) => {
       btn.onclick = (e) => {
         e.stopPropagation();
-        attachTargetInvoiceId = btn.dataset.invAttach;
-        $('inv-attach-file')?.click();
+        const inv = invoices.find((i) => i.id === btn.dataset.invAttach);
+        void attachInvoiceDmsWithDialog(inv);
       };
     });
 
@@ -1086,8 +1090,7 @@ export function createInvoiceView(ctx) {
           danger: false
         });
         if (wantUpload) {
-          attachTargetInvoiceId = inv.id;
-          $('inv-attach-file')?.click();
+          await attachInvoiceDmsWithDialog(inv);
         }
       };
     });
@@ -1265,19 +1268,15 @@ export function createInvoiceView(ctx) {
             </div>
             <button type="button" id="inv-manual-btn" class="text-xs px-3 py-1.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700">Manuell erfassen</button>
           </div>
-          <input id="inv-file" type="file" accept=".pdf,application/pdf,image/jpeg,image/png,image/webp,image/heic" class="hidden">
-          <input id="inv-file-camera" type="file" accept="image/*" capture="environment" class="hidden">
-          <input id="inv-file-gallery" type="file" accept="image/*" class="hidden">
-          <input id="inv-attach-file" type="file" accept=".pdf,application/pdf,image/jpeg,image/png,image/webp,image/heic" class="hidden">
           <div id="inv-dropzone" class="border-2 border-dashed border-zinc-700 hover:border-emerald-500/70 bg-zinc-950/60 rounded-xl p-5 text-center cursor-pointer transition space-y-3">
             <div>
               <div class="text-sm font-medium text-zinc-200">Rechnungsfoto oder PDF hier ablegen oder Quelle wählen</div>
-              <div class="text-xs text-zinc-500 mt-1">Kamera, Galerie/Fotos, Dateien oder Google Drive (JPEG, PNG, WebP, PDF)</div>
+              <div class="text-xs text-zinc-500 mt-1">Kamera, Galerie/Fotos oder Dokument/PDF (JPEG, PNG, WebP, HEIC, PDF)</div>
             </div>
             <div class="flex flex-wrap justify-center gap-2">
-              <button type="button" id="inv-btn-camera" class="px-3 py-1.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-zinc-700 text-xs font-medium">📷 Kamera</button>
-              <button type="button" id="inv-btn-gallery" class="px-3 py-1.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-zinc-700 text-xs font-medium">🖼 Galerie / Fotos</button>
-              <button type="button" id="inv-btn-files" class="px-3 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 text-xs font-medium">📁 Dateien / Drive</button>
+              <button type="button" id="inv-btn-camera" class="min-h-[44px] px-3.5 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-zinc-700 text-xs font-medium">📷 Kamera</button>
+              <button type="button" id="inv-btn-gallery" class="min-h-[44px] px-3.5 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-zinc-700 text-xs font-medium">🖼 Galerie / Fotos</button>
+              <button type="button" id="inv-btn-files" class="min-h-[44px] px-3.5 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 text-xs font-medium">📁 Dokument / PDF</button>
             </div>
           </div>
           <div id="inv-extract-status" class="hidden text-xs text-zinc-300 flex items-center"></div>

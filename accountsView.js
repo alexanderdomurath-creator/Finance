@@ -1,7 +1,8 @@
 // accountsView.js – Depot- & Kontenrahmen-Tab für Stash
-import { showDrilldown } from './drilldown.js?v=20261223-002';
-import { AI_DEFAULTS, getAiConfig } from './aiSuggest.js?v=20261223-002';
-import { saveTimelineSyncKeyToProfile, saveAiConfigToProfile, isProfileSyncAvailable, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile, isAvatarSyncAvailable } from './profile.js?v=20261223-002';
+import { showDrilldown } from './drilldown.js?v=20261223-003';
+import { AI_DEFAULTS, getAiConfig } from './aiSuggest.js?v=20261223-003';
+import { saveTimelineSyncKeyToProfile, saveAiConfigToProfile, isProfileSyncAvailable, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile, isAvatarSyncAvailable } from './profile.js?v=20261223-003';
+import { openCaptureSourceDialog } from './capture.js?v=20261223-003';
 
 export function createAccountsView(ctx) {
   const { sb, $, esc, eur, CARD, INPUT, BTN, toast, fetchAll, loadAccounts, openDocumentInJournal } = ctx;
@@ -388,17 +389,20 @@ async function renderAccounts() {
           </div>
         </div>
         <div class="flex items-center gap-2 shrink-0 text-xs">
-          <input id="acc-avatar-input" type="file" accept="image/*" class="hidden">
           ${avatarUrl ? '<button id="acc-avatar-clear" type="button" class="px-3 py-1.5 rounded border border-zinc-700 hover:bg-zinc-800 text-zinc-300">Entfernen</button>' : ''}
-          <button id="acc-avatar-pick" type="button" class="px-3 py-1.5 rounded-xl stash-brand-grad font-semibold transition hover:opacity-90">${avatarUrl ? 'Foto ändern' : 'Foto wählen'}</button>
+          <button id="acc-avatar-pick" type="button" class="min-h-[44px] px-3 py-1.5 rounded-xl stash-brand-grad font-semibold transition hover:opacity-90">${avatarUrl ? 'Foto ändern' : 'Foto wählen'}</button>
         </div>
       </div>
     </div>`);
 
-  $('acc-avatar-pick').onclick = () => $('acc-avatar-input').click();
-  $('acc-avatar-input').onchange = async (e) => {
-    const file = e.target?.files?.[0];
-    e.target.value = '';
+  $('acc-avatar-pick').onclick = async () => {
+    const picked = await openCaptureSourceDialog({
+      title: 'Profilfoto wählen',
+      subtitle: 'Kamera, Galerie / Fotos oder Bilddatei auswählen.',
+      allowPdf: false,
+      facing: 'user'
+    });
+    const file = picked?.file;
     if (!file) return;
     $('acc-avatar-pick').disabled = true;
     try {

@@ -1,19 +1,20 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
-import { LedgerService, diag } from './ledger.js?v=20261223-002';
-import { BankImporter, BANK_PROFILES } from './importer.js?v=20261223-002';
-import { JournalController } from './journalView.js?v=20261223-002';
-import { DashboardController } from './dashboard.js?v=20261223-002';
-import { StatementsController } from './statements.js?v=20261223-002';
-import { CostObjectController } from './costObjects.js?v=20261223-002';
-import { AssetsController } from './assetsView.js?v=20261223-002';
-import { CarbonController } from './carbonView.js?v=20261223-002';
-import { ChatController } from './chatView.js?v=20261223-002';
-import { loadUserProfile, clearProfileLocalCache, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile } from './profile.js?v=20261223-002';
-import { createImportView } from './importView.js?v=20261223-002';
-import { createInvoiceView } from './invoiceView.js?v=20261223-002';
-import { createAccountsView } from './accountsView.js?v=20261223-002';
-import { DemoStorage, isDemoMode, DEMO_FLAG_KEY, DEMO_STATE_KEY } from './demoStorage.js?v=20261223-002';
-import { confirmDialog } from './confirmDialog.js?v=20261223-002';
+import { LedgerService, diag } from './ledger.js?v=20261223-003';
+import { BankImporter, BANK_PROFILES } from './importer.js?v=20261223-003';
+import { JournalController } from './journalView.js?v=20261223-003';
+import { DashboardController } from './dashboard.js?v=20261223-003';
+import { StatementsController } from './statements.js?v=20261223-003';
+import { CostObjectController } from './costObjects.js?v=20261223-003';
+import { AssetsController } from './assetsView.js?v=20261223-003';
+import { CarbonController } from './carbonView.js?v=20261223-003';
+import { ChatController } from './chatView.js?v=20261223-003';
+import { loadUserProfile, clearProfileLocalCache, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile } from './profile.js?v=20261223-003';
+import { createImportView } from './importView.js?v=20261223-003';
+import { createInvoiceView } from './invoiceView.js?v=20261223-003';
+import { createAccountsView } from './accountsView.js?v=20261223-003';
+import { DemoStorage, isDemoMode, DEMO_FLAG_KEY, DEMO_STATE_KEY } from './demoStorage.js?v=20261223-003';
+import { confirmDialog } from './confirmDialog.js?v=20261223-003';
+import { openCaptureSourceDialog } from './capture.js?v=20261223-003';
 
 const APP_VERSION = 'v20261223-002';
 const CACHE_VER = '20261223-002';
@@ -326,13 +327,14 @@ function updateProfileAvatarUI() {
 }
 window.FinProfileUI = { refreshAvatar: updateProfileAvatarUI };
 
-$('btn-header-avatar')?.addEventListener('click', () => {
-  $('header-avatar-input')?.click();
-});
-
-$('header-avatar-input')?.addEventListener('change', async (e) => {
-  const file = e.target?.files?.[0];
-  e.target.value = '';
+$('btn-header-avatar')?.addEventListener('click', async () => {
+  const picked = await openCaptureSourceDialog({
+    title: 'Profilfoto wählen',
+    subtitle: 'Kamera, Galerie / Fotos oder Bilddatei auswählen.',
+    allowPdf: false,
+    facing: 'user'
+  });
+  const file = picked?.file;
   if (!file) return;
   try {
     const dataUrl = await resizeAvatarFile(file, 160, 0.82);
@@ -1135,7 +1137,7 @@ async function renderClosing() {
   const root = $('tab-content');
   try {
     if (!closingWizard) {
-      const { ClosingWizardController } = await import('./closingWizard.js?v=20261223-002');
+      const { ClosingWizardController } = await import('./closingWizard.js?v=20261223-003');
       closingWizard = new ClosingWizardController(sb, { toast, esc, eur });
     }
     await closingWizard.init(root);

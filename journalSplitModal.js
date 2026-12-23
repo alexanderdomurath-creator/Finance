@@ -1,8 +1,9 @@
 // journalSplitModal.js – Split- & Kategorisierungs-Modal inkl. KI-/Historien-Vorschläge, Bon-Positionen und Storno
-import { confirmDialog } from './confirmDialog.js?v=20261223-002';
-import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261223-002';
-import { makePicker, closePicker } from './picker.js?v=20261223-002';
-import { uploadDmsFile, openDmsPreviewModal, enqueueOfflineDms, hasPendingDmsForDoc, normalizeDmsRef } from './dms.js?v=20261223-002';
+import { confirmDialog } from './confirmDialog.js?v=20261223-003';
+import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261223-003';
+import { makePicker, closePicker } from './picker.js?v=20261223-003';
+import { uploadDmsFile, openDmsPreviewModal, enqueueOfflineDms, hasPendingDmsForDoc, normalizeDmsRef } from './dms.js?v=20261223-003';
+import { openCaptureSourceDialog } from './capture.js?v=20261223-003';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const isReversedDoc = doc => Boolean(doc && (String(doc.status || '').toLowerCase() === 'reversed' || doc.reversed_by_doc_id));
@@ -968,38 +969,6 @@ export function bindModalEvents(ctx) {
     }
   });
 
-  document.getElementById('modal-dms-file')?.addEventListener('change', async (e) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file || !ctx.activeDoc) return;
-    const doc = ctx.activeDoc;
-    const infoEl = document.getElementById('modal-dms-info');
-    if (infoEl) infoEl.textContent = 'Originalbeleg wird ins DMS hochgeladen…';
-    try {
-      const ref = await uploadDmsFile(ctx.sb, file, { docId: doc.id, dateStr: doc.doc_date || doc.posting_date });
-      const ok = await ctx.ledger.updateDocumentDmsRef(doc.id, ref);
-      if (!ok) {
-        ctx.hasDmsColumn = false;
-        renderModalDms(ctx, doc);
-        ctx.onNotify('DMS-Referenz nicht gespeichert (Migration supabase/dms-receipts.sql noch nicht eingespielt).');
-        return;
-      }
-      doc.dms_ref = ref;
-      renderModalDms(ctx, doc);
-      ctx.renderRowsOnly();
-      ctx.onNotify('📄 Originalbeleg im DMS archiviert.');
-    } catch (err) {
-      try {
-        await enqueueOfflineDms(doc.id, file, { dateStr: doc.doc_date || doc.posting_date, error: err?.message });
-        renderModalDms(ctx, doc);
-        ctx.onNotify('⏳ Offline / Upload fehlgeschlagen – Beleg lokal für späteren DMS-Upload vorgemerkt.');
-      } catch (qErr) {
-        renderModalDms(ctx, doc);
-        ctx.onNotify('DMS-Upload fehlgeschlagen: ' + (err?.message || err));
-      }
-    }
-  });
-
   document.getElementById('btn-reverse-only')?.addEventListener('click', async () => {
     if (ctx._savingModal || !ctx.activeDoc || isReversedDoc(ctx.activeDoc)) return;
     if (!await confirmDialog({ title: 'Beleg stornieren?', message: 'Der Beleg wird storniert und zählt danach in keiner Auswertung mehr. Der Vorgang bleibt als Storno nachvollziehbar.', confirmLabel: 'Stornieren', danger: true })) return;
@@ -1426,11 +1395,50 @@ export async function saveModalSplits(ctx, goNext = false) {
   }
 }
 
+async function uploadDmsForModal(ctx, doc, file, fileHash = '') {
+  if (!file || !doc) return;
+  const infoEl = document.getElementById('modal-dms-info');
+  if (infoEl) infoEl.textContent = 'Originalbeleg wird ins DMS hochgeladen…';
+  try {
+    const ref = await uploadDmsFile(ctx.sb, file, { docId: doc.id, dateStr: doc.doc_date || doc.posting_date, fileHash });
+    const ok = await ctx.ledger.updateDocumentDmsRef(doc.id, ref);
+    if (!ok) {
+      ctx.hasDmsColumn = false;
+      renderModalDms(ctx, doc);
+      ctx.onNotify('DMS-Referenz nicht gespeichert (Migration supabase/dms-receipts.sql noch nicht eingespielt).');
+      return;
+    }
+    doc.dms_ref = ref;
+    renderModalDms(ctx, doc);
+    ctx.renderRowsOnly();
+    ctx.onNotify('📄 Originalbeleg im DMS archiviert.');
+  } catch (err) {
+    try {
+      await enqueueOfflineDms(doc.id, file, { dateStr: doc.doc_date || doc.posting_date, error: err?.message });
+      renderModalDms(ctx, doc);
+      ctx.onNotify('⏳ Offline / Upload fehlgeschlagen – Beleg lokal für späteren DMS-Upload vorgemerkt.');
+    } catch {
+      renderModalDms(ctx, doc);
+      ctx.onNotify('DMS-Upload fehlgeschlagen: ' + (err?.message || err));
+    }
+  }
+}
+
+async function openDmsCaptureForModal(ctx, doc) {
+  if (!doc) return;
+  const picked = await openCaptureSourceDialog({
+    title: 'Originalbeleg erfassen (DMS)',
+    subtitle: 'Foto aufnehmen, aus Galerie wählen oder PDF/Scan hochladen.',
+    allowPdf: true
+  });
+  if (!picked?.file) return;
+  await uploadDmsForModal(ctx, doc, picked.file, picked.fileHash || '');
+}
+
 export function renderModalDms(ctx, doc) {
   const wrap = document.getElementById('modal-dms-wrap');
   const actionsEl = document.getElementById('modal-dms-actions');
   const infoEl = document.getElementById('modal-dms-info');
-  const fileInput = document.getElementById('modal-dms-file');
   if (!wrap || !actionsEl || !infoEl) return;
 
   const ref = normalizeDmsRef(doc?.dms_ref);
@@ -1456,7 +1464,7 @@ export function renderModalDms(ctx, doc) {
     actionsEl.querySelector('#btn-dms-open')?.addEventListener('click', () => {
       openDmsPreviewModal(ref, { sb: ctx.sb, title: doc?.fin_merchants?.name || ref.fileName });
     });
-    actionsEl.querySelector('#btn-dms-attach')?.addEventListener('click', () => fileInput?.click());
+    actionsEl.querySelector('#btn-dms-attach')?.addEventListener('click', () => { void openDmsCaptureForModal(ctx, doc); });
     actionsEl.querySelector('#btn-dms-remove')?.addEventListener('click', async () => {
       const ok = await ctx.ledger.updateDocumentDmsRef(doc.id, null);
       if (ok) {
@@ -1476,6 +1484,6 @@ export function renderModalDms(ctx, doc) {
       ? 'Noch kein Originalbeleg verknüpft (Foto oder PDF anhängen).'
       : 'Hinweis: DMS-Spalte (supabase/dms-receipts.sql) in Supabase noch nicht angelegt.';
   }
-  actionsEl.innerHTML = `<button type="button" id="btn-dms-attach" title="Originalbeleg anhängen (Foto oder PDF)" class="text-xs bg-zinc-800 hover:bg-zinc-700 text-emerald-400 px-2.5 py-1 rounded-md border border-zinc-700 whitespace-nowrap shrink-0">📎 Anhängen</button>`;
-  actionsEl.querySelector('#btn-dms-attach')?.addEventListener('click', () => fileInput?.click());
+  actionsEl.innerHTML = `<button type="button" id="btn-dms-attach" title="Originalbeleg anhängen (Kamera, Galerie oder PDF)" class="text-xs bg-zinc-800 hover:bg-zinc-700 text-emerald-400 px-2.5 py-1 rounded-md border border-zinc-700 whitespace-nowrap shrink-0">📎 Anhängen</button>`;
+  actionsEl.querySelector('#btn-dms-attach')?.addEventListener('click', () => { void openDmsCaptureForModal(ctx, doc); });
 }
