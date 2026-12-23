@@ -42,7 +42,9 @@ export function makePicker({
 
   const btn = document.createElement('button');
   btn.type = 'button';
-  btn.className = `w-full flex items-center justify-between gap-2 border rounded text-left transition ${surfaceCls} ${btnCls}`.trim();
+  btn.className = `w-full min-h-[44px] sm:min-h-[38px] flex items-center justify-between gap-2 border rounded text-left transition ${surfaceCls} ${btnCls}`.trim();
+  btn.setAttribute('aria-haspopup', 'listbox');
+  btn.setAttribute('aria-expanded', 'false');
   const labelOf = v => (options.find(o => o.value === v) || {}).label;
   const render = () => {
     let l = '';
@@ -135,11 +137,22 @@ export function makePicker({
           <button type="button" data-close class="shrink-0 px-3 py-1.5 text-xs sm:text-sm rounded-lg ${multi ? 'stash-brand-grad font-semibold transition hover:opacity-90' : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-300'}">${multi ? 'Fertig' : 'Schließen'}</button>
         </div>
         ${filterBarHtml}
-        <div data-list class="overflow-y-auto overscroll-contain p-2.5 sm:p-3 grid ${gridCls} content-start"></div>
+        <div data-list role="listbox" class="overflow-y-auto overscroll-contain p-2.5 sm:p-3 grid ${gridCls} content-start"></div>
       </div>`;
     const search = panel.querySelector('input[type="text"]'), list = panel.querySelector('[data-list]');
     const closedToggle = panel.querySelector('[data-toggle-closed]');
     const resetBtn = panel.querySelector('[data-reset]'), countEl = panel.querySelector('[data-count]');
+    let activeIdx = -1;
+    const getEnabledButtons = () => [...list.querySelectorAll('button[data-v]:not([disabled])')];
+    const applyActiveHighlight = (idx) => {
+      const btns = getEnabledButtons();
+      btns.forEach(b => b.classList.remove('ring-2', 'ring-emerald-500/70', 'bg-zinc-800'));
+      if (!btns.length) { activeIdx = -1; return; }
+      activeIdx = ((idx % btns.length) + btns.length) % btns.length;
+      const target = btns[activeIdx];
+      target.classList.add('ring-2', 'ring-emerald-500/70', 'bg-zinc-800');
+      target.scrollIntoView?.({ block: 'nearest' });
+    };
     const getTotalFacetItems = () => hasFilterBar ? options.filter(o => o.facets && !isHiddenClosed(o)).length : 0;
     const syncFacetSelectStyles = () => {
       panel.querySelectorAll('[data-facet]').forEach(sel => {
@@ -189,14 +202,15 @@ export function makePicker({
       const renderBtn = o => {
         const active = multi ? selected.has(o.value) : o.value === input.value;
         const isDisabled = Boolean(o.disabled);
-        const tip = isDisabled ? `${o.label} – abgeschlossen, nicht neu bebuchbar` : (o.sub ? `${o.label} (${o.sub})` : o.label);
+        const tip = isDisabled ? (o.disabledReason || `${o.label} – gesperrt, nicht direkt bebuchbar`) : (o.sub ? `${o.label} (${o.sub})` : o.label);
         const check = multi
           ? `<span class="shrink-0 w-3.5 h-3.5 rounded border flex items-center justify-center text-[10px] leading-none ${active ? 'bg-emerald-600 border-emerald-500 text-white' : 'border-zinc-700 bg-zinc-900 text-transparent'}">✓</span>`
           : '';
         const clsState = isDisabled
           ? 'bg-zinc-950/60 border-zinc-800/70 text-zinc-500 cursor-not-allowed opacity-70'
           : (active ? 'bg-emerald-900/50 border-emerald-600 text-white' : 'bg-zinc-950 border-zinc-800 text-zinc-200 hover:bg-zinc-800/80');
-        return `<button type="button" data-v="${esc(o.value)}" ${isDisabled ? 'disabled aria-disabled="true"' : ''} title="${esc(tip)}" class="flex items-center gap-2 text-left px-2.5 py-2 text-xs rounded-lg border transition ${clsState}">${check}<span class="min-w-0 flex-1"><span class="block truncate">${esc(o.label)}</span>${o.sub ? `<span class="block truncate text-[10px] mt-0.5 ${isDisabled ? 'text-zinc-600' : (active ? 'text-emerald-200/80' : 'text-zinc-400')}">${esc(o.sub)}</span>` : ''}</span></button>`;
+        const badgeHtml = o.badge ? `<span class="shrink-0 px-1.5 py-0.5 rounded text-[10px] border border-zinc-700 bg-zinc-900 text-zinc-400">${esc(o.badge)}</span>` : '';
+        return `<button type="button" role="option" aria-selected="${active ? 'true' : 'false'}" data-v="${esc(o.value)}" ${isDisabled ? 'disabled aria-disabled="true"' : ''} title="${esc(tip)}" class="min-h-[44px] sm:min-h-[38px] flex items-center gap-2 text-left px-2.5 py-2 text-xs rounded-lg border transition ${clsState}">${check}<span class="min-w-0 flex-1"><span class="block truncate">${esc(o.label)}</span>${o.sub ? `<span class="block truncate text-[10px] mt-0.5 ${isDisabled ? 'text-zinc-600' : (active ? 'text-emerald-200/80' : 'text-zinc-400')}">${esc(o.sub)}</span>` : ''}</span>${badgeHtml}</button>`;
       };
       const hintChunks = [];
       if (otherFacetMatches) hintChunks.push(`<button type="button" data-clear-facets class="px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-sky-300 border border-zinc-700 text-[11px]">+${otherFacetMatches} weitere Treffer außerhalb des Filters</button>`);
@@ -217,7 +231,30 @@ export function makePicker({
       list.innerHTML = chunks.join('') + footerHint;
     };
     fill();
-    if (search) search.addEventListener('input', () => fill(search.value));
+    if (search) search.addEventListener('input', () => { activeIdx = -1; fill(search.value); });
+    const onKeyDown = (ev) => {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        ev.stopPropagation();
+        closePicker();
+      } else if (ev.key === 'ArrowDown') {
+        ev.preventDefault();
+        applyActiveHighlight(activeIdx < 0 ? 0 : activeIdx + 1);
+      } else if (ev.key === 'ArrowUp') {
+        ev.preventDefault();
+        applyActiveHighlight(activeIdx <= 0 ? getEnabledButtons().length - 1 : activeIdx - 1);
+      } else if (ev.key === 'Enter') {
+        const tag = String(ev.target?.tagName || '').toLowerCase();
+        if (tag === 'button' && ev.target !== btn && ev.target.dataset?.v === undefined) return;
+        const btns = getEnabledButtons();
+        const target = activeIdx >= 0 ? btns[activeIdx] : (ev.target === search && btns.length === 1 ? btns[0] : null);
+        if (target) {
+          ev.preventDefault();
+          target.click();
+        }
+      }
+    };
+    panel.addEventListener('keydown', onKeyDown);
     closedToggle?.addEventListener('change', () => {
       showClosed = Boolean(closedToggle.checked);
       fill(getQuery());
@@ -256,12 +293,17 @@ export function makePicker({
       syncFacetSelectStyles();
       fill('');
     });
+    const cleanup = () => {
+      panel.removeEventListener('keydown', onKeyDown);
+      btn.setAttribute('aria-expanded', 'false');
+    };
     const finishMulti = () => {
       if (multi && dirty) {
         input.value = [...selected].join(',');
         render();
         input.dispatchEvent(new Event('change', { bubbles: true }));
       }
+      cleanup();
       panel.remove();
     };
     panel.addEventListener('click', ev => {
@@ -299,8 +341,9 @@ export function makePicker({
       closePicker();
     });
     document.body.appendChild(panel);
+    btn.setAttribute('aria-expanded', 'true');
     if (search && window.matchMedia('(hover: hover)').matches) search.focus();
-    openPicker = { btn, close: multi ? finishMulti : () => panel.remove() };
+    openPicker = { btn, close: multi ? finishMulti : () => { cleanup(); panel.remove(); } };
   });
   return wrap;
 }

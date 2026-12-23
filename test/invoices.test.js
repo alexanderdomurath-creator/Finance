@@ -271,6 +271,28 @@ assert.strictEqual(mInflow.tier, 'none');
   assert.strictEqual(groups[0].duplicates[0].id, 'inv-1');
   assert.ok(groups[0].dmsSource);
 
+  // 5. Neue Innenaufträge: Auto-Nummer >= 10001 & strikte Validierung (genau 1 aktive Kostenstelle)
+  assert.strictEqual(FinInvoices.nextInternalOrderNumber([]), '10001');
+  assert.strictEqual(FinInvoices.nextInternalOrderNumber(COST_OBJECTS), '10001');
+  const coWithNumeric = [
+    ...COST_OBJECTS,
+    { id: 'co-3', code: '10005', name: 'Reise Berlin', type: 'INTERNAL_ORDER', status: 'ACTIVE', parent_cost_object_id: 'co-1' },
+    { id: 'co-4', code: '5000', name: 'Reisen', type: 'COST_CENTER', status: 'ACTIVE' },
+    { id: 'co-5', code: '9000', name: 'Alt', type: 'COST_CENTER', status: 'CLOSED' }
+  ];
+  assert.strictEqual(FinInvoices.nextInternalOrderNumber(coWithNumeric), '10006');
+
+  assert.strictEqual(FinInvoices.validateNewInternalOrder({ code: '10000', name: 'Zu klein', parentCostCenterId: 'co-4', costObjects: coWithNumeric }).ok, false);
+  assert.strictEqual(FinInvoices.validateNewInternalOrder({ code: 'IO-99', name: 'Nicht numerisch', parentCostCenterId: 'co-4', costObjects: coWithNumeric }).ok, false);
+  assert.strictEqual(FinInvoices.validateNewInternalOrder({ code: '10005', name: 'Kollision', parentCostCenterId: 'co-4', costObjects: coWithNumeric }).ok, false);
+  assert.strictEqual(FinInvoices.validateNewInternalOrder({ code: '10006', name: '', parentCostCenterId: 'co-4', costObjects: coWithNumeric }).ok, false);
+  assert.strictEqual(FinInvoices.validateNewInternalOrder({ code: '10006', name: 'Ohne KSt', parentCostCenterId: '', costObjects: coWithNumeric }).ok, false);
+  assert.strictEqual(FinInvoices.validateNewInternalOrder({ code: '10006', name: 'Abg. KSt', parentCostCenterId: 'co-5', costObjects: coWithNumeric }).ok, false);
+  const validIo = FinInvoices.validateNewInternalOrder({ code: '10006', name: 'Dienstreise Hamburg', parentCostCenterId: 'co-4', costObjects: coWithNumeric });
+  assert.strictEqual(validIo.ok, true);
+  assert.strictEqual(validIo.code, '10006');
+  assert.strictEqual(validIo.parentCostCenter.id, 'co-4');
+
   console.log('invoices.test.js OK');
 })().catch((e) => {
   console.error(e);

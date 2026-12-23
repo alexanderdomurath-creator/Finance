@@ -1,7 +1,8 @@
 // invoiceView.js – Eingangsrechnungen erfassen (Foto/PDF + Gemini Vision), prüfen, buchen & ausgleichen.
-import { callWithRetry } from './ledger.js?v=20261223-001';
-import { getAiConfig } from './aiSuggest.js?v=20261223-001';
-import { confirmDialog } from './confirmDialog.js?v=20261223-001';
+import { callWithRetry } from './ledger.js?v=20261223-002';
+import { getAiConfig } from './aiSuggest.js?v=20261223-002';
+import { confirmDialog } from './confirmDialog.js?v=20261223-002';
+import { makePicker, closePicker } from './picker.js?v=20261223-002';
 import {
   uploadDmsFile,
   openDmsPreviewModal,
@@ -9,7 +10,7 @@ import {
   computeFileHash,
   lookupDmsRefInStorage,
   getDmsBucket
-} from './dms.js?v=20261223-001';
+} from './dms.js?v=20261223-002';
 
 const PDFJS_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
 const PDFJS_WORKER_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
@@ -141,6 +142,9 @@ export function createInvoiceView(ctx) {
   let clearingModalInvoice = null;
   let attachTargetInvoiceId = null;
   let bookingInFlight = false;
+  let newIoOpen = false;
+  let newIoDraft = { code: '', name: '', parentCcId: '', periodYear: '', periodMonth: '' };
+  let newIoSaving = false;
 
   async function loadInvoicesAndCostObjects() {
     tableMissing = false;
@@ -190,6 +194,109 @@ export function createInvoiceView(ctx) {
     );
   }
 
+  function buildGlPickerOptions() {
+    const accounts = ctx.accounts || [];
+    const sumIds = window.FinInvoices.getSummaryAccountIds(accounts);
+    const byId = new Map(accounts.map((a) => [String(a.id), a]));
+    const active = accounts
+      .filter((a) => a && a.is_active !== false && /^[14]\d{3}$/.test(String(a.id)) && String(a.id) !== '4990')
+      .sort((a, b) => String(a.id).localeCompare(String(b.id)));
+    return [{ value: '', label: 'Sachkonto wählen…' }].concat(
+      active.map((a) => {
+        const id = String(a.id);
+        const isSummary = sumIds.has(id) || window.FinInvoices.FALLBACK_SUMMARY_ACCOUNTS.has(id);
+        const parent = a.parent_id ? byId.get(String(a.parent_id)) : null;
+        const groupLabel = parent
+          ? `${parent.id} · ${parent.name}`
+          : (id.startsWith('1') ? '1xxx · Aktiva / Bestand' : '4xxx · Aufwandskonten');
+        return {
+          value: id,
+          label: `${a.parent_id ? '↳ ' : ''}${id} · ${a.name}`,
+          group: groupLabel,
+          search: `${id} ${a.name} ${parent?.name || ''}`,
+          ...(isSummary
+            ? {
+                disabled: true,
+                badge: 'Sammelkonto',
+                disabledReason: `Konto ${id} (${a.name}) ist ein Sammelkonto und darf nicht direkt bebucht werden.`
+              }
+            : {})
+        };
+      })
+    );
+  }
+
+  function buildCostCenterPickerOptions(selectedCode = '') {
+    const activeCCs = costObjects.filter((c) => c.type === 'COST_CENTER' && (c.status !== 'CLOSED' || c.code === selectedCode));
+    return [{ value: '', label: 'Keine Kostenstelle' }].concat(
+      activeCCs.map((c) => ({
+        value: c.code,
+        label: `${c.code} · ${c.name}${c.status === 'CLOSED' ? ' (abgeschlossen)' : ''}`,
+        search: `${c.code} ${c.name}`,
+        ...(c.status === 'CLOSED' && c.code !== selectedCode ? { disabled: true, badge: 'Abg.' } : {})
+      }))
+    );
+  }
+
+  function buildInternalOrderPickerOptions(selectedCode = '', parentCcCode = '') {
+    const parentCc = parentCcCode
+      ? costObjects.find((c) => c.type === 'COST_CENTER' && c.code === parentCcCode)
+      : null;
+    const ccById = new Map(costObjects.filter((c) => c.type === 'COST_CENTER').map((c) => [c.id, c]));
+    const activeIOs = costObjects
+      .filter((c) => c.type === 'INTERNAL_ORDER' && (c.status !== 'CLOSED' || c.code === selectedCode))
+      .filter((c) => !parentCc || c.parent_cost_object_id === parentCc.id)
+      .sort((a, b) => String(b.code || '').localeCompare(String(a.code || ''), 'de', { numeric: true }));
+    return [{ value: '', label: parentCc ? `Kein Auftrag (${parentCc.code})` : 'Kein Innenauftrag' }].concat(
+      activeIOs.map((c) => {
+        const p = c.parent_cost_object_id ? ccById.get(c.parent_cost_object_id) : null;
+        return {
+          value: c.code,
+          label: `${c.code} · ${c.name}`,
+          sub: p ? `Kostenstelle: ${p.code} · ${p.name}` : '',
+          search: `${c.code} ${c.name} ${p?.code || ''} ${p?.name || ''}`,
+          ...(c.status === 'CLOSED' && c.code !== selectedCode ? { disabled: true, badge: 'Abg.' } : {})
+        };
+      })
+    );
+  }
+
+  function snapshotReviewDraft() {
+    if (!reviewDraft?.data) return;
+    const d = reviewDraft.data;
+    const read = (id) => $(id)?.value;
+    if ($('inv-f-vendor')) d.vendor_name = read('inv-f-vendor');
+    if ($('inv-f-number')) d.invoice_number = read('inv-f-number');
+    if ($('inv-f-iban')) d.vendor_iban = read('inv-f-iban');
+    if ($('inv-f-ref')) d.payment_reference = read('inv-f-ref');
+    if ($('inv-f-date')) d.invoice_date = read('inv-f-date');
+    if ($('inv-f-due')) d.due_date = read('inv-f-due');
+    if ($('inv-f-total')) d.total_amount = read('inv-f-total') === '' ? null : Number(read('inv-f-total'));
+    if ($('inv-f-tax')) d.tax_amount = read('inv-f-tax') === '' ? null : Number(read('inv-f-tax'));
+    if ($('inv-f-cur')) d.currency = read('inv-f-cur');
+    if ($('inv-f-gl')) d.suggested_gl_account = read('inv-f-gl');
+    if ($('inv-f-cc')) d.suggested_cost_center = read('inv-f-cc');
+    if ($('inv-f-io')) d.suggested_internal_order = read('inv-f-io');
+    if ($('inv-f-notes')) d.notes = read('inv-f-notes');
+  }
+
+  function openNewIoPanel() {
+    snapshotReviewDraft();
+    const curCcCode = reviewDraft?.data?.suggested_cost_center || '';
+    const curCc = costObjects.find((c) => c.type === 'COST_CENTER' && c.status !== 'CLOSED' && c.code === curCcCode);
+    const dt = String(reviewDraft?.data?.invoice_date || '').match(/^(\d{4})-(\d{2})/);
+    newIoDraft = {
+      code: window.FinInvoices.nextInternalOrderNumber(costObjects),
+      name: '',
+      parentCcId: curCc ? curCc.id : '',
+      periodYear: dt ? dt[1] : String(new Date().getFullYear()),
+      periodMonth: dt ? String(Number(dt[2])) : ''
+    };
+    newIoOpen = true;
+    render();
+    setTimeout(() => $('inv-nio-name')?.focus(), 0);
+  }
+
   function findCostObjectId(ccCode, ioCode) {
     if (ioCode) {
       const io = costObjects.find((c) => c.type === 'INTERNAL_ORDER' && c.status !== 'CLOSED' && c.code === ioCode);
@@ -205,14 +312,12 @@ export function createInvoiceView(ctx) {
   function renderReviewCard() {
     if (!reviewDraft) return '';
     const { images, pageInfo, previewIdx, data } = reviewDraft;
-    const glAccounts = getBookableGlAccounts();
     const payableId = window.FinInvoices.resolvePayableAccountId(ctx.accounts || []);
     const payableAcc = (ctx.accounts || []).find((a) => String(a.id) === payableId);
-    const activeCCs = costObjects.filter((c) => c.type === 'COST_CENTER' && c.status !== 'CLOSED');
-    const activeIOs = costObjects.filter((c) => c.type === 'INTERNAL_ORDER' && c.status !== 'CLOSED');
     const curImg = images[previewIdx] || null;
     const confPct = Math.round((Number(data.confidence) || 0) * 100);
     const confTone = confPct >= 80 ? 'text-emerald-300 bg-emerald-500/15 border-emerald-500/30' : 'text-amber-300 bg-amber-500/15 border-amber-500/30';
+    const hasMonths = costObjects.length === 0 || costObjects.some((c) => 'period_year' in c);
 
     return `
       <div class="${CARD} border-emerald-500/30 space-y-4">
@@ -280,25 +385,52 @@ export function createInvoiceView(ctx) {
             </div>
 
             <div class="grid sm:grid-cols-3 gap-2.5">
-              <label class="text-xs text-zinc-400">Sachkonto (Aufwand/Bestand) *
-                <select id="inv-f-gl" class="${INPUT} w-full mt-1 text-sm text-zinc-100">
-                  <option value="">Bitte wählen…</option>
-                  ${glAccounts.map((a) => `<option value="${esc(a.id)}" ${String(data.suggested_gl_account) === String(a.id) ? 'selected' : ''}>${esc(a.id)} · ${esc(a.name)}</option>`).join('')}
-                </select>
-              </label>
-              <label class="text-xs text-zinc-400">Kostenstelle
-                <select id="inv-f-cc" class="${INPUT} w-full mt-1 text-sm text-zinc-100">
-                  <option value="">Keine</option>
-                  ${activeCCs.map((c) => `<option value="${esc(c.code)}" ${data.suggested_cost_center === c.code ? 'selected' : ''}>${esc(c.code)} · ${esc(c.name)}</option>`).join('')}
-                </select>
-              </label>
-              <label class="text-xs text-zinc-400">Innenauftrag (optional)
-                <select id="inv-f-io" class="${INPUT} w-full mt-1 text-sm text-zinc-100">
-                  <option value="">Keiner</option>
-                  ${activeIOs.map((c) => `<option value="${esc(c.code)}" ${data.suggested_internal_order === c.code ? 'selected' : ''}>${esc(c.code)} · ${esc(c.name)}</option>`).join('')}
-                </select>
-              </label>
+              <div class="text-xs text-zinc-400 space-y-1 min-w-0">
+                <span class="block">Sachkonto (Aufwand/Bestand) *</span>
+                <div id="inv-f-gl-slot" class="min-w-0"></div>
+              </div>
+              <div class="text-xs text-zinc-400 space-y-1 min-w-0">
+                <span class="block">Kostenstelle</span>
+                <div id="inv-f-cc-slot" class="min-w-0"></div>
+              </div>
+              <div class="text-xs text-zinc-400 space-y-1 min-w-0">
+                <div class="flex items-center justify-between gap-1">
+                  <span>Innenauftrag (optional)</span>
+                  <button type="button" id="inv-new-io-toggle" class="text-[11px] font-medium text-emerald-400 hover:text-emerald-300 underline decoration-dotted whitespace-nowrap">${newIoOpen ? 'Schließen' : '+ Neuer Innenauftrag'}</button>
+                </div>
+                <div id="inv-f-io-slot" class="min-w-0"></div>
+              </div>
             </div>
+
+            ${newIoOpen ? `
+              <div id="inv-new-io-panel" class="rounded-xl border border-emerald-500/35 bg-zinc-950/90 p-3 space-y-2.5">
+                <div class="flex items-center justify-between gap-2">
+                  <div class="text-xs font-medium text-emerald-300">Neuen Innenauftrag anlegen</div>
+                  <button type="button" id="inv-nio-cancel" class="text-xs text-zinc-400 hover:text-zinc-200 px-1.5 py-0.5">Abbrechen</button>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-6 gap-2">
+                  <label class="text-[11px] text-zinc-400 sm:col-span-2">ID (ab 10001) *
+                    <input id="inv-nio-code" type="text" inputmode="numeric" pattern="[0-9]*" value="${esc(newIoDraft.code)}" placeholder="10001" class="${INPUT} w-full mt-1 text-xs text-zinc-100 font-mono min-h-[44px] sm:min-h-[38px]">
+                  </label>
+                  <label class="text-[11px] text-zinc-400 sm:col-span-4">Bezeichnung *
+                    <input id="inv-nio-name" type="text" value="${esc(newIoDraft.name)}" placeholder="z. B. Dienstreise Berlin" class="${INPUT} w-full mt-1 text-xs text-zinc-100 min-h-[44px] sm:min-h-[38px]">
+                  </label>
+                  <div class="text-[11px] text-zinc-400 sm:col-span-4 space-y-1 min-w-0">
+                    <span class="block">Kostenstelle (Pflicht, genau 1) *</span>
+                    <div id="inv-nio-cc-slot" class="min-w-0"></div>
+                  </div>
+                  ${hasMonths ? `
+                  <label class="text-[11px] text-zinc-400 sm:col-span-1">Monat
+                    <input id="inv-nio-month" type="number" min="1" max="12" value="${esc(newIoDraft.periodMonth)}" placeholder="MM" class="${INPUT} w-full mt-1 text-xs text-zinc-100 font-mono min-h-[44px] sm:min-h-[38px]">
+                  </label>
+                  <label class="text-[11px] text-zinc-400 sm:col-span-1">Jahr
+                    <input id="inv-nio-year" type="number" min="2000" max="2100" value="${esc(newIoDraft.periodYear)}" placeholder="YYYY" class="${INPUT} w-full mt-1 text-xs text-zinc-100 font-mono min-h-[44px] sm:min-h-[38px]">
+                  </label>` : ''}
+                </div>
+                <div class="flex justify-end gap-2 pt-0.5">
+                  <button type="button" id="inv-nio-save" class="px-3 py-2 min-h-[44px] sm:min-h-[36px] rounded-xl text-xs font-semibold stash-brand-grad transition hover:opacity-90 disabled:opacity-40" ${newIoSaving ? 'disabled' : ''}>${newIoSaving ? 'Speichere…' : 'Innenauftrag anlegen & wählen'}</button>
+                </div>
+              </div>` : ''}
 
             <label class="block text-xs text-zinc-400">Hinweise / Notiz
               <input id="inv-f-notes" type="text" value="${esc(data.notes || '')}" class="${INPUT} w-full mt-1 text-sm text-zinc-100">
@@ -472,11 +604,10 @@ export function createInvoiceView(ctx) {
             <button type="button" id="inv-clr-close" class="text-zinc-400 hover:text-zinc-200 text-lg leading-none">×</button>
           </div>
           <div class="space-y-3">
-            <label class="block text-xs text-zinc-400">Zahlungskonto
-              <select id="inv-clr-acc" class="${INPUT} w-full mt-1 text-sm text-zinc-100">
-                ${payAccs.map((a) => `<option value="${esc(a.id)}">${esc(a.id)} · ${esc(a.name)}</option>`).join('')}
-              </select>
-            </label>
+            <div class="block text-xs text-zinc-400 space-y-1">
+              <span class="block">Zahlungskonto</span>
+              <div id="inv-clr-acc-slot" class="min-w-0"></div>
+            </div>
             <div class="grid grid-cols-2 gap-2.5">
               <label class="text-xs text-zinc-400">Zahlungsdatum
                 <input id="inv-clr-date" type="date" value="${todayIso}" class="${INPUT} w-full mt-1 text-sm text-zinc-100">
@@ -605,13 +736,182 @@ export function createInvoiceView(ctx) {
     }
 
     if ($('inv-review-cancel')) {
-      $('inv-review-cancel').onclick = () => { reviewDraft = null; render(); };
+      $('inv-review-cancel').onclick = () => { closePicker(); newIoOpen = false; reviewDraft = null; render(); };
     }
     if ($('inv-page-prev')) {
-      $('inv-page-prev').onclick = () => { if (reviewDraft && reviewDraft.previewIdx > 0) { reviewDraft.previewIdx--; render(); } };
+      $('inv-page-prev').onclick = () => { snapshotReviewDraft(); if (reviewDraft && reviewDraft.previewIdx > 0) { reviewDraft.previewIdx--; render(); } };
     }
     if ($('inv-page-next')) {
-      $('inv-page-next').onclick = () => { if (reviewDraft && reviewDraft.previewIdx < reviewDraft.images.length - 1) { reviewDraft.previewIdx++; render(); } };
+      $('inv-page-next').onclick = () => { snapshotReviewDraft(); if (reviewDraft && reviewDraft.previewIdx < reviewDraft.images.length - 1) { reviewDraft.previewIdx++; render(); } };
+    }
+
+    // Custom Dark-Theme Pickers für Sachkonto, Kostenstelle & Innenauftrag
+    if (reviewDraft?.data) {
+      const d = reviewDraft.data;
+      const glSlot = $('inv-f-gl-slot');
+      if (glSlot) {
+        const glPicker = makePicker({
+          id: 'inv-f-gl',
+          options: buildGlPickerOptions(),
+          value: d.suggested_gl_account ? String(d.suggested_gl_account) : '',
+          placeholder: 'Sachkonto wählen…',
+          surfaceCls: 'bg-zinc-950 border-zinc-800 hover:border-zinc-600 px-3 py-2 rounded-lg',
+          btnCls: 'text-sm text-zinc-100'
+        });
+        glPicker.querySelector('input')?.addEventListener('change', (ev) => {
+          d.suggested_gl_account = ev.target.value;
+        });
+        glSlot.replaceChildren(glPicker);
+      }
+      const mountCoPickers = () => {
+        const ccSlot = $('inv-f-cc-slot');
+        const ioSlot = $('inv-f-io-slot');
+        if (ccSlot) {
+          const ccPicker = makePicker({
+            id: 'inv-f-cc',
+            options: buildCostCenterPickerOptions(d.suggested_cost_center || ''),
+            value: d.suggested_cost_center || '',
+            placeholder: 'Keine Kostenstelle',
+            surfaceCls: 'bg-zinc-950 border-zinc-800 hover:border-zinc-600 px-3 py-2 rounded-lg',
+            btnCls: 'text-sm text-zinc-100'
+          });
+          ccPicker.querySelector('input')?.addEventListener('change', (ev) => {
+            d.suggested_cost_center = ev.target.value;
+            if (d.suggested_internal_order && d.suggested_cost_center) {
+              const curIo = costObjects.find((c) => c.type === 'INTERNAL_ORDER' && c.code === d.suggested_internal_order);
+              const parentCc = costObjects.find((c) => c.type === 'COST_CENTER' && c.code === d.suggested_cost_center);
+              if (curIo && parentCc && curIo.parent_cost_object_id !== parentCc.id) {
+                d.suggested_internal_order = '';
+              }
+            }
+            mountCoPickers();
+          });
+          ccSlot.replaceChildren(ccPicker);
+        }
+        if (ioSlot) {
+          const ioPicker = makePicker({
+            id: 'inv-f-io',
+            options: buildInternalOrderPickerOptions(d.suggested_internal_order || '', d.suggested_cost_center || ''),
+            value: d.suggested_internal_order || '',
+            placeholder: 'Kein Innenauftrag',
+            surfaceCls: 'bg-zinc-950 border-zinc-800 hover:border-zinc-600 px-3 py-2 rounded-lg',
+            btnCls: 'text-sm text-zinc-100'
+          });
+          ioPicker.querySelector('input')?.addEventListener('change', (ev) => {
+            d.suggested_internal_order = ev.target.value;
+            if (d.suggested_internal_order) {
+              const ioObj = costObjects.find((c) => c.type === 'INTERNAL_ORDER' && c.code === d.suggested_internal_order);
+              const pCc = ioObj?.parent_cost_object_id
+                ? costObjects.find((c) => c.type === 'COST_CENTER' && c.id === ioObj.parent_cost_object_id)
+                : null;
+              if (pCc) d.suggested_cost_center = pCc.code;
+            }
+            mountCoPickers();
+          });
+          ioSlot.replaceChildren(ioPicker);
+        }
+      };
+      mountCoPickers();
+    }
+
+    // Inline „+ Neuer Innenauftrag“ Formular in der Bonfoto-Kontierung
+    if ($('inv-new-io-toggle')) {
+      $('inv-new-io-toggle').onclick = () => {
+        if (newIoOpen) {
+          snapshotReviewDraft();
+          newIoOpen = false;
+          render();
+        } else {
+          openNewIoPanel();
+        }
+      };
+    }
+    if ($('inv-nio-cancel')) {
+      $('inv-nio-cancel').onclick = () => {
+        snapshotReviewDraft();
+        newIoOpen = false;
+        render();
+      };
+    }
+    const nioCcSlot = $('inv-nio-cc-slot');
+    if (nioCcSlot) {
+      const ccOpts = [{ value: '', label: 'Kostenstelle wählen (Pflicht)…' }].concat(
+        costObjects
+          .filter((c) => c.type === 'COST_CENTER' && c.status !== 'CLOSED')
+          .map((c) => ({ value: c.id, label: `${c.code} · ${c.name}`, search: `${c.code} ${c.name}` }))
+      );
+      const nioCcPicker = makePicker({
+        id: 'inv-nio-cc',
+        options: ccOpts,
+        value: newIoDraft.parentCcId || '',
+        placeholder: 'Kostenstelle wählen (Pflicht)…',
+        surfaceCls: 'bg-zinc-900 border-zinc-700 hover:border-zinc-500 px-3 py-2 rounded-lg',
+        btnCls: 'text-xs text-zinc-100'
+      });
+      nioCcPicker.querySelector('input')?.addEventListener('change', (ev) => {
+        newIoDraft.parentCcId = ev.target.value;
+      });
+      nioCcSlot.replaceChildren(nioCcPicker);
+    }
+    if ($('inv-nio-save')) {
+      $('inv-nio-save').onclick = async () => {
+        if (newIoSaving) return;
+        snapshotReviewDraft();
+        const code = $('inv-nio-code')?.value.trim() || '';
+        const name = $('inv-nio-name')?.value.trim() || '';
+        const parentCcId = $('inv-nio-cc')?.value.trim() || newIoDraft.parentCcId || '';
+        const yearRaw = $('inv-nio-year')?.value.trim() || '';
+        const monthRaw = $('inv-nio-month')?.value.trim() || '';
+        newIoDraft = { code, name, parentCcId, periodYear: yearRaw, periodMonth: monthRaw };
+
+        const check = window.FinInvoices.validateNewInternalOrder({
+          code,
+          name,
+          parentCostCenterId: parentCcId,
+          costObjects
+        });
+        if (!check.ok) return toast(check.error);
+
+        const payload = {
+          code: check.code,
+          name: check.name,
+          type: 'INTERNAL_ORDER',
+          status: 'ACTIVE',
+          parent_cost_object_id: check.parentCostCenter.id
+        };
+        if (yearRaw && Number.isInteger(Number(yearRaw))) payload.period_year = Number(yearRaw);
+        if (monthRaw && Number.isInteger(Number(monthRaw))) payload.period_month = Number(monthRaw);
+
+        newIoSaving = true;
+        const btn = $('inv-nio-save');
+        if (btn) { btn.disabled = true; btn.textContent = 'Speichere…'; }
+        try {
+          const { data: saved, error } = await callWithRetry(
+            () => sb.from('fin_cost_objects').insert(payload).select().single(),
+            { timeoutMs: 12000, retries: 0, label: 'Innenauftrag anlegen' }
+          );
+          if (error) {
+            if (error.code === '23505') return toast(`Innenauftrag ${check.code} existiert bereits.`);
+            throw error;
+          }
+          costObjects = [...costObjects, saved].sort((a, b) => String(a.code).localeCompare(String(b.code)));
+          if (reviewDraft?.data) {
+            reviewDraft.data.suggested_internal_order = saved.code;
+            reviewDraft.data.suggested_cost_center = check.parentCostCenter.code;
+          }
+          newIoOpen = false;
+          toast(`Innenauftrag ${saved.code} · ${saved.name} angelegt & vorausgewählt.`);
+          render();
+        } catch (err) {
+          toast(`Innenauftrag konnte nicht angelegt werden: ${err.message || err}`);
+        } finally {
+          newIoSaving = false;
+          if ($('inv-nio-save')) {
+            $('inv-nio-save').disabled = false;
+            $('inv-nio-save').textContent = 'Innenauftrag anlegen & wählen';
+          }
+        }
+      };
     }
 
     if ($('inv-book-btn')) {
@@ -895,8 +1195,21 @@ export function createInvoiceView(ctx) {
       };
     });
 
-    if ($('inv-clr-close')) $('inv-clr-close').onclick = () => { clearingModalInvoice = null; render(); };
-    if ($('inv-clr-cancel')) $('inv-clr-cancel').onclick = () => { clearingModalInvoice = null; render(); };
+    const clrAccSlot = $('inv-clr-acc-slot');
+    if (clrAccSlot && clearingModalInvoice) {
+      const payAccs = getPaymentAccounts();
+      const clrPicker = makePicker({
+        id: 'inv-clr-acc',
+        options: payAccs.map((a) => ({ value: String(a.id), label: `${a.id} · ${a.name}`, search: `${a.id} ${a.name}` })),
+        value: payAccs[0] ? String(payAccs[0].id) : '',
+        placeholder: 'Zahlungskonto wählen…',
+        surfaceCls: 'bg-zinc-950 border-zinc-800 hover:border-zinc-600 px-3 py-2 rounded-lg',
+        btnCls: 'text-sm text-zinc-100'
+      });
+      clrAccSlot.replaceChildren(clrPicker);
+    }
+    if ($('inv-clr-close')) $('inv-clr-close').onclick = () => { closePicker(); clearingModalInvoice = null; render(); };
+    if ($('inv-clr-cancel')) $('inv-clr-cancel').onclick = () => { closePicker(); clearingModalInvoice = null; render(); };
     if ($('inv-clr-submit') && clearingModalInvoice) {
       $('inv-clr-submit').onclick = async () => {
         const btn = $('inv-clr-submit');

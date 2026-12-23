@@ -633,6 +633,55 @@
     return groups;
   }
 
+  /**
+   * Ermittelt die nächste freie, rein numerische Innenauftrags-ID ab 10001.
+   */
+  function nextInternalOrderNumber(costObjects = []) {
+    let maxNum = 10000;
+    for (const c of costObjects || []) {
+      if (!c) continue;
+      const raw = String(c.code || '').trim();
+      if (/^\d{5,}$/.test(raw)) {
+        const n = Number(raw);
+        if (Number.isInteger(n) && n > maxNum) maxNum = n;
+      }
+    }
+    return String(maxNum + 1);
+  }
+
+  /**
+   * Validiert einen neuen Innenauftrag (rein numerisch >= 10001, keine Kollision,
+   * Bezeichnung Pflicht, exakt eine aktive Kostenstelle Pflicht).
+   */
+  function validateNewInternalOrder({ code, name, parentCostCenterId, costObjects = [] } = {}) {
+    const cleanCode = String(code || '').trim();
+    const cleanName = String(name || '').trim();
+    const cleanParent = String(parentCostCenterId || '').trim();
+
+    if (!/^\d{5,}$/.test(cleanCode) || Number(cleanCode) < 10001) {
+      return { ok: false, error: 'Die Innenauftrags-ID muss rein numerisch und mindestens 10001 sein.' };
+    }
+    const collision = (costObjects || []).some((c) =>
+      c && String(c.code || '').trim().toLowerCase() === cleanCode.toLowerCase()
+    );
+    if (collision) {
+      return { ok: false, error: `Die Innenauftrags-ID ${cleanCode} existiert bereits.` };
+    }
+    if (!cleanName) {
+      return { ok: false, error: 'Bitte eine Bezeichnung für den Innenauftrag eingeben.' };
+    }
+    if (!cleanParent) {
+      return { ok: false, error: 'Bitte genau eine Kostenstelle für den Innenauftrag auswählen.' };
+    }
+    const parentCc = (costObjects || []).find((c) =>
+      c && c.id === cleanParent && c.type === 'COST_CENTER' && c.status !== 'CLOSED'
+    );
+    if (!parentCc) {
+      return { ok: false, error: 'Die gewählte Kostenstelle ist ungültig oder bereits abgeschlossen.' };
+    }
+    return { ok: true, code: cleanCode, name: cleanName, parentCostCenter: parentCc };
+  }
+
   const api = {
     INVOICE_GEMINI_SCHEMA,
     FALLBACK_SUMMARY_ACCOUNTS,
@@ -650,7 +699,9 @@
     scoreInvoiceMatch,
     matchCsvRowToInvoices,
     matchCsvRowsToInvoices,
-    findDuplicateInvoiceGroups
+    findDuplicateInvoiceGroups,
+    nextInternalOrderNumber,
+    validateNewInternalOrder
   };
 
   if (typeof module !== 'undefined' && module.exports) {
