@@ -560,6 +560,79 @@
     }));
   }
 
+  /**
+   * Findet wahrscheinliche Duplikat-Gruppen unter aktiven Eingangsrechnungen
+   * (z. B. doppelter Bonfoto-Upload wie "Müller #7406", 2026-12-23, 1,99 €).
+   * Kriterien: identischer Betrag (±0,01 €) UND (gleicher Datei-Hash ODER
+   * gleiche Rechnungsnummer beim selben Lieferanten ODER gleicher Lieferant + Datum).
+   * Stornierte Belege werden ignoriert.
+   */
+  function findDuplicateInvoiceGroups(invoices = []) {
+    const active = (invoices || []).filter((i) => i && i.clearing_status !== 'reversed');
+    const n = active.length;
+    const parent = Array.from({ length: n }, (_, i) => i);
+    const find = (x) => {
+      while (parent[x] !== x) {
+        parent[x] = parent[parent[x]];
+        x = parent[x];
+      }
+      return x;
+    };
+    const union = (a, b) => {
+      const ra = find(a);
+      const rb = find(b);
+      if (ra !== rb) parent[rb] = ra;
+    };
+
+    const isDupPair = (a, b) => {
+      const amtDiff = Math.abs(Number(a.total_amount || 0) - Number(b.total_amount || 0));
+      const hashA = String(a.dms_ref?.fileHash || a.file_hash || '').trim().toLowerCase();
+      const hashB = String(b.dms_ref?.fileHash || b.file_hash || '').trim().toLowerCase();
+      if (hashA && hashB && hashA === hashB) return true;
+      if (amtDiff > 0.01) return false;
+      const numA = normToken(a.invoice_number);
+      const numB = normToken(b.invoice_number);
+      const venA = normText(a.vendor_name);
+      const venB = normText(b.vendor_name);
+      if (numA && numB && numA === numB && (!venA || !venB || venA === venB)) return true;
+      if (venA && venB && venA === venB && a.invoice_date && b.invoice_date && a.invoice_date === b.invoice_date) return true;
+      return false;
+    };
+
+    for (let i = 0; i < n; i++) {
+      for (let j = i + 1; j < n; j++) {
+        if (isDupPair(active[i], active[j])) union(i, j);
+      }
+    }
+
+    const buckets = new Map();
+    for (let i = 0; i < n; i++) {
+      const r = find(i);
+      if (!buckets.has(r)) buckets.set(r, []);
+      buckets.get(r).push(active[i]);
+    }
+
+    const groups = [];
+    for (const items of buckets.values()) {
+      if (items.length < 2) continue;
+      // Bevorzuge als Keeper: 1) ausgeglichen/teilbezahlt, 2) mit DMS-Referenz, 3) älterer Eintrag
+      const sorted = [...items].sort((a, b) => {
+        const aCleared = a.clearing_status !== 'open' ? 1 : 0;
+        const bCleared = b.clearing_status !== 'open' ? 1 : 0;
+        if (aCleared !== bCleared) return bCleared - aCleared;
+        const aDms = a.dms_ref && (a.dms_ref.path || a.dms_ref.url) ? 1 : 0;
+        const bDms = b.dms_ref && (b.dms_ref.path || b.dms_ref.url) ? 1 : 0;
+        if (aDms !== bDms) return bDms - aDms;
+        return String(a.created_at || '').localeCompare(String(b.created_at || ''));
+      });
+      const keeper = sorted[0];
+      const duplicates = sorted.slice(1);
+      const dmsSource = sorted.find((x) => x.dms_ref && (x.dms_ref.path || x.dms_ref.url)) || null;
+      groups.push({ keeper, duplicates, items: sorted, dmsSource });
+    }
+    return groups;
+  }
+
   const api = {
     INVOICE_GEMINI_SCHEMA,
     FALLBACK_SUMMARY_ACCOUNTS,
@@ -576,7 +649,8 @@
     buildGeminiInvoiceRequest,
     scoreInvoiceMatch,
     matchCsvRowToInvoices,
-    matchCsvRowsToInvoices
+    matchCsvRowsToInvoices,
+    findDuplicateInvoiceGroups
   };
 
   if (typeof module !== 'undefined' && module.exports) {

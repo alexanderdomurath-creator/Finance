@@ -14,6 +14,38 @@ const DMS_QUEUE_STORE = 'files';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+export function formatStorageError(err, { bucket = DMS_BUCKET, path = '', action = 'abrufen' } = {}) {
+  const rawMsg = String(err?.message || err?.error || err || '').trim();
+  const status = Number(err?.statusCode || err?.status || 0);
+  const pathHint = path ? ` (Pfad: ${path})` : '';
+  if (status === 401 || /jwt|expired|not authenticated|unauthorized|invalid claim/i.test(rawMsg)) {
+    return `Zugriff verweigert (HTTP 401): Sitzung abgelaufen oder nicht angemeldet. Bitte neu anmelden${pathHint}.`;
+  }
+  if (status === 403 || /row-level security|rls|permission|forbidden|access denied|policy/i.test(rawMsg)) {
+    return `Zugriff durch RLS/Storage-Policy blockiert (HTTP 403) in Bucket „${bucket}“${pathHint}. Prüfe, ob der Pfad mit <user_id>/ beginnt und SELECT/INSERT/UPDATE-Policies aktiv sind.`;
+  }
+  if (status === 404 || /not\s*found|object not found|no such/i.test(rawMsg)) {
+    return `Originalbeleg wurde in Bucket „${bucket}“ nicht gefunden (HTTP 404)${pathHint}. Datei fehlt evtl. oder wurde noch nicht hochgeladen.`;
+  }
+  if (status === 400 || /bad request|invalid bucket|bucket not found/i.test(rawMsg)) {
+    return `Storage-Anfrage ungültig (HTTP 400) beim ${action} in Bucket „${bucket}“${pathHint}${rawMsg ? `: ${rawMsg}` : ''}.`;
+  }
+  return rawMsg || `DMS-${action} fehlgeschlagen (Bucket „${bucket}“${pathHint}).`;
+}
+
+export async function computeFileHash(file) {
+  if (!file || typeof file.arrayBuffer !== 'function') return '';
+  try {
+    const cryptoApi = globalThis.crypto?.subtle;
+    if (!cryptoApi) return '';
+    const buf = await file.arrayBuffer();
+    const digest = await cryptoApi.digest('SHA-256', buf);
+    return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, '0')).join('');
+  } catch {
+    return '';
+  }
+}
+
 export function extForMime(mimeType, fileName = '') {
   const m = String(mimeType || '').toLowerCase();
   if (m === 'application/pdf') return 'pdf';
@@ -44,12 +76,14 @@ export function normalizeDmsRef(ref) {
   const url = ref.url ? String(ref.url).trim() : '';
   const docId = String(ref.docId || path || url || '').trim();
   if (!docId || (!path && !url)) return null;
+  const fileHash = ref.fileHash ? String(ref.fileHash).trim().toLowerCase() : '';
   return {
     docId,
     provider,
-    bucket: provider === 'supabase' ? String(ref.bucket || DMS_BUCKET) : '',
+    bucket: provider === 'supabase' ? String(ref.bucket || getDmsBucket()) : '',
     ...(path ? { path } : {}),
     ...(url ? { url } : {}),
+    ...(fileHash ? { fileHash } : {}),
     fileName: String(ref.fileName || (docId + '.' + extForMime(ref.mimeType, ref.fileName))).slice(0, 180),
     mimeType: String(ref.mimeType || 'application/octet-stream'),
     size: Math.max(0, Math.round(Number(ref.size) || 0)),
@@ -62,18 +96,25 @@ export function isValidDmsRef(ref) {
 }
 
 export function getDmsConfig() {
+  const defaults = { provider: 'supabase', bucket: DMS_BUCKET, publicBucket: false, endpoint: '', token: '' };
   try {
-    if (typeof localStorage === 'undefined') return { provider: 'supabase', endpoint: '', token: '' };
+    if (typeof localStorage === 'undefined') return defaults;
     const raw = JSON.parse(localStorage.getItem(DMS_CONFIG_KEY) || 'null');
-    if (!raw || typeof raw !== 'object') return { provider: 'supabase', endpoint: '', token: '' };
+    if (!raw || typeof raw !== 'object') return defaults;
     return {
       provider: raw.provider === 'custom' ? 'custom' : 'supabase',
+      bucket: String(raw.bucket || DMS_BUCKET).trim() || DMS_BUCKET,
+      publicBucket: raw.publicBucket === true,
       endpoint: String(raw.endpoint || '').trim(),
       token: String(raw.token || '').trim()
     };
   } catch {
-    return { provider: 'supabase', endpoint: '', token: '' };
+    return defaults;
   }
+}
+
+export function getDmsBucket() {
+  return getDmsConfig().bucket || DMS_BUCKET;
 }
 
 export function setDmsConfig(patch) {
@@ -86,13 +127,16 @@ export function isOnline() {
   return typeof navigator === 'undefined' || navigator.onLine !== false;
 }
 
-export async function uploadDmsFile(sb, file, { docId = '', dateStr = '' } = {}) {
+export async function uploadDmsFile(sb, file, { docId = '', dateStr = '', fileHash = '' } = {}) {
   if (!file) throw new Error('Keine Datei ausgewählt.');
   if (!isOnline()) throw new Error('Offline – DMS-Upload nicht möglich.');
   const cfg = getDmsConfig();
   const safeMime = String(file.type || 'application/octet-stream');
   const safeName = String(file.name || `beleg.${extForMime(safeMime)}`);
-  const dmsDocId = docId ? `stash_${docId}` : `stash_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+  const hash = fileHash || (await computeFileHash(file));
+  const dmsDocId = docId
+    ? `stash_${docId}`
+    : (hash ? `stash_h_${hash.slice(0, 20)}` : `stash_${Date.now()}_${Math.floor(Math.random() * 1000)}`);
 
   if (cfg.provider === 'custom') {
     if (!cfg.endpoint) throw new Error('Kein externer DMS-Endpunkt konfiguriert.');
@@ -112,6 +156,7 @@ export async function uploadDmsFile(sb, file, { docId = '', dateStr = '' } = {})
       docId: remoteId,
       provider: 'custom',
       url: remoteUrl,
+      ...(hash ? { fileHash: hash } : {}),
       fileName: safeName,
       mimeType: safeMime,
       size: file.size || 0,
@@ -120,26 +165,68 @@ export async function uploadDmsFile(sb, file, { docId = '', dateStr = '' } = {})
   }
 
   if (!sb) throw new Error('Supabase-Client nicht verfügbar.');
-  const { data: sessionData } = await sb.auth.getSession();
+  const { data: sessionData, error: sessionErr } = await sb.auth.getSession();
+  if (sessionErr) throw new Error(formatStorageError(sessionErr, { bucket: cfg.bucket || DMS_BUCKET, action: 'Session prüfen' }));
   const uid = sessionData?.session?.user?.id;
-  if (!uid) throw new Error('Nicht angemeldet.');
+  if (!uid) throw new Error('Zugriff verweigert (HTTP 401): Nicht angemeldet.');
 
+  const bucket = cfg.bucket || DMS_BUCKET;
   const path = buildStoragePath({ uid, docKey: dmsDocId, dateStr, mimeType: safeMime, fileName: safeName });
-  const { error } = await sb.storage.from(DMS_BUCKET).upload(path, file, {
+  const { error } = await sb.storage.from(bucket).upload(path, file, {
     contentType: safeMime,
     upsert: true
   });
-  if (error) throw new Error(error.message || 'DMS-Upload fehlgeschlagen.');
+  if (error) throw new Error(formatStorageError(error, { bucket, path, action: 'Hochladen' }));
 
   return normalizeDmsRef({
     docId: dmsDocId,
     provider: 'supabase',
-    bucket: DMS_BUCKET,
+    bucket,
     path,
+    ...(hash ? { fileHash: hash } : {}),
     fileName: safeName,
     mimeType: safeMime,
     size: file.size || 0,
     uploadedAt: new Date().toISOString()
+  });
+}
+
+export async function lookupDmsRefInStorage(sb, { invoiceNumber = '', dateStr = '', docId = '', fileHash = '' } = {}) {
+  if (!sb || !isOnline()) return null;
+  const { data: sessionData } = await sb.auth.getSession().catch(() => ({ data: null }));
+  const uid = sessionData?.session?.user?.id;
+  if (!uid) return null;
+  const dt = String(dateStr || '').match(/^(\d{4})-(\d{2})/);
+  if (!dt) return null;
+  const bucket = getDmsBucket();
+  const folder = `${uid}/${dt[1]}/${dt[2]}`;
+  const { data: files, error } = await sb.storage.from(bucket).list(folder, { limit: 200 });
+  if (error || !Array.isArray(files) || !files.length) return null;
+
+  const needles = [
+    docId ? `stash_${docId}`.toLowerCase() : '',
+    fileHash ? `stash_h_${fileHash.slice(0, 20)}`.toLowerCase() : '',
+    invoiceNumber ? String(invoiceNumber).replace(/[^a-zA-Z0-9]/g, '').toLowerCase() : ''
+  ].filter((n) => n && n.length >= 4);
+
+  if (!needles.length) return null;
+  const hit = files.find((f) => {
+    const low = String(f?.name || '').toLowerCase();
+    return needles.some((n) => low.includes(n));
+  });
+  if (!hit?.name) return null;
+  const fullPath = `${folder}/${hit.name}`;
+  const mimeType = hit.metadata?.mimetype || (/\.pdf$/i.test(hit.name) ? 'application/pdf' : 'image/jpeg');
+  return normalizeDmsRef({
+    docId: hit.name.replace(/\.[^.]+$/, ''),
+    provider: 'supabase',
+    bucket,
+    path: fullPath,
+    ...(fileHash ? { fileHash } : {}),
+    fileName: hit.name,
+    mimeType,
+    size: Number(hit.metadata?.size) || 0,
+    uploadedAt: hit.updated_at || hit.created_at || new Date().toISOString()
   });
 }
 
@@ -160,29 +247,40 @@ export async function fetchDmsBlobUrl(sb, dmsRef) {
     blob = await res.blob();
   } else {
     if (!sb) throw new Error('Supabase-Client nicht verfügbar.');
-    const bucket = ref.bucket || DMS_BUCKET;
-    const { data, error } = await sb.storage.from(bucket).download(ref.path);
-    if (error) {
-      const msg = String(error.message || error.error || '');
-      const isMissing = error.statusCode === '404' || error.status === 404 || /not\s*found|object not found|no such/i.test(msg);
-      if (isMissing) {
-        throw new Error('Originalbeleg wurde im Storage nicht gefunden (evtl. gelöscht oder noch nicht synchronisiert).');
+    const cfg = getDmsConfig();
+    const bucket = ref.bucket || cfg.bucket || DMS_BUCKET;
+    // Public-Bucket nur bei expliziter Konfiguration; Standard ist Signed URL für Private Buckets
+    if (cfg.publicBucket && typeof sb.storage.from(bucket).getPublicUrl === 'function') {
+      const pub = sb.storage.from(bucket).getPublicUrl(ref.path);
+      if (pub?.data?.publicUrl) {
+        const res = await fetch(pub.data.publicUrl);
+        if (res.ok) {
+          signedUrl = pub.data.publicUrl;
+          blob = await res.blob();
+        } else {
+          throw new Error(formatStorageError({ status: res.status, message: res.statusText }, { bucket, path: ref.path, action: 'Abrufen' }));
+        }
       }
-      // Fallback über kurzlebige Signed URL (60 s TTL)
-      const signed = await sb.storage.from(bucket).createSignedUrl(ref.path, 60).catch(() => null);
+    }
+    if (!blob) {
+      const signed = typeof sb.storage.from(bucket).createSignedUrl === 'function'
+        ? await sb.storage.from(bucket).createSignedUrl(ref.path, 120).catch((e) => ({ data: null, error: e }))
+        : { data: null, error: null };
       if (signed?.data?.signedUrl) {
         signedUrl = signed.data.signedUrl;
         const res = await fetch(signedUrl);
-        if (res.status === 404) {
-          throw new Error('Originalbeleg wurde im Storage nicht gefunden (evtl. gelöscht oder noch nicht synchronisiert).');
+        if (res.ok) {
+          blob = await res.blob();
+        } else {
+          throw new Error(formatStorageError({ status: res.status, message: res.statusText }, { bucket, path: ref.path, action: 'Abrufen' }));
         }
-        if (!res.ok) throw new Error(`DMS-Abruf fehlgeschlagen (HTTP ${res.status}).`);
-        blob = await res.blob();
       } else {
-        throw new Error(msg || 'DMS-Abruf fehlgeschlagen.');
+        const { data, error } = await sb.storage.from(bucket).download(ref.path);
+        if (error) {
+          throw new Error(formatStorageError(error || signed?.error, { bucket, path: ref.path, action: 'Abrufen' }));
+        }
+        blob = data;
       }
-    } else {
-      blob = data;
     }
   }
 

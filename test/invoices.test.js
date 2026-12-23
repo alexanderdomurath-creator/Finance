@@ -231,6 +231,46 @@ assert.strictEqual(mInflow.tier, 'none');
   nw = FinReport.netWorth(loadDocs(), ACCOUNTS);
   assert.strictEqual(nw.liabilities, -70);
 
+  // Duplikat-Erkennung für doppelte Bonfoto-Posten (z. B. Müller #7406, 2026-12-23, 1,99 €)
+  const dupSample = [
+    {
+      id: 'inv-1',
+      vendor_name: 'Müller',
+      invoice_number: '7406',
+      invoice_date: '2026-12-23',
+      total_amount: 1.99,
+      clearing_status: 'open',
+      dms_ref: null,
+      created_at: '2026-12-23T10:00:00Z'
+    },
+    {
+      id: 'inv-2',
+      vendor_name: 'Müller',
+      invoice_number: '7406',
+      invoice_date: '2026-12-23',
+      total_amount: 1.99,
+      clearing_status: 'open',
+      dms_ref: { provider: 'supabase', bucket: 'dms-receipts', path: 'u1/2026/12/mueller.jpg', fileHash: 'hash7406' },
+      created_at: '2026-12-23T10:01:00Z'
+    },
+    {
+      id: 'inv-3',
+      vendor_name: 'Müller',
+      invoice_number: '7406',
+      invoice_date: '2026-12-23',
+      total_amount: 1.99,
+      clearing_status: 'reversed',
+      dms_ref: null,
+      created_at: '2026-12-23T09:00:00Z'
+    }
+  ];
+  const groups = FinInvoices.findDuplicateInvoiceGroups(dupSample);
+  assert.strictEqual(groups.length, 1);
+  assert.strictEqual(groups[0].keeper.id, 'inv-2', 'Eintrag mit DMS-Referenz sollte bevorzugt Keeper sein');
+  assert.strictEqual(groups[0].duplicates.length, 1);
+  assert.strictEqual(groups[0].duplicates[0].id, 'inv-1');
+  assert.ok(groups[0].dmsSource);
+
   console.log('invoices.test.js OK');
 })().catch((e) => {
   console.error(e);

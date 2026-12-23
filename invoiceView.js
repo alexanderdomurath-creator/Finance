@@ -1,8 +1,15 @@
 // invoiceView.js – Eingangsrechnungen erfassen (Foto/PDF + Gemini Vision), prüfen, buchen & ausgleichen.
-import { callWithRetry } from './ledger.js?v=20261220-004';
-import { getAiConfig } from './aiSuggest.js?v=20261220-004';
-import { confirmDialog } from './confirmDialog.js?v=20261220-004';
-import { uploadDmsFile, openDmsPreviewModal, isValidDmsRef } from './dms.js?v=20261220-004';
+import { callWithRetry } from './ledger.js?v=20261223-001';
+import { getAiConfig } from './aiSuggest.js?v=20261223-001';
+import { confirmDialog } from './confirmDialog.js?v=20261223-001';
+import {
+  uploadDmsFile,
+  openDmsPreviewModal,
+  isValidDmsRef,
+  computeFileHash,
+  lookupDmsRefInStorage,
+  getDmsBucket
+} from './dms.js?v=20261223-001';
 
 const PDFJS_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
 const PDFJS_WORKER_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
@@ -130,8 +137,10 @@ export function createInvoiceView(ctx) {
   let costObjects = [];
   let tableMissing = false;
   let statusFilter = 'open'; // 'open' | 'cleared' | 'all'
-  let reviewDraft = null; // { file, images, pageInfo, previewIdx, data }
+  let reviewDraft = null; // { file, fileHash, images, pageInfo, previewIdx, data }
   let clearingModalInvoice = null;
+  let attachTargetInvoiceId = null;
+  let bookingInFlight = false;
 
   async function loadInvoicesAndCostObjects() {
     tableMissing = false;
@@ -327,6 +336,14 @@ export function createInvoiceView(ctx) {
     const overdueCount = openList.filter((i) => i.due_date && i.due_date < todayIso).length;
     const openSum = openList.reduce((s, i) => s + Number(i.open_amount || 0), 0);
 
+    const dupGroups = window.FinInvoices?.findDuplicateInvoiceGroups
+      ? window.FinInvoices.findDuplicateInvoiceGroups(invoices)
+      : [];
+    const dupIdSet = new Set();
+    for (const g of dupGroups) {
+      for (const it of g.items) dupIdSet.add(it.id);
+    }
+
     const activeInvoices = invoices.filter((i) => i.clearing_status !== 'reversed');
     const shown = statusFilter === 'open'
       ? openList
@@ -337,6 +354,29 @@ export function createInvoiceView(ctx) {
     const pillCls = (active) => active
       ? 'stash-brand-grad font-semibold border-transparent'
       : 'bg-zinc-950 border-zinc-800 text-zinc-300 hover:bg-zinc-800';
+
+    const dupBannerHtml = dupGroups.length ? `
+      <div class="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 space-y-2">
+        <div class="text-xs font-medium text-amber-200">⚠ ${dupGroups.length} mögliche(s) Duplikat(e) erkannt</div>
+        <div class="space-y-2">
+          ${dupGroups.map((g, gi) => {
+            const label = `${g.keeper.vendor_name || 'Unbekannt'}${g.keeper.invoice_number ? ` #${g.keeper.invoice_number}` : ''} · ${g.keeper.invoice_date} · ${eur(g.keeper.total_amount)}`;
+            const canMerge = Boolean(g.dmsSource && !isValidDmsRef(g.keeper.dms_ref));
+            const openDup = g.duplicates.find((d) => d.clearing_status === 'open');
+            return `
+              <div class="flex flex-wrap items-center justify-between gap-2 text-xs bg-zinc-950/60 border border-amber-500/20 rounded-lg px-2.5 py-2">
+                <div class="text-amber-100 min-w-0">
+                  <span class="font-medium">${esc(label)}</span>
+                  <span class="text-amber-300/80"> (${g.items.length}× vorhanden)</span>
+                </div>
+                <div class="flex flex-wrap gap-1.5">
+                  ${canMerge && openDup ? `<button type="button" data-inv-dup-merge="${gi}" class="px-2.5 py-1 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-200 border border-sky-500/30 font-medium">Beleg zusammenführen &amp; Duplikat stornieren</button>` : ''}
+                  ${openDup ? `<button type="button" data-inv-dup-rev="${esc(openDup.id)}" class="px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-200 border border-rose-500/30 font-medium">Duplikat stornieren</button>` : ''}
+                </div>
+              </div>`;
+          }).join('')}
+        </div>
+      </div>` : '';
 
     return `
       <div class="${CARD} space-y-4">
@@ -351,12 +391,15 @@ export function createInvoiceView(ctx) {
             <button type="button" data-inv-filter="all" class="px-2.5 py-1 rounded-lg border transition ${pillCls(statusFilter === 'all')}">Alle (${activeInvoices.length})</button>
           </div>
         </div>
+        ${dupBannerHtml}
 
         ${!shown.length ? `<div class="text-xs text-zinc-500 py-4 text-center">Keine Rechnungen in dieser Ansicht.</div>` : `
           <div class="space-y-2.5">
             ${shown.map((inv) => {
               const isOpen = inv.clearing_status === 'open' || inv.clearing_status === 'partially_cleared';
               const isOverdue = isOpen && inv.due_date && inv.due_date < todayIso;
+              const hasDms = isValidDmsRef(inv.dms_ref);
+              const isDup = dupIdSet.has(inv.id);
               const statusBadge = inv.clearing_status === 'cleared'
                 ? '<span class="px-2 py-0.5 rounded-full text-[11px] bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">Ausgeglichen</span>'
                 : inv.clearing_status === 'partially_cleared'
@@ -364,14 +407,18 @@ export function createInvoiceView(ctx) {
                   : '<span class="px-2 py-0.5 rounded-full text-[11px] bg-amber-500/15 text-amber-300 border border-amber-500/30">Offen</span>';
               const clrs = (clearingsByInvoice.get(inv.id) || []).filter((c) => !c.is_reversed);
               return `
-                <div class="rounded-xl border border-zinc-800 bg-zinc-950/70 p-3 space-y-2">
+                <div class="rounded-xl border ${isDup ? 'border-amber-500/50' : 'border-zinc-800'} bg-zinc-950/70 p-3 space-y-2">
                   <div class="flex flex-wrap items-start justify-between gap-2">
                     <div class="space-y-0.5 min-w-0">
                       <div class="flex flex-wrap items-center gap-2">
                         <span class="font-medium text-sm text-zinc-100">${esc(inv.vendor_name)}</span>
-                        ${inv.invoice_number ? `<span class="text-xs font-mono text-zinc-400">#${esc(inv.invoice_number)}</span>` : ''}
+                        ${inv.invoice_number ? `<button type="button" data-inv-dms="${esc(inv.id)}" class="text-xs font-mono ${hasDms ? 'text-emerald-300 hover:underline' : 'text-zinc-400 hover:text-zinc-200 underline decoration-dotted'}" title="${hasDms ? 'Beleg im DMS öffnen' : 'Beleg im Storage suchen oder zuordnen'}">#${esc(inv.invoice_number)}</button>` : ''}
                         ${statusBadge}
+                        ${isDup ? '<span class="px-2 py-0.5 rounded-full text-[11px] bg-amber-500/20 text-amber-200 border border-amber-500/40">Mögliches Duplikat</span>' : ''}
                         ${isOverdue ? '<span class="px-2 py-0.5 rounded-full text-[11px] bg-rose-500/15 text-rose-300 border border-rose-500/30">Überfällig</span>' : ''}
+                        ${hasDms
+                          ? `<button type="button" data-inv-dms="${esc(inv.id)}" class="px-1.5 py-0.5 rounded text-[10px] bg-emerald-500/10 text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/20" title="Supabase Storage: ${esc(inv.dms_ref?.bucket || getDmsBucket())}">DMS</button>`
+                          : `<button type="button" data-inv-attach="${esc(inv.id)}" class="px-1.5 py-0.5 rounded text-[10px] bg-zinc-900 text-zinc-400 border border-zinc-700 hover:text-zinc-200 hover:border-zinc-500" title="Kein Storage-Beleg verknüpft – klicken zum Zuordnen/Hochladen">Kein Beleg</button>`}
                       </div>
                       <div class="text-xs text-zinc-400 flex flex-wrap gap-2">
                         <span>Datum: ${esc(inv.invoice_date)}</span>
@@ -390,9 +437,9 @@ export function createInvoiceView(ctx) {
 
                   <div class="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-zinc-800/70">
                     <div class="flex flex-wrap gap-1.5 text-xs">
-                      ${isValidDmsRef(inv.dms_ref) ? `<button type="button" data-inv-dms="${esc(inv.id)}" class="px-2.5 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-zinc-800">Beleg öffnen</button>` : ''}
-                      ${isOpen ? `<button type="button" data-inv-clear="${esc(inv.id)}" class="px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 font-medium">Ausgleichen</button>` : ''}
-                      ${inv.clearing_status === 'open' && clrs.length === 0 ? `<button type="button" data-inv-rev="${esc(inv.id)}" class="px-2.5 py-1 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/30">Stornieren</button>` : ''}
+                      <button type="button" data-inv-dms="${esc(inv.id)}" class="px-2.5 py-1.5 rounded-lg ${hasDms ? 'bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border-zinc-700' : 'bg-zinc-950 hover:bg-zinc-900 text-zinc-400 border-zinc-800 border-dashed'} border">${hasDms ? 'Beleg öffnen' : 'Beleg zuordnen'}</button>
+                      ${isOpen ? `<button type="button" data-inv-clear="${esc(inv.id)}" class="px-2.5 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 font-medium">Ausgleichen</button>` : ''}
+                      ${inv.clearing_status === 'open' && clrs.length === 0 ? `<button type="button" data-inv-rev="${esc(inv.id)}" class="px-2.5 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/30">Stornieren</button>` : ''}
                     </div>
                     ${clrs.length ? `
                       <div class="flex flex-wrap gap-1.5 text-[11px] text-zinc-400">
@@ -475,6 +522,7 @@ export function createInvoiceView(ctx) {
         images = [{ pageNum: 1, ...img }];
       }
 
+      const fileHash = await computeFileHash(file);
       setStatus(`Analysiere ${images.length} Seite(n) mit Gemini Vision…`);
       const data = await callGeminiInvoiceVision({
         images,
@@ -482,7 +530,7 @@ export function createInvoiceView(ctx) {
         costObjects,
         pageInfo
       });
-      reviewDraft = { file, images, pageInfo, previewIdx: 0, data };
+      reviewDraft = { file, fileHash, images, pageInfo, previewIdx: 0, data };
       render();
     } catch (e) {
       if (statusBox) {
@@ -568,6 +616,7 @@ export function createInvoiceView(ctx) {
 
     if ($('inv-book-btn')) {
       $('inv-book-btn').onclick = async () => {
+        if (bookingInFlight) return;
         const btn = $('inv-book-btn');
         const vendorName = $('inv-f-vendor').value.trim();
         const glAccountId = $('inv-f-gl').value;
@@ -579,33 +628,43 @@ export function createInvoiceView(ctx) {
         if (!invoiceDate) return toast('Bitte ein Rechnungsdatum angeben.');
 
         const invNumber = $('inv-f-number').value.trim() || null;
-        const dup = invoices.find((i) =>
-          i.clearing_status !== 'reversed' &&
-          Math.abs(Number(i.total_amount) - totalAmount) <= 0.01 &&
-          (
-            (invNumber && i.invoice_number && String(i.invoice_number).trim().toLowerCase() === invNumber.toLowerCase()) ||
-            (String(i.vendor_name || '').trim().toLowerCase() === vendorName.toLowerCase() && i.invoice_date === invoiceDate)
-          )
-        );
+        const draftHash = String(reviewDraft?.fileHash || '').trim().toLowerCase();
+        const dup = invoices.find((i) => {
+          if (i.clearing_status === 'reversed') return false;
+          const existingHash = String(i.dms_ref?.fileHash || i.file_hash || '').trim().toLowerCase();
+          if (draftHash && existingHash && draftHash === existingHash) return true;
+          return Math.abs(Number(i.total_amount) - totalAmount) <= 0.01 &&
+            (
+              (invNumber && i.invoice_number && String(i.invoice_number).trim().toLowerCase() === invNumber.toLowerCase()) ||
+              (String(i.vendor_name || '').trim().toLowerCase() === vendorName.toLowerCase() && i.invoice_date === invoiceDate)
+            );
+        });
         if (dup) {
           const proceed = await confirmDialog({
             title: 'Mögliche doppelte Rechnung',
-            message: `Eine Rechnung von „${dup.vendor_name}“${dup.invoice_number ? ` (#${dup.invoice_number})` : ''} über ${eur(dup.total_amount)} wurde bereits gebucht. Trotzdem erneut buchen?`,
+            message: `Eine Rechnung von „${dup.vendor_name}“${dup.invoice_number ? ` (#${dup.invoice_number})` : ''} über ${eur(dup.total_amount)} wurde bereits gebucht${draftHash && dup.dms_ref?.fileHash === draftHash ? ' (identische Belegdatei erkannt)' : ''}. Trotzdem erneut buchen?`,
             confirmLabel: 'Trotzdem buchen',
             danger: true
           });
           if (!proceed) return;
         }
 
+        bookingInFlight = true;
         btn.disabled = true;
         btn.textContent = 'Buche…';
         try {
           let dmsRef = null;
           if (reviewDraft?.file) {
             try {
-              dmsRef = await uploadDmsFile(sb, reviewDraft.file, { dateStr: invoiceDate });
+              dmsRef = await uploadDmsFile(sb, reviewDraft.file, { dateStr: invoiceDate, fileHash: draftHash });
             } catch (dmsErr) {
-              toast(`Hinweis: Beleg-Anhang nicht hochgeladen (${dmsErr.message || dmsErr})`);
+              const continueWithoutDms = await confirmDialog({
+                title: 'Storage-Upload fehlgeschlagen',
+                message: `${dmsErr.message || dmsErr}\n\nSoll die Eingangsrechnung trotzdem ohne verknüpften Beleg gebucht werden?`,
+                confirmLabel: 'Ohne Beleg buchen',
+                danger: true
+              });
+              if (!continueWithoutDms) return;
             }
           }
           const payableAccountId = window.FinInvoices.resolvePayableAccountId(ctx.accounts || []);
@@ -629,30 +688,156 @@ export function createInvoiceView(ctx) {
             dmsRef
           });
           reviewDraft = null;
-          toast('Eingangsrechnung als Verbindlichkeit gebucht.');
+          toast(dmsRef ? 'Eingangsrechnung inkl. DMS-Beleg gebucht.' : 'Eingangsrechnung ohne Beleg-Anhang gebucht.');
           await loadInvoicesAndCostObjects();
           if (typeof refreshOpenBadge === 'function') refreshOpenBadge();
           render();
         } catch (e) {
           toast(`Fehler beim Buchen: ${e.message || e}`);
-          btn.disabled = false;
-          btn.textContent = 'Als Verbindlichkeit buchen';
+        } finally {
+          bookingInFlight = false;
+          if ($('inv-book-btn')) {
+            $('inv-book-btn').disabled = false;
+            $('inv-book-btn').textContent = 'Als Verbindlichkeit buchen';
+          }
         }
       };
     }
+
+    const persistInvoiceDmsRef = async (inv, ref) => {
+      const { error: invErr } = await callWithRetry(
+        () => sb.from('fin_invoices').update({ dms_ref: ref, updated_at: new Date().toISOString() }).eq('id', inv.id),
+        { timeoutMs: 12000, retries: 1, label: 'DMS-Referenz auf Rechnung speichern' }
+      );
+      if (invErr) throw invErr;
+      if (inv.document_id && typeof ledger.updateDocumentDmsRef === 'function') {
+        await ledger.updateDocumentDmsRef(inv.document_id, ref).catch(() => {});
+      }
+      inv.dms_ref = ref;
+    };
+
+    const inpAttach = $('inv-attach-file');
+    if (inpAttach) {
+      inpAttach.onchange = async (e) => {
+        const file = e.target.files?.[0];
+        e.target.value = '';
+        const inv = invoices.find((i) => i.id === attachTargetInvoiceId);
+        attachTargetInvoiceId = null;
+        if (!file || !inv) return;
+        try {
+          const fileHash = await computeFileHash(file);
+          const ref = await uploadDmsFile(sb, file, { docId: inv.document_id || inv.id, dateStr: inv.invoice_date, fileHash });
+          await persistInvoiceDmsRef(inv, ref);
+          toast('Beleg in Supabase Storage gespeichert & verknüpft.');
+          render();
+          await openDmsPreviewModal(ref, { sb, title: `${inv.vendor_name || 'Rechnung'}${inv.invoice_number ? ` · #${inv.invoice_number}` : ''}` });
+        } catch (err) {
+          toast(`Beleg-Upload fehlgeschlagen: ${err.message || err}`);
+        }
+      };
+    }
+
+    document.querySelectorAll('[data-inv-attach]').forEach((btn) => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        attachTargetInvoiceId = btn.dataset.invAttach;
+        $('inv-attach-file')?.click();
+      };
+    });
 
     document.querySelectorAll('[data-inv-filter]').forEach((btn) => {
       btn.onclick = () => { statusFilter = btn.dataset.invFilter; render(); };
     });
 
     document.querySelectorAll('[data-inv-dms]').forEach((btn) => {
-      btn.onclick = async () => {
+      btn.onclick = async (e) => {
+        e.stopPropagation();
         const inv = invoices.find((i) => i.id === btn.dataset.invDms);
-        if (!inv?.dms_ref) return;
+        if (!inv) return;
+        const title = `${inv.vendor_name || 'Rechnung'}${inv.invoice_number ? ` · #${inv.invoice_number}` : ''}`;
+        if (isValidDmsRef(inv.dms_ref)) {
+          try {
+            await openDmsPreviewModal(inv.dms_ref, { sb, title });
+          } catch (err) {
+            toast(err.message || err);
+          }
+          return;
+        }
+        // Best-Effort-Lookup für Bestandsdaten ohne dms_ref in Supabase Storage
         try {
-          await openDmsPreviewModal(inv.dms_ref, { sb, title: `${inv.vendor_name || 'Rechnung'}${inv.invoice_number ? ` · #${inv.invoice_number}` : ''}` });
+          const found = await lookupDmsRefInStorage(sb, {
+            invoiceNumber: inv.invoice_number,
+            dateStr: inv.invoice_date,
+            docId: inv.document_id || inv.id,
+            fileHash: inv.file_hash || ''
+          });
+          if (found) {
+            await persistInvoiceDmsRef(inv, found);
+            toast('Beleg im Supabase Storage wiedergefunden & verknüpft.');
+            render();
+            await openDmsPreviewModal(found, { sb, title });
+            return;
+          }
+        } catch {}
+        const wantUpload = await confirmDialog({
+          title: 'Kein Storage-Beleg verknüpft',
+          message: `Für „${title}“ liegt keine Verknüpfung im Bucket „${getDmsBucket()}“ vor.\n\nMöchtest du jetzt ein Belegfoto oder PDF hochladen und verknüpfen?`,
+          confirmLabel: 'Beleg hochladen / zuordnen',
+          danger: false
+        });
+        if (wantUpload) {
+          attachTargetInvoiceId = inv.id;
+          $('inv-attach-file')?.click();
+        }
+      };
+    });
+
+    document.querySelectorAll('[data-inv-dup-rev]').forEach((btn) => {
+      btn.onclick = async () => {
+        const inv = invoices.find((i) => i.id === btn.dataset.invDupRev);
+        if (!inv) return;
+        const ok = await confirmDialog({
+          title: 'Duplikat stornieren?',
+          message: `Der doppelte Posten „${inv.vendor_name}“${inv.invoice_number ? ` (#${inv.invoice_number})` : ''} über ${eur(inv.total_amount)} wird auditierbar storniert (kein Löschen). Bitte stelle sicher, dass es sich nicht um eine offene Teilrechnung handelt.`,
+          confirmLabel: 'Duplikat stornieren',
+          danger: true
+        });
+        if (!ok) return;
+        try {
+          await ledger.reverseInvoice({ invoice: inv });
+          toast('Duplikat storniert.');
+          await loadInvoicesAndCostObjects();
+          render();
         } catch (e) {
-          toast(e.message || e);
+          toast(`Fehler beim Stornieren: ${e.message || e}`);
+        }
+      };
+    });
+
+    document.querySelectorAll('[data-inv-dup-merge]').forEach((btn) => {
+      btn.onclick = async () => {
+        const groups = window.FinInvoices?.findDuplicateInvoiceGroups
+          ? window.FinInvoices.findDuplicateInvoiceGroups(invoices)
+          : [];
+        const g = groups[Number(btn.dataset.invDupMerge)];
+        if (!g || !g.dmsSource) return;
+        const dup = g.duplicates.find((d) => d.clearing_status === 'open');
+        if (!dup) return toast('Kein offenes Duplikat zum Stornieren vorhanden.');
+        const ok = await confirmDialog({
+          title: 'Beleg zusammenführen & Duplikat stornieren?',
+          message: `Die Storage-Referenz wird auf „${g.keeper.vendor_name}“${g.keeper.invoice_number ? ` (#${g.keeper.invoice_number})` : ''} übernommen (Datei bleibt erhalten) und das offene Duplikat wird auditierbar storniert.`,
+          confirmLabel: 'Zusammenführen & stornieren',
+          danger: true
+        });
+        if (!ok) return;
+        try {
+          await persistInvoiceDmsRef(g.keeper, g.dmsSource.dms_ref);
+          await ledger.reverseInvoice({ invoice: dup });
+          toast('Beleg zusammengeführt & Duplikat storniert.');
+          await loadInvoicesAndCostObjects();
+          render();
+        } catch (e) {
+          toast(`Fehler beim Zusammenführen: ${e.message || e}`);
         }
       };
     });
@@ -722,24 +907,6 @@ export function createInvoiceView(ctx) {
         if (!bankAccountId) return toast('Bitte ein Zahlungskonto wählen.');
         if (!clearingDate) return toast('Bitte ein Zahlungsdatum angeben.');
         if (!(amount > 0)) return toast('Bitte einen Betrag > 0 eingeben.');
-        const invNumber = $('inv-f-number').value.trim() || null;
-        const dup = invoices.find((i) =>
-          i.clearing_status !== 'reversed' &&
-          Math.abs(Number(i.total_amount) - totalAmount) <= 0.01 &&
-          (
-            (invNumber && i.invoice_number && String(i.invoice_number).trim().toLowerCase() === invNumber.toLowerCase()) ||
-            (String(i.vendor_name || '').trim().toLowerCase() === vendorName.toLowerCase() && i.invoice_date === invoiceDate)
-          )
-        );
-        if (dup) {
-          const proceed = await confirmDialog({
-            title: 'Mögliche doppelte Rechnung',
-            message: `Eine Rechnung von „${dup.vendor_name}“${dup.invoice_number ? ` (#${dup.invoice_number})` : ''} über ${eur(dup.total_amount)} wurde bereits gebucht. Trotzdem erneut buchen?`,
-            confirmLabel: 'Trotzdem buchen',
-            danger: true
-          });
-          if (!proceed) return;
-        }
 
         btn.disabled = true;
         btn.textContent = 'Buche…';
@@ -788,6 +955,7 @@ export function createInvoiceView(ctx) {
           <input id="inv-file" type="file" accept=".pdf,application/pdf,image/jpeg,image/png,image/webp,image/heic" class="hidden">
           <input id="inv-file-camera" type="file" accept="image/*" capture="environment" class="hidden">
           <input id="inv-file-gallery" type="file" accept="image/*" class="hidden">
+          <input id="inv-attach-file" type="file" accept=".pdf,application/pdf,image/jpeg,image/png,image/webp,image/heic" class="hidden">
           <div id="inv-dropzone" class="border-2 border-dashed border-zinc-700 hover:border-emerald-500/70 bg-zinc-950/60 rounded-xl p-5 text-center cursor-pointer transition space-y-3">
             <div>
               <div class="text-sm font-medium text-zinc-200">Rechnungsfoto oder PDF hier ablegen oder Quelle wählen</div>

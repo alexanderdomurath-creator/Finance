@@ -4,6 +4,9 @@ import {
   normalizeDmsRef,
   isValidDmsRef,
   buildStoragePath,
+  formatStorageError,
+  fetchDmsBlobUrl,
+  lookupDmsRefInStorage,
   enqueueOfflineDms,
   getPendingDmsQueue,
   hasPendingDmsForDoc,
@@ -192,6 +195,69 @@ import { LedgerService } from '../ledger.js';
   assert.ok(uploadedPaths[0].startsWith('uid-stash/2026/12/'));
   assert.equal(docUpdates[0].docId, 'doc-off-1');
   assert.equal(getPendingDmsQueue().length, 0);
+}
+
+// 5. Diagnose-Meldungen bei 401/403/404/400 (RLS & fehlendes Objekt)
+{
+  const e401 = formatStorageError({ status: 401, message: 'JWT expired' }, { bucket: 'dms-receipts', path: 'u1/2026/12/a.jpg' });
+  assert.match(e401, /401/);
+  const e403 = formatStorageError({ status: 403, message: 'new row violates row-level security policy' }, { bucket: 'dms-receipts', path: 'u1/2026/12/a.jpg' });
+  assert.match(e403, /RLS|Policy/i);
+  assert.match(e403, /dms-receipts/);
+  const e404 = formatStorageError({ statusCode: '404', message: 'Object not found' }, { bucket: 'dms-receipts', path: 'u1/2026/12/a.jpg' });
+  assert.match(e404, /404/);
+  const e400 = formatStorageError({ status: 400, message: 'Invalid bucket' }, { bucket: 'bad-bucket', path: 'u1/x.jpg' });
+  assert.match(e400, /400/);
+}
+
+// 6. fetchDmsBlobUrl: RLS-Blockade liefert klare Diagnosemeldung
+{
+  const sbRlsFail = {
+    storage: {
+      from: () => ({
+        createSignedUrl: async () => ({ data: null, error: { status: 403, message: 'row-level security policy' } }),
+        download: async () => ({ data: null, error: { status: 403, message: 'row-level security policy' } })
+      })
+    }
+  };
+  await assert.rejects(
+    () => fetchDmsBlobUrl(sbRlsFail, { docId: 'd1', provider: 'supabase', bucket: 'dms-receipts', path: 'u1/2026/12/d1.jpg' }),
+    /RLS|Policy/i
+  );
+}
+
+// 7. Best-Effort-Lookup für Bestandsdaten ohne dms_ref
+{
+  const sbList = {
+    auth: { getSession: async () => ({ data: { session: { user: { id: 'u-legacy' } } } }) },
+    storage: {
+      from: () => ({
+        list: async (folder) => {
+          assert.equal(folder, 'u-legacy/2026/12');
+          return {
+            data: [{ name: 'bon_7406_mueller.jpg', metadata: { mimetype: 'image/jpeg', size: 1234 } }],
+            error: null
+          };
+        }
+      })
+    }
+  };
+  const found = await lookupDmsRefInStorage(sbList, { invoiceNumber: '7406', dateStr: '2026-12-23' });
+  assert.ok(found);
+  assert.equal(found.path, 'u-legacy/2026/12/bon_7406_mueller.jpg');
+  assert.equal(found.bucket, 'dms-receipts');
+}
+
+// 8. fileHash bleibt in normalizeDmsRef erhalten
+{
+  const refWithHash = normalizeDmsRef({
+    docId: 'stash_h_abc',
+    provider: 'supabase',
+    bucket: 'dms-receipts',
+    path: 'u1/2026/12/stash_h_abc.jpg',
+    fileHash: 'ABCDEF123456'
+  });
+  assert.equal(refWithHash.fileHash, 'abcdef123456');
 }
 
 console.log('stash dms: alle Tests ok');
