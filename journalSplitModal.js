@@ -1,9 +1,9 @@
 // journalSplitModal.js – Split- & Kategorisierungs-Modal inkl. KI-/Historien-Vorschläge, Bon-Positionen und Storno
-import { confirmDialog } from './confirmDialog.js?v=20261224-001';
-import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261224-001';
-import { makePicker, closePicker } from './picker.js?v=20261224-001';
-import { uploadDmsFile, openDmsPreviewModal, enqueueOfflineDms, hasPendingDmsForDoc, normalizeDmsRef } from './dms.js?v=20261224-001';
-import { openCaptureSourceDialog } from './capture.js?v=20261224-001';
+import { confirmDialog } from './confirmDialog.js?v=20261224-002';
+import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261224-002';
+import { makePicker, closePicker } from './picker.js?v=20261224-002';
+import { uploadDmsFile, openDmsPreviewModal, enqueueOfflineDms, hasPendingDmsForDoc, normalizeDmsRef } from './dms.js?v=20261224-002';
+import { openCaptureSourceDialog } from './capture.js?v=20261224-002';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const isReversedDoc = doc => Boolean(doc && (String(doc.status || '').toLowerCase() === 'reversed' || doc.reversed_by_doc_id));
@@ -342,7 +342,7 @@ export function openModal(ctx, doc, paypalPayment = null, opts = {}) {
         const sg = window.FinRules.suggest(`${merchantName} ${item.description || ''}`, manualRules);
         acc = pickValidAcc(sg) || acc;
       }
-      appendSplitRow(ctx, acc, Math.abs(Number(item.amount)), item.description || '', item.cost_object_id || '', item.accrual_months || 1);
+      appendSplitRow(ctx, acc, Math.abs(Number(item.amount)), item.description || '', item.cost_object_id || '', item.accrual_months || 1, item.equipment_id || '');
     });
   }
 
@@ -501,19 +501,24 @@ export async function showModalSuggestion(ctx, doc, counterItems) {
         const existingCos = [...rowsEl.querySelectorAll('.split-row')].map(r =>
           r.querySelector('.split-io')?.value || r.querySelector('.split-cc')?.value || r.querySelector('.split-pc')?.value || ''
         );
+        const existingEqs = [...rowsEl.querySelectorAll('.split-row')].map(r =>
+          r.querySelector('.split-equipment')?.value || ''
+        );
         rowsEl.innerHTML = '';
         counterItems.forEach((item, idx) => {
           const preservedCo = existingCos[idx] || item.cost_object_id || '';
+          const preservedEq = existingEqs[idx] || item.equipment_id || '';
           if (item.account_id === '4990') {
             appendSplitRow(ctx,
               sg.account_id,
               Math.abs(Number(item.amount)),
               item.description || '',
               sg.source === 'ai' ? preservedCo : (sg.cost_object_id || preservedCo),
-              sg.accrual_months || item.accrual_months || 1
+              sg.accrual_months || item.accrual_months || 1,
+              preservedEq
             );
           } else {
-            appendSplitRow(ctx, item.account_id, Math.abs(Number(item.amount)), item.description || '', preservedCo, item.accrual_months || 1);
+            appendSplitRow(ctx, item.account_id, Math.abs(Number(item.amount)), item.description || '', preservedCo, item.accrual_months || 1, preservedEq);
           }
         });
         recalcSplitBalance(ctx);
@@ -656,22 +661,33 @@ export async function loadReceiptLines(ctx, doc) {
     </div>`;
 }
 
-export function appendSplitRow(ctx, selectedAccountId = '4100', absAmount = 0, note = '', costObjectId = '', accrualMonths = 1) {
+export function appendSplitRow(ctx, selectedAccountId = '4100', absAmount = 0, note = '', costObjectId = '', accrualMonths = 1, equipmentId = '') {
   const rowsEl = document.getElementById('split-rows');
   const row = document.createElement('div');
   row.className = 'split-row grid grid-cols-12 gap-2 items-center min-w-0 bg-zinc-950 p-2 rounded-lg border border-zinc-800';
 
   const accOptions = ctx.groupedAccountOptions();
   const withCo = ctx.coAvailable && ctx.hasCoColumn;
+  const withEq = Boolean(ctx.equipmentAvailable && ctx.hasEquipmentColumn && Array.isArray(ctx.equipment) && ctx.equipment.length);
   const newCoCls = 'bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs text-white min-w-0';
   const refDate = ctx.activeDoc ? (ctx.getDisplayDate(ctx.activeDoc, ctx.activeBankItem) || ctx.activeDoc.posting_date || '') : '';
   const refYm = /^(\d{4})-(\d{2})/.exec(refDate);
+
+  const eqOptionsHtml = withEq
+    ? `<option value="">Kein Equipment / Kfz</option>` + ctx.equipment
+        .map(eq => `<option value="${esc(eq.id)}" ${String(eq.id) === String(equipmentId || '') ? 'selected' : ''}>${esc(eq.name)}${eq.ownership_type ? ` (${eq.ownership_type === 'owned' ? 'Eigentum' : eq.ownership_type === 'shared' ? 'Geteilt' : eq.ownership_type === 'leased' ? 'Leasing' : eq.ownership_type === 'rental' ? 'Miete' : esc(eq.ownership_type)})` : ''}</option>`)
+        .join('')
+    : '';
 
   row.innerHTML = `
     <div class="acc-slot col-span-12 sm:col-span-5"></div>
     <input type="text" placeholder="Belegtext / Artikelname" value="${esc(note)}" class="split-note col-span-7 sm:col-span-4 min-w-0 w-full bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs text-zinc-200">
     <input type="number" step="0.01" min="0.01" value="${absAmount ? absAmount.toFixed(2) : ''}" placeholder="0.00" class="split-amount col-span-4 sm:col-span-2 min-w-0 w-full bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs font-mono text-right text-white">
     <button type="button" class="btn-remove-row col-span-1 min-w-0 text-zinc-500 hover:text-red-400 text-center text-sm">✕</button>
+    ${withEq ? `<label class="col-span-12 sm:col-span-6 flex items-center gap-1.5 text-[11px] text-zinc-400 min-w-0">
+      <span class="shrink-0">Equipment / Kfz</span>
+      <select class="split-equipment flex-1 min-w-0 bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs text-zinc-200">${eqOptionsHtml}</select>
+    </label>` : ''}
     ${withCo ? `<div class="co-slot col-span-12 sm:col-span-9 flex flex-col sm:flex-row sm:flex-wrap gap-1.5 min-w-0"><button type="button" class="btn-new-co order-last shrink-0 px-2.5 py-1.5 text-xs rounded border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-emerald-400" title="Kostenstelle, Innenauftrag oder Profit Center neu anlegen">+ Neu</button></div>
     <label class="col-span-12 sm:col-span-3 flex items-center sm:justify-end gap-1.5 text-xs text-zinc-400">auf
       <input type="number" min="1" step="1" value="${Number(accrualMonths) || 1}" class="split-accrual w-14 bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs font-mono text-right text-white">Monate
@@ -692,6 +708,26 @@ export function appendSplitRow(ctx, selectedAccountId = '4100', absAmount = 0, n
     </div>` : ''}
   `;
   row.querySelector('.acc-slot').replaceWith(makePicker({ cls: 'split-account', options: accOptions, value: selectedAccountId, wrapCls: 'col-span-12 sm:col-span-5 min-w-0', btnCls: 'text-xs text-white' }));
+  if (withEq) {
+    const eqSelect = row.querySelector('.split-equipment');
+    eqSelect?.addEventListener('change', () => {
+      const eq = ctx.equipment.find(e => String(e.id) === String(eqSelect.value || ''));
+      if (!eq) return;
+      // default_expense_account nur vorbelegen, wenn Konto in der Zeile noch leer (bzw. 4990 Klärung) ist
+      const accInput = row.querySelector('.split-account');
+      if (eq.default_expense_account && accInput && (!accInput.value || accInput.value === '4990')) {
+        const summaryIds = typeof ctx.getSummaryIds === 'function' ? ctx.getSummaryIds() : null;
+        if (!getBlockedSummaryAccount(eq.default_expense_account, summaryIds) && ctx.accounts?.some(a => String(a.id) === String(eq.default_expense_account))) {
+          accInput.value = String(eq.default_expense_account);
+          accInput.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+      }
+      // default_cost_center nur vorbelegen, wenn Kostenstelle/Innenauftrag/Profit-Center in der Zeile noch leer sind
+      if (eq.default_cost_center && withCo && row._applyDefaultCostCenter) {
+        row._applyDefaultCostCenter(String(eq.default_cost_center));
+      }
+    });
+  }
   if (withCo) {
     const slot = row.querySelector('.co-slot');
     const byId = id => ctx.costObjects.find(c => c.id === id);
@@ -793,6 +829,20 @@ export function appendSplitRow(ctx, selectedAccountId = '4100', absAmount = 0, n
       }
     };
     row._refreshCo = mountPickers;
+    row._applyDefaultCostCenter = (ccCode) => {
+      if (state.cc || state.io || state.pc) return;
+      const needle = String(ccCode || '').trim().toUpperCase();
+      if (!needle) return;
+      const match = ctx.costObjects.find(c =>
+        c.type === 'COST_CENTER' &&
+        c.status !== 'CLOSED' &&
+        (String(c.code || '').toUpperCase() === needle || String(c.code || '').toUpperCase().startsWith(needle + '-'))
+      );
+      if (match) {
+        state.cc = match.id;
+        mountPickers();
+      }
+    };
     mountPickers();
     const form = row.querySelector('.new-co');
     const q = sel => form.querySelector(sel);
@@ -1167,6 +1217,7 @@ export async function postVoucher(ctx) {
       amount: sign * rawVal,
       description: row.querySelector('.split-note').value.trim(),
       cost_object_id: row.querySelector('.split-io')?.value || row.querySelector('.split-cc')?.value || row.querySelector('.split-pc')?.value || null,
+      equipment_id: row.querySelector('.split-equipment')?.value || null,
       accrual_months: Math.max(1, parseInt(row.querySelector('.split-accrual')?.value, 10) || 1)
     };
   });

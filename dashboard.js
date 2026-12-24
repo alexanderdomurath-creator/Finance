@@ -1,5 +1,5 @@
 // dashboard.js – Dashboard & Reporting für Stash (liest nur, bucht nichts). Rechenlogik: report.js (window.FinReport).
-import { showDrilldown } from './drilldown.js?v=20261224-001';
+import { showDrilldown } from './drilldown.js?v=20261224-002';
 const R = window.FinReport;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
@@ -31,6 +31,9 @@ export class DashboardController {
     this.docs = null;
     this.costObjects = [];
     this.realAssets = [];
+    this.equipmentTco = [];
+    this.hasEquipmentTco = false;
+    this.eqTcoFilter = 'all'; // 'all' | 'owned' | 'shared_rented'
     this.payslips = [];
     try { this.includeRealAssets = localStorage.getItem('stash_dash_include_real_assets_v1') === '1'; }
     catch { this.includeRealAssets = false; }
@@ -86,9 +89,10 @@ export class DashboardController {
     this.el.innerHTML = `<div class="${CARD} text-sm text-zinc-400">Lade Hauptbuch…</div>`;
     this.hasCo = true;
     const hideSal = !!window.FinPrivacy?.isSalaryHidden();
-    const [coRes, assetRes, psRes, docs] = await Promise.all([
+    const [coRes, assetRes, eqTcoRes, psRes, docs] = await Promise.all([
       this.sb.from('fin_cost_objects').select('*').order('code'),
       this.sb.from('fin_assets').select('*'),
+      this.sb.from('v_equipment_tco').select('*').order('total_tco', { ascending: false }),
       hideSal
         ? Promise.resolve({ data: [], error: null })
         : this.sb.from('fin_payslips').select('*').order('period', { ascending: false }),
@@ -97,6 +101,8 @@ export class DashboardController {
     this.costObjects = coRes.error ? [] : (coRes.data || []);
     if (coRes.error) this.hasCo = false;
     this.realAssets = assetRes.error ? (window.FinAssets?.readAssetsFromStorage() || []) : (assetRes.data || []);
+    this.hasEquipmentTco = !eqTcoRes.error;
+    this.equipmentTco = eqTcoRes.error ? [] : (eqTcoRes.data || []);
     this.payslips = psRes.error ? [] : (psRes.data || []);
     this._payslipsSkippedWhileHidden = hideSal;
     this.docs = docs;
@@ -164,6 +170,7 @@ export class DashboardController {
     const canNav = ['month', 'quarter', 'year'].includes(this.kind);
     const atEnd = canNav && R.periodRange(this.kind, R.shiftAnchor(this.kind, this.anchor, 1)).fromMonth > nowMonth();
     const coCardHtml = this.costObjectCard(docs, map, range);
+    const eqCardHtml = this.equipmentTcoCard();
     this._curRange = range;
     const costElements = this.hasCo && this.costObjects.length ? R.costElementReport(docs, map, this.costObjects, range) : null;
     const hideSal = !!window.FinPrivacy?.isSalaryHidden();
@@ -184,6 +191,7 @@ export class DashboardController {
       ['sec:chart', 'Monatschart'],
       ...(!hideSal ? [['sec:payslip', 'Brutto & Gehalt']] : []),
       ...(coCardHtml ? [['sec:co', 'Kontierung']] : []),
+      ...(eqCardHtml ? [['sec:equipment', 'Equipment / TCO']] : []),
       ['sec:cat', 'Kostenarten'],
       ['sec:merchants', 'Top-Händler'],
       ['sec:income', 'Einnahmen'],
@@ -258,6 +266,8 @@ export class DashboardController {
 
         ${coCardHtml}
 
+        ${eqCardHtml}
+
         <div class="grid lg:grid-cols-2 gap-4 items-start">
           ${this.collapsibleCard('sec:cat', '<h3 class="font-medium text-zinc-100">Gesamtreport nach Kostenarten</h3>', this.categoryList(cur, old, costElements))}
           <div class="space-y-4">
@@ -310,6 +320,14 @@ export class DashboardController {
       e.preventDefault(); e.stopPropagation();
       const [accId, coId] = b.dataset.drillAccCo.split('|');
       this.drillAcc(accId, coId);
+    });
+    this.el.querySelectorAll('[data-eq-filter]').forEach(b => b.onclick = () => {
+      this.eqTcoFilter = b.dataset.eqFilter || 'all';
+      this.render();
+    });
+    this.el.querySelectorAll('[data-eq-drill]').forEach(row => row.onclick = () => {
+      const id = row.dataset.eqDrill;
+      if (id) this.drillEquipmentTco(id, map);
     });
     this.el.querySelector('#dash-clearing')?.addEventListener('click', () => this.onNavigate('tx', 'unassigned'));
     this.el.querySelector('#dash-nw-tile')?.addEventListener('click', () => this.toggleNetWorthModal());
@@ -1605,6 +1623,135 @@ export class DashboardController {
       <text x="${padL - 5}" y="${padT + plotH}" text-anchor="end" fill="var(--text-dim)" font-size="9">0 €</text>
       ${bars}
     </svg>`;
+  }
+
+  equipmentTcoCard() {
+    if (!this.hasEquipmentTco || !Array.isArray(this.equipmentTco) || !this.equipmentTco.length) return '';
+    const filter = this.eqTcoFilter || 'all';
+    const rows = this.equipmentTco
+      .filter(r => {
+        if (filter === 'owned') return r.ownership_type === 'owned';
+        if (filter === 'shared_rented') return ['shared', 'leased', 'rental'].includes(r.ownership_type);
+        return true;
+      })
+      .sort((a, b) => Number(b.total_tco || 0) - Number(a.total_tco || 0));
+
+    const typeLabel = t => {
+      if (t === 'owned') return 'Eigentum';
+      if (t === 'shared') return 'Geteilt';
+      if (t === 'leased') return 'Leasing';
+      if (t === 'rental') return 'Miete';
+      return t || '—';
+    };
+
+    const segBtn = (val, label) => `<button type="button" data-eq-filter="${val}" class="px-2.5 py-1 rounded text-xs whitespace-nowrap transition ${filter === val ? SEG_ON : SEG_OFF}">${label}</button>`;
+    const totalRunning = rows.reduce((s, r) => s + Number(r.running_auto_cost || 0), 0);
+    const totalDepr = rows.reduce((s, r) => s + Number(r.depreciation_cost || 0), 0);
+    const totalOther = rows.reduce((s, r) => s + Number(r.other_expense_cost || 0), 0);
+    const totalAll = rows.reduce((s, r) => s + Number(r.total_tco || 0), 0);
+
+    const body = `
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <p class="text-xs text-zinc-400">Gesamtkosten (TCO) je Equipment aus allen gebuchten Aufwandskonten (4xxx). Bilanzkonten (z. B. 1010, 1410) sind ausgeschlossen.</p>
+        <div class="flex bg-zinc-950 p-0.5 rounded-lg border border-zinc-800">
+          ${segBtn('all', 'Alle')}
+          ${segBtn('owned', 'Eigentum')}
+          ${segBtn('shared_rented', 'Geteilt / Gemietet')}
+        </div>
+      </div>
+      ${rows.length ? `
+      <div class="overflow-x-auto">
+        <table class="w-full text-sm border-collapse">
+          <thead>
+            <tr class="text-left text-xs text-zinc-500 border-b border-zinc-800">
+              <th class="py-2 pr-3 font-medium">Equipment</th>
+              <th class="py-2 pr-3 font-medium">Typ</th>
+              <th class="py-2 px-2 text-right font-medium whitespace-nowrap">4410 Laufend</th>
+              <th class="py-2 px-2 text-right font-medium whitespace-nowrap">4800 AfA</th>
+              <th class="py-2 px-2 text-right font-medium whitespace-nowrap">Sonstige 4xxx</th>
+              <th class="py-2 pl-2 text-right font-medium whitespace-nowrap">TCO Gesamt</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-zinc-800/70">
+            ${rows.map(r => `
+              <tr data-eq-drill="${esc(r.equipment_id)}" class="cursor-pointer hover:bg-zinc-800/50 transition-colors" title="Klicken für Einzelbuchungen">
+                <td class="py-2 pr-3 text-zinc-100 font-medium">${esc(r.name)}${r.is_active === false ? ' <span class="text-[10px] text-zinc-500 font-normal">(inaktiv)</span>' : ''}</td>
+                <td class="py-2 pr-3 text-xs text-zinc-400 whitespace-nowrap">${esc(typeLabel(r.ownership_type))}</td>
+                <td class="py-2 px-2 text-right font-mono text-xs text-zinc-300 tabular-nums">${eur(r.running_auto_cost)}</td>
+                <td class="py-2 px-2 text-right font-mono text-xs text-zinc-300 tabular-nums">${eur(r.depreciation_cost)}</td>
+                <td class="py-2 px-2 text-right font-mono text-xs text-zinc-300 tabular-nums">${eur(r.other_expense_cost)}</td>
+                <td class="py-2 pl-2 text-right font-mono text-xs font-semibold text-emerald-300 tabular-nums">${eur(r.total_tco)}</td>
+              </tr>`).join('')}
+          </tbody>
+          <tfoot>
+            <tr class="border-t border-zinc-700 text-xs font-semibold text-zinc-200">
+              <td class="pt-2 pr-3" colspan="2">Summe (${rows.length})</td>
+              <td class="pt-2 px-2 text-right font-mono tabular-nums">${eur(totalRunning)}</td>
+              <td class="pt-2 px-2 text-right font-mono tabular-nums">${eur(totalDepr)}</td>
+              <td class="pt-2 px-2 text-right font-mono tabular-nums">${eur(totalOther)}</td>
+              <td class="pt-2 pl-2 text-right font-mono text-emerald-300 tabular-nums">${eur(totalAll)}</td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+      <p class="text-[11px] text-zinc-500 mt-2">Tipp: Auf eine Zeile klicken, um die zugehörigen Einzelbuchungen (Datum, Text, Konto, KSt, Innenauftrag) anzuzeigen.</p>` : `<p class="text-sm text-zinc-500">Keine Equipments für den gewählten Filter vorhanden.</p>`}`;
+
+    return this.collapsibleCard(
+      'sec:equipment',
+      '<h3 class="font-medium text-zinc-100">Equipment / TCO</h3>',
+      body,
+      { rightHtml: `<span class="text-xs font-mono text-emerald-300 tabular-nums">${eur(totalAll)}</span>` }
+    );
+  }
+
+  async drillEquipmentTco(equipmentId, map) {
+    const eq = this.equipmentTco.find(r => String(r.equipment_id) === String(equipmentId));
+    const title = `Equipment / TCO: ${eq?.name || equipmentId}`;
+    const byCoId = new Map((this.costObjects || []).map(c => [c.id, c]));
+    try {
+      const { data, error } = await this.sb
+        .from('fin_document_items')
+        .select('id, document_id, account_id, amount, description, cost_object_id, fin_documents!inner(id, posting_date, status, reversed_by_doc_id, fin_merchants(name))')
+        .eq('equipment_id', equipmentId)
+        .like('account_id', '4%')
+        .neq('fin_documents.status', 'reversed')
+        .is('fin_documents.reversed_by_doc_id', null)
+        .order('id', { ascending: false })
+        .limit(500);
+      if (error) throw error;
+      const items = [...(data || [])].sort((a, b) =>
+        String(b.fin_documents?.posting_date || '').localeCompare(String(a.fin_documents?.posting_date || ''))
+      );
+      const rows = items.map(it => {
+        const co = it.cost_object_id ? byCoId.get(it.cost_object_id) : null;
+        const parent = co?.type === 'INTERNAL_ORDER' && co.parent_cost_object_id ? byCoId.get(co.parent_cost_object_id) : null;
+        const kstLabel = co?.type === 'COST_CENTER' ? `${co.code}` : (parent ? `${parent.code}` : '—');
+        const ioLabel = co?.type === 'INTERNAL_ORDER' ? `${co.code} · ${co.name}` : '—';
+        const accName = map.get(it.account_id)?.name || it.account_id;
+        return {
+          docId: it.fin_documents?.id || it.document_id,
+          date: it.fin_documents?.posting_date || '',
+          text: `${it.fin_documents?.fin_merchants?.name ? it.fin_documents.fin_merchants.name + ' – ' : ''}${it.description || ''}`.trim() || '—',
+          account: `${it.account_id} ${accName}`,
+          sub: `KSt: ${kstLabel} · IO: ${ioLabel}`,
+          amount: Number(it.amount || 0)
+        };
+      });
+      showDrilldown({
+        title,
+        subtitle: `${rows.length} Aufwandsbuchung${rows.length === 1 ? '' : 'en'} · Gesamt ${eur(rows.reduce((s, r) => s + r.amount, 0))}`,
+        rows: rows.map(r => ({
+          docId: r.docId,
+          date: r.date,
+          merchant: r.text,
+          desc: `${r.account} · ${r.sub}`,
+          amount: r.amount
+        })),
+        onOpenDoc: docId => this.onNavigate('tx', null, { docId })
+      });
+    } catch (e) {
+      this.toast('Drill-Down fehlgeschlagen: ' + (e.message || e));
+    }
   }
 
   download(name, csv) {
