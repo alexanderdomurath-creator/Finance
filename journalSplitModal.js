@@ -1,12 +1,51 @@
 // journalSplitModal.js – Split- & Kategorisierungs-Modal inkl. KI-/Historien-Vorschläge, Bon-Positionen und Storno
-import { confirmDialog } from './confirmDialog.js?v=20261226-013';
-import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261226-013';
-import { makePicker, closePicker } from './picker.js?v=20261226-013';
-import { uploadDmsFile, openDmsPreviewModal, enqueueOfflineDms, hasPendingDmsForDoc, normalizeDmsRef } from './dms.js?v=20261226-013';
-import { openCaptureSourceDialog } from './capture.js?v=20261226-013';
+import { confirmDialog } from './confirmDialog.js?v=20261227-001';
+import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261227-001';
+import { makePicker, closePicker } from './picker.js?v=20261227-001';
+import { uploadDmsFile, openDmsPreviewModal, enqueueOfflineDms, hasPendingDmsForDoc, normalizeDmsRef } from './dms.js?v=20261227-001';
+import { openCaptureSourceDialog } from './capture.js?v=20261227-001';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const isReversedDoc = doc => Boolean(doc && (String(doc.status || '').toLowerCase() === 'reversed' || doc.reversed_by_doc_id));
+const isOpenEditableDateDoc = doc => Boolean(doc && !isReversedDoc(doc) && String(doc.status || '').toLowerCase() === 'open');
+
+function toTimeInputValue(createdAt) {
+  if (!createdAt) return '';
+  const d = new Date(createdAt);
+  if (Number.isNaN(d.getTime())) return '';
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+function isValidIsoDateStrict(str) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(str || '').trim());
+  if (!m) return false;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  const probe = new Date(Date.UTC(y, mo - 1, d));
+  return probe.getUTCFullYear() === y && probe.getUTCMonth() + 1 === mo && probe.getUTCDate() === d;
+}
+
+function buildModalMetaText(ctx, doc, bankItem) {
+  const displayDate = ctx.getDisplayDate(doc, bankItem);
+  const dateMeta = displayDate && doc.posting_date && displayDate !== doc.posting_date
+    ? `${displayDate} (gebucht ${doc.posting_date})`
+    : (displayDate || doc.posting_date || '');
+  const createdTime = ctx.formatCreatedTime ? ctx.formatCreatedTime(doc) : '';
+  return `${dateMeta}${createdTime ? ` · ${createdTime} Uhr` : ''} · ${ctx.getAccountName(bankItem.account_id)} · Quelle: ${doc.source}`;
+}
+
+function hideDateEditor() {
+  const editor = document.getElementById('modal-date-editor');
+  const errEl = document.getElementById('modal-date-error');
+  if (editor) editor.classList.add('hidden');
+  if (errEl) {
+    errEl.textContent = '';
+    errEl.classList.add('hidden');
+  }
+}
 
 export const FORBIDDEN_SUMMARY_ACCOUNTS = new Set([
   '1000', '1100', '1300', '1400',
@@ -128,6 +167,13 @@ export function renderModalStatus(doc) {
       toggleBtn.setAttribute('aria-label', 'Beleg als geklärt markieren');
       toggleBtn.className = 'text-xs font-medium px-3 py-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 whitespace-nowrap shrink-0 transition disabled:opacity-40 disabled:cursor-not-allowed';
     }
+  }
+
+  const editDateBtn = document.getElementById('btn-edit-doc-date');
+  if (editDateBtn) {
+    const canEditDate = isOpenEditableDateDoc(doc);
+    editDateBtn.classList.toggle('hidden', !canEditDate);
+    if (!canEditDate) hideDateEditor();
   }
 }
 
@@ -284,13 +330,10 @@ export function openModal(ctx, doc, paypalPayment = null, opts = {}) {
   ctx.activeBankItem = bankItem;
   const bankAmt = Number(bankItem.amount) || 0;
 
-  const displayDate = ctx.getDisplayDate(doc, bankItem);
-  const dateMeta = displayDate && doc.posting_date && displayDate !== doc.posting_date
-    ? `${displayDate} (gebucht ${doc.posting_date})`
-    : (displayDate || doc.posting_date);
-  const createdTime = ctx.formatCreatedTime ? ctx.formatCreatedTime(doc) : '';
+  hideDateEditor();
   document.getElementById('modal-merchant').textContent = doc.fin_merchants?.name || 'Beleg aufteilen / kategorisieren';
-  document.getElementById('modal-meta').textContent = `${dateMeta}${createdTime ? ` · ${createdTime} Uhr` : ''} · ${ctx.getAccountName(bankItem.account_id)} · Quelle: ${doc.source}`;
+  document.getElementById('modal-meta').textContent = buildModalMetaText(ctx, doc, bankItem);
+  ctx._modalMetaBaseSuffix = '';
   document.getElementById('modal-total').textContent = `${bankAmt >= 0 ? '+' : ''}${bankAmt.toFixed(2).replace('.', ',')} €`;
   const dbLookupEl = document.getElementById('modal-db-lookup');
   if (dbLookupEl) {
@@ -365,10 +408,12 @@ export function openModal(ctx, doc, paypalPayment = null, opts = {}) {
       appendSplitRow(ctx, acc, rowAmt, (p.description || '').trim() || fallbackDesc);
     });
     const isPartialBank = paypalPayment.bankAmount != null && Math.abs(paypalPayment.bankAmount - paypalPayment.amount) > 0.01;
-    document.getElementById('modal-meta').textContent += ` · ${ctx.ppResult?.label || 'Händler'}-Vorschlag` +
+    const ppSuffix = ` · ${ctx.ppResult?.label || 'Händler'}-Vorschlag` +
       (isPartialBank ? ` · Bankanteil ${Math.abs(bankAmt).toFixed(2).replace('.', ',')} € von ${Math.abs(paypalPayment.amount).toFixed(2).replace('.', ',')} €` : '') +
       (ctx.hasRules ? ` · Konto per Regel: ${hits}/${paypalPayment.positions.length}` : '') +
       (paypalPayment.unsplit ? ' · Beträge je Artikel bitte selbst eintragen' : '');
+    ctx._modalMetaBaseSuffix = ppSuffix;
+    document.getElementById('modal-meta').textContent += ppSuffix;
   } else {
     counterItems.forEach(item => {
       let acc = item.account_id;
@@ -1208,6 +1253,130 @@ export function bindModalEvents(ctx) {
     appendSplitRow(ctx, fallbackAcc, rest, '');
     recalcSplitBalance(ctx);
   });
+
+  document.getElementById('btn-edit-doc-date')?.addEventListener('click', () => {
+    const doc = ctx.activeDoc;
+    if (!isOpenEditableDateDoc(doc)) return;
+    const editor = document.getElementById('modal-date-editor');
+    const dateInput = document.getElementById('modal-edit-date-input');
+    const timeInput = document.getElementById('modal-edit-time-input');
+    const errEl = document.getElementById('modal-date-error');
+    if (!editor || !dateInput || !timeInput) return;
+    if (!editor.classList.contains('hidden')) {
+      hideDateEditor();
+      return;
+    }
+    const currentDate = ctx.getDisplayDate(doc, ctx.activeBankItem) || doc.doc_date || doc.posting_date || '';
+    const currentTime = toTimeInputValue(doc.created_at);
+    dateInput.value = /^\d{4}-\d{2}-\d{2}$/.test(currentDate) ? currentDate : '';
+    timeInput.value = currentTime;
+    ctx._modalEditInitialTime = currentTime;
+    if (errEl) {
+      errEl.textContent = '';
+      errEl.classList.add('hidden');
+    }
+    editor.classList.remove('hidden');
+    dateInput.focus();
+  });
+
+  document.getElementById('btn-cancel-doc-date')?.addEventListener('click', () => {
+    hideDateEditor();
+  });
+
+  const handleSaveDocDate = async () => {
+    const doc = ctx.activeDoc;
+    const btn = document.getElementById('btn-save-doc-date');
+    const dateInput = document.getElementById('modal-edit-date-input');
+    const timeInput = document.getElementById('modal-edit-time-input');
+    const errEl = document.getElementById('modal-date-error');
+    if (!doc || !btn || btn.disabled || !dateInput) return;
+
+    const showErr = (msg) => {
+      if (errEl) {
+        errEl.textContent = msg;
+        errEl.classList.remove('hidden');
+      }
+    };
+
+    if (!isOpenEditableDateDoc(doc)) {
+      showErr('Datum kann nur für offene Posten geändert werden.');
+      return;
+    }
+
+    const newDate = String(dateInput.value || '').trim();
+    if (!isValidIsoDateStrict(newDate)) {
+      showErr('Bitte ein gültiges Datum eingeben.');
+      dateInput.focus();
+      return;
+    }
+
+    const enteredTime = String(timeInput?.value || '').trim();
+    const initialTime = String(ctx._modalEditInitialTime || '').trim();
+    const timeChanged = enteredTime !== '' && enteredTime !== initialTime;
+
+    if (errEl) {
+      errEl.textContent = '';
+      errEl.classList.add('hidden');
+    }
+    btn.disabled = true;
+    try {
+      const updated = await ctx.ledger.updateDocumentDate(doc.id, newDate, {
+        newTime: timeChanged ? enteredTime : null,
+        origCreatedAt: doc.created_at || null
+      });
+      const nextDocDate = updated.doc_date || newDate;
+      const nextPostingDate = updated.posting_date || newDate;
+      const nextCreatedAt = updated.created_at || doc.created_at;
+
+      const patchDoc = (target) => {
+        if (!target) return;
+        target.doc_date = nextDocDate;
+        target.posting_date = nextPostingDate;
+        if (nextCreatedAt) target.created_at = nextCreatedAt;
+      };
+      patchDoc(doc);
+      const idStr = String(doc.id);
+      for (const list of [ctx.rawDocuments, ctx.documents]) {
+        const hit = Array.isArray(list) ? list.find(d => String(d.id) === idStr) : null;
+        if (hit) patchDoc(hit);
+      }
+      if (ctx._modalQueueContext?.docById instanceof Map) {
+        const qHit = ctx._modalQueueContext.docById.get(idStr);
+        if (qHit) patchDoc(qHit);
+      }
+      ctx._modalStatusChanged = true;
+
+      const metaEl = document.getElementById('modal-meta');
+      if (metaEl && ctx.activeBankItem) {
+        metaEl.textContent = buildModalMetaText(ctx, doc, ctx.activeBankItem) + (ctx._modalMetaBaseSuffix || '');
+      }
+      hideDateEditor();
+      if (typeof ctx.applyFilters === 'function') ctx.applyFilters(true);
+      else ctx.renderRowsOnly?.();
+      ctx.onNotify('Datum aktualisiert');
+    } catch (e) {
+      const msg = e?.message || String(e);
+      showErr(msg);
+      ctx.onNotify('Datum konnte nicht gespeichert werden: ' + msg);
+    } finally {
+      btn.disabled = false;
+    }
+  };
+
+  document.getElementById('btn-save-doc-date')?.addEventListener('click', () => {
+    void handleSaveDocDate();
+  });
+  for (const inpId of ['modal-edit-date-input', 'modal-edit-time-input']) {
+    document.getElementById(inpId)?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        void handleSaveDocDate();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        hideDateEditor();
+      }
+    });
+  }
 
   document.getElementById('btn-save-doc-notes')?.addEventListener('click', async () => {
     const btn = document.getElementById('btn-save-doc-notes');

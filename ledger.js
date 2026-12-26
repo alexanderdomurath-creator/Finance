@@ -438,6 +438,56 @@ export class LedgerService {
   }
 
   /**
+   * Datum eines offenen Postens (z. B. OCR-Fehler bei ember_receipt) direkt korrigieren.
+   * Aktualisiert doc_date & posting_date; created_at bleibt unverändert, sofern keine neue Uhrzeit angegeben wird.
+   * Nur für status = 'open' zulässig (Reversal-Only-Prinzip für ausgeglichene/verbuchte Belege).
+   */
+  async updateDocumentDate(docId, newDate, { newTime = null, origCreatedAt = null } = {}) {
+    if (!docId) throw new Error('Beleg-ID fehlt.');
+    const dateStr = String(newDate || '').trim();
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr);
+    if (!m) throw new Error('Bitte ein gültiges Datum im Format JJJJ-MM-TT eingeben.');
+    const y = Number(m[1]);
+    const mo = Number(m[2]);
+    const d = Number(m[3]);
+    const probe = new Date(Date.UTC(y, mo - 1, d));
+    if (probe.getUTCFullYear() !== y || probe.getUTCMonth() + 1 !== mo || probe.getUTCDate() !== d) {
+      throw new Error('Ungültiges Kalenderdatum.');
+    }
+
+    const payload = { doc_date: dateStr, posting_date: dateStr };
+    if (newTime !== null && newTime !== undefined && String(newTime).trim() !== '') {
+      const tm = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(String(newTime).trim());
+      if (!tm) throw new Error('Bitte eine gültige Uhrzeit im Format HH:MM eingeben.');
+      const hh = Number(tm[1]);
+      const mm = Number(tm[2]);
+      const base = origCreatedAt ? new Date(origCreatedAt) : new Date();
+      const sec = Number.isNaN(base.getTime()) ? 0 : base.getSeconds();
+      const ms = Number.isNaN(base.getTime()) ? 0 : base.getMilliseconds();
+      const updated = new Date(y, mo - 1, d, hh, mm, sec, ms);
+      if (!Number.isNaN(updated.getTime())) {
+        payload.created_at = updated.toISOString();
+      }
+    }
+
+    const { data, error } = await callWithRetry(
+      () => this.sb
+        .from('fin_documents')
+        .update(payload)
+        .eq('id', docId)
+        .eq('status', 'open')
+        .select('id, doc_date, posting_date, created_at')
+        .maybeSingle(),
+      { timeoutMs: 12000, retries: 1, label: 'Belegdatum aktualisieren' }
+    );
+    if (error) throw error;
+    if (!data) {
+      throw new Error('Datum kann nur für offene Posten geändert werden.');
+    }
+    return data;
+  }
+
+  /**
    * 2. Beleg neu kategorisieren oder splitten (Storno-Prinzip, atomar über fin_reclassify_document)
    */
   async reclassifyOrSplitDocument(origDocId, bankAccountId, bankAmount, newSplits, options = {}) {
