@@ -1,7 +1,7 @@
 // payslipView.js – SAP-PDF-Import, Vorschau-Modal, Bank-Abgleich & Gehalts-Übersicht.
-import { callWithRetry } from './ledger.js?v=20261226-007';
-import { getAiConfig } from './aiSuggest.js?v=20261226-007';
-import { confirmDialog } from './confirmDialog.js?v=20261226-007';
+import { callWithRetry } from './ledger.js?v=20261226-008';
+import { getAiConfig, aiGenerate } from './aiSuggest.js?v=20261226-008';
+import { confirmDialog } from './confirmDialog.js?v=20261226-008';
 
 const PDFJS_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
 const PDFJS_WORKER_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
@@ -56,47 +56,27 @@ async function extractPayslipWithAi(sanitizedText) {
     sanitizedText.slice(0, 24000)
   ].join('\n');
 
-  const fetchWithRetry = async (url, init) => {
-    for (let attempt = 0; attempt < 3; attempt++) {
-      const res = await fetch(url, init);
-      if (res.ok) return res;
-      if ((res.status === 503 || res.status === 429) && attempt < 2) {
+  let raw = '';
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const res = await aiGenerate({
+        prompt,
+        jsonMode: true,
+        temperature: 0,
+        maxTokens: 4096,
+        timeoutMs: 30000,
+        overrideConfig: cfg
+      });
+      raw = res.text || '';
+      break;
+    } catch (e) {
+      const st = Number(e?.status || 0);
+      if ((st === 503 || st === 429) && attempt < 2) {
         await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
         continue;
       }
-      if (res.status === 503) {
-        throw new Error(`${cfg.provider === 'openai' ? 'OpenAI' : 'Gemini'}-Server aktuell überlastet (503) – bitte gleich noch einmal versuchen.`);
-      }
-      throw new Error(`${cfg.provider === 'openai' ? 'OpenAI' : 'Gemini'}-Fehler (${res.status})`);
+      throw e;
     }
-  };
-
-  let raw = '';
-  if (cfg.provider === 'openai') {
-    const res = await fetchWithRetry('https://api.openai.com/v1/chat/completions', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.apiKey}` },
-      body: JSON.stringify({
-        model: cfg.model,
-        temperature: 0,
-        response_format: { type: 'json_object' },
-        messages: [{ role: 'user', content: prompt }]
-      })
-    });
-    const data = await res.json();
-    raw = data?.choices?.[0]?.message?.content || '';
-  } else {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cfg.model)}:generateContent?key=${encodeURIComponent(cfg.apiKey)}`;
-    const res = await fetchWithRetry(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { temperature: 0, responseMimeType: 'application/json' }
-      })
-    });
-    const data = await res.json();
-    raw = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
   }
 
   const cleaned = String(raw).trim().replace(/^```(?:json)?\s*/i, '').replace(/```$/i, '').trim();

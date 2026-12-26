@@ -1,6 +1,6 @@
 // chatView.js – Schwebender Stash-Chat mit Live-Zugriff auf public.timeline_visits & Hauptbuch
-import { getAiConfig, AI_DEFAULTS } from './aiSuggest.js?v=20261226-007';
-import { saveTimelineSyncKeyToProfile } from './profile.js?v=20261226-007';
+import { getAiConfig, aiGenerate, aiGeminiGenerateRaw, AI_DEFAULTS } from './aiSuggest.js?v=20261226-008';
+import { saveTimelineSyncKeyToProfile } from './profile.js?v=20261226-008';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -736,27 +736,13 @@ export class ChatController {
       reader.readAsDataURL(blob);
     });
 
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cfg.model)}:generateContent?key=${encodeURIComponent(cfg.apiKey)}`;
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{
-          role: 'user',
-          parts: [
-            { text: 'Transkribiere diese deutsche Sprachnachricht wortgetreu als reinen Text ohne Kommentare oder Anführungszeichen.' },
-            { inlineData: { mimeType: mimeType.split(';')[0] || 'audio/webm', data: base64 } }
-          ]
-        }],
-        generationConfig: { temperature: 0 }
-      })
+    const aiRes = await aiGenerate({
+      prompt: 'Transkribiere diese deutsche Sprachnachricht wortgetreu als reinen Text ohne Kommentare oder Anführungszeichen.',
+      images: [{ mimeType: mimeType.split(';')[0] || 'audio/webm', base64 }],
+      temperature: 0,
+      timeoutMs: 30000
     });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err?.error?.message || `Gemini HTTP ${res.status}`);
-    }
-    const data = await res.json();
-    return (data?.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('');
+    return String(aiRes?.text || '');
   }
 
   validateAndNormalizeJournalFilter(args = {}) {
@@ -1344,27 +1330,24 @@ export class ChatController {
   }
 
   async runGeminiLoop(cfg) {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cfg.model)}:generateContent?key=${encodeURIComponent(cfg.apiKey)}`;
     const contents = this.messages.slice(-14).map(m => ({
       role: m.role === 'assistant' ? 'model' : 'user',
       parts: [{ text: m.text }]
     }));
 
     for (let round = 0; round < 5; round++) {
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 25000);
       let data;
       try {
-        const res = await fetch(url, {
-          method: 'POST',
-          signal: ctrl.signal,
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
+        const res = await aiGeminiGenerateRaw({
+          model: cfg.model,
+          apiKey: cfg.apiKey,
+          timeoutMs: 25000,
+          body: {
             systemInstruction: { parts: [{ text: this.buildSystemPrompt() }] },
             tools: [{ functionDeclarations: TOOL_SPECS }],
             contents,
             generationConfig: { temperature: 0.2 }
-          })
+          }
         });
         if (!res.ok) {
           const err = await res.json().catch(() => ({}));
@@ -1374,8 +1357,6 @@ export class ChatController {
       } catch (e) {
         if (e.name === 'AbortError') throw new Error('Zeitüberschreitung bei KI-Anfrage (25 s).');
         throw e;
-      } finally {
-        clearTimeout(timer);
       }
 
       const parts = data?.candidates?.[0]?.content?.parts || [];

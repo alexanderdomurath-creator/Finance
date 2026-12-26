@@ -1,9 +1,9 @@
 // invoiceView.js – Eingangsrechnungen erfassen (Foto/PDF + Gemini Vision), prüfen, buchen & ausgleichen.
-import { callWithRetry } from './ledger.js?v=20261226-007';
-import { getAiConfig } from './aiSuggest.js?v=20261226-007';
-import { confirmDialog } from './confirmDialog.js?v=20261226-007';
-import { makePicker, closePicker } from './picker.js?v=20261226-007';
-import { triggerCaptureInput, openCaptureSourceDialog, validateCaptureFile } from './capture.js?v=20261226-007';
+import { callWithRetry } from './ledger.js?v=20261226-008';
+import { getAiConfig, aiGenerate } from './aiSuggest.js?v=20261226-008';
+import { confirmDialog } from './confirmDialog.js?v=20261226-008';
+import { makePicker, closePicker } from './picker.js?v=20261226-008';
+import { triggerCaptureInput, openCaptureSourceDialog, validateCaptureFile } from './capture.js?v=20261226-008';
 import {
   uploadDmsFile,
   openDmsPreviewModal,
@@ -11,7 +11,7 @@ import {
   computeFileHash,
   lookupDmsRefInStorage,
   getDmsBucket
-} from './dms.js?v=20261226-007';
+} from './dms.js?v=20261226-008';
 
 const PDFJS_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
 const PDFJS_WORKER_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
@@ -93,42 +93,38 @@ async function renderPdfPagesForVision(file, onProgress) {
 
 async function callGeminiInvoiceVision({ images, accounts, costObjects, pageInfo }) {
   const cfg = getAiConfig();
-  if (!cfg.apiKey) throw new Error('Kein Gemini-API-Key unter „Konten → KI-Einstellungen“ hinterlegt.');
-  if (cfg.provider && cfg.provider !== 'gemini') {
-    throw new Error('Für die Rechnungs-Extraktion per Vision wird Google Gemini benötigt (bitte unter Konten → KI auf Gemini umstellen).');
-  }
-  const model = cfg.model || 'gemini-3.5-flash-lite';
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(cfg.apiKey)}`;
+  if (!cfg.apiKey) throw new Error('Kein KI-API-Key unter „Konten → KI-Einstellungen“ hinterlegt.');
   const body = window.FinInvoices.buildGeminiInvoiceRequest({ images, accounts, costObjects, pageInfo });
+  const parts = body?.contents?.[0]?.parts || [];
+  const promptText = parts.filter(p => typeof p?.text === 'string').map(p => p.text).join('\n\n');
+  const normImages = parts
+    .filter(p => p?.inlineData?.data)
+    .map(p => ({ mimeType: p.inlineData.mimeType || 'image/jpeg', base64: p.inlineData.data }));
 
   for (let attempt = 1; attempt <= 3; attempt++) {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 45000);
     try {
-      const res = await fetch(url, {
-        method: 'POST',
-        signal: ctrl.signal,
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body)
+      const res = await aiGenerate({
+        prompt: promptText,
+        images: normImages,
+        jsonMode: true,
+        temperature: 0.1,
+        maxTokens: 4096,
+        timeoutMs: 45000,
+        overrideConfig: cfg
       });
-      if (!res.ok) {
-        const errBody = await res.json().catch(() => ({}));
-        const msg = errBody?.error?.message || `Gemini HTTP ${res.status}`;
-        const transient = res.status === 429 || res.status === 503 || res.status === 500 || /overloaded|exhausted|unavailable/i.test(msg);
-        if (transient && attempt < 3) {
-          await new Promise((r) => setTimeout(r, 1500 * attempt));
-          continue;
-        }
-        throw new Error(msg);
+      return window.FinInvoices.parseAndValidateInvoiceJson(res.text || '', { accounts, costObjects });
+    } catch (e) {
+      const msg = String(e?.message || e || '');
+      const st = Number(e?.status || 0);
+      const transient = st === 429 || st === 503 || st === 500 || /overloaded|exhausted|unavailable|rate limit/i.test(msg);
+      if (transient && attempt < 3) {
+        await new Promise((r) => setTimeout(r, 1500 * attempt));
+        continue;
       }
-      const data = await res.json();
-      const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-      return window.FinInvoices.parseAndValidateInvoiceJson(rawText, { accounts, costObjects });
-    } finally {
-      clearTimeout(timer);
+      throw e;
     }
   }
-  throw new Error('Gemini Vision konnte keine Antwort liefern.');
+  throw new Error('KI-Vision konnte keine Antwort liefern.');
 }
 
 export function createInvoiceView(ctx) {

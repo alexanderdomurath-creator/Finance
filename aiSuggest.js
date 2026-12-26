@@ -272,6 +272,30 @@ export async function aiGenerate({
   }
 }
 
+export async function aiGeminiGenerateRaw({ model, body, apiKey, timeoutMs = 25000 } = {}) {
+  const cfg = getAiConfig();
+  const key = String(apiKey || (cfg.provider === 'gemini' ? cfg.apiKey : '')).trim();
+  if (!key) {
+    const err = new Error('Kein Gemini-API-Key hinterlegt.');
+    err.code = 'MISSING_AI_KEY';
+    throw err;
+  }
+  const mdl = String(model || cfg.model || AI_DEFAULTS.gemini.model).trim();
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(mdl)}:generateContent?key=${encodeURIComponent(key)}`;
+    return await fetch(url, {
+      method: 'POST',
+      signal: ctrl.signal,
+      headers: { 'Content-Type': 'application/json' },
+      body: typeof body === 'string' ? body : JSON.stringify(body)
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function aiTestConnection(overrideConfig = null) {
   const r = await aiGenerate({
     prompt: 'Antworte nur mit OK.',
