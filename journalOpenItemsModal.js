@@ -1,9 +1,9 @@
 // journalOpenItemsModal.js – Offene Postenliste (Klärung 4990, Ember 1900, Forderungen 1310, Pfand 1320)
 // Inkl. revisionssicherem Postenausgleich (clearing_id / cleared_at, SAP AUGBL/AUGDT),
 // Ein-Klick-Differenzbuchung (z. B. Trinkgeld auf 4510 – Essen) & Ausgleich-Rücknahme (FBRA).
-import { bindRowSplitDelegation } from './journalSplitModal.js?v=20261227-007';
-import { confirmDialog } from './confirmDialog.js?v=20261227-007';
-import { formatSupabaseError } from './ledger.js?v=20261227-007';
+import { bindRowSplitDelegation } from './journalSplitModal.js?v=20261227-008';
+import { confirmDialog } from './confirmDialog.js?v=20261227-008';
+import { formatSupabaseError } from './ledger.js?v=20261227-008';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -277,6 +277,7 @@ function classifyOpenItems(ctx, docs) {
   const docById = new Map();
 
   for (const doc of docs) {
+    if (!doc || String(doc.status || '').toLowerCase() === 'reversed' || doc.reversed_by_doc_id) continue;
     docById.set(String(doc.id), doc);
     const items = doc.fin_document_items || [];
     const bankItem = ctx.findBankItem ? ctx.findBankItem(doc) : items[0];
@@ -542,7 +543,7 @@ async function fetchRelevantOpenItemDocs(ctx) {
   const notesCol = ctx.hasNotesColumn ? ', notes' : '';
 
   const buildSelect = (withClr) =>
-    `id, created_at, doc_date, posting_date, total_amount, status, source, ember_receipt_id, merchant_id${notesCol}, fin_merchants(name), fin_document_items(id, line_no, account_id, amount, description${coCol}${withClr ? clrCol : ''})`;
+    `id, created_at, doc_date, posting_date, total_amount, status, reversed_by_doc_id, source, ember_receipt_id, merchant_id${notesCol}, fin_merchants(name), fin_document_items(id, line_no, account_id, amount, description${coCol}${withClr ? clrCol : ''})`;
 
   const runLoad = async (withClr) => {
     const selectStr = buildSelect(withClr);
@@ -552,6 +553,7 @@ async function fetchRelevantOpenItemDocs(ctx) {
           .from('fin_documents')
           .select(selectStr, withCount ? { count: 'exact' } : undefined)
           .in('status', ['open', 'partially_cleared'])
+          .is('reversed_by_doc_id', null)
           .order('posting_date', { ascending: false })
           .order('id', { ascending: true })
           .range(from, to)
@@ -566,7 +568,11 @@ async function fetchRelevantOpenItemDocs(ctx) {
     ]);
 
     const byId = new Map();
-    for (const doc of openDocs) byId.set(String(doc.id), doc);
+    for (const doc of openDocs) {
+      if (doc && String(doc.status || '').toLowerCase() !== 'reversed' && !doc.reversed_by_doc_id) {
+        byId.set(String(doc.id), doc);
+      }
+    }
 
     const missingIds = [...new Set(specialRows.map(r => r.document_id).filter(Boolean).map(String))]
       .filter(id => !byId.has(id));
@@ -581,12 +587,17 @@ async function fetchRelevantOpenItemDocs(ctx) {
             .select(selectStr)
             .in('id', chunk)
             .neq('status', 'reversed')
+            .is('reversed_by_doc_id', null)
         );
       }
       const chunkResults = await Promise.all(chunkJobs);
       for (const { data, error } of chunkResults) {
         if (error) throw error;
-        for (const doc of data || []) byId.set(String(doc.id), doc);
+        for (const doc of data || []) {
+          if (doc && String(doc.status || '').toLowerCase() !== 'reversed' && !doc.reversed_by_doc_id) {
+            byId.set(String(doc.id), doc);
+          }
+        }
       }
     }
 
@@ -1274,6 +1285,41 @@ function bindDialogEvents(ctx, modal) {
         }
       );
     } catch (err) {
+      const rawMsg = String(err?.message || '');
+      const isAlreadyReversed = Boolean(
+        err?.alreadyReversed
+        || err?.code === 'P0001'
+        || /bereits storniert|already reversed/i.test(rawMsg)
+      );
+
+      if (isAlreadyReversed) {
+        // Stornierten Beleg lokal sofort entfernen, Dialog schließen, sauber neu laden & Warnung zeigen
+        if (typeof ctx.markDocumentReversedLocally === 'function') {
+          ctx.markDocumentReversedLocally(doc.id);
+        } else if (Array.isArray(ctx.rawDocuments)) {
+          ctx.rawDocuments = ctx.rawDocuments.filter(d => String(d.id) !== String(doc.id));
+        }
+        if (ctx.openItems) {
+          const remainingDocs = [...(ctx.openItems.docById?.values() || [])]
+            .filter(d => String(d.id) !== String(doc.id));
+          const updated = classifyOpenItems(ctx, remainingDocs);
+          ctx.openItems.categoryDialog = null;
+          ctx.openItems.entries = updated.entries;
+          ctx.openItems.docById = updated.docById;
+          ctx.openItems.summary = summarizeCategories(updated.entries);
+          ctx.openItems.selectedIds?.delete(entry.id);
+          renderOpenItemsModal(ctx);
+        }
+        ctx.onNotify('Dieser Beleg wurde bereits storniert – Ansicht wurde aktualisiert.');
+        try {
+          await openOpenItemsModal(ctx, { force: true, keepEntries: true });
+        } catch (reloadErr) {
+          ctx.onNotify('Postenliste konnte nicht neu geladen werden: ' + formatSupabaseError(reloadErr));
+        }
+        ctx.refresh?.().catch(() => {});
+        return;
+      }
+
       const msg = formatSupabaseError(err, 'Umbuchung fehlgeschlagen.');
       if (ctx.openItems?.categoryDialog) {
         ctx.openItems.categoryDialog.saving = false;

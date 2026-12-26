@@ -570,15 +570,8 @@ export class LedgerService {
         || /Could not find the function.*fin_reclassify_document|function .*fin_reclassify_document.*does not exist/i.test(msg);
 
       if (!isMissingRpc) {
-        if (/bereits storniert|already reversed/i.test(msg)) {
-          const cached = this._recentlyReclassified.get(docKey);
-          if (cached) return cached.newDocId;
+        if (atomicErr?.code === 'P0001' || /bereits storniert|already reversed/i.test(msg)) {
           const existingId = await this._findExistingReclass(origDocId);
-          if (existingId) {
-            this._recentlyReclassified.set(docKey, { newDocId: existingId, ts: Date.now() });
-            diag.add(`reclassifyOrSplitDocument(${origDocId}): bereits umgebucht (DB raw_hash=reclass:${origDocId} -> ${existingId}), idempotent abgefangen`);
-            return existingId;
-          }
           this._logConflict({
             voucherId: docKey,
             action: 'umbuchen',
@@ -587,18 +580,30 @@ export class LedgerService {
             localUpdatedAt: options.localUpdatedAt ?? null,
             serverStatus: atomicStatus ?? atomicErr?.status ?? null,
             serverError: { code: atomicErr?.code ?? null, message: msg },
-            serverCount: null,
+            serverCount: existingId ? 1 : 0,
             parallelRequest: false
           });
-          throw new Error('Beleg wurde bereits storniert oder umgebucht. Bitte Ansicht aktualisieren.');
+          diag.add(`reclassifyOrSplitDocument(${origDocId}): P0001 bereits storniert (existingReclass=${existingId || 'none'}) -> Fehler weitergeleitet (kein falscher Erfolg)`);
+          const revErr = new Error('Dieser Beleg wurde bereits storniert – Ansicht wurde aktualisiert.');
+          revErr.code = atomicErr?.code || 'P0001';
+          revErr.details = atomicErr?.details ?? null;
+          revErr.hint = atomicErr?.hint ?? null;
+          revErr.status = atomicStatus ?? atomicErr?.status ?? 400;
+          revErr.alreadyReversed = true;
+          revErr.existingDocId = existingId || null;
+          throw revErr;
         }
         if (atomicErr?.code === '23505') {
           const existingId = await this._findExistingReclass(origDocId);
-          if (existingId) {
-            this._recentlyReclassified.set(docKey, { newDocId: existingId, ts: Date.now() });
-            diag.add(`Doppel-Buchung für ${origDocId} per DB-Constraint (23505) abgefangen -> nutze ${existingId}`);
-            return existingId;
-          }
+          diag.add(`reclassifyOrSplitDocument(${origDocId}): 23505 Konflikt (existingReclass=${existingId || 'none'}) -> Fehler weitergeleitet`);
+          const dupErr = new Error(formatSupabaseError(atomicErr, 'Beleg wurde bereits umgebucht.'));
+          dupErr.code = '23505';
+          dupErr.details = atomicErr?.details ?? null;
+          dupErr.hint = atomicErr?.hint ?? null;
+          dupErr.status = atomicStatus ?? atomicErr?.status ?? 409;
+          dupErr.alreadyReversed = Boolean(existingId);
+          dupErr.existingDocId = existingId || null;
+          throw dupErr;
         }
         console.error('[Stash/Ledger] Atomare Umbuchung fehlgeschlagen:', atomicErr);
         const enriched = new Error(formatSupabaseError(atomicErr, 'Atomare Umbuchung fehlgeschlagen.'));
@@ -704,9 +709,7 @@ export class LedgerService {
       { timeoutMs: 12000, retries: 1, label: 'Ursprungsbeleg lesen' }
     );
     if (origErr) throw origErr;
-    if (origDoc.status === 'reversed') {
-      const cached = this._recentlyReclassified.get(String(origDocId));
-      if (cached) return cached.newDocId;
+    if (origDoc.status === 'reversed' || origDoc.reversed_by_doc_id) {
       this._logConflict({
         voucherId: String(origDocId),
         action: 'umbuchen',
@@ -714,11 +717,14 @@ export class LedgerService {
         localReversedBy: options.localReversedBy ?? null,
         localUpdatedAt: options.localUpdatedAt ?? null,
         serverStatus: origDoc.status,
-        serverError: { code: 'LEGACY_REVERSED', message: 'status=reversed' },
+        serverError: { code: 'P0001', message: 'status=reversed' },
         serverCount: null,
         parallelRequest: false
       });
-      throw new Error('Beleg wurde bereits storniert oder umgebucht. Bitte Ansicht aktualisieren.');
+      const revErr = new Error('Dieser Beleg wurde bereits storniert – Ansicht wurde aktualisiert.');
+      revErr.code = 'P0001';
+      revErr.alreadyReversed = true;
+      throw revErr;
     }
 
     // Kein automatischer Retry beim Storno; bereits stornierte Belege dürfen nie erneut gebucht werden
@@ -727,9 +733,7 @@ export class LedgerService {
       { timeoutMs: 12000, retries: 0, label: 'Beleg stornieren' }
     );
     if (revErr) {
-      if (/bereits storniert|already reversed/i.test(revErr.message || '')) {
-        const cached = this._recentlyReclassified.get(String(origDocId));
-        if (cached) return cached.newDocId;
+      if (revErr?.code === 'P0001' || /bereits storniert|already reversed/i.test(revErr.message || '')) {
         this._logConflict({
           voucherId: String(origDocId),
           action: 'umbuchen',
@@ -741,7 +745,10 @@ export class LedgerService {
           serverCount: null,
           parallelRequest: false
         });
-        throw new Error('Beleg wurde bereits storniert oder umgebucht. Bitte Ansicht aktualisieren.');
+        const conflictErr = new Error('Dieser Beleg wurde bereits storniert – Ansicht wurde aktualisiert.');
+        conflictErr.code = revErr?.code || 'P0001';
+        conflictErr.alreadyReversed = true;
+        throw conflictErr;
       }
       throw revErr;
     }
