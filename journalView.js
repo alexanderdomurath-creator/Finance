@@ -1,15 +1,15 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { confirmDialog } from './confirmDialog.js?v=20261227-003';
-import { makePicker } from './picker.js?v=20261227-003';
-import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch, rematchDetailResult } from './journalDetailMatcher.js?v=20261227-003';
-import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261227-003';
-import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261227-003';
-import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261227-003';
-import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl, bindRowSplitDelegation } from './journalSplitModal.js?v=20261227-003';
-import { openDepositModal } from './depositModal.js?v=20261227-003';
-import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261227-003';
-import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261227-003';
-import { openManualBookingModal, buildManualPrefillFromDoc } from './manualBookingModal.js?v=20261227-003';
+import { confirmDialog } from './confirmDialog.js?v=20261227-004';
+import { makePicker } from './picker.js?v=20261227-004';
+import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch, rematchDetailResult } from './journalDetailMatcher.js?v=20261227-004';
+import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261227-004';
+import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261227-004';
+import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261227-004';
+import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl, bindRowSplitDelegation } from './journalSplitModal.js?v=20261227-004';
+import { openDepositModal } from './depositModal.js?v=20261227-004';
+import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261227-004';
+import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261227-004';
+import { openManualBookingModal, buildManualPrefillFromDoc } from './manualBookingModal.js?v=20261227-004';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v2';
@@ -82,6 +82,7 @@ export class JournalController {
     this.hasDmsColumn = true;       // false, falls fin_documents.dms_ref noch nicht existiert
     this.hasVersionColumns = true;  // false, falls Versions-/Idempotenz-Spalten noch nicht existieren
     this.hasDocNumberColumn = true; // false, falls fin_documents.doc_number noch nicht existiert
+    this.hasDocTypeColumn = true;   // false, falls fin_documents.doc_type noch nicht existiert
     this.activeDocTypes = this.loadActiveDocTypes(); // Multi-Select Set (leer = Alle)
     this.deepLinkDocTypesBypass = false; // Temporärer Vorrang bei ?doc=... Deep-Link
     this.pendingDocQuery = null;    // Deep-Link-Query (?doc=1042)
@@ -1243,11 +1244,12 @@ export class JournalController {
     const dmsCol = this.hasDmsColumn ? ', dms_ref' : '';
     const verCols = this.hasVersionColumns ? ', document_key, document_version, document_idempotency_key, superseded_by_version, reversal_of_key' : '';
     const docNumCol = this.hasDocNumberColumn ? ', doc_number' : '';
+    const docTypeCol = this.hasDocTypeColumn ? ', doc_type' : '';
     const buildQuery = () => {
       let q = this.sb
         .from('fin_documents')
         .select(`
-          id, created_at, doc_date, posting_date, total_amount, status, reversed_by_doc_id, source, raw_hash, ember_receipt_id${notesCol}${dmsCol}${verCols}${docNumCol},
+          id, created_at, doc_date, posting_date, total_amount, status, reversed_by_doc_id, source, raw_hash, ember_receipt_id${notesCol}${dmsCol}${verCols}${docNumCol}${docTypeCol},
           fin_merchants ( id, name, default_account_id ),
           fin_document_items ( id, line_no, account_id, amount, description${coCol}${eqCol}${clrCol} )
         `)
@@ -1290,6 +1292,10 @@ export class JournalController {
       }
       if (error && docNumCol && /\bdoc_number\b/.test(error.message || '')) {
         this.hasDocNumberColumn = false;
+        return true;
+      }
+      if (error && docTypeCol && /\bdoc_type\b/.test(error.message || '')) {
+        this.hasDocTypeColumn = false;
         return true;
       }
       return false;
