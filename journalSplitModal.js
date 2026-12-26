@@ -1,12 +1,12 @@
 // journalSplitModal.js – Split- & Kategorisierungs-Modal inkl. KI-/Historien-Vorschläge, Bon-Positionen und Storno
-import { confirmDialog } from './confirmDialog.js?v=20261227-004';
-import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261227-004';
-import { makePicker, closePicker } from './picker.js?v=20261227-004';
-import { uploadDmsFile, openDmsPreviewModal, enqueueOfflineDms, hasPendingDmsForDoc, normalizeDmsRef } from './dms.js?v=20261227-004';
-import { openCaptureSourceDialog } from './capture.js?v=20261227-004';
+import { confirmDialog } from './confirmDialog.js?v=20261227-005';
+import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261227-005';
+import { makePicker, closePicker } from './picker.js?v=20261227-005';
+import { uploadDmsFile, openDmsPreviewModal, enqueueOfflineDms, hasPendingDmsForDoc, normalizeDmsRef } from './dms.js?v=20261227-005';
+import { openCaptureSourceDialog } from './capture.js?v=20261227-005';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const isReversedDoc = doc => Boolean(doc && (String(doc.status || '').toLowerCase() === 'reversed' || doc.reversed_by_doc_id));
+const isReversedDoc = doc => Boolean(doc && (String(doc.status || '').toLowerCase() === 'reversed' || doc.reversed_by_doc_id || doc.is_reversed));
 const isOpenEditableDateDoc = doc => Boolean(doc && !isReversedDoc(doc) && String(doc.status || '').toLowerCase() === 'open');
 
 function toTimeInputValue(createdAt) {
@@ -429,7 +429,42 @@ export function openModal(ctx, doc, paypalPayment = null, opts = {}) {
   setModalProgress(null);
   renderModalStatus(doc);
   const revBtn = document.getElementById('btn-reverse-only');
-  if (revBtn) revBtn.disabled = isReversedDoc(doc);
+  const revInfo = typeof ctx.getReversalLinkInfo === 'function' ? ctx.getReversalLinkInfo(doc) : { role: 'none', partnerId: '', partnerDocNumber: '', reversalReason: '' };
+  const blockReverse = isReversedDoc(doc) || revInfo.role === 'st' || Boolean(ctx.isStReversalDoc?.(doc));
+  if (revBtn) {
+    revBtn.disabled = blockReverse;
+    revBtn.classList.toggle('hidden', blockReverse);
+  }
+  const revBanner = document.getElementById('modal-reversal-info');
+  if (revBanner) {
+    const hasReason = Boolean(revInfo.reversalReason);
+    const hasPartner = Boolean(revInfo.partnerDocNumber || revInfo.partnerId);
+    if (revInfo.role !== 'none' && (hasReason || hasPartner)) {
+      const label = revInfo.role === 'st'
+        ? (revInfo.partnerDocNumber ? `↳ zu ${revInfo.partnerDocNumber}` : '↳ zum Originalbeleg')
+        : (revInfo.partnerDocNumber ? `↳ Storno: ${revInfo.partnerDocNumber}` : '↳ zum Stornobeleg');
+      const roleTitle = revInfo.role === 'st' ? 'Stornobeleg (ST)' : 'Stornierter Originalbeleg';
+      revBanner.innerHTML = `
+        <div class="rounded-xl border border-rose-500/30 bg-rose-950/20 px-3 py-2 text-xs space-y-1">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="font-medium text-rose-300">${esc(roleTitle)}</span>
+            ${hasPartner ? `<button type="button" data-modal-rev-id="${esc(revInfo.partnerId)}" data-modal-rev-doc="${esc(revInfo.partnerDocNumber)}" class="reversal-jump-link font-mono whitespace-nowrap shrink-0">${esc(label)}</button>` : ''}
+          </div>
+          ${hasReason ? `<div class="text-rose-200/90"><span class="text-rose-400/80 uppercase text-[10px] mr-1">Grund:</span>${esc(revInfo.reversalReason)}</div>` : ''}
+        </div>`;
+      revBanner.querySelector('button[data-modal-rev-id]')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const pid = e.currentTarget.dataset.modalRevId || '';
+        const pdoc = e.currentTarget.dataset.modalRevDoc || '';
+        document.getElementById('doc-modal')?.classList.add('hidden');
+        ctx.jumpToReversalPartner?.(pid, pdoc)?.catch(() => {});
+      });
+      revBanner.classList.remove('hidden');
+    } else {
+      revBanner.classList.add('hidden');
+      revBanner.innerHTML = '';
+    }
+  }
   closePicker();
   const modal = document.getElementById('doc-modal');
   modal.classList.remove('hidden');

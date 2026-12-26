@@ -1,15 +1,15 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { confirmDialog } from './confirmDialog.js?v=20261227-004';
-import { makePicker } from './picker.js?v=20261227-004';
-import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch, rematchDetailResult } from './journalDetailMatcher.js?v=20261227-004';
-import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261227-004';
-import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261227-004';
-import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261227-004';
-import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl, bindRowSplitDelegation } from './journalSplitModal.js?v=20261227-004';
-import { openDepositModal } from './depositModal.js?v=20261227-004';
-import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261227-004';
-import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261227-004';
-import { openManualBookingModal, buildManualPrefillFromDoc } from './manualBookingModal.js?v=20261227-004';
+import { confirmDialog } from './confirmDialog.js?v=20261227-005';
+import { makePicker } from './picker.js?v=20261227-005';
+import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch, rematchDetailResult } from './journalDetailMatcher.js?v=20261227-005';
+import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261227-005';
+import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261227-005';
+import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261227-005';
+import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl, bindRowSplitDelegation } from './journalSplitModal.js?v=20261227-005';
+import { openDepositModal } from './depositModal.js?v=20261227-005';
+import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261227-005';
+import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261227-005';
+import { openManualBookingModal, buildManualPrefillFromDoc } from './manualBookingModal.js?v=20261227-005';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v2';
@@ -82,6 +82,8 @@ export class JournalController {
     this.hasDmsColumn = true;       // false, falls fin_documents.dms_ref noch nicht existiert
     this.hasVersionColumns = true;  // false, falls Versions-/Idempotenz-Spalten noch nicht existieren
     this.hasDocNumberColumn = true; // false, falls fin_documents.doc_number noch nicht existiert
+    this.hasReversalMetaColumns = true; // false, falls reversal_of_id/is_reversed/reversal_reason noch nicht existieren
+    this.reversalIndex = { byId: new Map(), stByOrigId: new Map(), origByStId: new Map() };
     this.hasDocTypeColumn = true;   // false, falls fin_documents.doc_type noch nicht existiert
     this.activeDocTypes = this.loadActiveDocTypes(); // Multi-Select Set (leer = Alle)
     this.deepLinkDocTypesBypass = false; // Temporärer Vorrang bei ?doc=... Deep-Link
@@ -439,7 +441,182 @@ export class JournalController {
 
   isDocReversed(doc) {
     if (!doc) return false;
-    return String(doc.status || '').toLowerCase() === 'reversed' || Boolean(doc.reversed_by_doc_id);
+    return String(doc.status || '').toLowerCase() === 'reversed' || Boolean(doc.reversed_by_doc_id) || Boolean(doc.is_reversed);
+  }
+
+  rebuildReversalIndex() {
+    const byId = new Map();
+    const stByOrigId = new Map();
+    const origByStId = new Map();
+    const docs = Array.isArray(this.rawDocuments) ? this.rawDocuments : [];
+    for (const d of docs) {
+      if (d && d.id != null) byId.set(String(d.id), d);
+    }
+    for (const d of docs) {
+      if (!d || d.id == null) continue;
+      const idStr = String(d.id);
+      const revBy = d.reversed_by_doc_id && d.reversed_by_doc_id !== '__local__' ? String(d.reversed_by_doc_id) : '';
+      if (revBy) {
+        if (!stByOrigId.has(idStr)) stByOrigId.set(idStr, revBy);
+        if (!origByStId.has(revBy)) origByStId.set(revBy, idStr);
+      }
+      const revOf = d.reversal_of_id ? String(d.reversal_of_id) : '';
+      if (revOf) {
+        if (!origByStId.has(idStr)) origByStId.set(idStr, revOf);
+        if (!stByOrigId.has(revOf)) stByOrigId.set(revOf, idStr);
+      }
+    }
+    this.reversalIndex = { byId, stByOrigId, origByStId };
+  }
+
+  isStReversalDoc(doc) {
+    if (!doc) return false;
+    const idStr = doc.id != null ? String(doc.id) : '';
+    const hasRevBy = Boolean(doc.reversed_by_doc_id && doc.reversed_by_doc_id !== '__local__') || Boolean(doc.is_reversed) || Boolean(doc.superseded_by_version);
+    if (hasRevBy) return false;
+    if (doc.reversal_of_id || doc.reversal_of_key) return true;
+    if (idStr && this.reversalIndex?.origByStId?.has(idStr)) return true;
+    if (String(doc.source || '').toLowerCase() === 'reversal') return true;
+    const docNum = window.FinParse?.getDocNumber ? window.FinParse.getDocNumber(doc) : String(doc.doc_number || '');
+    if (docNum && /^ST([-_/\s]|\d)/i.test(docNum.trim())) return true;
+    return false;
+  }
+
+  getReversalLinkInfo(doc) {
+    const empty = { role: 'none', partnerId: '', partnerDocNumber: '', reversalReason: '' };
+    if (!doc || doc.id == null) return empty;
+    const idStr = String(doc.id);
+    const idx = this.reversalIndex || { byId: new Map(), stByOrigId: new Map(), origByStId: new Map() };
+    const getNum = (d) => (d && window.FinParse?.getDocNumber ? window.FinParse.getDocNumber(d) : String(d?.doc_number || '').trim());
+    const reason = String(doc.reversal_reason || '').trim();
+
+    if (this.isStReversalDoc(doc)) {
+      const origId = (doc.reversal_of_id ? String(doc.reversal_of_id) : '') || idx.origByStId.get(idStr) || '';
+      const origDoc = origId ? idx.byId.get(origId) : null;
+      return {
+        role: 'st',
+        partnerId: origId,
+        partnerDocNumber: getNum(origDoc) || String(doc.reversal_of_doc_number || '').trim(),
+        reversalReason: reason || String(origDoc?.reversal_reason || '').trim()
+      };
+    }
+
+    const isOrigReversed = this.isDocReversed(doc) || Boolean(doc.superseded_by_version) || idx.stByOrigId.has(idStr);
+    if (isOrigReversed) {
+      const rawRevBy = doc.reversed_by_doc_id && doc.reversed_by_doc_id !== '__local__' ? String(doc.reversed_by_doc_id) : '';
+      const stId = rawRevBy || idx.stByOrigId.get(idStr) || '';
+      const stDoc = stId ? idx.byId.get(stId) : null;
+      return {
+        role: 'original',
+        partnerId: stId,
+        partnerDocNumber: getNum(stDoc) || String(doc.reversed_by_doc_number || '').trim(),
+        reversalReason: reason || String(stDoc?.reversal_reason || '').trim()
+      };
+    }
+
+    return empty;
+  }
+
+  async jumpToReversalPartner(partnerId, partnerDocNumber = '') {
+    const idStr = String(partnerId || '').trim();
+    const numStr = String(partnerDocNumber || '').trim();
+    if (!idStr && !numStr) return;
+
+    // Filter-Chips temporär auf "Alle" umstellen, ohne localStorage zu verändern
+    this.deepLinkDocTypesBypass = true;
+    this.updateDocTypeChipBarUi();
+
+    // Falls der Partnerbeleg (ST oder storniertes Original) im aktuellen Filtermodus ausgeblendet ist,
+    // kurz auf "all" (Inkl. Stornos) umschalten, damit er sichtbar wird.
+    if (this.filterMode !== 'all') {
+      this.filterMode = 'all';
+      this.updateFilterButtonsUi();
+      if (!this.loadedWithReversed) {
+        try {
+          await this.refresh();
+        } catch (err) {
+          this.onNotify('Partnerbeleg konnte nicht geladen werden: ' + (err.message || err));
+          return;
+        }
+      }
+    }
+
+    const findTarget = () => {
+      if (idStr) {
+        const byId = this.documents.find(d => String(d.id) === idStr);
+        if (byId) return byId;
+      }
+      if (numStr && window.FinParse?.getDocNumber) {
+        const up = numStr.toUpperCase();
+        return this.documents.find(d => window.FinParse.getDocNumber(d).toUpperCase() === up) || null;
+      }
+      return null;
+    };
+
+    this.applyFilters(true);
+    let targetDoc = findTarget();
+
+    // Falls Partnerbeleg in rawDocuments existiert, aber durch andere aktive Filter (z. B. Suche/Datum) verborgen ist
+    if (!targetDoc && idStr) {
+      const inRaw = this.rawDocuments.find(d => String(d.id) === idStr);
+      if (inRaw) {
+        this.filters.textQuery = '';
+        const searchEl = this.container?.querySelector('#f-doc-search');
+        if (searchEl) searchEl.value = '';
+        this.applyFilters(true);
+        targetDoc = findTarget();
+      }
+    }
+
+    // Falls Partnerbeleg außerhalb des geladenen Zeitfensters liegt: nachladen (per ID oder Belegnr.)
+    if (!targetDoc && idStr && this.hasMoreDocs) {
+      try {
+        await this.ensureAllDocumentsLoaded();
+        this.rebuildReversalIndex();
+        this.applyFilters(true);
+        targetDoc = findTarget();
+      } catch (err) {
+        console.warn('[Stash] Nachladen für Storno-Sprung fehlgeschlagen:', err);
+      }
+    }
+
+    if (!targetDoc) {
+      if (numStr) {
+        this.filters.textQuery = numStr;
+        const searchEl = this.container?.querySelector('#f-doc-search');
+        if (searchEl) searchEl.value = numStr;
+        this.applyFilters(true);
+        this.highlightFirstDocRow();
+        this.onNotify(`Suche nach Beleg ${numStr}…`);
+      } else {
+        this.onNotify('Partnerbeleg wurde im aktuellen Datenbestand nicht gefunden.');
+      }
+      return;
+    }
+
+    const targetId = String(targetDoc.id);
+    const targetIdx = this.documents.findIndex(d => String(d.id) === targetId);
+    if (targetIdx >= this.renderLimit) {
+      this.renderLimit = targetIdx + RENDER_CHUNK_SIZE;
+      this.renderRowsOnly();
+    }
+
+    const escId = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(targetId) : targetId.replace(/"/g, '\\"');
+    const row = this.container?.querySelector(`#doc-list .doc-row[data-doc-id="${escId}"]`);
+    if (row) {
+      row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      row.classList.remove('doc-deeplink-highlight');
+      void row.offsetWidth;
+      row.classList.add('doc-deeplink-highlight');
+      setTimeout(() => row.classList.remove('doc-deeplink-highlight'), 2400);
+      const isMobile = typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(max-width: 639px)').matches;
+      if (isMobile) {
+        this.expandedMobileDocs.add(targetId);
+        row.querySelector('.doc-mobile-detail')?.classList.remove('hidden');
+        row.querySelector('.doc-mobile-chevron')?.classList.add('is-open');
+        row.setAttribute('aria-expanded', 'true');
+      }
+    }
   }
 
   isClearingDoc(doc, includeReversed = false) {
@@ -1245,11 +1422,12 @@ export class JournalController {
     const verCols = this.hasVersionColumns ? ', document_key, document_version, document_idempotency_key, superseded_by_version, reversal_of_key' : '';
     const docNumCol = this.hasDocNumberColumn ? ', doc_number' : '';
     const docTypeCol = this.hasDocTypeColumn ? ', doc_type' : '';
+    const revMetaCols = this.hasReversalMetaColumns ? ', reversal_of_id, is_reversed, reversal_reason' : '';
     const buildQuery = () => {
       let q = this.sb
         .from('fin_documents')
         .select(`
-          id, created_at, doc_date, posting_date, total_amount, status, reversed_by_doc_id, source, raw_hash, ember_receipt_id${notesCol}${dmsCol}${verCols}${docNumCol}${docTypeCol},
+          id, created_at, doc_date, posting_date, total_amount, status, reversed_by_doc_id, source, raw_hash, ember_receipt_id${notesCol}${dmsCol}${verCols}${docNumCol}${docTypeCol}${revMetaCols},
           fin_merchants ( id, name, default_account_id ),
           fin_document_items ( id, line_no, account_id, amount, description${coCol}${eqCol}${clrCol} )
         `)
@@ -1296,6 +1474,10 @@ export class JournalController {
       }
       if (error && docTypeCol && /\bdoc_type\b/.test(error.message || '')) {
         this.hasDocTypeColumn = false;
+        return true;
+      }
+      if (error && revMetaCols && /(reversal_of_id|is_reversed|reversal_reason)/.test(error.message || '')) {
+        this.hasReversalMetaColumns = false;
         return true;
       }
       return false;
@@ -1366,6 +1548,7 @@ export class JournalController {
         return;
       }
       this.rawDocuments = data;
+      this.rebuildReversalIndex();
       this.clearingLinks = links || [];
       this.clearingIndex = window.FinClearing?.buildClearingIndex
         ? window.FinClearing.buildClearingIndex(this.rawDocuments, this.clearingLinks)
@@ -1444,6 +1627,7 @@ export class JournalController {
       const data = await this.fetchDocuments(true);
       if (token !== this.fetchToken) return;
       this.rawDocuments = data;
+      this.rebuildReversalIndex();
       this.globalUnassignedCount = null;
       const yearInput = this.container?.querySelector('#f-year');
       if (yearInput?.parentElement) {
@@ -2678,6 +2862,17 @@ export class JournalController {
           const num = String(copyBtn.dataset.copyDoc || '').trim();
           if (!num) return;
           this.copyDocNumber(num, copyBtn);
+        });
+      });
+      row.querySelectorAll('.reversal-jump-btn').forEach(revBtn => {
+        revBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          e.preventDefault();
+          const targetId = String(revBtn.dataset.partnerId || '').trim();
+          const targetDoc = String(revBtn.dataset.partnerDoc || '').trim();
+          this.jumpToReversalPartner(targetId, targetDoc).catch(err => {
+            this.onNotify('Sprung zum Partnerbeleg fehlgeschlagen: ' + (err.message || err));
+          });
         });
       });
       row.querySelectorAll('.rebook-doc-btn').forEach(btn => {
@@ -4235,11 +4430,18 @@ export class JournalController {
     const counterItems = (doc.fin_document_items || []).filter(i => i.id !== bankItem.id);
 
     const isReversed = this.isDocReversed(doc);
+    const revInfo = this.getReversalLinkInfo(doc);
+    const isStDoc = revInfo.role === 'st';
+    const isOrigReversed = revInfo.role === 'original';
     const isSelected = !isReversed && this.selectedDocIds.has(String(doc.id));
     const displayAmount = Number(bankItem.amount) || 0;
-    const amountColor = isReversed
-      ? 'text-zinc-500 line-through'
-      : displayAmount >= 0 ? 'text-emerald-400' : 'text-zinc-100';
+    const amountColor = isOrigReversed
+      ? 'text-zinc-500 line-through opacity-60'
+      : isStDoc
+        ? 'text-rose-300/90'
+        : isReversed
+          ? 'text-zinc-500 line-through opacity-60'
+          : displayAmount >= 0 ? 'text-emerald-400' : 'text-zinc-100';
 
     const isSalary = !!window.FinPrivacy?.isSalaryHidden() && !!window.FinPrivacy?.isSalaryDoc(doc);
     const mask = window.FinPrivacy?.MASK || '•••• €';
@@ -4332,7 +4534,25 @@ export class JournalController {
       : '';
     const revBadgeText = doc.superseded_by_version
       ? `Storniert durch v${doc.superseded_by_version}`
-      : (doc.reversal_of_key ? `Gegenbuchung${docVer ? ` zu v${docVer}` : ''}` : 'Storniert');
+      : (isStDoc
+        ? `Storno${docVer ? ` v${docVer}` : ''}`
+        : (doc.reversal_of_key ? `Gegenbuchung${docVer ? ` zu v${docVer}` : ''}` : 'Storniert'));
+    const revJumpLinkHtml = (() => {
+      if (isStDoc && (revInfo.partnerDocNumber || revInfo.partnerId)) {
+        const label = revInfo.partnerDocNumber ? `↳ zu ${revInfo.partnerDocNumber}` : '↳ zum Originalbeleg';
+        const tip = revInfo.partnerDocNumber ? `Zum Originalbeleg ${revInfo.partnerDocNumber} springen` : 'Zum Originalbeleg springen';
+        return `<button type="button" data-partner-id="${esc(revInfo.partnerId)}" data-partner-doc="${esc(revInfo.partnerDocNumber)}" class="reversal-jump-btn reversal-jump-link font-mono whitespace-nowrap shrink-0" title="${esc(tip)}">${esc(label)}</button>`;
+      }
+      if (isOrigReversed && (revInfo.partnerDocNumber || revInfo.partnerId)) {
+        const label = revInfo.partnerDocNumber ? `↳ Storno: ${revInfo.partnerDocNumber}` : '↳ zum Stornobeleg';
+        const tip = revInfo.partnerDocNumber ? `Zum Stornobeleg ${revInfo.partnerDocNumber} springen` : 'Zum Stornobeleg springen';
+        return `<button type="button" data-partner-id="${esc(revInfo.partnerId)}" data-partner-doc="${esc(revInfo.partnerDocNumber)}" class="reversal-jump-btn reversal-jump-link font-mono whitespace-nowrap shrink-0" title="${esc(tip)}">${esc(label)}</button>`;
+      }
+      return '';
+    })();
+    const revReasonHtml = revInfo.reversalReason
+      ? `<div class="text-rose-300/90 break-words"><span class="text-[10px] uppercase tracking-wide text-rose-400/80 mr-1">Storno-Grund:</span>${esc(revInfo.reversalReason)}</div>`
+      : '';
 
     // Clearing-Verknüpfung (1:1 / n:1 auf 1900)
     const docIdStr = String(doc.id);
@@ -4412,15 +4632,15 @@ export class JournalController {
     const compactOpenDot = isOpen1900
       ? `<span class="rounded-full shrink-0" style="width:6px;height:6px;background:#fb923c;display:inline-block" title="Offen 1900"></span>`
       : '';
-    const compactRevIndicator = isReversed
-      ? `<span class="text-[9px] uppercase bg-red-950 text-red-400 px-1 rounded shrink-0">Storno</span>`
-      : '';
+    const compactRevIndicator = isOrigReversed
+      ? `<span class="text-[9px] uppercase bg-red-950 text-red-400 px-1 rounded whitespace-nowrap shrink-0">Storniert</span>`
+      : (isStDoc ? `<span class="text-[9px] uppercase bg-rose-950 text-rose-300 px-1 rounded whitespace-nowrap shrink-0">Storno</span>` : '');
 
     const docNumBadgeDesktop = this.renderDocNumberBadge(doc, { compact: false });
     const docNumBadgeMobile = this.renderDocNumberBadge(doc, { compact: true });
 
     return `
-      <div data-doc-id="${esc(doc.id)}" data-split-row-id="${esc(doc.id)}" ${isReversed ? 'data-split-disabled="true" aria-disabled="true"' : 'role="button" tabindex="0"'} aria-expanded="${isMobileExpanded ? 'true' : 'false'}" class="doc-row journal-mobile-row py-2 sm:py-0 px-2 flex flex-col sm:flex-row sm:items-center gap-0 sm:gap-3 rounded-lg transition ${groupBorderClass} ${isReversed ? 'opacity-50' : 'hover:bg-zinc-800/40 cursor-pointer'} ${isSelected ? 'bg-zinc-800/60' : ''}">
+      <div data-doc-id="${esc(doc.id)}" data-split-row-id="${esc(doc.id)}" ${isReversed ? 'data-split-disabled="true" aria-disabled="true"' : 'role="button" tabindex="0"'} aria-expanded="${isMobileExpanded ? 'true' : 'false'}" class="doc-row journal-mobile-row py-2 sm:py-0 px-2 flex flex-col sm:flex-row sm:items-center gap-0 sm:gap-3 rounded-lg transition ${groupBorderClass} ${isOrigReversed ? 'opacity-60' : (isStDoc ? 'opacity-85' : (isReversed ? 'opacity-60' : 'hover:bg-zinc-800/40 cursor-pointer'))} ${isSelected ? 'bg-zinc-800/60' : ''}">
         <div class="flex items-center gap-2 sm:gap-3 w-full min-w-0 sm:h-full">
           <label data-select-col class="doc-select-wrap journal-check-col select-none flex items-center shrink-0 p-0.5 sm:p-0 ${isReversed ? 'cursor-not-allowed' : 'cursor-pointer'}" title="${isReversed ? 'Bereits storniert' : 'Beleg auswählen (Shift+Klick für Bereich)'}">
             <input type="checkbox" data-doc-id="${esc(doc.id)}" ${isReversed ? 'disabled' : ''} ${isSelected ? 'checked' : ''} class="doc-select rounded border-zinc-600 bg-zinc-950 text-emerald-500 focus:ring-0 ${isReversed ? 'opacity-30 cursor-not-allowed' : 'cursor-pointer'}">
@@ -4448,7 +4668,7 @@ export class JournalController {
           </div>
 
           <div class="journal-desktop-cols flex-1 min-w-0">
-            <div class="flex items-center min-w-0 overflow-hidden">${docNumBadgeDesktop}</div>
+            <div class="flex items-center gap-1 min-w-0 overflow-hidden">${docNumBadgeDesktop}</div>
             <span class="block text-xs font-mono text-zinc-400 whitespace-nowrap truncate" ${dateTitle}>${esc(displayDate)}</span>
             <span class="block text-xs text-zinc-400 whitespace-nowrap truncate min-w-0" title="${esc(this.getAccountName(bankItem.account_id))}">${esc(bankShort)}</span>
             <div class="min-w-0 overflow-hidden" title="${esc(creditor || 'Geschäftspartner unbekannt')}">
@@ -4456,7 +4676,7 @@ export class JournalController {
             </div>
             <div class="journal-desktop-purpose-cell">
               ${descPurpose ? `<span class="flex-1 min-w-0 truncate text-xs text-zinc-400" title="${esc(descTitle)}">${esc(descPurpose)}</span>` : '<span class="flex-1 min-w-0"></span>'}
-              ${(amznBtnDesktop || dbBtnDesktop || dmsBtnDesktop || noteBadgeDesktop || verBadge || clearingStatusBadge || clearingChipHtml || isReversed) ? `<div class="journal-desktop-badge-wrap">
+              ${(amznBtnDesktop || dbBtnDesktop || dmsBtnDesktop || noteBadgeDesktop || verBadge || clearingStatusBadge || clearingChipHtml || isReversed || revJumpLinkHtml) ? `<div class="journal-desktop-badge-wrap">
                 ${amznBtnDesktop}
                 ${dbBtnDesktop}
                 ${dmsBtnDesktop}
@@ -4464,7 +4684,7 @@ export class JournalController {
                 ${verBadge}
                 ${clearingStatusBadge}
                 ${clearingChipHtml}
-                ${isReversed ? `<span class="text-[10px] uppercase bg-red-950 text-red-400 px-1.5 py-0.5 rounded whitespace-nowrap shrink-0">${esc(revBadgeText)}</span><button type="button" data-doc-id="${esc(doc.id)}" class="rebook-doc-btn text-[10px] font-medium px-1.5 py-0.5 rounded border border-violet-500/40 bg-violet-500/15 hover:bg-violet-500/25 text-violet-200 whitespace-nowrap shrink-0 transition" title="Als neue aktive Buchung übernehmen">Als neue Buchung übernehmen</button>` : ''}
+                ${isOrigReversed ? `<span class="text-[10px] uppercase bg-red-950 text-red-400 px-1.5 py-0.5 rounded border border-red-900/50 whitespace-nowrap shrink-0">${esc(revBadgeText)}</span>${revJumpLinkHtml}<button type="button" data-doc-id="${esc(doc.id)}" class="rebook-doc-btn text-[10px] font-medium px-1.5 py-0.5 rounded border border-violet-500/40 bg-violet-500/15 hover:bg-violet-500/25 text-violet-200 whitespace-nowrap shrink-0 transition" title="Als neue aktive Buchung übernehmen">Als neue Buchung übernehmen</button>` : (isStDoc ? `${revJumpLinkHtml}` : (isReversed ? `<span class="text-[10px] uppercase bg-red-950 text-red-400 px-1.5 py-0.5 rounded border border-red-900/50 whitespace-nowrap shrink-0">${esc(revBadgeText)}</span><button type="button" data-doc-id="${esc(doc.id)}" class="rebook-doc-btn text-[10px] font-medium px-1.5 py-0.5 rounded border border-violet-500/40 bg-violet-500/15 hover:bg-violet-500/25 text-violet-200 whitespace-nowrap shrink-0 transition" title="Als neue aktive Buchung übernehmen">Als neue Buchung übernehmen</button>` : ''))}
               </div>` : ''}
             </div>
             <div class="journal-desktop-counter-cell">${categoryBadges}</div>
@@ -4475,6 +4695,7 @@ export class JournalController {
         <div class="doc-mobile-detail sm:hidden ${isMobileExpanded ? '' : 'hidden'} mt-2 ml-6 rounded-lg px-2.5 py-2 space-y-1.5 text-xs">
           <div class="font-semibold text-white break-words">${esc(creditor || 'Geschäftspartner unbekannt')}</div>
           ${descPurpose ? `<div class="text-zinc-300 break-words leading-snug">${esc(descPurpose)}</div>` : ''}
+          ${revReasonHtml}
           ${docNote ? `<div class="text-sky-300/90 break-words"><span class="text-[10px] uppercase tracking-wide text-sky-400/80 mr-1">Notiz:</span>${esc(docNote)}</div>` : ''}
           <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-zinc-400">
             <span class="font-mono"${dateTitle}>${esc(displayDate)}${createdTime ? ` · ${esc(createdTime)} Uhr` : ''}</span>
@@ -4482,7 +4703,8 @@ export class JournalController {
           </div>
           <div class="flex flex-wrap items-center gap-1.5 pt-0.5">
             ${verBadge}
-            ${isReversed ? `<span class="text-[10px] uppercase bg-red-950 text-red-400 px-1.5 py-0.5 rounded">${esc(revBadgeText)}</span>` : ''}
+            ${isOrigReversed ? `<span class="text-[10px] uppercase bg-red-950 text-red-400 px-1.5 py-0.5 rounded border border-red-900/50 whitespace-nowrap shrink-0">${esc(revBadgeText)}</span>` : (isStDoc ? `<span class="text-[10px] uppercase bg-rose-950 text-rose-300 px-1.5 py-0.5 rounded border border-rose-900/50 whitespace-nowrap shrink-0">${esc(revBadgeText)}</span>` : (isReversed ? `<span class="text-[10px] uppercase bg-red-950 text-red-400 px-1.5 py-0.5 rounded border border-red-900/50 whitespace-nowrap shrink-0">${esc(revBadgeText)}</span>` : ''))}
+            ${revJumpLinkHtml}
             ${dbBtnMobile}
             ${amznBtnMobile}
             ${dmsBtnMobile}

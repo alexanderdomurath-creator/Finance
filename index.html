@@ -409,6 +409,37 @@
     .doc-deeplink-highlight {
       animation: doc-deeplink-pulse 2.2s ease-out 1;
     }
+    .reversal-jump-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.125rem;
+      padding: 0.125rem 0.375rem;
+      font-size: 10px;
+      line-height: 1.25;
+      border-radius: 0.375rem;
+      border: 1px solid rgba(244, 63, 94, 0.35);
+      background-color: rgba(76, 5, 25, 0.35);
+      color: #fda4af;
+      white-space: nowrap;
+      flex-shrink: 0;
+      cursor: pointer;
+      transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+    }
+    .reversal-jump-link:hover {
+      background-color: rgba(136, 19, 55, 0.55);
+      border-color: rgba(251, 113, 133, 0.6);
+      color: #ffe4e6;
+    }
+    html[data-theme="light"] .reversal-jump-link {
+      background-color: #fff1f2;
+      border-color: #fecdd3;
+      color: #be123c;
+    }
+    html[data-theme="light"] .reversal-jump-link:hover {
+      background-color: #ffe4e6;
+      border-color: #fda4af;
+      color: #9f1239;
+    }
     .doc-search-wrap { position: relative; }
     .doc-search-kbd {
       position: absolute;
@@ -699,7 +730,7 @@
     }
   </style>
   <link rel="preconnect" href="https://odaxtofsxgzptrmwmpge.supabase.co" crossorigin>
-  <link rel="stylesheet" href="styles.css?v=20261227-004">
+  <link rel="stylesheet" href="styles.css?v=20261227-005">
 </head>
 <body class="bg-zinc-950 text-zinc-200 min-h-screen">
   <div class="sticky top-0 z-40">
@@ -817,24 +848,24 @@
   </nav>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
-  <script src="parse.js?v=20261227-004"></script>
-  <script src="report.js?v=20261227-004"></script>
-  <script src="paypal.js?v=20261227-004"></script>
-  <script src="amazon.js?v=20261227-004"></script>
-  <script src="myprotein.js?v=20261227-004"></script>
-  <script src="bahn.js?v=20261227-004"></script>
-  <script src="booking.js?v=20261227-004"></script>
-  <script src="detailProviders.js?v=20261227-004"></script>
-  <script src="rules.js?v=20261227-004"></script>
-  <script src="suggest.js?v=20261227-004"></script>
-  <script src="assets.js?v=20261227-004"></script>
-  <script src="carbon.js?v=20261227-004"></script>
-  <script src="timeline.js?v=20261227-004"></script>
-  <script src="timelineCarbon.js?v=20261227-004"></script>
-  <script src="payslip.js?v=20261227-004"></script>
-  <script src="invoices.js?v=20261227-004"></script>
-  <script src="clearing.js?v=20261227-004"></script>
-  <script type="module" src="app.js?v=20261227-004"></script>
+  <script src="parse.js?v=20261227-005"></script>
+  <script src="report.js?v=20261227-005"></script>
+  <script src="paypal.js?v=20261227-005"></script>
+  <script src="amazon.js?v=20261227-005"></script>
+  <script src="myprotein.js?v=20261227-005"></script>
+  <script src="bahn.js?v=20261227-005"></script>
+  <script src="booking.js?v=20261227-005"></script>
+  <script src="detailProviders.js?v=20261227-005"></script>
+  <script src="rules.js?v=20261227-005"></script>
+  <script src="suggest.js?v=20261227-005"></script>
+  <script src="assets.js?v=20261227-005"></script>
+  <script src="carbon.js?v=20261227-005"></script>
+  <script src="timeline.js?v=20261227-005"></script>
+  <script src="timelineCarbon.js?v=20261227-005"></script>
+  <script src="payslip.js?v=20261227-005"></script>
+  <script src="invoices.js?v=20261227-005"></script>
+  <script src="clearing.js?v=20261227-005"></script>
+  <script type="module" src="app.js?v=20261227-005"></script>
   
 <!-- Split- & Kategorisierungs-Modal -->
 <div id="doc-modal" class="fixed inset-0 z-50 hidden bg-black/80 backdrop-blur-sm flex stash-modal-backdrop justify-center">
@@ -883,6 +914,9 @@
 
     <!-- DB-Auftragssuche (nur Anzeige bei erkannter Auftragsnummer) -->
     <div id="modal-db-lookup" class="hidden mb-3"></div>
+
+    <!-- Storno-Verknüpfung & Grund (nur Anzeige bei ST- oder stornierten Belegen) -->
+    <div id="modal-reversal-info" class="hidden mb-3"></div>
 
     <!-- Ausgleichsgruppe / Gegenbeleg (nur Anzeige bei clearing_id / AUGBL) -->
     <div id="modal-counterpart-box" class="hidden mb-3"></div>
