@@ -21,9 +21,12 @@ export async function callWithRetry(fn, { timeoutMs = 15000, retries = 2, label 
     const started = performance.now();
     let timedOut = false;
     try {
-      const call = fn();
+      // WICHTIG: Supabase PostgrestBuilder ist ein *lazy thenable* (kein echtes Promise).
+      // Jeder direkte .then()-Aufruf auf dem Builder würde den HTTP-Request erneut ausführen!
+      // Deshalb einmalig in ein echtes Promise verpacken -> garantiert genau 1 Ausführung.
+      const call = Promise.resolve(fn());
       // Kam die Antwort erst nach dem Timeout, im Log vermerken (Anfrage war nur langsam, nicht verloren)
-      Promise.resolve(call).then(
+      call.then(
         (r) => { if (timedOut) diag.add(`${label} #${attempt + 1}: SPÄT fertig nach ${Math.round(performance.now() - started)} ms${r?.error ? ' (Fehler: ' + (r.error.code || r.error.message) + ')' : ''}`); },
         () => {}
       );
@@ -64,6 +67,7 @@ export class LedgerService {
     this.carbonTariffs = {};
     this._reclassifyingIds = new Set();
     this._recentlyReclassified = new Map();
+    this._postingInvoiceKeys = new Set();
   }
 
   clearMerchantCache() {
@@ -1179,6 +1183,20 @@ export class LedgerService {
       throw new Error(`Konto ${glAccountId} ist ein Sammelkonto und darf nicht direkt bebucht werden.`);
     }
 
+    const inFlightKey = [
+      String(vendorName || '').trim().toLowerCase(),
+      String(invoiceNumber || '').trim().toLowerCase(),
+      String(invoiceDate || ''),
+      amt.toFixed(2),
+      String(glAccountId)
+    ].join('|');
+    if (!this._postingInvoiceKeys) this._postingInvoiceKeys = new Set();
+    if (this._postingInvoiceKeys.has(inFlightKey)) {
+      throw new Error('Diese Eingangsrechnung wird gerade bereits gebucht.');
+    }
+    this._postingInvoiceKeys.add(inFlightKey);
+    try {
+
     const merchant = vendorName ? await this.upsertMerchant(vendorName, onRetry) : null;
     const descBase = [vendorName, invoiceNumber ? `Rechnung ${invoiceNumber}` : null].filter(Boolean).join(' · ') || 'Eingangsrechnung';
     const items = [
@@ -1245,11 +1263,14 @@ export class LedgerService {
 
     const { data: invRow, error: invErr } = await callWithRetry(
       () => this.sb.from('fin_invoices').insert(invPayload).select().single(),
-      { timeoutMs: 15000, retries: 1, label: 'Offenen Rechnungsbeleg speichern', onRetry }
+      { timeoutMs: 15000, retries: 0, label: 'Offenen Rechnungsbeleg speichern', onRetry }
     );
     if (invErr) throw invErr;
 
     return { docId, invoice: invRow };
+    } finally {
+      this._postingInvoiceKeys.delete(inFlightKey);
+    }
   }
 
   /**

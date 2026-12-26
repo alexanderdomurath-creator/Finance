@@ -1,9 +1,9 @@
 // invoiceView.js – Eingangsrechnungen erfassen (Foto/PDF + Gemini Vision), prüfen, buchen & ausgleichen.
-import { callWithRetry } from './ledger.js?v=20261224-002';
-import { getAiConfig } from './aiSuggest.js?v=20261224-002';
-import { confirmDialog } from './confirmDialog.js?v=20261224-002';
-import { makePicker, closePicker } from './picker.js?v=20261224-002';
-import { triggerCaptureInput, openCaptureSourceDialog, validateCaptureFile } from './capture.js?v=20261224-002';
+import { callWithRetry } from './ledger.js?v=20261226-001';
+import { getAiConfig } from './aiSuggest.js?v=20261226-001';
+import { confirmDialog } from './confirmDialog.js?v=20261226-001';
+import { makePicker, closePicker } from './picker.js?v=20261226-001';
+import { triggerCaptureInput, openCaptureSourceDialog, validateCaptureFile } from './capture.js?v=20261226-001';
 import {
   uploadDmsFile,
   openDmsPreviewModal,
@@ -11,7 +11,7 @@ import {
   computeFileHash,
   lookupDmsRefInStorage,
   getDmsBucket
-} from './dms.js?v=20261224-002';
+} from './dms.js?v=20261226-001';
 
 const PDFJS_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
 const PDFJS_WORKER_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
@@ -143,6 +143,7 @@ export function createInvoiceView(ctx) {
   let clearingModalInvoice = null;
   let attachTargetInvoiceId = null;
   let bookingInFlight = false;
+  let clearingInFlight = false;
   let newIoOpen = false;
   let newIoDraft = { code: '', name: '', parentCcId: '', periodYear: '', periodMonth: '' };
   let newIoSaving = false;
@@ -190,8 +191,7 @@ export function createInvoiceView(ctx) {
       a.is_active !== false &&
       /^[14]\d{3}$/.test(String(a.id)) &&
       String(a.id) !== '4990' &&
-      !sumIds.has(String(a.id)) &&
-      !window.FinInvoices.FALLBACK_SUMMARY_ACCOUNTS.has(String(a.id))
+      !sumIds.has(String(a.id))
     );
   }
 
@@ -205,7 +205,7 @@ export function createInvoiceView(ctx) {
     return [{ value: '', label: 'Sachkonto wählen…' }].concat(
       active.map((a) => {
         const id = String(a.id);
-        const isSummary = sumIds.has(id) || window.FinInvoices.FALLBACK_SUMMARY_ACCOUNTS.has(id);
+        const isSummary = sumIds.has(id);
         const parent = a.parent_id ? byId.get(String(a.parent_id)) : null;
         const groupLabel = parent
           ? `${parent.id} · ${parent.name}`
@@ -919,7 +919,8 @@ export function createInvoiceView(ctx) {
     }
 
     if ($('inv-book-btn')) {
-      $('inv-book-btn').onclick = async () => {
+      $('inv-book-btn').onclick = async (e) => {
+        if (e && typeof e.preventDefault === 'function') e.preventDefault();
         if (bookingInFlight) return;
         const btn = $('inv-book-btn');
         const vendorName = $('inv-f-vendor').value.trim();
@@ -931,32 +932,33 @@ export function createInvoiceView(ctx) {
         if (!(totalAmount > 0)) return toast('Bitte einen gültigen Gesamtbetrag > 0 angeben.');
         if (!invoiceDate) return toast('Bitte ein Rechnungsdatum angeben.');
 
-        const invNumber = $('inv-f-number').value.trim() || null;
-        const draftHash = String(reviewDraft?.fileHash || '').trim().toLowerCase();
-        const dup = invoices.find((i) => {
-          if (i.clearing_status === 'reversed') return false;
-          const existingHash = String(i.dms_ref?.fileHash || i.file_hash || '').trim().toLowerCase();
-          if (draftHash && existingHash && draftHash === existingHash) return true;
-          return Math.abs(Number(i.total_amount) - totalAmount) <= 0.01 &&
-            (
-              (invNumber && i.invoice_number && String(i.invoice_number).trim().toLowerCase() === invNumber.toLowerCase()) ||
-              (String(i.vendor_name || '').trim().toLowerCase() === vendorName.toLowerCase() && i.invoice_date === invoiceDate)
-            );
-        });
-        if (dup) {
-          const proceed = await confirmDialog({
-            title: 'Mögliche doppelte Rechnung',
-            message: `Eine Rechnung von „${dup.vendor_name}“${dup.invoice_number ? ` (#${dup.invoice_number})` : ''} über ${eur(dup.total_amount)} wurde bereits gebucht${draftHash && dup.dms_ref?.fileHash === draftHash ? ' (identische Belegdatei erkannt)' : ''}. Trotzdem erneut buchen?`,
-            confirmLabel: 'Trotzdem buchen',
-            danger: true
-          });
-          if (!proceed) return;
-        }
-
         bookingInFlight = true;
         btn.disabled = true;
-        btn.textContent = 'Buche…';
+        btn.textContent = 'Prüfe…';
         try {
+          const invNumber = $('inv-f-number').value.trim() || null;
+          const draftHash = String(reviewDraft?.fileHash || '').trim().toLowerCase();
+          const dup = invoices.find((i) => {
+            if (i.clearing_status === 'reversed') return false;
+            const existingHash = String(i.dms_ref?.fileHash || i.file_hash || '').trim().toLowerCase();
+            if (draftHash && existingHash && draftHash === existingHash) return true;
+            return Math.abs(Number(i.total_amount) - totalAmount) <= 0.01 &&
+              (
+                (invNumber && i.invoice_number && String(i.invoice_number).trim().toLowerCase() === invNumber.toLowerCase()) ||
+                (String(i.vendor_name || '').trim().toLowerCase() === vendorName.toLowerCase() && i.invoice_date === invoiceDate)
+              );
+          });
+          if (dup) {
+            const proceed = await confirmDialog({
+              title: 'Mögliche doppelte Rechnung',
+              message: `Eine Rechnung von „${dup.vendor_name}“${dup.invoice_number ? ` (#${dup.invoice_number})` : ''} über ${eur(dup.total_amount)} wurde bereits gebucht${draftHash && dup.dms_ref?.fileHash === draftHash ? ' (identische Belegdatei erkannt)' : ''}. Trotzdem erneut buchen?`,
+              confirmLabel: 'Trotzdem buchen',
+              danger: true
+            });
+            if (!proceed) return;
+          }
+
+          btn.textContent = 'Buche…';
           let dmsRef = null;
           if (reviewDraft?.file) {
             try {
@@ -1214,7 +1216,9 @@ export function createInvoiceView(ctx) {
     if ($('inv-clr-close')) $('inv-clr-close').onclick = () => { closePicker(); clearingModalInvoice = null; render(); };
     if ($('inv-clr-cancel')) $('inv-clr-cancel').onclick = () => { closePicker(); clearingModalInvoice = null; render(); };
     if ($('inv-clr-submit') && clearingModalInvoice) {
-      $('inv-clr-submit').onclick = async () => {
+      $('inv-clr-submit').onclick = async (e) => {
+        if (e && typeof e.preventDefault === 'function') e.preventDefault();
+        if (clearingInFlight) return;
         const btn = $('inv-clr-submit');
         const bankAccountId = $('inv-clr-acc').value;
         const clearingDate = $('inv-clr-date').value;
@@ -1224,6 +1228,7 @@ export function createInvoiceView(ctx) {
         if (!clearingDate) return toast('Bitte ein Zahlungsdatum angeben.');
         if (!(amount > 0)) return toast('Bitte einen Betrag > 0 eingeben.');
 
+        clearingInFlight = true;
         btn.disabled = true;
         btn.textContent = 'Buche…';
         try {
@@ -1240,8 +1245,12 @@ export function createInvoiceView(ctx) {
           render();
         } catch (e) {
           toast(`Fehler beim Ausgleichen: ${e.message || e}`);
-          btn.disabled = false;
-          btn.textContent = 'Zahlung buchen & ausgleichen';
+        } finally {
+          clearingInFlight = false;
+          if ($('inv-clr-submit')) {
+            $('inv-clr-submit').disabled = false;
+            $('inv-clr-submit').textContent = 'Zahlung buchen & ausgleichen';
+          }
         }
       };
     }

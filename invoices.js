@@ -5,11 +5,11 @@
 
   const r2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 
-  // Bekannte Sammelkonten (Fallback, falls keine vollständige Kontenliste übergeben wird)
+  // Bekannte Sammelkonten (nur Fallback, falls keine vollständige Kontenliste übergeben wird)
   const FALLBACK_SUMMARY_ACCOUNTS = new Set([
-    '1000', '1100', '1200', '1300', '1400', '1500',
+    '1000', '1100', '1300', '1400',
     '2000', '2100',
-    '4100', '4200', '4300', '4400', '4500', '4600', '4700', '4800'
+    '4300', '4400', '4500', '4600', '4700'
   ]);
 
   /**
@@ -50,17 +50,34 @@
   };
 
   /**
-   * Liefert alle Sammelkonten-IDs (Konten, auf die mindestens ein anderes Konto per parent_id zeigt).
+   * Liefert alle Sammelkonten-IDs (Konten, die explizit als Parent/Summary markiert sind
+   * oder auf die mindestens ein anderes Konto per parent_id zeigt).
+   * Nur wenn keine Kontenliste mit Struktur vorliegt, greift FALLBACK_SUMMARY_ACCOUNTS.
    */
   function getSummaryAccountIds(accounts = []) {
+    const list = Array.isArray(accounts) ? accounts : [];
     const sumIds = new Set();
-    for (const a of accounts || []) {
-      if (a && a.parent_id) sumIds.add(String(a.parent_id));
+    for (const a of list) {
+      if (!a) continue;
+      if (a.parent_id) sumIds.add(String(a.parent_id));
+      if (a.is_summary === true || a.allow_direct_posting === false) {
+        if (a.id != null) sumIds.add(String(a.id));
+      }
     }
-    if (sumIds.size === 0) {
+    if (list.length === 0) {
       return new Set(FALLBACK_SUMMARY_ACCOUNTS);
     }
     return sumIds;
+  }
+
+  /**
+   * Prüft, ob ein Konto ein Sammelkonto ist (explizit markiert oder hat Unterkonten).
+   */
+  function isSummaryAccount(accountId, accounts = [], precomputedSumIds = null) {
+    const id = String(accountId || '').trim();
+    if (!id) return false;
+    const sumIds = precomputedSumIds || getSummaryAccountIds(accounts);
+    return sumIds.has(id);
   }
 
   /**
@@ -70,8 +87,7 @@
     const id = String(accountId || '').trim();
     if (!/^[14]\d{3}$/.test(id)) return false;
     if (id === '4990') return false;
-    const sumIds = getSummaryAccountIds(accounts);
-    if (sumIds.has(id) || FALLBACK_SUMMARY_ACCOUNTS.has(id)) return false;
+    if (isSummaryAccount(id, accounts)) return false;
     if (Array.isArray(accounts) && accounts.length > 0) {
       const acc = accounts.find((a) => String(a.id) === id);
       if (!acc || acc.is_active === false) return false;
@@ -302,7 +318,7 @@
   function buildInvoiceExtractionPrompt({ accounts = [], costObjects = [], pageInfo = null } = {}) {
     const sumIds = getSummaryAccountIds(accounts);
     const glList = (accounts || [])
-      .filter((a) => a && a.is_active !== false && /^[14]\d{3}$/.test(String(a.id)) && String(a.id) !== '4990' && !sumIds.has(String(a.id)) && !FALLBACK_SUMMARY_ACCOUNTS.has(String(a.id)))
+      .filter((a) => a && a.is_active !== false && /^[14]\d{3}$/.test(String(a.id)) && String(a.id) !== '4990' && !isSummaryAccount(a.id, accounts, sumIds))
       .map((a) => `${a.id} (${a.name})`)
       .slice(0, 60);
     const ccList = (costObjects || [])
@@ -686,6 +702,7 @@
     INVOICE_GEMINI_SCHEMA,
     FALLBACK_SUMMARY_ACCOUNTS,
     getSummaryAccountIds,
+    isSummaryAccount,
     isBookableInvoiceGlAccount,
     resolvePayableAccountId,
     normalizeNumber,

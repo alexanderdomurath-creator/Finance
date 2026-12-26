@@ -293,6 +293,60 @@ assert.strictEqual(mInflow.tier, 'none');
   assert.strictEqual(validIo.code, '10006');
   assert.strictEqual(validIo.parentCostCenter.id, 'co-4');
 
+  // 6. Bug-1-Regression: 4100, 4200, 4800 ohne Unterkonten sind direkt bebuchbar; echte Sammelkonten (4300) bleiben gesperrt
+  const STASH_EXPENSE_ACCOUNTS = [
+    { id: '1000', name: 'Bank & Kasse', account_class: 'asset', parent_id: null, is_active: true },
+    { id: '1010', name: 'DKB Giro', account_class: 'asset', parent_id: '1000', is_active: true },
+    { id: '2100', name: 'Verbindlichkeiten', account_class: 'liability', parent_id: null, is_active: true },
+    { id: '2120', name: 'Sonstige Verbindlichkeiten', account_class: 'liability', parent_id: '2100', is_active: true },
+    { id: '4100', name: 'Lebensmittel', account_class: 'expense', parent_id: null, is_active: true },
+    { id: '4200', name: 'Drogerie & Haushalt', account_class: 'expense', parent_id: null, is_active: true },
+    { id: '4300', name: 'Wohnen', account_class: 'expense', parent_id: null, is_active: true },
+    { id: '4310', name: 'Miete', account_class: 'expense', parent_id: '4300', is_active: true },
+    { id: '4320', name: 'Strom/Gas', account_class: 'expense', parent_id: '4300', is_active: true },
+    { id: '4800', name: 'Abschreibungen', account_class: 'expense', parent_id: null, is_active: true },
+    { id: '4900', name: 'Inventurdifferenzen & Verderb', account_class: 'expense', parent_id: null, is_active: true },
+    { id: '4990', name: 'Klärungskonto', account_class: 'expense', parent_id: null, is_active: true }
+  ];
+  assert.strictEqual(FinInvoices.isSummaryAccount('4100', STASH_EXPENSE_ACCOUNTS), false);
+  assert.strictEqual(FinInvoices.isSummaryAccount('4200', STASH_EXPENSE_ACCOUNTS), false);
+  assert.strictEqual(FinInvoices.isSummaryAccount('4800', STASH_EXPENSE_ACCOUNTS), false);
+  assert.strictEqual(FinInvoices.isSummaryAccount('4900', STASH_EXPENSE_ACCOUNTS), false);
+  assert.strictEqual(FinInvoices.isSummaryAccount('4300', STASH_EXPENSE_ACCOUNTS), true);
+  assert.strictEqual(FinInvoices.isSummaryAccount('1000', STASH_EXPENSE_ACCOUNTS), true);
+  assert.strictEqual(FinInvoices.isBookableInvoiceGlAccount('4100', STASH_EXPENSE_ACCOUNTS), true);
+  assert.strictEqual(FinInvoices.isBookableInvoiceGlAccount('4200', STASH_EXPENSE_ACCOUNTS), true);
+  assert.strictEqual(FinInvoices.isBookableInvoiceGlAccount('4800', STASH_EXPENSE_ACCOUNTS), true);
+  assert.strictEqual(FinInvoices.isBookableInvoiceGlAccount('4900', STASH_EXPENSE_ACCOUNTS), true);
+  assert.strictEqual(FinInvoices.isBookableInvoiceGlAccount('4300', STASH_EXPENSE_ACCOUNTS), false);
+  assert.strictEqual(FinInvoices.isBookableInvoiceGlAccount('4310', STASH_EXPENSE_ACCOUNTS), true);
+  assert.strictEqual(FinInvoices.isBookableInvoiceGlAccount('4990', STASH_EXPENSE_ACCOUNTS), false);
+  assert.strictEqual(FinInvoices.FALLBACK_SUMMARY_ACCOUNTS.has('4100'), false);
+  assert.strictEqual(FinInvoices.FALLBACK_SUMMARY_ACCOUNTS.has('4200'), false);
+  assert.strictEqual(FinInvoices.FALLBACK_SUMMARY_ACCOUNTS.has('4800'), false);
+
+  // 7. Bug-2-Regression: Gleichzeitige postInvoiceDocument-Aufrufe für denselben Beleg erzeugen nur 1 Eintrag
+  const beforeDocs = demo.getTable('fin_documents').length;
+  const beforeInvs = demo.getTable('fin_invoices').length;
+  const dupCallPayload = {
+    vendorName: 'DM Drogerie',
+    invoiceNumber: 'DM-2026-001',
+    invoiceDate: '2026-12-26',
+    totalAmount: 24.90,
+    glAccountId: '4200',
+    payableAccountId: '2120'
+  };
+  const results = await Promise.allSettled([
+    ledger.postInvoiceDocument(dupCallPayload),
+    ledger.postInvoiceDocument(dupCallPayload)
+  ]);
+  const okCount = results.filter((r) => r.status === 'fulfilled').length;
+  const errCount = results.filter((r) => r.status === 'rejected').length;
+  assert.strictEqual(okCount, 1, 'Genau ein gleichzeitiger Buchungsaufruf darf erfolgreich sein');
+  assert.strictEqual(errCount, 1, 'Der zweite gleichzeitige Aufruf muss abgelehnt werden');
+  assert.strictEqual(demo.getTable('fin_documents').length, beforeDocs + 1);
+  assert.strictEqual(demo.getTable('fin_invoices').length, beforeInvs + 1);
+
   console.log('invoices.test.js OK');
 })().catch((e) => {
   console.error(e);
