@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { BANK_PROFILES, detectBankProfileFromText } from '../importer.js';
+import { BANK_PROFILES, detectBankProfileFromText, normalizeHashText, buildImportBaseKey, computeImportHashes } from '../importer.js';
 
 // 1. Auto-Erkennung deutscher und englischer PayPal-CSVs
 const deHeader = '"Datum","Uhrzeit","Zeitzone","Name","Typ","Status","Währung","Brutto","Gebühr","Netto","Transaktionscode","Zugehöriger Transaktionscode","Auswirkung auf Guthaben"';
@@ -75,5 +75,50 @@ assert.equal(pp.mapRow({ Datum: '24.03.2026', Status: 'Abgeschlossen', 'Währung
 assert.equal(pp.mapRow({ Datum: '24.03.2026', Status: 'Abgeschlossen', 'Währung': 'USD', Netto: '-10.00' }), null);
 assert.equal(pp.mapRow({ Datum: '24.03.2026', Status: 'Ausstehend', 'Währung': 'EUR', Netto: '-10,00' }), null);
 assert.equal(pp.mapRow({ Datum: '24.03.2026', Status: 'Abgeschlossen', Typ: 'Autorisierung', 'Währung': 'EUR', Netto: '-10,00' }), null);
+
+// 6. Normalisierung & baseKey für DKB-Umsätze
+assert.equal(normalizeHashText('  Bäckerei   Müller  \t GmbH '), 'bäckerei müller gmbh');
+const dkbRowA = { docDate: '2026-12-10', postingDate: '2026-12-10', amount: -4.5, counterparty: '  Bäckerei   Schmidt ', purpose: 'Brötchen  ' };
+const dkbRowB = { docDate: '2026-12-10', postingDate: '2026-12-10', amount: -4.5, counterparty: 'bäckerei schmidt', purpose: 'brötchen' };
+assert.equal(buildImportBaseKey(dkbRowA, '1010'), '1010|2026-12-10|-450|bäckerei schmidt|brötchen');
+assert.equal(buildImportBaseKey(dkbRowA, '1010'), buildImportBaseKey(dkbRowB, '1010'));
+
+// 7. Occurrence-Counter: Zwei identische legitime Buchungen am selben Tag erhalten occ:1 und occ:2
+const dupBatch1 = await computeImportHashes([dkbRowA, dkbRowB], '1010');
+assert.equal(dupBatch1[0].occurrence, 1);
+assert.equal(dupBatch1[1].occurrence, 2);
+assert.notEqual(dupBatch1[0].importHash, dupBatch1[1].importHash);
+assert.equal(dupBatch1[0].importHash, dupBatch1[0].rawHash);
+
+// 8. Überlappender Zeitraum: CSV 2 mit zusätzlichem anderen Tag & umgekehrter Reihenfolge erzeugt identische Hashes
+const otherDay = { docDate: '2026-12-11', postingDate: '2026-12-11', amount: -12.0, counterparty: 'REWE', purpose: 'Einkauf' };
+const dupBatch2 = await computeImportHashes([otherDay, dkbRowB, dkbRowA], '1010');
+const b1Hashes = new Set(dupBatch1.map(x => x.importHash));
+assert.equal(dupBatch2.filter(x => b1Hashes.has(x.importHash)).length, 2); // beide Bäckerei-Buchungen erkannt
+assert.equal(dupBatch2.filter(x => !b1Hashes.has(x.importHash)).length, 1); // nur REWE neu
+
+// 9. Deterministische Sortierung mit optionalem refHint (Kundenreferenz / Mandatsreferenz)
+const ref1 = { docDate: '2026-12-10', postingDate: '2026-12-10', amount: -4.5, counterparty: 'Bäckerei', purpose: 'Kaffee', refHint: 'ref-a' };
+const ref2 = { docDate: '2026-12-10', postingDate: '2026-12-10', amount: -4.5, counterparty: 'Bäckerei', purpose: 'Kaffee', refHint: 'ref-b' };
+const orderFwd = await computeImportHashes([ref1, ref2], '1010');
+const orderRev = await computeImportHashes([ref2, ref1], '1010');
+assert.equal(orderFwd[0].importHash, orderRev[1].importHash); // ref-a immer occ:1
+assert.equal(orderFwd[1].importHash, orderRev[0].importHash); // ref-b immer occ:2
+
+// 10. PayPal-Hash nutzt Transaktionscode mit Quelle 'paypal', ohne Code greift Occurrence-Counter als Fallback
+const ppWithCode = await computeImportHashes([
+  { docDate: '2026-12-10', postingDate: '2026-12-10', amount: -15.0, counterparty: 'Shop', purpose: 'Order', ref: 'pp:TXN123' },
+  { docDate: '2026-12-10', postingDate: '2026-12-10', amount: -15.0, counterparty: 'Shop', purpose: 'Order', ref: 'pp:TXN123' }
+], '1120');
+assert.equal(ppWithCode[0].baseKey, 'paypal|txn123');
+assert.equal(ppWithCode[0].importHash, ppWithCode[1].importHash); // gleicher Transaktionscode = Duplikat
+
+const ppNoCode = await computeImportHashes([
+  { docDate: '2026-12-10', postingDate: '2026-12-10', amount: -5.0, counterparty: 'Kiosk', purpose: 'Snack', ref: null },
+  { docDate: '2026-12-10', postingDate: '2026-12-10', amount: -5.0, counterparty: 'Kiosk', purpose: 'Snack', ref: null }
+], '1120');
+assert.equal(ppNoCode[0].occurrence, 1);
+assert.equal(ppNoCode[1].occurrence, 2);
+assert.notEqual(ppNoCode[0].importHash, ppNoCode[1].importHash);
 
 console.log('importer.test.js OK');

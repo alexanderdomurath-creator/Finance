@@ -1,5 +1,5 @@
 // importView.js – CSV-Import-Tab, SAP-PDF-Gehaltsimport & Live-Verbuchungsmonitor für Stash
-import { createPayslipView } from './payslipView.js?v=20261226-001';
+import { createPayslipView } from './payslipView.js?v=20261226-002';
 
 export function createImportView(ctx) {
   const { sb, $, esc, eur, CARD, INPUT, BTN, toast, fetchAll, getPaymentAccounts, refreshOpenBadge, importer, ledger, diag, BANK_PROFILES, onImportDoneTx, openDocumentInJournal } = ctx;
@@ -821,6 +821,8 @@ function outcomeBadgeHtml(item) {
       return `<span class="px-2 py-0.5 rounded text-[11px] bg-amber-500/15 text-amber-300 border border-amber-500/30 shrink-0">● Klärung 4990</span>`;
     case 'duplicate':
       return `<span class="px-2 py-0.5 rounded text-[11px] bg-zinc-800 text-zinc-400 border border-zinc-700 shrink-0">↺ Duplikat</span>`;
+    case 'error':
+      return `<span class="px-2 py-0.5 rounded text-[11px] bg-red-500/15 text-red-300 border border-red-500/30 shrink-0">✕ Fehler</span>`;
     default:
       return `<span class="px-2 py-0.5 rounded text-[11px] bg-zinc-800 text-zinc-300 shrink-0">Gebucht</span>`;
   }
@@ -943,9 +945,9 @@ async function runImport() {
           <div class="text-[11px] text-zinc-500">bereits im Hauptbuch</div>
         </div>
         <div class="bg-zinc-950 border border-zinc-800 rounded-lg p-3">
-          <div class="text-[11px] uppercase tracking-wider text-zinc-500">Ignoriert</div>
-          <div class="text-lg font-mono font-semibold text-zinc-400 mt-0.5">${p.preview.ignoredZero + p.preview.skippedInvalid}</div>
-          <div class="text-[11px] text-zinc-500">${p.preview.ignoredZero}× 0,00 € · ${p.preview.skippedInvalid} vorgem.</div>
+          <div class="text-[11px] uppercase tracking-wider text-zinc-500">Ignoriert / Fehler</div>
+          <div id="cnt-err" class="text-lg font-mono font-semibold text-zinc-400 mt-0.5">${p.preview.ignoredZero + p.preview.skippedInvalid}</div>
+          <div id="cnt-err-sub" class="text-[11px] text-zinc-500">${p.preview.ignoredZero}× 0,00 € · ${p.preview.skippedInvalid} vorgem./ung.</div>
         </div>
       </div>
 
@@ -1081,6 +1083,15 @@ async function runImport() {
             ? `von ${ev.stats.openEmberCandidates} offenen Bons · ${ev.stats.clearedEmberCoOpen} Kontierung offen`
             : `von ${ev.stats.openEmberCandidates} offenen Bons`;
           if ($('cnt-dup')) $('cnt-dup').textContent = String(ev.stats.skippedDuplicates);
+          if ($('cnt-err')) {
+            const ignoredSum = (ev.stats.ignoredZero || 0) + (ev.stats.skippedInvalid || 0) + (ev.stats.errors || 0);
+            $('cnt-err').textContent = String(ignoredSum);
+            if ((ev.stats.errors || 0) > 0) $('cnt-err').className = 'text-lg font-mono font-semibold text-red-400 mt-0.5';
+          }
+          if ($('cnt-err-sub')) {
+            const errPart = (ev.stats.errors || 0) > 0 ? ` · ${ev.stats.errors} Fehler` : '';
+            $('cnt-err-sub').textContent = `${ev.stats.ignoredZero || 0}× 0,00 € · ${ev.stats.skippedInvalid || 0} vorgem./ung.${errPart}`;
+          }
         }
 
         if (ev.total > 0 && typeof ev.done === 'number') {
@@ -1135,9 +1146,12 @@ async function runImport() {
       $('step-book-text').textContent = stats.aborted ? '3. Pausiert' : '3. Verbucht';
     }
     if ($('prog-current')) {
+      const neuTotal = (stats.booked || 0) + (stats.clearedEmber || 0) + (stats.clearedInvoices || 0);
+      const errText = (stats.errors || 0) > 0 ? ` · <span class="text-red-400">${stats.errors} Fehler</span>` : '';
+      const invText = (stats.skippedInvalid || 0) > 0 ? ` · ${stats.skippedInvalid} vorgemerkt/ungültig` : '';
       $('prog-current').innerHTML = stats.aborted
-        ? `<span class="text-amber-300 font-medium">⏸ Vorgang angehalten – bereits gebuchte Belege sind gespeichert. Ein erneuter Import setzt nahtlos beim Rest fort.</span>`
-        : `<span class="text-emerald-400 font-medium">✓ Verbuchung vollständig abgeschlossen.</span>`;
+        ? `<span class="text-amber-300 font-medium">⏸ Vorgang angehalten – ${neuTotal} neu importiert, ${stats.skippedDuplicates} Duplikate übersprungen${invText}${errText}.</span>`
+        : `<span class="text-emerald-400 font-medium">✓ Verbuchung abgeschlossen: ${neuTotal} neu importiert · ${stats.skippedDuplicates} Duplikate übersprungen${invText}${errText}.</span>`;
     }
 
     if (!stats.aborted) pendingImport = null;

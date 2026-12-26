@@ -219,11 +219,13 @@ export class LedgerService {
     counterparty,
     purpose,
     rawHash,
+    importHash = null,
     targetAccountId = '4990',
     onRetry = null
   }) {
     if (amount === 0) return null;
 
+    const effectiveImportHash = importHash || rawHash || null;
     const merchant = await this.upsertMerchant(counterparty, onRetry);
     const ruleMatch = this.manualRules.length && globalThis.FinRules
       ? globalThis.FinRules.suggest(`${counterparty} ${purpose}`, this.manualRules)
@@ -262,6 +264,32 @@ export class LedgerService {
       if (error.code === '23505') return { skipped: true, targetAccountId: resolvedTarget };
       throw error;
     }
+
+    // Deterministischen import_hash auf fin_documents persistieren (DB-seitiger Partial Unique Index)
+    // Falls die Migration noch nicht ausgeführt wurde, still ignorieren (raw_hash schützt weiterhin).
+    if (data && effectiveImportHash && typeof this.sb?.from === 'function') {
+      try {
+        const { error: ihErr } = await callWithRetry(
+          () => this.sb.from('fin_documents').update({ import_hash: effectiveImportHash }).eq('id', data),
+          { timeoutMs: 10000, retries: 1, label: 'Import-Hash setzen', onRetry }
+        );
+        if (ihErr) {
+          if (ihErr.code === '23505') {
+            // Race-Condition: Beleg existiert bereits unter diesem import_hash -> neuen Beleg sauber stornieren
+            try { await this.reverseDocument(data); } catch {}
+            return { skipped: true, targetAccountId: resolvedTarget };
+          }
+          if (!/import_hash/i.test(ihErr.message || '')) {
+            diag.add('import_hash konnte nicht gesetzt werden: ' + (ihErr.message || ihErr));
+          }
+        }
+      } catch (e) {
+        if (!/import_hash/i.test(e?.message || '')) {
+          diag.add('import_hash-Update übersprungen: ' + (e?.message || e));
+        }
+      }
+    }
+
     // Standard-Kontierungsobjekt des Händlers (nur auf echte Zielkonten, nicht auf das Klärungskonto oder bei manueller CO-Pflicht)
     const coId = ruleMatch?.manual_cost_object ? null : merchant?.default_cost_object_id;
     if (coId && resolvedTarget !== '4990' && !this.closedCostObjects.has(coId)) {

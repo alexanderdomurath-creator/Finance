@@ -1,5 +1,5 @@
 // importer.js – CSV-Parser & Hauptbuch-Belegbuchung
-import { callWithRetry } from './ledger.js?v=20261226-001';
+import { callWithRetry } from './ledger.js?v=20261226-002';
 
 export const BANK_PROFILES = {
   dkb_giro: {
@@ -14,6 +14,9 @@ export const BANK_PROFILES = {
       const cp = amount < 0
         ? (row['Zahlungsempfänger*in'] || row['Auftraggeber / Begünstigter'] || '')
         : (row['Zahlungspflichtige*r'] || row['Zahlungsempfänger*in'] || row['Auftraggeber / Begünstigter'] || '');
+      const refHint = normalizeHashText(
+        row['Kundenreferenz'] || row['Kundenreferenz (End-to-End)'] || row['Mandatsreferenz'] || ''
+      );
       return {
         docDate: parseGermanDate(row['Wertstellung'] || row['Belegdatum'] || row['Buchungsdatum']),
         postingDate: parseGermanDate(row['Buchungsdatum']),
@@ -21,7 +24,8 @@ export const BANK_PROFILES = {
         counterparty: cp.trim(),
         counterpartyIban: (row['IBAN'] || row['Kontonummer / IBAN'] || '').trim(),
         rawPurpose: String(row['Verwendungszweck'] || ''),
-        purpose: sanitizePurpose(row['Verwendungszweck'] || '')
+        purpose: sanitizePurpose(row['Verwendungszweck'] || ''),
+        ...(refHint ? { refHint } : {})
       };
     }
   },
@@ -219,6 +223,8 @@ export class BankImporter {
       clearedInvoices: 0,
       carbonBooked: 0,
       skippedDuplicates: 0,
+      errors: 0,
+      errorItems: [],
       ignoredZero: preview.ignoredZero,
       skippedInvalid: preview.skippedInvalid,
       openEmberCandidates: 0,
@@ -422,33 +428,51 @@ export class BankImporter {
           const effectiveDocDate = extractedDate && (!tx.docDate || extractedDate < tx.docDate)
             ? extractedDate
             : (tx.docDate || tx.postingDate);
-          const res = await this.ledger.postBankTransaction({
-            docDate: effectiveDocDate,
-            postingDate: tx.postingDate,
-            bankAccountId: targetBankAccountId,
-            amount: tx.amount,
-            counterparty: tx.counterparty,
-            purpose: tx.purpose,
-            rawHash,
-            onRetry: notifyRetry
-          });
+          try {
+            const res = await this.ledger.postBankTransaction({
+              docDate: effectiveDocDate,
+              postingDate: tx.postingDate,
+              bankAccountId: targetBankAccountId,
+              amount: tx.amount,
+              counterparty: tx.counterparty,
+              purpose: tx.purpose,
+              rawHash,
+              importHash: entry.importHash || rawHash,
+              onRetry: notifyRetry
+            });
 
-          targetAccount = res?.targetAccountId || '4990';
-          if (res?.skipped) {
-            stats.skippedDuplicates++;
-            outcome = 'duplicate';
-          } else if (res?.id) {
-            stats.booked++;
-            if (targetAccount === '4990') {
-              stats.unassigned4990++;
-              outcome = 'booked_4990';
-            } else {
-              stats.autoCategorized++;
-              outcome = 'booked_rule';
+            targetAccount = res?.targetAccountId || '4990';
+            if (res?.skipped) {
+              stats.skippedDuplicates++;
+              outcome = 'duplicate';
+            } else if (res?.id) {
+              stats.booked++;
+              if (targetAccount === '4990') {
+                stats.unassigned4990++;
+                outcome = 'booked_4990';
+              } else {
+                stats.autoCategorized++;
+                outcome = 'booked_rule';
+              }
+              if (typeof this.ledger.postCarbonForBankTx === 'function') {
+                const cRes = await this.ledger.postCarbonForBankTx(tx, rawHash);
+                if (cRes && !cRes.skipped) stats.carbonBooked++;
+              }
             }
-            if (typeof this.ledger.postCarbonForBankTx === 'function') {
-              const cRes = await this.ledger.postCarbonForBankTx(tx, rawHash);
-              if (cRes && !cRes.skipped) stats.carbonBooked++;
+          } catch (err) {
+            if (err?.code === '23505') {
+              stats.skippedDuplicates++;
+              outcome = 'duplicate';
+            } else {
+              stats.errors++;
+              stats.errorItems.push({
+                index: idx + 1,
+                postingDate: tx.postingDate,
+                counterparty: tx.counterparty || 'Buchung',
+                message: err?.message || String(err)
+              });
+              outcome = 'error';
+              targetAccount = 'Fehler';
             }
           }
         }
@@ -482,20 +506,13 @@ export class BankImporter {
   }
 
   /**
-   * Berechnet deterministische raw_hashes für alle Zeilen einer Vorschau.
+   * Berechnet deterministische SHA-256 import_hashes (als rawHash & importHash) für alle Zeilen.
+   * - PayPal/TR mit Transaktionscode: Hash aus Quelle + Code (kein Counter nötig).
+   * - DKB (und Fallback ohne Code): Stabile Sortierung nach baseKey (+ refHint) VOR dem Zählen
+   *   mit occurrenceMap, sodass umgekehrte Export-Reihenfolgen identische Hashes erzeugen.
    */
   async prepareRows(rows, targetBankAccountId) {
-    const dailyCounters = new Map();
-    const prepared = [];
-    for (let idx = 0; idx < rows.length; idx++) {
-      const tx = rows[idx];
-      const baseKey = tx.ref || `${targetBankAccountId}|${tx.postingDate}|${tx.amount.toFixed(2)}|${tx.counterparty}|${tx.purpose}`;
-      const count = (dailyCounters.get(baseKey) || 0) + 1;
-      dailyCounters.set(baseKey, count);
-      const rawHash = await sha256(tx.ref ? baseKey : `${baseKey}#${count}`);
-      prepared.push({ idx, tx, rawHash });
-    }
-    return prepared;
+    return await computeImportHashes(rows, targetBankAccountId);
   }
 
   /**
@@ -570,24 +587,45 @@ export class BankImporter {
   }
 
   /**
-   * Lädt vorhandene raw_hashes im relevanten Zeitraum (paginiert, mit Timeout)
+   * Lädt vorhandene import_hash- und raw_hash-Werte im relevanten Zeitraum (paginiert, mit Timeout).
+   * Fällt automatisch auf raw_hash zurück, solange die Spalte import_hash noch nicht migriert wurde.
    */
   async fetchExistingHashes(prepared, onRetry = null) {
     const known = new Set();
     try {
       const dates = prepared.map(p => p.tx.postingDate).filter(Boolean).sort();
+      let useImportHash = true;
       for (let from = 0; ; from += 1000) {
-        const { data, error } = await callWithRetry(
+        let res = await callWithRetry(
           () => {
-            let q = this.sb.from('fin_documents').select('raw_hash').not('raw_hash', 'is', null);
+            const selectCols = useImportHash ? 'raw_hash, import_hash' : 'raw_hash';
+            let q = this.sb.from('fin_documents').select(selectCols);
+            q = useImportHash
+              ? q.or('raw_hash.not.is.null,import_hash.not.is.null')
+              : q.not('raw_hash', 'is', null);
             if (dates.length) q = q.gte('posting_date', dates[0]).lte('posting_date', dates.at(-1));
             return q.range(from, from + 999);
           },
           { timeoutMs: 12000, retries: 1, label: 'Duplikat-Vorabprüfung', onRetry }
         );
-        if (error) throw error;
-        (data || []).forEach(r => { if (r.raw_hash) known.add(r.raw_hash); });
-        if (!data || data.length < 1000) break;
+        if (res.error && useImportHash && /import_hash/i.test(res.error.message || '')) {
+          useImportHash = false;
+          res = await callWithRetry(
+            () => {
+              let q = this.sb.from('fin_documents').select('raw_hash').not('raw_hash', 'is', null);
+              if (dates.length) q = q.gte('posting_date', dates[0]).lte('posting_date', dates.at(-1));
+              return q.range(from, from + 999);
+            },
+            { timeoutMs: 12000, retries: 1, label: 'Duplikat-Vorabprüfung', onRetry }
+          );
+        }
+        if (res.error) throw res.error;
+        const data = res.data || [];
+        data.forEach(r => {
+          if (r.raw_hash) known.add(r.raw_hash);
+          if (r.import_hash) known.add(r.import_hash);
+        });
+        if (data.length < 1000) break;
       }
     } catch (e) {
       console.warn('Vorab-Hash-Prüfung übersprungen (DB-Constraint schützt weiterhin):', e.message || e);
@@ -730,6 +768,87 @@ function parseGermanDate(str) {
   const slash = str.trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
   if (slash) return `${slash[3]}-${slash[1].padStart(2, '0')}-${slash[2].padStart(2, '0')}`;
   return null;
+}
+
+export function normalizeHashText(str) {
+  return String(str || '').trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+export function buildImportBaseKey(tx, targetBankAccountId) {
+  const sourceAccount = normalizeHashText(tx.sourceAccount || targetBankAccountId || '');
+  const wertstellung = normalizeHashText(tx.wertstellung || tx.docDate || tx.postingDate || '');
+  const betragCents = Math.round((Number(tx.amount) || 0) * 100);
+  const normEmpfaenger = normalizeHashText(tx.counterparty || '');
+  const normVerwendungszweck = normalizeHashText(tx.purpose || '');
+  return `${sourceAccount}|${wertstellung}|${betragCents}|${normEmpfaenger}|${normVerwendungszweck}`;
+}
+
+/**
+ * Berechnet deterministische SHA-256 import_hashes inkl. Occurrence-Counter.
+ *
+ * Hinweis zur Grenze bei Teil-Tagen:
+ * Wenn eine CSV mitten am Tag nur eine von zwei identischen Buchungen enthält,
+ * die nächste CSV aber beide, funktioniert der baseKey-Counter deterministisch
+ * solange Exporte nach vollständigem Buchungstag oder Wertstellung abgegrenzt sind
+ * (die erste Buchung erhält immer occ:1 und wird übersprungen, die zweite occ:2).
+ */
+export async function computeImportHashes(rows, targetBankAccountId) {
+  const withRef = [];
+  const withoutRef = [];
+
+  for (let idx = 0; idx < rows.length; idx++) {
+    const tx = rows[idx];
+    const refStr = tx.ref ? String(tx.ref).trim() : '';
+    if (refStr) {
+      const ppMatch = refStr.match(/^pp:(.+)$/i);
+      const trMatch = refStr.match(/^tr:(.+)$/i);
+      const baseKey = ppMatch
+        ? `paypal|${normalizeHashText(ppMatch[1])}`
+        : trMatch
+          ? `tr|${normalizeHashText(trMatch[1])}`
+          : normalizeHashText(refStr);
+      withRef.push({ idx, tx, baseKey, occurrence: 1, hashInput: baseKey });
+    } else {
+      const baseKey = buildImportBaseKey(tx, targetBankAccountId);
+      const refHint = normalizeHashText(tx.refHint || '');
+      withoutRef.push({ idx, tx, baseKey, refHint });
+    }
+  }
+
+  // Stabil und deterministisch sortieren BEVOR die Occurrence-Nummern vergeben werden
+  withoutRef.sort((a, b) =>
+    a.baseKey.localeCompare(b.baseKey) ||
+    a.refHint.localeCompare(b.refHint) ||
+    (a.idx - b.idx)
+  );
+
+  const occurrenceMap = new Map();
+  const numberedWithoutRef = withoutRef.map(item => {
+    const occurrence = (occurrenceMap.get(item.baseKey) || 0) + 1;
+    occurrenceMap.set(item.baseKey, occurrence);
+    return {
+      idx: item.idx,
+      tx: item.tx,
+      baseKey: item.baseKey,
+      occurrence,
+      hashInput: `${item.baseKey}|occ:${occurrence}`
+    };
+  });
+
+  const all = [...withRef, ...numberedWithoutRef].sort((a, b) => a.idx - b.idx);
+  const prepared = [];
+  for (const item of all) {
+    const importHash = await sha256(item.hashInput);
+    prepared.push({
+      idx: item.idx,
+      tx: item.tx,
+      baseKey: item.baseKey,
+      occurrence: item.occurrence,
+      importHash,
+      rawHash: importHash
+    });
+  }
+  return prepared;
 }
 
 async function sha256(str) {
