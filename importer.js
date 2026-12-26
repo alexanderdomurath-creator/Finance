@@ -1,5 +1,5 @@
 // importer.js – CSV-Parser & Hauptbuch-Belegbuchung
-import { callWithRetry } from './ledger.js?v=20261226-003';
+import { callWithRetry } from './ledger.js?v=20261226-004';
 
 export const BANK_PROFILES = {
   dkb_giro: {
@@ -240,9 +240,26 @@ export class BankImporter {
     // 1. Alle raw_hashes vorab im Speicher berechnen
     const prepared = await this.prepareRows(preview.rows, targetBankAccountId);
 
-    // 2. Bereits gebuchte Hashes im Datumsbereich in einem Rutsch laden (überspringt bereits gebuchte Zeilen sofort!)
-    emit({ phase: 'dedupe', message: 'Prüfe bereits gebuchte Umsätze im Hauptbuch…', done: 0, total: stats.total, stats: { ...stats } });
-    const existingHashes = await this.fetchExistingHashes(prepared, notifyRetry);
+    // 2. Alle unabhängigen Vorab-Abfragen parallel ausführen:
+    //    - Duplikat-Vorabprüfung (raw_hash / import_hash)
+    //    - Offene Ember-Bons (1900) + Clearing-Verknüpfungen
+    //    - Händlerregeln + Abgeschlossene Kontierungsobjekte + Stichwortregeln
+    //    - CO2e-Kontext (optional)
+    emit({
+      phase: 'dedupe',
+      message: 'Prüfe Duplikate & lade Kassenbons (1900), Händler- und Stichwortregeln parallel…',
+      done: 0,
+      total: stats.total,
+      stats: { ...stats }
+    });
+    const hasSplitMerchantContext = typeof this.ledger.preloadMerchantContext === 'function';
+    const [existingHashes, openEmberDocs] = await Promise.all([
+      this.fetchExistingHashes(prepared, notifyRetry),
+      this.fetchOpenEmberReceipts(notifyRetry),
+      hasSplitMerchantContext ? this.ledger.preloadMerchantContext(notifyRetry) : Promise.resolve(),
+      typeof this.ledger.preloadCarbonContext === 'function' ? this.ledger.preloadCarbonContext() : Promise.resolve()
+    ]);
+    stats.openEmberCandidates = openEmberDocs.length;
 
     // 2b. Inhaltliche Dublettenprüfung (Fallback, falls Vorschau-Check noch nicht abgeschlossen war)
     if (!previewDedupeDone) {
@@ -254,19 +271,12 @@ export class BankImporter {
       }
     }
 
-    // 3. Offene Ember-Kassenbons (1900) & Händler-Stammdaten vorladen
-    emit({ phase: 'ember', message: 'Lade offene Kassenbons (1900) & Händlerregeln…', done: 0, total: stats.total, stats: { ...stats } });
-    const openEmberDocs = await this.fetchOpenEmberReceipts(notifyRetry);
-    stats.openEmberCandidates = openEmberDocs.length;
-
+    // 3. Neue Händler für nicht-doppelte Zeilen vorab in Batches anlegen
     const newMerchantNames = prepared
       .filter(p => !existingHashes.has(p.rawHash))
       .map(p => p.tx.counterparty);
     if (newMerchantNames.length && typeof this.ledger.preloadMerchants === 'function') {
-      await this.ledger.preloadMerchants(newMerchantNames, notifyRetry);
-    }
-    if (typeof this.ledger.preloadCarbonContext === 'function') {
-      await this.ledger.preloadCarbonContext();
+      await this.ledger.preloadMerchants(newMerchantNames, notifyRetry, { skipContext: hasSplitMerchantContext });
     }
 
     emit({

@@ -1,9 +1,9 @@
 // journalSplitModal.js – Split- & Kategorisierungs-Modal inkl. KI-/Historien-Vorschläge, Bon-Positionen und Storno
-import { confirmDialog } from './confirmDialog.js?v=20261226-003';
-import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261226-003';
-import { makePicker, closePicker } from './picker.js?v=20261226-003';
-import { uploadDmsFile, openDmsPreviewModal, enqueueOfflineDms, hasPendingDmsForDoc, normalizeDmsRef } from './dms.js?v=20261226-003';
-import { openCaptureSourceDialog } from './capture.js?v=20261226-003';
+import { confirmDialog } from './confirmDialog.js?v=20261226-004';
+import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261226-004';
+import { makePicker, closePicker } from './picker.js?v=20261226-004';
+import { uploadDmsFile, openDmsPreviewModal, enqueueOfflineDms, hasPendingDmsForDoc, normalizeDmsRef } from './dms.js?v=20261226-004';
+import { openCaptureSourceDialog } from './capture.js?v=20261226-004';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const isReversedDoc = doc => Boolean(doc && (String(doc.status || '').toLowerCase() === 'reversed' || doc.reversed_by_doc_id));

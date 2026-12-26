@@ -128,10 +128,80 @@ export class LedgerService {
   }
 
   /**
+   * Lädt Händlerregeln, abgeschlossene Kontierungsobjekte und manuelle Stichwortregeln
+   * parallel per Promise.allSettled (jeder Teilschritt bleibt im Diagnose-Log sichtbar).
+   */
+  async preloadMerchantContext(onRetry = null) {
+    const loadMerchants = async () => {
+      try {
+        // default_cost_object_id existiert erst nach der CO-Migration: bei Fehler ohne die Spalte erneut laden
+        let res = await callWithRetry(
+          () => this.sb.from('fin_merchants').select('id, name, default_account_id, default_cost_object_id').limit(5000),
+          { timeoutMs: 15000, retries: 2, label: 'Händlerregeln laden', onRetry }
+        );
+        if (res.error && /default_cost_object_id/.test(res.error.message || '')) {
+          res = await callWithRetry(
+            () => this.sb.from('fin_merchants').select('id, name, default_account_id').limit(5000),
+            { timeoutMs: 15000, retries: 2, label: 'Händlerregeln laden', onRetry }
+          );
+        }
+        (res.data || []).forEach(m => {
+          if (m?.name) this.merchantCache.set(m.name.trim().toLowerCase(), m);
+        });
+      } catch (e) {
+        console.warn('Laden fin_merchants übersprungen:', e.message || e);
+      }
+    };
+
+    const loadClosedCostObjects = async () => {
+      try {
+        const { data: closed, error } = await callWithRetry(
+          () => this.sb.from('fin_cost_objects').select('id').eq('status', 'CLOSED'),
+          { timeoutMs: 12000, retries: 1, label: 'Abgeschlossene Kontierungsobjekte laden', onRetry }
+        );
+        if (error) {
+          if (!/fin_cost_objects|does not exist|42P01|PGRST205/i.test(error.message || '')) {
+            console.warn('Laden fin_cost_objects übersprungen:', error.message || error);
+          }
+          return;
+        }
+        this.closedCostObjects = new Set((closed || []).map(c => c.id));
+      } catch (e) {
+        console.warn('Laden fin_cost_objects übersprungen:', e.message || e);
+      }
+    };
+
+    const loadManualRules = async () => {
+      // Manuelle Stichwortregeln für die Verwendungszweck-Ableitung vorab laden (Tabelle/Spalte optional)
+      try {
+        let ruleRes = await callWithRetry(
+          () => this.sb.from('fin_category_rules').select('keyword, account_id, hits, source, manual_cost_object').eq('source', 'manual').limit(2000),
+          { timeoutMs: 12000, retries: 1, label: 'Stichwortregeln laden', onRetry }
+        );
+        if (ruleRes.error && /manual_cost_object/.test(ruleRes.error.message || '')) {
+          ruleRes = await callWithRetry(
+            () => this.sb.from('fin_category_rules').select('keyword, account_id, hits, source').eq('source', 'manual').limit(2000),
+            { timeoutMs: 12000, retries: 1, label: 'Stichwortregeln laden', onRetry }
+          );
+        }
+        if (!ruleRes.error && ruleRes.data) this.manualRules = ruleRes.data;
+      } catch (e) {
+        console.warn('Laden fin_category_rules übersprungen:', e.message || e);
+      }
+    };
+
+    await Promise.allSettled([
+      loadMerchants(),
+      loadClosedCostObjects(),
+      loadManualRules()
+    ]);
+  }
+
+  /**
    * Alle vorkommenden Händler vorab in 100er-Paketen anlegen & cachen
    * (spart hunderte Einzel-Requests beim CSV-Import)
    */
-  async preloadMerchants(names, onRetry = null) {
+  async preloadMerchants(names, onRetry = null, { skipContext = false } = {}) {
     const uniqueNames = [...new Map(
       (names || [])
         .map(n => String(n || '').trim())
@@ -141,48 +211,10 @@ export class LedgerService {
 
     if (!uniqueNames.length) return;
 
-    // 1. Alle vorhandenen Händler inkl. gespeicherter default_account_id vorab laden
-    try {
-      // default_cost_object_id existiert erst nach der CO-Migration: bei Fehler ohne die Spalte erneut laden
-      let res = await callWithRetry(
-        () => this.sb.from('fin_merchants').select('id, name, default_account_id, default_cost_object_id').limit(5000),
-        { timeoutMs: 15000, retries: 2, label: 'Händlerregeln laden', onRetry }
-      );
-      if (res.error && /default_cost_object_id/.test(res.error.message || '')) {
-        res = await callWithRetry(
-          () => this.sb.from('fin_merchants').select('id, name, default_account_id').limit(5000),
-          { timeoutMs: 15000, retries: 2, label: 'Händlerregeln laden', onRetry }
-        );
-      }
-      (res.data || []).forEach(m => {
-        if (m?.name) this.merchantCache.set(m.name.trim().toLowerCase(), m);
-      });
-      if ((res.data || []).some(m => m?.default_cost_object_id)) {
-        const { data: closed } = await callWithRetry(
-          () => this.sb.from('fin_cost_objects').select('id').eq('status', 'CLOSED'),
-          { timeoutMs: 12000, retries: 1, label: 'Abgeschlossene Kontierungsobjekte laden', onRetry }
-        );
-        this.closedCostObjects = new Set((closed || []).map(c => c.id));
-      }
-    } catch (e) {
-      console.warn('Laden fin_merchants übersprungen:', e.message || e);
-    }
-
-    // Manuelle Stichwortregeln für die Verwendungszweck-Ableitung vorab laden (Tabelle/Spalte optional)
-    try {
-      let ruleRes = await callWithRetry(
-        () => this.sb.from('fin_category_rules').select('keyword, account_id, hits, source, manual_cost_object').eq('source', 'manual').limit(2000),
-        { timeoutMs: 12000, retries: 1, label: 'Stichwortregeln laden', onRetry }
-      );
-      if (ruleRes.error && /manual_cost_object/.test(ruleRes.error.message || '')) {
-        ruleRes = await callWithRetry(
-          () => this.sb.from('fin_category_rules').select('keyword, account_id, hits, source').eq('source', 'manual').limit(2000),
-          { timeoutMs: 12000, retries: 1, label: 'Stichwortregeln laden', onRetry }
-        );
-      }
-      if (!ruleRes.error && ruleRes.data) this.manualRules = ruleRes.data;
-    } catch (e) {
-      console.warn('Laden fin_category_rules übersprungen:', e.message || e);
+    // 1. Vorab-Kontext (Händlerregeln, abgeschlossene CO-Objekte, Stichwortregeln) laden,
+    //    sofern nicht bereits parallel in der Import-Vorabphase erfolgt.
+    if (!skipContext) {
+      await this.preloadMerchantContext(onRetry);
     }
 
     // 2. Nur diejenigen Händler neu anlegen, die noch NICHT im Cache sind
@@ -265,9 +297,10 @@ export class LedgerService {
       throw error;
     }
 
-    // Deterministischen import_hash auf fin_documents persistieren (DB-seitiger Partial Unique Index)
-    // Falls die Migration noch nicht ausgeführt wurde, still ignorieren (raw_hash schützt weiterhin).
-    if (data && effectiveImportHash && typeof this.sb?.from === 'function') {
+    // Standardpfad: import_hash === raw_hash wird bereits über p_raw_hash in fin_post_document übergeben
+    // und per BEFORE INSERT-Trigger (trg_fin_documents_sync_import_hash) atomar in import_hash gespiegelt.
+    // Ein separates HTTP-UPDATE erfolgt nur noch im Sonderfall, falls ein abweichender importHash übergeben wurde.
+    if (data && effectiveImportHash && effectiveImportHash !== rawHash && typeof this.sb?.from === 'function') {
       try {
         const { error: ihErr } = await callWithRetry(
           () => this.sb.from('fin_documents').update({ import_hash: effectiveImportHash }).eq('id', data),

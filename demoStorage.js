@@ -718,10 +718,18 @@ export class DemoStorage {
     if (Math.abs(sum) > 0.005) {
       return { data: null, error: { message: `Beleg ist nicht ausgeglichen (Differenz: ${sum.toFixed(2)}).` } };
     }
+    const importHash = p.p_import_hash
+      ?? (p.p_source === 'bank_import' && /^[0-9a-f]{64}$/i.test(rawHash) ? rawHash : null);
     if (p.p_raw_hash) {
       const dup = docs.find(d => d.raw_hash === p.p_raw_hash);
       if (dup) {
         return { data: null, error: { code: '23505', message: 'duplicate key value violates unique constraint raw_hash' } };
+      }
+    }
+    if (importHash) {
+      const dupImport = docs.find(d => d.import_hash === importHash);
+      if (dupImport) {
+        return { data: null, error: { code: '23505', message: 'duplicate key value violates unique constraint fin_documents_user_import_hash_uidx' } };
       }
     }
 
@@ -736,6 +744,7 @@ export class DemoStorage {
       status: p.p_status || 'cleared',
       source: p.p_source || 'manual',
       raw_hash: p.p_raw_hash ?? null,
+      import_hash: importHash,
       ember_receipt_id: p.p_ember_receipt_id ?? null,
       notes: p.p_notes ?? null,
       reversed_by_doc_id: null,
