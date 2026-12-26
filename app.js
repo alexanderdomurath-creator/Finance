@@ -1,24 +1,24 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
-import { LedgerService, diag } from './ledger.js?v=20261227-002';
-import { BankImporter, BANK_PROFILES } from './importer.js?v=20261227-002';
-import { JournalController } from './journalView.js?v=20261227-002';
-import { DashboardController } from './dashboard.js?v=20261227-002';
-import { StatementsController } from './statements.js?v=20261227-002';
-import { CostObjectController } from './costObjects.js?v=20261227-002';
-import { AssetsController } from './assetsView.js?v=20261227-002';
-import { CarbonController } from './carbonView.js?v=20261227-002';
-import { ChatController } from './chatView.js?v=20261227-002';
-import { loadUserProfile, clearProfileLocalCache, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile } from './profile.js?v=20261227-002';
-import { createImportView } from './importView.js?v=20261227-002';
-import { createInvoiceView } from './invoiceView.js?v=20261227-002';
-import { createAccountsView } from './accountsView.js?v=20261227-002';
-import { DemoStorage, isDemoMode, DEMO_FLAG_KEY, DEMO_STATE_KEY } from './demoStorage.js?v=20261227-002';
-import { confirmDialog } from './confirmDialog.js?v=20261227-002';
-import { openCaptureSourceDialog } from './capture.js?v=20261227-002';
-import { openManualBookingModal } from './manualBookingModal.js?v=20261227-002';
+import { LedgerService, diag } from './ledger.js?v=20261227-003';
+import { BankImporter, BANK_PROFILES } from './importer.js?v=20261227-003';
+import { JournalController } from './journalView.js?v=20261227-003';
+import { DashboardController } from './dashboard.js?v=20261227-003';
+import { StatementsController } from './statements.js?v=20261227-003';
+import { CostObjectController } from './costObjects.js?v=20261227-003';
+import { AssetsController } from './assetsView.js?v=20261227-003';
+import { CarbonController } from './carbonView.js?v=20261227-003';
+import { ChatController } from './chatView.js?v=20261227-003';
+import { loadUserProfile, clearProfileLocalCache, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile } from './profile.js?v=20261227-003';
+import { createImportView } from './importView.js?v=20261227-003';
+import { createInvoiceView } from './invoiceView.js?v=20261227-003';
+import { createAccountsView } from './accountsView.js?v=20261227-003';
+import { DemoStorage, isDemoMode, DEMO_FLAG_KEY, DEMO_STATE_KEY } from './demoStorage.js?v=20261227-003';
+import { confirmDialog } from './confirmDialog.js?v=20261227-003';
+import { openCaptureSourceDialog } from './capture.js?v=20261227-003';
+import { openManualBookingModal } from './manualBookingModal.js?v=20261227-003';
 
-const APP_VERSION = 'v20261227-002';
-const CACHE_VER = '20261227-002';
+const APP_VERSION = 'v20261227-003';
+const CACHE_VER = '20261227-003';
 
 const SUPABASE_URL = 'https://odaxtofsxgzptrmwmpge.supabase.co';           // gleiches Projekt wie Fuel & Flow
 const SUPABASE_ANON_KEY = 'sb_publishable_g6QltrJ_o277vLibdAx8AQ_XY74jXcq'; // publishable Key, Schutz liegt in RLS
@@ -235,9 +235,31 @@ const chat = new ChatController(
 
 let accounts = [];
 const VALID_TABS = new Set(['dash', 'import', 'invoices', 'tx', 'depot', 'assets', 'statements', 'co', 'co2', 'closing', 'accounts']);
-let currentTab = VALID_TABS.has(location.hash.slice(1)) ? location.hash.slice(1) : 'dash';
+function parseInitialHashAndDocQuery() {
+  const rawHash = location.hash.slice(1);
+  const [hashPath, hashQuery = ''] = rawHash.split('?');
+  const searchParams = new URLSearchParams(location.search);
+  const hashParams = new URLSearchParams(hashQuery);
+  const docParam = String(hashParams.get('doc') || searchParams.get('doc') || '').trim();
+  const normalizedTab = hashPath === 'journal' ? 'tx' : hashPath;
+  const tab = docParam && (!normalizedTab || normalizedTab === 'tx')
+    ? 'tx'
+    : (VALID_TABS.has(normalizedTab) ? normalizedTab : (docParam ? 'tx' : 'dash'));
+  return { tab, docParam };
+}
+const _initialNav = parseInitialHashAndDocQuery();
+if (_initialNav.docParam) {
+  journal.pendingDocQuery = _initialNav.docParam;
+}
+let currentTab = _initialNav.tab;
 try {
-  if (!history.state?.tab) history.replaceState({ tab: currentTab }, '', `#${currentTab}`);
+  if (!history.state?.tab) {
+    history.replaceState(
+      { tab: currentTab },
+      '',
+      _initialNav.docParam ? `#${currentTab}?doc=${encodeURIComponent(_initialNav.docParam)}` : `#${currentTab}`
+    );
+  }
 } catch {}
 
 function navigateTo(tab, { push = true, state = {} } = {}) {
@@ -1347,7 +1369,7 @@ async function renderClosing() {
   const root = $('tab-content');
   try {
     if (!closingWizard) {
-      const { ClosingWizardController } = await import('./closingWizard.js?v=20261227-002');
+      const { ClosingWizardController } = await import('./closingWizard.js?v=20261227-003');
       closingWizard = new ClosingWizardController(sb, { toast, esc, eur });
     }
     await closingWizard.init(root);

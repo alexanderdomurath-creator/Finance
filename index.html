@@ -286,7 +286,7 @@
       }
       .journal-desktop-cols {
         display: grid;
-        grid-template-columns: 5.25rem minmax(0, 0.85fr) minmax(0, 1.05fr) minmax(0, 1.45fr) minmax(0, 1.25fr) 6rem;
+        grid-template-columns: 5.75rem 5.25rem minmax(0, 0.85fr) minmax(0, 1.05fr) minmax(0, 1.4fr) minmax(0, 1.2fr) 6rem;
         gap: 0.625rem;
         align-items: center;
         height: 100%;
@@ -299,9 +299,131 @@
     }
     @media (min-width: 1024px) {
       .journal-desktop-cols {
-        grid-template-columns: 5.5rem minmax(0, 0.9fr) minmax(0, 1.15fr) minmax(0, 1.5fr) minmax(0, 1.3fr) 6.5rem;
+        grid-template-columns: 6.25rem 5.5rem minmax(0, 0.9fr) minmax(0, 1.15fr) minmax(0, 1.45fr) minmax(0, 1.25fr) 6.5rem;
         gap: 0.75rem;
       }
+    }
+    /* Belegnummern-Badges & Filter-Chips (theme-aware für Dark- & Light-Mode, unabhängig von styles.css) */
+    .doc-type-chip-bar {
+      display: flex;
+      align-items: center;
+      gap: 0.375rem;
+      overflow-x: auto;
+      scrollbar-width: none;
+      -webkit-overflow-scrolling: touch;
+      padding: 2px 2px;
+      max-width: 100%;
+    }
+    .doc-type-chip-bar::-webkit-scrollbar { display: none; }
+    .doc-type-badge,
+    .doc-type-chip {
+      border-width: 1px;
+      border-style: solid;
+      border-radius: 0.25rem;
+      padding: 0.125rem 0.375rem;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+      font-size: 0.75rem;
+      line-height: 1rem;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      flex-shrink: 0;
+      transition: background-color .15s ease, color .15s ease, border-color .15s ease, opacity .15s ease, box-shadow .15s ease;
+    }
+    .doc-type-badge {
+      display: inline-flex;
+      align-items: center;
+      cursor: pointer;
+    }
+    .doc-type-badge.is-copied {
+      background-color: rgba(16, 185, 129, 0.22) !important;
+      border-color: rgba(52, 211, 153, 0.65) !important;
+      color: #6ee7b7 !important;
+    }
+    html[data-theme="light"] .doc-type-badge.is-copied {
+      background-color: #d1fae5 !important;
+      border-color: #6ee7b7 !important;
+      color: #047857 !important;
+    }
+    .doc-type-badge-prefix { opacity: 0.7; margin-right: 0.125rem; }
+    .doc-type-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.3rem;
+      border-radius: 9999px;
+      padding: 0.2rem 0.55rem;
+      font-size: 0.7rem;
+      cursor: pointer;
+    }
+    .doc-type-chip[aria-pressed="false"] { opacity: 0.62; font-weight: 500; }
+    .doc-type-chip[aria-pressed="false"]:hover { opacity: 1; }
+    .doc-type-chip[aria-pressed="true"] {
+      opacity: 1;
+      font-weight: 700;
+      box-shadow: 0 0 0 1px currentColor;
+    }
+    .doc-type-chip-count {
+      font-weight: 500;
+      opacity: 0.78;
+      font-size: 0.65rem;
+    }
+    /* Dark Mode (Standard) */
+    .doc-type-tone[data-doc-type="BK"] { background-color: rgba(23, 37, 84, 0.55); color: #93c5fd; border-color: #1e40af; }
+    .doc-type-tone[data-doc-type="BK"]:hover { background-color: rgba(30, 58, 138, 0.65); }
+    .doc-type-tone[data-doc-type="RE"] { background-color: rgba(2, 44, 34, 0.55); color: #6ee7b7; border-color: #065f46; }
+    .doc-type-tone[data-doc-type="RE"]:hover { background-color: rgba(6, 78, 59, 0.65); }
+    .doc-type-tone[data-doc-type="ST"] { background-color: rgba(76, 5, 25, 0.55); color: #fda4af; border-color: #9f1239; }
+    .doc-type-tone[data-doc-type="ST"]:hover { background-color: rgba(136, 19, 55, 0.65); }
+    .doc-type-tone[data-doc-type="MA"] { background-color: rgba(30, 41, 59, 0.85); color: #cbd5e1; border-color: #334155; }
+    .doc-type-tone[data-doc-type="MA"]:hover { background-color: #334155; }
+    .doc-type-tone[data-doc-type="AB"] { background-color: rgba(69, 26, 3, 0.55); color: #fcd34d; border-color: #92400e; }
+    .doc-type-tone[data-doc-type="AB"]:hover { background-color: rgba(120, 53, 15, 0.65); }
+    .doc-type-tone[data-doc-type="UM"] { background-color: rgba(46, 16, 101, 0.55); color: #c4b5fd; border-color: #5b21b6; }
+    .doc-type-tone[data-doc-type="UM"]:hover { background-color: rgba(76, 29, 149, 0.65); }
+    .doc-type-tone[data-doc-type="DEFAULT"],
+    .doc-type-tone[data-doc-type="ALL"] { background-color: rgba(30, 41, 59, 0.85); color: #cbd5e1; border-color: #334155; }
+    .doc-type-tone[data-doc-type="DEFAULT"]:hover,
+    .doc-type-tone[data-doc-type="ALL"]:hover { background-color: #334155; }
+    /* Light Mode */
+    html[data-theme="light"] .doc-type-tone[data-doc-type="BK"] { background-color: #eff6ff; color: #1d4ed8; border-color: #bfdbfe; }
+    html[data-theme="light"] .doc-type-tone[data-doc-type="BK"]:hover { background-color: #dbeafe; }
+    html[data-theme="light"] .doc-type-tone[data-doc-type="RE"] { background-color: #ecfdf5; color: #047857; border-color: #a7f3d0; }
+    html[data-theme="light"] .doc-type-tone[data-doc-type="RE"]:hover { background-color: #d1fae5; }
+    html[data-theme="light"] .doc-type-tone[data-doc-type="ST"] { background-color: #fff1f2; color: #be123c; border-color: #fecdd3; }
+    html[data-theme="light"] .doc-type-tone[data-doc-type="ST"]:hover { background-color: #ffe4e6; }
+    html[data-theme="light"] .doc-type-tone[data-doc-type="MA"] { background-color: #f1f5f9; color: #334155; border-color: #cbd5e1; }
+    html[data-theme="light"] .doc-type-tone[data-doc-type="MA"]:hover { background-color: #e2e8f0; }
+    html[data-theme="light"] .doc-type-tone[data-doc-type="AB"] { background-color: #fffbeb; color: #b45309; border-color: #fde68a; }
+    html[data-theme="light"] .doc-type-tone[data-doc-type="AB"]:hover { background-color: #fef3c7; }
+    html[data-theme="light"] .doc-type-tone[data-doc-type="UM"] { background-color: #f5f3ff; color: #6d28d9; border-color: #ddd6fe; }
+    html[data-theme="light"] .doc-type-tone[data-doc-type="UM"]:hover { background-color: #ede9fe; }
+    html[data-theme="light"] .doc-type-tone[data-doc-type="DEFAULT"],
+    html[data-theme="light"] .doc-type-tone[data-doc-type="ALL"] { background-color: #f1f5f9; color: #334155; border-color: #e2e8f0; }
+    html[data-theme="light"] .doc-type-tone[data-doc-type="DEFAULT"]:hover,
+    html[data-theme="light"] .doc-type-tone[data-doc-type="ALL"]:hover { background-color: #e2e8f0; }
+    @keyframes doc-deeplink-pulse {
+      0% { box-shadow: 0 0 0 0 rgba(45, 212, 191, 0.7); background-color: rgba(45, 212, 191, 0.14); }
+      60% { box-shadow: 0 0 0 4px rgba(45, 212, 191, 0.25); background-color: rgba(45, 212, 191, 0.08); }
+      100% { box-shadow: 0 0 0 0 rgba(45, 212, 191, 0); background-color: transparent; }
+    }
+    .doc-deeplink-highlight {
+      animation: doc-deeplink-pulse 2.2s ease-out 1;
+    }
+    .doc-search-wrap { position: relative; }
+    .doc-search-kbd {
+      position: absolute;
+      right: 0.5rem;
+      top: 50%;
+      transform: translateY(-50%);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.65rem;
+      line-height: 1;
+      padding: 0.15rem 0.35rem;
+      border-radius: 0.25rem;
+      border: 1px solid var(--border-strong);
+      color: var(--text-dim);
+      background-color: var(--surface-subtle);
+      pointer-events: none;
     }
     .journal-desktop-badge-wrap {
       display: flex; flex-wrap: nowrap; align-items: center; gap: 0.25rem;
@@ -577,7 +699,7 @@
     }
   </style>
   <link rel="preconnect" href="https://odaxtofsxgzptrmwmpge.supabase.co" crossorigin>
-  <link rel="stylesheet" href="styles.css?v=20261227-002">
+  <link rel="stylesheet" href="styles.css?v=20261227-003">
 </head>
 <body class="bg-zinc-950 text-zinc-200 min-h-screen">
   <div class="sticky top-0 z-40">
@@ -695,24 +817,24 @@
   </nav>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
-  <script src="parse.js?v=20261227-002"></script>
-  <script src="report.js?v=20261227-002"></script>
-  <script src="paypal.js?v=20261227-002"></script>
-  <script src="amazon.js?v=20261227-002"></script>
-  <script src="myprotein.js?v=20261227-002"></script>
-  <script src="bahn.js?v=20261227-002"></script>
-  <script src="booking.js?v=20261227-002"></script>
-  <script src="detailProviders.js?v=20261227-002"></script>
-  <script src="rules.js?v=20261227-002"></script>
-  <script src="suggest.js?v=20261227-002"></script>
-  <script src="assets.js?v=20261227-002"></script>
-  <script src="carbon.js?v=20261227-002"></script>
-  <script src="timeline.js?v=20261227-002"></script>
-  <script src="timelineCarbon.js?v=20261227-002"></script>
-  <script src="payslip.js?v=20261227-002"></script>
-  <script src="invoices.js?v=20261227-002"></script>
-  <script src="clearing.js?v=20261227-002"></script>
-  <script type="module" src="app.js?v=20261227-002"></script>
+  <script src="parse.js?v=20261227-003"></script>
+  <script src="report.js?v=20261227-003"></script>
+  <script src="paypal.js?v=20261227-003"></script>
+  <script src="amazon.js?v=20261227-003"></script>
+  <script src="myprotein.js?v=20261227-003"></script>
+  <script src="bahn.js?v=20261227-003"></script>
+  <script src="booking.js?v=20261227-003"></script>
+  <script src="detailProviders.js?v=20261227-003"></script>
+  <script src="rules.js?v=20261227-003"></script>
+  <script src="suggest.js?v=20261227-003"></script>
+  <script src="assets.js?v=20261227-003"></script>
+  <script src="carbon.js?v=20261227-003"></script>
+  <script src="timeline.js?v=20261227-003"></script>
+  <script src="timelineCarbon.js?v=20261227-003"></script>
+  <script src="payslip.js?v=20261227-003"></script>
+  <script src="invoices.js?v=20261227-003"></script>
+  <script src="clearing.js?v=20261227-003"></script>
+  <script type="module" src="app.js?v=20261227-003"></script>
   
 <!-- Split- & Kategorisierungs-Modal -->
 <div id="doc-modal" class="fixed inset-0 z-50 hidden bg-black/80 backdrop-blur-sm flex stash-modal-backdrop justify-center">

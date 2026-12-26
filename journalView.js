@@ -1,18 +1,19 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { confirmDialog } from './confirmDialog.js?v=20261227-002';
-import { makePicker } from './picker.js?v=20261227-002';
-import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch, rematchDetailResult } from './journalDetailMatcher.js?v=20261227-002';
-import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261227-002';
-import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261227-002';
-import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261227-002';
-import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl, bindRowSplitDelegation } from './journalSplitModal.js?v=20261227-002';
-import { openDepositModal } from './depositModal.js?v=20261227-002';
-import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261227-002';
-import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261227-002';
-import { openManualBookingModal, buildManualPrefillFromDoc } from './manualBookingModal.js?v=20261227-002';
+import { confirmDialog } from './confirmDialog.js?v=20261227-003';
+import { makePicker } from './picker.js?v=20261227-003';
+import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch, rematchDetailResult } from './journalDetailMatcher.js?v=20261227-003';
+import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261227-003';
+import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261227-003';
+import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261227-003';
+import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl, bindRowSplitDelegation } from './journalSplitModal.js?v=20261227-003';
+import { openDepositModal } from './depositModal.js?v=20261227-003';
+import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261227-003';
+import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261227-003';
+import { openManualBookingModal, buildManualPrefillFromDoc } from './manualBookingModal.js?v=20261227-003';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v2';
+const DOC_TYPES_STORAGE_KEY = 'stash_journal_doc_types';
 const LOAD_LIMIT_STORAGE_KEY = 'stash_journal_load_limit_v1';
 const GROUP_STORAGE_KEY = 'stash_journal_group_by_v1';
 const COLLAPSED_GROUPS_STORAGE_KEY = 'stash_journal_collapsed_groups_v1';
@@ -80,6 +81,11 @@ export class JournalController {
     this.hasNotesColumn = true;     // false, falls fin_documents.notes noch nicht existiert
     this.hasDmsColumn = true;       // false, falls fin_documents.dms_ref noch nicht existiert
     this.hasVersionColumns = true;  // false, falls Versions-/Idempotenz-Spalten noch nicht existieren
+    this.hasDocNumberColumn = true; // false, falls fin_documents.doc_number noch nicht existiert
+    this.activeDocTypes = this.loadActiveDocTypes(); // Multi-Select Set (leer = Alle)
+    this.deepLinkDocTypesBypass = false; // Temporärer Vorrang bei ?doc=... Deep-Link
+    this.pendingDocQuery = null;    // Deep-Link-Query (?doc=1042)
+    this.docTypeCounts = {};        // Live-Counter je Belegart im geladenen Zeitraum
     this.ppResult = null;           // PayPal-/Amazon-Abgleich: { label, matches: [{ payment, doc, ambiguous }], unmatched, skipped, foreignCurrency }
     this.ppBatch = { selected: new Set(), accountId: '', coId: '', accrual: 1, busy: false };
     this.dedupe = null;             // Dublettenprüfung: { groups, keepByGroup, reversing } | null
@@ -122,11 +128,47 @@ export class JournalController {
           this.navigateModal(e.key === 'ArrowLeft' ? -1 : 1);
           return;
         }
+        const anyOverlayOpen = modalOpen
+          || Boolean(document.querySelector('dialog[open], [role="alertdialog"]'))
+          || ['manual-booking-modal', 'deposit-modal', 'open-items-modal', 'capture-hub-modal', 'more-sheet-modal']
+            .some(id => { const el = document.getElementById(id); return el && !el.classList.contains('hidden'); });
+        const journalVisible = this.container && this.container.offsetParent !== null;
+        if (journalVisible && !anyOverlayOpen && e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          const el = document.activeElement;
+          const tag = el?.tagName;
+          if (tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT' && !el?.isContentEditable) {
+            const searchEl = this.container?.querySelector('#f-doc-search');
+            if (searchEl) {
+              e.preventDefault();
+              searchEl.focus();
+              if (typeof searchEl.select === 'function') searchEl.select();
+              return;
+            }
+          }
+        }
+        if (journalVisible && !anyOverlayOpen && e.key === 'Escape' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          const searchEl = this.container?.querySelector('#f-doc-search');
+          if (searchEl) {
+            if (searchEl.value || this.filters.textQuery) {
+              e.preventDefault();
+              searchEl.value = '';
+              this.filters.textQuery = '';
+              this.deepLinkDocTypesBypass = false;
+              this.applyFilters(true);
+              this.updateDocSearchClearUi();
+              return;
+            }
+            if (document.activeElement === searchEl) {
+              e.preventDefault();
+              searchEl.blur();
+              return;
+            }
+          }
+        }
         if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z') {
           const tag = document.activeElement?.tagName;
           if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || document.activeElement?.isContentEditable) return;
-          const journalVisible = this.container && this.container.offsetParent !== null;
-          if (modalOpen || !journalVisible || !this.undoStack.length || this._undoing) return;
+          if (anyOverlayOpen || !journalVisible || !this.undoStack.length || this._undoing) return;
           e.preventDefault();
           this.undoLastAction().catch(err => this.onNotify('Rückgängig fehlgeschlagen: ' + (err.message || err)));
         }
@@ -151,6 +193,37 @@ export class JournalController {
         }
       });
     }
+  }
+
+  getDocTypeKeys() {
+    return window.FinParse?.DOC_TYPE_KEYS || ['BK', 'RE', 'ST', 'MA', 'AB', 'UM'];
+  }
+
+  loadActiveDocTypes() {
+    const valid = new Set(this.getDocTypeKeys());
+    try {
+      const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(DOC_TYPES_STORAGE_KEY) : null;
+      if (raw) {
+        const arr = JSON.parse(raw);
+        if (Array.isArray(arr)) {
+          return new Set(arr.map(v => String(v || '').trim().toUpperCase()).filter(v => valid.has(v)));
+        }
+      }
+    } catch (_) {}
+    return new Set();
+  }
+
+  saveActiveDocTypes() {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(DOC_TYPES_STORAGE_KEY, JSON.stringify([...this.activeDocTypes]));
+      }
+    } catch (_) {}
+  }
+
+  getEffectiveDocTypes() {
+    if (this.deepLinkDocTypesBypass) return new Set();
+    return this.activeDocTypes;
   }
 
   loadVisibleFilters() {
@@ -464,9 +537,14 @@ export class JournalController {
     const p = patch && typeof patch === 'object' ? patch : {};
     if (p.reset) {
       this.filters = this.emptyFilters();
+      this.activeDocTypes.clear();
+      this.saveActiveDocTypes();
+      this.deepLinkDocTypesBypass = false;
       this.filterSource = 'manual';
       this.aiFilterMeta = null;
       this.clearingGroupFilter = null;
+      const searchEl = this.container?.querySelector('#f-doc-search');
+      if (searchEl) searchEl.value = '';
       this.refreshFilterUi();
       this.applyFilters(true);
       return {
@@ -756,12 +834,29 @@ export class JournalController {
       this.applyExternalFilters(this.pendingFilters);
       this.pendingFilters = null;
     }
+    if (this.pendingDocQuery) {
+      const dq = String(this.pendingDocQuery).trim();
+      this.pendingDocQuery = null;
+      this.deepLinkDocTypesBypass = true;
+      this.filters.textQuery = dq;
+    }
     await this.refresh();
+    if (this.filters.textQuery && this.deepLinkDocTypesBypass && this.documents.length > 0) {
+      this.highlightFirstDocRow();
+    }
     if (this.pendingDocId) {
       const targetId = this.pendingDocId;
       this.pendingDocId = null;
       await this.focusDocument(targetId);
     }
+  }
+
+  highlightFirstDocRow() {
+    const first = this.container?.querySelector('#doc-list .doc-row[data-doc-id]');
+    if (!first) return;
+    first.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    first.classList.add('doc-deeplink-highlight');
+    setTimeout(() => first.classList.remove('doc-deeplink-highlight'), 2400);
   }
 
   async focusDocument(docId) {
@@ -1117,6 +1212,7 @@ export class JournalController {
       (f.minAmount !== '' && f.minAmount != null) ||
       (f.maxAmount !== '' && f.maxAmount != null) ||
       String(f.textQuery || '').trim() ||
+      this.getEffectiveDocTypes().size > 0 ||
       f.dateFrom || f.dateTo ||
       has(f.year) || has(f.account) || has(f.category) || has(f.accountClass) ||
       has(f.costCenter) || has(f.internalOrder) || has(f.profitCenter)
@@ -1146,11 +1242,12 @@ export class JournalController {
     const notesCol = this.hasNotesColumn ? ', notes' : '';
     const dmsCol = this.hasDmsColumn ? ', dms_ref' : '';
     const verCols = this.hasVersionColumns ? ', document_key, document_version, document_idempotency_key, superseded_by_version, reversal_of_key' : '';
+    const docNumCol = this.hasDocNumberColumn ? ', doc_number' : '';
     const buildQuery = () => {
       let q = this.sb
         .from('fin_documents')
         .select(`
-          id, created_at, doc_date, posting_date, total_amount, status, reversed_by_doc_id, source, raw_hash, ember_receipt_id${notesCol}${dmsCol}${verCols},
+          id, created_at, doc_date, posting_date, total_amount, status, reversed_by_doc_id, source, raw_hash, ember_receipt_id${notesCol}${dmsCol}${verCols}${docNumCol},
           fin_merchants ( id, name, default_account_id ),
           fin_document_items ( id, line_no, account_id, amount, description${coCol}${eqCol}${clrCol} )
         `)
@@ -1189,6 +1286,10 @@ export class JournalController {
       }
       if (error && verCols && /(document_key|document_version|document_idempotency_key|superseded_by_version|reversal_of_key)/.test(error.message || '')) {
         this.hasVersionColumns = false;
+        return true;
+      }
+      if (error && docNumCol && /\bdoc_number\b/.test(error.message || '')) {
+        this.hasDocNumberColumn = false;
         return true;
       }
       return false;
@@ -1369,8 +1470,10 @@ export class JournalController {
         docs = docs.filter(d => grpIds.has(String(d.id)));
       }
     }
+    const effectiveDocTypes = this.getEffectiveDocTypes();
+    let docsBeforeTypeFilter = docs;
     if (window.FinParse?.filterDocuments) {
-      const filters = { ...this.filters };
+      const filters = { ...this.filters, docTypes: [] };
       const catIds = Array.isArray(this.filters.category)
         ? this.filters.category
         : (this.filters.category ? [this.filters.category] : []);
@@ -1393,9 +1496,29 @@ export class JournalController {
             .map(a => String(a.id))
         );
       }
-      docs = window.FinParse.filterDocuments(docs, filters, (d) => this.findBankItem(d));
+      docsBeforeTypeFilter = window.FinParse.filterDocuments(docs, filters, (d) => this.findBankItem(d));
+      const counts = { ALL: docsBeforeTypeFilter.length };
+      for (const k of this.getDocTypeKeys()) counts[k] = 0;
+      for (const d of docsBeforeTypeFilter) {
+        if (!window.FinParse.getDocNumber?.(d)) continue;
+        const tk = window.FinParse.resolveDocType(d);
+        if (tk && counts[tk] != null) counts[tk]++;
+      }
+      this.docTypeCounts = counts;
+      if (effectiveDocTypes.size > 0) {
+        docs = window.FinParse.filterDocuments(docsBeforeTypeFilter, { docTypes: effectiveDocTypes }, (d) => this.findBankItem(d));
+      } else {
+        docs = docsBeforeTypeFilter;
+      }
     }
+    const textQuery = String(this.filters.textQuery || '').trim();
+    const scoreFn = textQuery && window.FinParse?.scoreDocNumberMatch ? window.FinParse.scoreDocNumberMatch : null;
     docs = [...docs].sort((a, b) => {
+      if (scoreFn) {
+        const sa = scoreFn(a, textQuery);
+        const sb = scoreFn(b, textQuery);
+        if (sa !== sb) return sb - sa;
+      }
       const da = this.getDisplayDate(a);
       const db = this.getDisplayDate(b);
       return db.localeCompare(da) || String(b.posting_date || '').localeCompare(String(a.posting_date || '')) || String(b.created_at || '').localeCompare(String(a.created_at || ''));
@@ -2398,6 +2521,8 @@ export class JournalController {
     this.updateUnassignedBadgeUi();
     const summaryEl = this.container?.querySelector('#journal-summary-bar');
     if (summaryEl) summaryEl.innerHTML = this.renderSummaryBar();
+    this.updateDocTypeChipBarUi();
+    this.updateDocSearchClearUi();
     this.updateAiFilterBanner();
     const hasSearch = this.hasActiveSearch();
     const resetBtn = this.container?.querySelector('#btn-filter-reset');
@@ -2540,6 +2665,15 @@ export class JournalController {
       });
     }
     this.container?.querySelectorAll('.doc-row').forEach(row => {
+      row.querySelectorAll('.doc-copy-btn').forEach(copyBtn => {
+        copyBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          e.preventDefault();
+          const num = String(copyBtn.dataset.copyDoc || '').trim();
+          if (!num) return;
+          this.copyDocNumber(num, copyBtn);
+        });
+      });
       row.querySelectorAll('.rebook-doc-btn').forEach(btn => {
         btn.addEventListener('click', (e) => {
           e.stopPropagation();
@@ -3345,6 +3479,9 @@ export class JournalController {
           </div>
           <input id="pp-file" type="file" accept=".csv,.json,text/csv,application/json" class="hidden">
         </div>
+        <div id="journal-doc-quickbar" class="mb-2 sm:mb-2.5 flex flex-col sm:flex-row sm:items-center gap-2">
+          ${this.renderDocQuickBar()}
+        </div>
         <div id="journal-filter-bar">${this.renderFilterBar()}</div>
         <div id="ai-filter-banner">${this.renderAiFilterBanner()}</div>
         <div id="journal-group-bar" class="hidden sm:block">${this.renderGroupBar()}</div>
@@ -3376,6 +3513,7 @@ export class JournalController {
           </label>
           <span class="sm:hidden pr-1">Betrag</span>
           <div class="journal-desktop-cols journal-desktop-header-cols flex-1 min-w-0">
+            <span>Belegnr.</span>
             <span>Datum</span>
             <span>Konto</span>
             <span>Geschäftspartner</span>
@@ -3555,6 +3693,7 @@ export class JournalController {
       this.renderList();
     });
 
+    this.bindDocQuickBar();
     this.bindFilterBar();
     this.updateAiFilterBanner();
     this.bindGroupBar();
@@ -3904,6 +4043,187 @@ export class JournalController {
     `;
   }
 
+  renderDocNumberBadge(doc, opts = {}) {
+    const docNum = window.FinParse?.getDocNumber ? window.FinParse.getDocNumber(doc) : '';
+    if (!docNum) {
+      return '<span class="doc-type-badge-empty font-mono text-xs text-zinc-500 whitespace-nowrap shrink-0 px-1.5 py-0.5 select-none" title="Keine Belegnummer vorhanden">—</span>';
+    }
+    const docType = window.FinParse?.resolveDocType ? window.FinParse.resolveDocType(doc) : 'DEFAULT';
+    const parts = window.FinParse?.getDocBadgeParts ? window.FinParse.getDocBadgeParts(docNum) : { prefix: '', sep: '', number: docNum, raw: docNum };
+    const twClasses = window.FinParse?.getDocBadgeClasses ? window.FinParse.getDocBadgeClasses(docNum, docType) : '';
+    const innerHtml = parts.prefix
+      ? `<span class="doc-type-badge-prefix opacity-70 mr-0.5">${esc(parts.prefix)}${esc(parts.sep)}</span><span>${esc(parts.number)}</span>`
+      : `<span>${esc(docNum)}</span>`;
+    return `<button type="button" data-copy-doc="${esc(docNum)}" data-doc-type="${esc(docType)}" class="doc-copy-btn doc-type-badge doc-type-tone font-mono text-xs font-semibold tabular-nums whitespace-nowrap shrink-0 ${esc(twClasses)}" title="Belegnummer ${esc(docNum)} kopieren">${innerHtml}</button>`;
+  }
+
+  async copyDocNumber(docNum, btnEl = null) {
+    let copied = false;
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(docNum);
+        copied = true;
+      }
+    } catch (_) {
+      copied = false;
+    }
+    if (!copied && typeof document !== 'undefined') {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = docNum;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        ta.style.left = '-9999px';
+        document.body.appendChild(ta);
+        ta.select();
+        copied = document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch (_) {
+        copied = false;
+      }
+    }
+    if (btnEl) {
+      if (!btnEl.dataset.origHtml) btnEl.dataset.origHtml = btnEl.innerHTML;
+      clearTimeout(btnEl._copyTimer);
+      btnEl.classList.add('is-copied');
+      btnEl.textContent = copied ? 'Kopiert!' : 'Fehler';
+      btnEl._copyTimer = setTimeout(() => {
+        btnEl.classList.remove('is-copied');
+        if (btnEl.dataset.origHtml) btnEl.innerHTML = btnEl.dataset.origHtml;
+      }, 1300);
+    }
+    if (copied) {
+      this.onNotify(`Belegnummer kopiert: ${docNum}`);
+    } else {
+      this.onNotify('Zwischenablage nicht verfügbar – Belegnummer: ' + docNum);
+    }
+  }
+
+  renderDocTypeChipsHtml() {
+    const effective = this.getEffectiveDocTypes();
+    const isAllActive = effective.size === 0;
+    const cfg = window.FinParse?.DOC_TYPE_CONFIG || {};
+    const counts = this.docTypeCounts || {};
+    const allCount = Number.isFinite(counts.ALL) ? counts.ALL : null;
+    const allChip = `<button type="button" data-doc-type="ALL" aria-pressed="${isAllActive ? 'true' : 'false'}" class="doc-type-chip doc-type-tone" title="Alle Belegarten anzeigen"><span>Alle</span>${allCount != null ? `<span class="doc-type-chip-count">${allCount}</span>` : ''}</button>`;
+    const typeChips = this.getDocTypeKeys().map(key => {
+      const meta = cfg[key] || { label: key, title: key };
+      const active = effective.has(key);
+      const cnt = Number.isFinite(counts[key]) ? counts[key] : null;
+      return `<button type="button" data-doc-type="${esc(key)}" aria-pressed="${active ? 'true' : 'false'}" class="doc-type-chip doc-type-tone" title="${esc(meta.title || key)}"><span>${esc(meta.label || key)}</span>${cnt != null ? `<span class="doc-type-chip-count">${cnt}</span>` : ''}</button>`;
+    }).join('');
+    return `${allChip}${typeChips}`;
+  }
+
+  renderDocQuickBar() {
+    const q = String(this.filters.textQuery || '');
+    return `
+      <div class="doc-search-wrap w-full sm:w-64 lg:w-72 shrink-0">
+        <input id="f-doc-search" type="search" value="${esc(q)}" placeholder="Suche (z. B. #1042, ST) — /"
+          autocomplete="off" spellcheck="false" aria-label="Belegnummer, Belegart oder Text suchen"
+          class="w-full bg-zinc-950 border border-zinc-800 rounded-lg pl-2.5 pr-12 py-1.5 text-xs text-zinc-100 placeholder-zinc-500">
+        <button id="f-doc-search-clear" type="button" aria-label="Suche leeren" title="Suche leeren (Esc)"
+          class="${q ? '' : 'hidden '}absolute right-7 sm:right-8 top-1/2 -translate-y-1/2 text-xs text-zinc-400 hover:text-zinc-100 px-1 leading-none">✕</button>
+        <kbd class="doc-search-kbd hidden sm:inline-flex" aria-hidden="true">/</kbd>
+      </div>
+      <div id="doc-type-chip-bar" class="doc-type-chip-bar flex-1 min-w-0" role="group" aria-label="Belegarten filtern">
+        ${this.renderDocTypeChipsHtml()}
+      </div>
+    `;
+  }
+
+  updateDocTypeChipBarUi() {
+    const bar = this.container?.querySelector('#doc-type-chip-bar');
+    if (!bar) return;
+    bar.innerHTML = this.renderDocTypeChipsHtml();
+    this.bindDocTypeChipButtons(bar);
+  }
+
+  updateDocSearchClearUi() {
+    const clearBtn = this.container?.querySelector('#f-doc-search-clear');
+    const searchEl = this.container?.querySelector('#f-doc-search');
+    const hasVal = Boolean(searchEl?.value || this.filters.textQuery);
+    if (clearBtn) clearBtn.classList.toggle('hidden', !hasVal);
+  }
+
+  bindDocTypeChipButtons(bar) {
+    bar.querySelectorAll('.doc-type-chip[data-doc-type]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const key = String(btn.dataset.docType || '').toUpperCase();
+        this.deepLinkDocTypesBypass = false;
+        if (key === 'ALL') {
+          this.activeDocTypes.clear();
+        } else if (this.activeDocTypes.has(key)) {
+          this.activeDocTypes.delete(key);
+        } else {
+          this.activeDocTypes.add(key);
+        }
+        this.saveActiveDocTypes();
+        this.markManualFilterMutation();
+        this.applyFilters(true);
+        if (this.hasActiveSearch() && this.hasMoreDocs) {
+          this.ensureAllDocumentsLoaded().catch(err => this.onNotify('Fehler beim Laden: ' + (err.message || err)));
+        }
+      });
+    });
+  }
+
+  bindDocQuickBar() {
+    const searchEl = this.container?.querySelector('#f-doc-search');
+    const clearBtn = this.container?.querySelector('#f-doc-search-clear');
+    const chipBar = this.container?.querySelector('#doc-type-chip-bar');
+
+    if (searchEl) {
+      searchEl.addEventListener('input', (e) => {
+        this.filters.textQuery = e.target.value;
+        if (!e.target.value) this.deepLinkDocTypesBypass = false;
+        this.updateDocSearchClearUi();
+        this.markManualFilterMutation();
+        this.applyFilters(true);
+        if (this.hasActiveSearch() && this.hasMoreDocs) {
+          this.ensureAllDocumentsLoaded().catch(err => this.onNotify('Fehler beim Laden: ' + (err.message || err)));
+        }
+      });
+      searchEl.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          const firstRow = this.container?.querySelector('#doc-list .doc-row[data-doc-id]');
+          if (!firstRow) return;
+          e.preventDefault();
+          const docId = String(firstRow.dataset.docId || '');
+          const doc = this.documents.find(d => String(d.id) === docId);
+          firstRow.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          firstRow.classList.add('doc-deeplink-highlight');
+          setTimeout(() => firstRow.classList.remove('doc-deeplink-highlight'), 2000);
+          const isMobile = typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(max-width: 639px)').matches;
+          if (isMobile) {
+            this.expandedMobileDocs.add(docId);
+            firstRow.querySelector('.doc-mobile-detail')?.classList.remove('hidden');
+            firstRow.querySelector('.doc-mobile-chevron')?.classList.add('is-open');
+            firstRow.setAttribute('aria-expanded', 'true');
+            this.updateMobileToggleAllLabel();
+          } else if (doc && !this.isDocReversed(doc)) {
+            this.openModal(doc);
+          }
+        }
+      });
+    }
+
+    clearBtn?.addEventListener('click', () => {
+      if (searchEl) {
+        searchEl.value = '';
+        searchEl.focus();
+      }
+      this.filters.textQuery = '';
+      this.deepLinkDocTypesBypass = false;
+      this.updateDocSearchClearUi();
+      this.markManualFilterMutation();
+      this.applyFilters(true);
+    });
+
+    if (chipBar) this.bindDocTypeChipButtons(chipBar);
+  }
+
   renderRow(doc) {
     const bankItem = this.findBankItem(doc);
     const counterItems = (doc.fin_document_items || []).filter(i => i.id !== bankItem.id);
@@ -4090,6 +4410,9 @@ export class JournalController {
       ? `<span class="text-[9px] uppercase bg-red-950 text-red-400 px-1 rounded shrink-0">Storno</span>`
       : '';
 
+    const docNumBadgeDesktop = this.renderDocNumberBadge(doc, { compact: false });
+    const docNumBadgeMobile = this.renderDocNumberBadge(doc, { compact: true });
+
     return `
       <div data-doc-id="${esc(doc.id)}" data-split-row-id="${esc(doc.id)}" ${isReversed ? 'data-split-disabled="true" aria-disabled="true"' : 'role="button" tabindex="0"'} aria-expanded="${isMobileExpanded ? 'true' : 'false'}" class="doc-row journal-mobile-row py-2 sm:py-0 px-2 flex flex-col sm:flex-row sm:items-center gap-0 sm:gap-3 rounded-lg transition ${groupBorderClass} ${isReversed ? 'opacity-50' : 'hover:bg-zinc-800/40 cursor-pointer'} ${isSelected ? 'bg-zinc-800/60' : ''}">
         <div class="flex items-center gap-2 sm:gap-3 w-full min-w-0 sm:h-full">
@@ -4097,27 +4420,29 @@ export class JournalController {
             <input type="checkbox" data-doc-id="${esc(doc.id)}" ${isReversed ? 'disabled' : ''} ${isSelected ? 'checked' : ''} class="doc-select rounded border-zinc-600 bg-zinc-950 text-emerald-500 focus:ring-0 ${isReversed ? 'opacity-30 cursor-not-allowed' : 'cursor-pointer'}">
           </label>
 
-          <div class="sm:hidden flex-1 min-w-0 flex items-center justify-between gap-2">
-            <div class="min-w-0 flex-1">
-              <div class="flex items-center gap-1 min-w-0">
-                <span class="text-sm font-semibold truncate ${creditor ? 'text-white' : 'text-amber-300'}" title="${esc(creditor)}">${esc(creditor || 'Geschäftspartner unbekannt')}</span>
+          <div class="sm:hidden flex-1 min-w-0 space-y-0.5">
+            <div class="flex items-center justify-between gap-2 min-w-0">
+              <div class="flex items-center gap-1.5 min-w-0">
+                ${docNumBadgeMobile}
+                <span class="font-mono text-[11px] text-zinc-500 shrink-0">${esc(shortDate)}</span>
                 ${compactOpenDot}
                 ${compactDmsIndicator}
                 ${compactSplitIndicator}
                 ${compactRevIndicator}
               </div>
-              <div class="flex items-center gap-1.5 text-[11px] leading-tight text-zinc-500 whitespace-nowrap overflow-hidden">
-                <span class="font-mono shrink-0">${esc(shortDate)}</span>
-                ${primaryCode ? `<span class="text-zinc-600 shrink-0">·</span><span class="font-mono truncate ${primaryCode === '4990' ? 'text-amber-400' : 'text-zinc-400'}">${esc(primaryCode)}${extraSplitCount > 0 ? ` +${extraSplitCount}` : ''}</span>` : ''}
+              <div class="flex items-center gap-1 shrink-0">
+                <span class="font-mono text-sm font-semibold tabular-nums whitespace-nowrap ${amountColor}">${amountText}</span>
+                <span class="doc-mobile-chevron text-xs text-zinc-500 ${isMobileExpanded ? 'is-open' : ''}" aria-hidden="true">▸</span>
               </div>
             </div>
-            <div class="flex items-center gap-1 shrink-0">
-              <span class="font-mono text-sm font-semibold tabular-nums whitespace-nowrap ${amountColor}">${amountText}</span>
-              <span class="doc-mobile-chevron text-xs text-zinc-500 ${isMobileExpanded ? 'is-open' : ''}" aria-hidden="true">▸</span>
+            <div class="flex items-center justify-between gap-2 min-w-0">
+              <span class="text-sm font-semibold truncate ${creditor ? 'text-white' : 'text-amber-300'}" title="${esc(creditor)}">${esc(creditor || 'Geschäftspartner unbekannt')}</span>
+              ${primaryCode ? `<span class="font-mono text-[11px] shrink-0 ${primaryCode === '4990' ? 'text-amber-400' : 'text-zinc-400'}">${esc(primaryCode)}${extraSplitCount > 0 ? ` +${extraSplitCount}` : ''}</span>` : ''}
             </div>
           </div>
 
           <div class="journal-desktop-cols flex-1 min-w-0">
+            <div class="flex items-center min-w-0 overflow-hidden">${docNumBadgeDesktop}</div>
             <span class="block text-xs font-mono text-zinc-400 whitespace-nowrap truncate" ${dateTitle}>${esc(displayDate)}</span>
             <span class="block text-xs text-zinc-400 whitespace-nowrap truncate min-w-0" title="${esc(this.getAccountName(bankItem.account_id))}">${esc(bankShort)}</span>
             <div class="min-w-0 overflow-hidden" title="${esc(creditor || 'Geschäftspartner unbekannt')}">

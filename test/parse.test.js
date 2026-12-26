@@ -496,5 +496,74 @@ const P = require('../parse.js');
     ['r2']
   );
 
+  // --- Belegnummern (BELNR), DOC_TYPE_CONFIG, Multi-Select & priorisierte Suche ---
+  assert.deepStrictEqual(P.DOC_TYPE_KEYS, ['BK', 'RE', 'ST', 'MA', 'AB', 'UM']);
+  assert.strictEqual(P.resolveDocType('BK-1042'), 'BK');
+  assert.strictEqual(P.resolveDocType('RE-2026-0042'), 'RE');
+  assert.strictEqual(P.resolveDocType('ST-99'), 'ST');
+  assert.strictEqual(P.resolveDocType('MA-7'), 'MA');
+  assert.strictEqual(P.resolveDocType('AB-12'), 'AB');
+  assert.strictEqual(P.resolveDocType('UM-300'), 'UM');
+  assert.strictEqual(P.resolveDocType('1042'), 'DEFAULT');
+  assert.strictEqual(P.resolveDocType('XX-1042'), 'DEFAULT');
+  assert.strictEqual(P.resolveDocType({ status: 'reversed', source: 'bank_import' }), 'ST');
+  assert.strictEqual(P.resolveDocType({ source: 'ember_receipt' }), 'RE');
+  assert.strictEqual(P.resolveDocType({ source: 'manual' }), 'MA');
+  assert.strictEqual(P.resolveDocType({ source: 'bank_import' }), 'BK');
+  assert.strictEqual(P.resolveDocType({ source: 'transfer' }), 'UM');
+  assert.strictEqual(P.resolveDocType({ source: 'fin_assets' }), 'AB');
+  assert.deepStrictEqual(P.getDocBadgeParts('RE-1042'), { prefix: 'RE', sep: '-', number: '1042', raw: 'RE-1042' });
+  assert.deepStrictEqual(P.getDocBadgeParts('1042'), { prefix: '', sep: '', number: '1042', raw: '1042' });
+  assert.ok(P.getDocBadgeClasses('BK-1042').includes('bg-blue-50'));
+  assert.ok(P.getDocBadgeClasses('RE-1042').includes('bg-emerald-50'));
+  assert.ok(P.getDocBadgeClasses('ST-1042').includes('bg-rose-50'));
+  assert.ok(P.getDocBadgeClasses('MA-1042').includes('bg-slate-100'));
+  assert.ok(P.getDocBadgeClasses('AB-1042').includes('bg-amber-50'));
+  assert.ok(P.getDocBadgeClasses('UM-1042').includes('bg-violet-50'));
+  assert.ok(P.getDocBadgeClasses('1042').includes('border-slate-200'));
+  assert.strictEqual(P.getDocNumber({ doc_number: 'BK-1042' }), 'BK-1042');
+  assert.strictEqual(P.getDocNumber({ document_key: 'ember:abc-123' }), '');
+  assert.strictEqual(P.getDocNumber({ document_key: 'a'.repeat(64) }), '');
+  assert.strictEqual(P.getDocNumber({ document_key: 'RE-1042' }), 'RE-1042');
+
+  const belnrDocs = [
+    { id: 'b1', doc_number: 'BK-1042', source: 'bank_import', posting_date: '2026-10-01', fin_merchants: { name: 'DKB' }, fin_document_items: [{ id: 'bi1', account_id: '1010', amount: -20, description: 'A' }] },
+    { id: 'b2', doc_number: 'RE-1042', source: 'ember_receipt', posting_date: '2026-10-02', fin_merchants: { name: 'REWE' }, fin_document_items: [{ id: 'bi2', account_id: '1010', amount: -35, description: 'B' }] },
+    { id: 'b3', doc_number: 'ST-2001', status: 'reversed', posting_date: '2026-10-03', fin_merchants: { name: 'Storno' }, fin_document_items: [{ id: 'bi3', account_id: '1010', amount: 20, description: 'C' }] },
+    { id: 'b4', source: 'bank_import', posting_date: '2026-10-04', fin_merchants: { name: 'Altbestand' }, fin_document_items: [{ id: 'bi4', account_id: '1010', amount: -10, description: 'Ohne BELNR' }] }
+  ];
+  assert.deepStrictEqual(
+    P.filterDocuments(belnrDocs, { docTypes: new Set(['BK', 'RE']) }, d => d.fin_document_items[0]).map(d => d.id),
+    ['b1', 'b2'],
+    'Multi-Select verknüpft Belegarten per ODER und blendet Belege ohne Belegnummer aus'
+  );
+  assert.deepStrictEqual(
+    P.filterDocuments(belnrDocs, { docTypes: new Set(['BK', 'RE']), textQuery: 'rewe' }, d => d.fin_document_items[0]).map(d => d.id),
+    ['b2'],
+    'Multi-Select + Textsuche wirkt nach außen per UND'
+  );
+  assert.deepStrictEqual(
+    P.filterDocuments(belnrDocs, { textQuery: '#1042' }, d => d.fin_document_items[0]).map(d => d.id),
+    ['b1', 'b2']
+  );
+  assert.deepStrictEqual(
+    P.filterDocuments(belnrDocs, { textQuery: '#RE-1042' }, d => d.fin_document_items[0]).map(d => d.id),
+    ['b2']
+  );
+  assert.deepStrictEqual(
+    P.filterDocuments(belnrDocs, { textQuery: '#ST' }, d => d.fin_document_items[0]).map(d => d.id),
+    ['b3'],
+    'Suche mit #ST liefert ausschließlich Storno-Belege'
+  );
+  assert.ok(P.scoreDocNumberMatch(belnrDocs[2], 'ST') > P.scoreDocNumberMatch(belnrDocs[3], 'ST'));
+  assert.deepStrictEqual(
+    P.filterDocuments(belnrDocs, { docTypes: new Set() }, d => d.fin_document_items[0]).map(d => d.id),
+    ['b1', 'b2', 'b3', 'b4'],
+    'Leeres Set (Alle) zeigt auch Belege ohne Belegnummer'
+  );
+  assert.ok(P.scoreDocNumberMatch(belnrDocs[1], '#RE-1042') > P.scoreDocNumberMatch(belnrDocs[0], '#RE-1042'));
+  assert.ok(P.scoreDocNumberMatch(belnrDocs[0], '1042') > 0);
+  assert.strictEqual(P.scoreDocNumberMatch(belnrDocs[3], '#1042'), 0);
+
   console.log('alle Tests ok');
 })().catch(e => { console.error(e); process.exit(1); });
