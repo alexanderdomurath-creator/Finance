@@ -1,5 +1,5 @@
 // journalOpenItemsModal.js – Offene Postenliste (Klärung 4990, Ember 1900, Forderungen 1310, Pfand 1320)
-import { bindRowSplitDelegation } from './journalSplitModal.js?v=20261226-008';
+import { bindRowSplitDelegation } from './journalSplitModal.js?v=20261226-009';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -561,15 +561,47 @@ function bindOpenItemsRowEvents(ctx, modal) {
     rowSelector: '[data-oi-open][data-split-row-id]',
     triggerSelector: '[data-split-trigger]',
     onSplit: (_row, docId) => {
-      const doc = ctx.openItems?.docById?.get(String(docId));
+      const st = ctx.openItems;
+      const doc = st?.docById?.get(String(docId));
       if (!doc || String(doc.status || '').toLowerCase() === 'reversed' || doc.reversed_by_doc_id) return;
-      ctx.returnToOpenItems = {
-        category: ctx.openItems.category || 'all',
-        statusFilter: ctx.openItems.statusFilter || 'all',
-        search: ctx.openItems.search || ''
+      const filtered = getFilteredEntries(st);
+      const seen = new Set();
+      const ids = [];
+      const docById = new Map();
+      const entryCategoryById = new Map();
+      for (const e of filtered) {
+        const id = String(e.docId);
+        if (seen.has(id)) continue;
+        const d = st.docById?.get(id);
+        if (!d || String(d.status || '').toLowerCase() === 'reversed' || d.reversed_by_doc_id) continue;
+        if (st.statusFilter === 'open' && !e.isOpen) continue;
+        if (st.statusFilter === 'closed' && e.isOpen) continue;
+        seen.add(id);
+        ids.push(id);
+        docById.set(id, d);
+        entryCategoryById.set(id, e.category);
+      }
+      const savedState = {
+        category: st.category || 'all',
+        statusFilter: st.statusFilter || 'all',
+        search: st.search || ''
+      };
+      ctx.returnToOpenItems = savedState;
+      const currentIndex = ids.indexOf(String(docId));
+      const queueContext = {
+        sourceView: 'open-items',
+        label: 'Offene Posten',
+        filter: savedState,
+        tolerance: null,
+        sort: null,
+        ids,
+        currentIndex: currentIndex >= 0 ? currentIndex : 0,
+        processedIds: new Set(),
+        docById,
+        entryCategoryById
       };
       closeOpenItemsModal(ctx);
-      ctx.openModal(doc);
+      ctx.openModal(doc, null, { queueContext });
     }
   });
   modal.querySelectorAll('[data-oi-show-pair]').forEach(btn => {

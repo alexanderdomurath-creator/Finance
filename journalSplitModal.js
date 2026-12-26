@@ -1,9 +1,9 @@
 // journalSplitModal.js – Split- & Kategorisierungs-Modal inkl. KI-/Historien-Vorschläge, Bon-Positionen und Storno
-import { confirmDialog } from './confirmDialog.js?v=20261226-008';
-import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261226-008';
-import { makePicker, closePicker } from './picker.js?v=20261226-008';
-import { uploadDmsFile, openDmsPreviewModal, enqueueOfflineDms, hasPendingDmsForDoc, normalizeDmsRef } from './dms.js?v=20261226-008';
-import { openCaptureSourceDialog } from './capture.js?v=20261226-008';
+import { confirmDialog } from './confirmDialog.js?v=20261226-009';
+import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261226-009';
+import { makePicker, closePicker } from './picker.js?v=20261226-009';
+import { uploadDmsFile, openDmsPreviewModal, enqueueOfflineDms, hasPendingDmsForDoc, normalizeDmsRef } from './dms.js?v=20261226-009';
+import { openCaptureSourceDialog } from './capture.js?v=20261226-009';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const isReversedDoc = doc => Boolean(doc && (String(doc.status || '').toLowerCase() === 'reversed' || doc.reversed_by_doc_id));
@@ -152,7 +152,9 @@ function initModalQueue(ctx, doc, opts = {}) {
       sort: incomingCtx.sort ?? null,
       ids: [...ids],
       currentIndex: currentIndex >= 0 ? currentIndex : (Number.isInteger(incomingCtx.currentIndex) ? incomingCtx.currentIndex : 0),
-      processedIds: processed
+      processedIds: processed,
+      docById: incomingCtx.docById instanceof Map ? incomingCtx.docById : null,
+      entryCategoryById: incomingCtx.entryCategoryById instanceof Map ? incomingCtx.entryCategoryById : null
     };
     return;
   }
@@ -204,6 +206,30 @@ function removeFromModalQueue(ctx, ids = []) {
   }
 }
 
+function findFreshOpenItemDoc(ctx, candidateId) {
+  const id = String(candidateId);
+  const rawHit = Array.isArray(ctx?.rawDocuments) ? ctx.rawDocuments.find(d => String(d.id) === id) : null;
+  if (rawHit) return rawHit;
+  const docHit = Array.isArray(ctx?.documents) ? ctx.documents.find(d => String(d.id) === id) : null;
+  if (docHit) return docHit;
+  return ctx?._modalQueueContext?.docById?.get(id) || null;
+}
+
+function isDocEligibleForOpenItemsQueue(freshDoc, queueCtx, docId) {
+  if (!freshDoc || isReversedDoc(freshDoc)) return false;
+  const statusFilter = queueCtx?.filter?.statusFilter || 'all';
+  if (statusFilter === 'all') return true;
+  const docStatus = String(freshDoc.status || '').toLowerCase();
+  const entryCat = queueCtx?.entryCategoryById?.get(String(docId)) || queueCtx?.filter?.category || 'all';
+  if (entryCat === '1310' || entryCat === '1320') return true;
+  const isEntryOpen = (entryCat === '1900' || entryCat === 'clearing1900')
+    ? (docStatus === 'open' || docStatus === 'partially_cleared')
+    : (docStatus === 'open');
+  if (statusFilter === 'open') return isEntryOpen;
+  if (statusFilter === 'closed') return !isEntryOpen;
+  return true;
+}
+
 function getQueueDocObjects(ctx) {
   const booked = ctx._modalBookedIds instanceof Set ? ctx._modalBookedIds : new Set();
   if (ctx._modalQueueContext?.sourceView === 'paypal-details') {
@@ -214,6 +240,14 @@ function getQueueDocObjects(ctx) {
       .map(id => byId.get(String(id)))
       .filter(m => m && m.doc && !isReversedDoc(m.doc) && !booked.has(String(m.doc.id)))
       .map(m => (ctx.rawDocuments?.find(d => String(d.id) === String(m.doc.id)) || m.doc));
+  }
+  if (ctx._modalQueueContext?.sourceView === 'open-items') {
+    const ids = Array.isArray(ctx._modalQueue) ? ctx._modalQueue : (ctx._modalQueueContext.ids || []);
+    return ids
+      .filter(id => !booked.has(String(id)))
+      .map(id => ({ id: String(id), doc: findFreshOpenItemDoc(ctx, id) }))
+      .filter(({ id, doc }) => isDocEligibleForOpenItemsQueue(doc, ctx._modalQueueContext, id))
+      .map(({ doc }) => doc);
   }
   const allDocs = Array.isArray(ctx?.documents) ? ctx.documents : [];
   const byId = new Map(allDocs.map(d => [String(d.id), d]));
@@ -362,6 +396,37 @@ export function openModal(ctx, doc, paypalPayment = null, opts = {}) {
 }
 
 export function getNavigableDocs(ctx) {
+  if (ctx?._modalQueueContext?.sourceView === 'open-items') {
+    const qCtx = ctx._modalQueueContext;
+    const rawById = new Map((Array.isArray(ctx?.rawDocuments) ? ctx.rawDocuments : []).map(d => [String(d.id), d]));
+    const docListById = new Map((Array.isArray(ctx?.documents) ? ctx.documents : []).map(d => [String(d.id), d]));
+    const pickOpenItem = (candidateId) => {
+      const id = String(candidateId);
+      if (excludeIds.has(id)) return null;
+      const freshDoc = rawById.get(id) || docListById.get(id) || qCtx.docById?.get(id) || null;
+      if (!isDocEligibleForOpenItemsQueue(freshDoc, qCtx, id)) return null;
+      return { doc: freshDoc, payment: null };
+    };
+    if (Array.isArray(queueBefore) && queueBefore.length && prevIdx >= 0) {
+      for (let i = prevIdx + 1; i < queueBefore.length; i++) {
+        const hit = pickOpenItem(queueBefore[i]);
+        if (hit) return hit;
+      }
+      for (let i = 0; i < prevIdx; i++) {
+        const hit = pickOpenItem(queueBefore[i]);
+        if (hit) return hit;
+      }
+      return null;
+    }
+    if (Array.isArray(ctx?._modalQueue) && ctx._modalQueue.length) {
+      for (const rawId of ctx._modalQueue) {
+        const hit = pickOpenItem(rawId);
+        if (hit) return hit;
+      }
+    }
+    return null;
+  }
+
   const activeDocs = Array.isArray(ctx?.documents)
     ? ctx.documents.filter(d => d && !isReversedDoc(d))
     : [];
@@ -955,6 +1020,9 @@ function restoreOpenItemsIfPending(ctx, { force = true } = {}) {
 
 export function triggerReturn(ctx) {
   const info = ctx.returnTo;
+  ctx._modalQueue = null;
+  ctx._modalQueueContext = null;
+  ctx._modalBookedIds = new Set();
   if (info) {
     ctx.returnTo = null;
     ctx.returnToOpenItems = null;
@@ -1149,6 +1217,37 @@ export function resolveNextVoucherFromQueue(ctx, { bookedDocId = null, newDocId 
     if (Array.isArray(ctx?._modalQueue) && ctx._modalQueue.length) {
       for (const rawId of ctx._modalQueue) {
         const hit = pickMatch(String(rawId));
+        if (hit) return hit;
+      }
+    }
+    return null;
+  }
+
+  if (ctx?._modalQueueContext?.sourceView === 'open-items') {
+    const qCtx = ctx._modalQueueContext;
+    const rawById = new Map((Array.isArray(ctx?.rawDocuments) ? ctx.rawDocuments : []).map(d => [String(d.id), d]));
+    const docListById = new Map((Array.isArray(ctx?.documents) ? ctx.documents : []).map(d => [String(d.id), d]));
+    const pickOpenItem = (candidateId) => {
+      const id = String(candidateId);
+      if (excludeIds.has(id)) return null;
+      const freshDoc = rawById.get(id) || docListById.get(id) || qCtx.docById?.get(id) || null;
+      if (!isDocEligibleForOpenItemsQueue(freshDoc, qCtx, id)) return null;
+      return { doc: freshDoc, payment: null };
+    };
+    if (Array.isArray(queueBefore) && queueBefore.length && prevIdx >= 0) {
+      for (let i = prevIdx + 1; i < queueBefore.length; i++) {
+        const hit = pickOpenItem(queueBefore[i]);
+        if (hit) return hit;
+      }
+      for (let i = 0; i < prevIdx; i++) {
+        const hit = pickOpenItem(queueBefore[i]);
+        if (hit) return hit;
+      }
+      return null;
+    }
+    if (Array.isArray(ctx?._modalQueue) && ctx._modalQueue.length) {
+      for (const rawId of ctx._modalQueue) {
+        const hit = pickOpenItem(rawId);
         if (hit) return hit;
       }
     }
@@ -1363,6 +1462,7 @@ export async function saveModalSplits(ctx, goNext = false) {
 
     if (goNext) {
       const isPaypalQueue = ctx._modalQueueContext?.sourceView === 'paypal-details';
+      const isOpenItemsQueue = ctx._modalQueueContext?.sourceView === 'open-items';
       const ppLabel = ctx._modalQueueContext?.label || ctx.ppResult?.label || 'PayPal';
       const nextEntry = resolveNextVoucherFromQueue(ctx, {
         bookedDocId: result.bookedDocId,
@@ -1374,7 +1474,11 @@ export async function saveModalSplits(ctx, goNext = false) {
         openNextVoucher(ctx, nextEntry, baseMsg);
         return;
       }
-      const donePrefix = isPaypalQueue ? `Alle ${ppLabel}-Treffer gebucht` : 'Alle offenen Belege gebucht';
+      const donePrefix = isPaypalQueue
+        ? `Alle ${ppLabel}-Treffer gebucht`
+        : isOpenItemsQueue
+          ? 'Alle gefilterten Posten bearbeitet'
+          : 'Alle offenen Belege gebucht';
       const doneMsg = result.refreshFailed
         ? `${donePrefix} (Ansicht wird beim nächsten Laden aktualisiert).`
         : `${donePrefix}.`;
