@@ -407,11 +407,172 @@
     return normalizeAccountId(doc.contra_account) === '4990' || normalizeAccountId(doc.clearing_account) === '4990';
   }
 
+  // ---------- Belegarten & Belegnummern (BELNR) ----------
+  const DOC_TYPE_KEYS = ['BK', 'RE', 'ST', 'MA', 'AB', 'UM'];
+  const DOC_TYPE_BASE_CLASSES = 'border rounded px-1.5 py-0.5 transition-colors';
+  const DOC_TYPE_CONFIG = {
+    BK: {
+      key: 'BK',
+      label: 'BK',
+      title: 'Bank (DKB- & PayPal-Import)',
+      classes: 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100 dark:bg-blue-950/50 dark:text-blue-300 dark:border-blue-800'
+    },
+    RE: {
+      key: 'RE',
+      label: 'RE',
+      title: 'Rechnungen & ember-Kassenbons',
+      classes: 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800'
+    },
+    ST: {
+      key: 'ST',
+      label: 'ST',
+      title: 'Storno / Umkehrbuchung',
+      classes: 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800'
+    },
+    MA: {
+      key: 'MA',
+      label: 'MA',
+      title: 'Manuelle Buchung / SA',
+      classes: 'bg-slate-100 text-slate-700 border-slate-300 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700'
+    },
+    AB: {
+      key: 'AB',
+      label: 'AB',
+      title: 'Abschreibung / Anlagen (fin_assets)',
+      classes: 'bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800'
+    },
+    UM: {
+      key: 'UM',
+      label: 'UM',
+      title: 'Umbuchung / Verrechnung (1320)',
+      classes: 'bg-violet-50 text-violet-700 border-violet-200 hover:bg-violet-100 dark:bg-violet-950/50 dark:text-violet-300 dark:border-violet-800'
+    },
+    DEFAULT: {
+      key: 'DEFAULT',
+      label: '',
+      title: 'Beleg',
+      classes: 'bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700'
+    }
+  };
+
+  function getDocNumber(doc) {
+    if (!doc || typeof doc !== 'object') return '';
+    const raw = doc.doc_number ?? doc.doc_no ?? doc.belnr ?? doc.document_number ?? '';
+    const direct = String(raw || '').trim();
+    if (direct) return direct;
+    const key = String(doc.document_key || '').trim();
+    if (key && !/^[0-9a-f]{40,}$/i.test(key) && !/^(?:ember|bank|csv|manual|raw):/i.test(key)) {
+      if (/^(?:[A-Za-z]{2}[-_/])?\d+$/.test(key) || /^[A-Za-z]{2}[-_/]\d{4}[-_/]\d+$/.test(key)) {
+        return key;
+      }
+    }
+    return '';
+  }
+
+  function getDocBadgeParts(docNumber) {
+    const raw = String(docNumber ?? '').trim();
+    if (!raw) return { prefix: '', sep: '', number: '', raw: '' };
+    const m = raw.match(/^([A-Za-z]{2})([-_/\s]?)(\d[\w-]*)$/);
+    if (m) {
+      return { prefix: m[1].toUpperCase(), sep: m[2] || '', number: m[3], raw };
+    }
+    const onlyPrefix = raw.match(/^([A-Za-z]{2})$/);
+    if (onlyPrefix) {
+      return { prefix: onlyPrefix[1].toUpperCase(), sep: '', number: '', raw };
+    }
+    return { prefix: '', sep: '', number: raw, raw };
+  }
+
+  function resolveDocType(docOrNumber, explicitType = '') {
+    const checkKey = (k) => {
+      const up = String(k || '').trim().toUpperCase();
+      return Object.prototype.hasOwnProperty.call(DOC_TYPE_CONFIG, up) && up !== 'DEFAULT' ? up : '';
+    };
+    const fromExplicit = checkKey(explicitType);
+    if (fromExplicit) return fromExplicit;
+
+    if (typeof docOrNumber === 'string') {
+      const parts = getDocBadgeParts(docOrNumber);
+      const fromStr = checkKey(parts.prefix);
+      return fromStr || 'DEFAULT';
+    }
+
+    const doc = docOrNumber;
+    if (!doc || typeof doc !== 'object') return 'DEFAULT';
+    const docNum = getDocNumber(doc);
+    if (docNum) {
+      const fromNum = checkKey(getDocBadgeParts(docNum).prefix);
+      if (fromNum) return fromNum;
+    }
+    const fromField = checkKey(doc.doc_type || doc.document_type || doc.belegart);
+    if (fromField) return fromField;
+
+    const status = String(doc.status || '').toLowerCase();
+    const source = String(doc.source || '').toLowerCase();
+    if (status === 'reversed' || doc.reversed_by_doc_id || doc.reversal_of_key || source === 'reversal') return 'ST';
+    if (source === 'manual_clearing_diff' || source === 'transfer' || source === 'clearing') return 'UM';
+    if (source === 'asset' || source === 'depreciation' || source === 'fin_assets' || source === 'afa') return 'AB';
+    if (source === 'ember_receipt' || source === 'invoice' || doc.ember_receipt_id) return 'RE';
+    if (source === 'manual' || source === 'sa') return 'MA';
+    if (source === 'bank_import' || source === 'csv' || source === 'paypal' || source === 'dkb') return 'BK';
+
+    const items = Array.isArray(doc.fin_document_items) ? doc.fin_document_items : [];
+    if (items.some(i => String(i?.account_id || '') === '1320')) return 'UM';
+    if (items.some(i => i?.equipment_id || /^48\d{2}$/.test(String(i?.account_id || '')))) return 'AB';
+    return 'DEFAULT';
+  }
+
+  function getDocBadgeClasses(docNumber, docType = '') {
+    const typeKey = resolveDocType(docNumber, docType);
+    const cfg = DOC_TYPE_CONFIG[typeKey] || DOC_TYPE_CONFIG.DEFAULT;
+    return `${DOC_TYPE_BASE_CLASSES} ${cfg.classes}`;
+  }
+
+  function normalizeDocQuery(rawQuery) {
+    const q = String(rawQuery || '').trim();
+    if (!q) return { raw: '', stripped: '', upper: '', lower: '', hasHash: false, isDigits: false, isTypePrefix: false, isDocLike: false };
+    const hasHash = q.startsWith('#');
+    const stripped = q.replace(/^#+/, '').trim();
+    const upper = stripped.toUpperCase();
+    const lower = stripped.toLowerCase();
+    const isDigits = /^\d+$/.test(stripped);
+    const isTypePrefix = DOC_TYPE_KEYS.includes(upper);
+    const isDocLike = hasHash || isDigits || isTypePrefix || /^[A-Za-z]{2}[-_/]?\d+$/.test(stripped);
+    return { raw: q, stripped, upper, lower, hasHash, isDigits, isTypePrefix, isDocLike };
+  }
+
+  function scoreDocNumberMatch(doc, rawQuery) {
+    const nq = normalizeDocQuery(rawQuery);
+    if (!nq.stripped) return 0;
+    const docNum = getDocNumber(doc);
+    if (!docNum) return 0;
+    const numUpper = docNum.toUpperCase();
+    const parts = getDocBadgeParts(docNum);
+    const digitsOnly = String(parts.number || '').toUpperCase();
+    const compactNum = numUpper.replace(/[-_/\s]/g, '');
+    const compactQ = nq.upper.replace(/[-_/\s]/g, '');
+
+    if (numUpper === nq.upper || compactNum === compactQ) return 100;
+    if (nq.isDigits && digitsOnly === nq.upper) return 95;
+    if (nq.isDigits && digitsOnly.replace(/^0+/, '') === nq.upper.replace(/^0+/, '') && nq.upper.replace(/^0+/, '') !== '') return 92;
+    if (nq.isTypePrefix && (parts.prefix === nq.upper || resolveDocType(doc) === nq.upper)) return 85;
+    if (numUpper.startsWith(nq.upper) || compactNum.startsWith(compactQ)) return 75;
+    if (nq.isDigits && digitsOnly.startsWith(nq.upper)) return 70;
+    if (numUpper.includes(nq.upper) || compactNum.includes(compactQ)) return 50;
+    return 0;
+  }
+
   function filterDocuments(docs, filters, findBankItem) {
     const f = filters || {};
     const credQ = String(f.creditor || '').trim().toLowerCase();
     const purpQ = String(f.purpose || '').trim().toLowerCase();
     const textQ = String(f.textQuery || '').trim().toLowerCase();
+    const nq = normalizeDocQuery(f.textQuery || '');
+    const rawDocTypes = f.docTypes instanceof Set ? [...f.docTypes] : (Array.isArray(f.docTypes) ? f.docTypes : []);
+    const docTypeSet = rawDocTypes.length
+      ? new Set(rawDocTypes.map(t => String(t || '').trim().toUpperCase()).filter(t => DOC_TYPE_KEYS.includes(t)))
+      : null;
+    const hasDocTypeFilter = !!(docTypeSet && docTypeSet.size > 0);
     const amtParsed = parseAmountFilter(f.amount);
     const minAmt = (f.minAmount !== '' && f.minAmount != null && Number.isFinite(Number(f.minAmount))) ? Number(f.minAmount) : null;
     const maxAmt = (f.maxAmount !== '' && f.maxAmount != null && Number.isFinite(Number(f.maxAmount))) ? Number(f.maxAmount) : null;
@@ -439,9 +600,15 @@
         : Array.isArray(f.accountClassIds) ? new Set(f.accountClassIds.map(String))
         : null)
       : null;
-    if (!credQ && !purpQ && !textQ && !amtParsed && minAmt === null && maxAmt === null && !yearSet && !fromQ && !toQ && !accSet && !catSet && !clsSet) return docs;
+    if (!credQ && !purpQ && !textQ && !hasDocTypeFilter && !amtParsed && minAmt === null && maxAmt === null && !yearSet && !fromQ && !toQ && !accSet && !catSet && !clsSet) return docs;
 
     return docs.filter(doc => {
+      if (hasDocTypeFilter) {
+        const docNum = getDocNumber(doc);
+        if (!docNum) return false;
+        const resolved = resolveDocType(doc);
+        if (!docTypeSet.has(resolved)) return false;
+      }
       const bankItem = findBankItem ? findBankItem(doc) : ((doc.fin_document_items || [])[0] || {});
       const d = effectiveDocDate(doc, bankItem) || String(doc.posting_date || '').slice(0, 10);
       if (yearSet && !yearSet.has(d.slice(0, 4))) return false;
@@ -474,8 +641,12 @@
         if (credQ && !info.creditor.toLowerCase().includes(credQ) && !info.descParty.toLowerCase().includes(credQ)) return false;
         if (purpQ && !info.purposes.some(p => p.toLowerCase().includes(purpQ))) return false;
         if (textQ) {
-          const hay = [info.creditor, info.descParty, ...info.purposes].join(' ').toLowerCase();
-          if (!hay.includes(textQ)) return false;
+          const docScore = scoreDocNumberMatch(doc, nq.raw);
+          if (docScore > 0) return true;
+          if (nq.hasHash) return false;
+          const docNum = getDocNumber(doc);
+          const hay = [docNum, info.creditor, info.descParty, ...info.purposes].join(' ').toLowerCase();
+          if (!hay.includes(nq.lower || textQ)) return false;
         }
       }
       return true;
@@ -938,6 +1109,7 @@
   const api = {
     PROFILES, parseNumber, parseDate, shiftDate, extractPurposeDate, effectiveDocDate, stripSensitive, detectProfile, parseRows, looksLikeTransfer, pairTransfers, pairDepotTransfers,
     extractCreditorAndPurpose, parseAmountFilter, matchesAmountFilter, isValidIsoDate, expandAccountIds, expandAccountIdList, isClearing4990Doc, filterDocuments, filterDocumentsByCostObjects,
+    DOC_TYPE_KEYS, DOC_TYPE_BASE_CLASSES, DOC_TYPE_CONFIG, getDocNumber, getDocBadgeParts, resolveDocType, getDocBadgeClasses, normalizeDocQuery, scoreDocNumberMatch,
     GROUP_DEFS, buildDocumentGroups, summarizeDocuments,
     findDuplicateGroups, findImportDuplicates
   };

@@ -1,8 +1,8 @@
 // journalOpenItemsModal.js – Offene Postenliste (Klärung 4990, Ember 1900, Forderungen 1310, Pfand 1320)
 // Inkl. revisionssicherem Postenausgleich (clearing_id / cleared_at, SAP AUGBL/AUGDT),
 // Ein-Klick-Differenzbuchung (z. B. Trinkgeld auf 4510 – Essen) & Ausgleich-Rücknahme (FBRA).
-import { bindRowSplitDelegation } from './journalSplitModal.js?v=20261227-001';
-import { confirmDialog } from './confirmDialog.js?v=20261227-001';
+import { bindRowSplitDelegation } from './journalSplitModal.js?v=20261227-002';
+import { confirmDialog } from './confirmDialog.js?v=20261227-002';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -24,6 +24,24 @@ const BADGE_STYLE = {
   '1320': 'background:rgba(20,184,166,0.14);color:#5eead4;border-color:rgba(20,184,166,0.32);',
   other: 'background:rgba(63,63,70,0.4);color:#d4d4d8;border-color:rgba(82,82,91,0.45);'
 };
+
+const RECLASSIFY_TARGETS = [
+  { accountId: '1900', label: 'Verrechnung 1900', hint: 'Für Gegenbuchungen zu Ember-Kassenbons (ausgleichbar)' },
+  { accountId: '4990', label: 'Klärung 4990', hint: 'Zur späteren Kategorisierung im Journal' },
+  { accountId: '1310', label: 'Forderungen 1310', hint: 'Auslagen / Splitwise (ausgleichbar)' },
+  { accountId: '1320', label: 'Pfand 1320', hint: 'Pfandguthaben (ausgleichbar)' }
+];
+
+function canEditEntryCategory(e) {
+  return Boolean(
+    e
+    && !e.clearingId
+    && e.isOpen
+    && e.status !== 'reversed'
+    && e.source !== 'ember_receipt'
+    && e.source !== 'manual_clearing_diff'
+  );
+}
 
 function formatEur(val) {
   const n = Math.round((Number(val) || 0) * 100) / 100 || 0;
@@ -388,13 +406,17 @@ function classifyOpenItems(ctx, docs) {
       });
     }
 
-    if (doc.status === 'open' && !items4990.length && !isEmberDoc && !isClearing1900) {
+    if (doc.status === 'open' && !items4990.length && !isEmberDoc && !isClearing1900 && !items1310.length && !items1320.length) {
+      const counterItems = bankItem
+        ? items.filter(i => i !== bankItem && String(i.id) !== String(bankItem.id))
+        : items;
+      const effectiveItems = counterItems.length ? counterItems : items;
       entries.push({
         id: `${doc.id}:other`,
         docId: String(doc.id),
-        itemIds: [],
+        itemIds: effectiveItems.map(i => i.id).filter(Boolean),
         category: 'other',
-        accountId: bankItem?.account_id || '',
+        accountId: effectiveItems[0]?.account_id || bankItem?.account_id || '',
         date: doc.posting_date || doc.doc_date || '',
         merchant,
         merchantId,
@@ -608,6 +630,7 @@ export async function openOpenItemsModal(ctx, { force = false, state = null } = 
     search: prevSearch,
     selectedIds: new Set(prevSelected),
     diffDialog: null,
+    categoryDialog: null,
     clearingGroupDialogId: null
   };
   renderOpenItemsModal(ctx);
@@ -634,6 +657,7 @@ export async function openOpenItemsModal(ctx, { force = false, state = null } = 
       search: ctx.openItems.search || '',
       selectedIds: prunedSelection,
       diffDialog: null,
+      categoryDialog: null,
       clearingGroupDialogId: null
     };
     renderOpenItemsModal(ctx);
@@ -678,6 +702,11 @@ function renderSingleRowHtml(e, { inGroup = false, selectedIds = null, allEntrie
     : '';
 
   const isDisabled = String(e.status || '').toLowerCase() === 'reversed';
+  const canEditCat = canEditEntryCategory(e);
+  const badgeText = e.category === 'other' && e.accountId ? `${catLabel} · ${e.accountId}` : catLabel;
+  const badgeHtml = canEditCat
+    ? `<button type="button" data-oi-edit-cat="${esc(e.id)}" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-medium shrink-0 hover:brightness-125 transition cursor-pointer" style="${badgeStyle}" title="Konto / Kategorie ändern (revisionssichere Umbuchung)"><span>${esc(badgeText)}</span><span class="opacity-75 text-[10px]">✎</span></button>`
+    : `<span class="px-2 py-0.5 rounded-md border text-[11px] font-medium shrink-0" style="${badgeStyle}">${esc(badgeText)}</span>`;
   const checkboxHtml = canSelect
     ? `<label class="shrink-0 flex items-center justify-center w-8 h-8 -ml-1 rounded-lg hover:bg-zinc-800/80 cursor-pointer" data-oi-check-wrap="1" title="Zum Ausgleichen auswählen">
          <input type="checkbox" class="oi-select-cb w-4 h-4 rounded border-zinc-600 bg-zinc-950 accent-emerald-500 cursor-pointer" data-oi-select="${esc(e.id)}" ${isSelected ? 'checked' : ''}>
@@ -693,7 +722,7 @@ function renderSingleRowHtml(e, { inGroup = false, selectedIds = null, allEntrie
           ${age ? `<div class="text-[10px] text-zinc-500">${esc(age)}</div>` : ''}
         </div>
         ${stateBadge}
-        <span class="px-2 py-0.5 rounded-md border text-[11px] font-medium shrink-0" style="${badgeStyle}">${esc(catLabel)}</span>
+        ${badgeHtml}
         ${e.isDiffDoc ? `<span class="px-2 py-0.5 rounded-md border text-[11px] font-medium shrink-0 bg-fuchsia-500/15 text-fuchsia-300 border-fuchsia-500/35">Differenz</span>` : ''}
         ${e.coOpen ? `<span class="px-2 py-0.5 rounded-md border text-[11px] font-medium shrink-0 bg-amber-500/15 text-amber-300 border-amber-500/35" title="Kostenstelle / Innenauftrag noch nicht zugeordnet">Kontierung offen</span>` : ''}
         <div class="min-w-0 flex-1">
@@ -703,7 +732,7 @@ function renderSingleRowHtml(e, { inGroup = false, selectedIds = null, allEntrie
         </div>
       </div>
       <div class="flex items-center gap-2 shrink-0 ml-auto">
-        ${!e.clearingId && (e.category === '1900' || e.category === 'clearing1900') && (e.status === 'open' || e.status === 'cleared') ? `
+        ${!e.clearingId && (e.category === '1900' || e.category === 'clearing1900' || e.category === 'other') && (e.status === 'open' || e.status === 'cleared') ? `
           <button type="button" data-oi-toggle="${esc(e.docId)}" data-next-status="${e.status === 'open' ? 'cleared' : 'open'}" class="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs ${e.status === 'open' ? 'text-sky-300' : 'text-amber-300'} transition whitespace-nowrap">${e.status === 'open' ? 'Geklärt' : 'Wieder öffnen'}</button>
         ` : ''}
         <span class="font-mono text-sm font-medium w-24 text-right ${amtCls}">${formatEur(e.amount)}</span>
@@ -908,6 +937,82 @@ function renderDiffDialogHtml(ctx) {
   `;
 }
 
+function renderCategoryDialogHtml(ctx) {
+  const st = ctx.openItems;
+  const dlg = st?.categoryDialog;
+  if (!dlg) return '';
+  const entry = (st.entries || []).find(x => x.id === dlg.entryId);
+  if (!entry) return '';
+  const doc = st.docById?.get(String(entry.docId));
+  const items = doc?.fin_document_items || [];
+  const bankItem = ctx.findBankItem ? ctx.findBankItem(doc) : items[0];
+  const counterItems = bankItem
+    ? items.filter(i => i !== bankItem && String(i.id) !== String(bankItem.id))
+    : [];
+  const currentAcc = String(entry.accountId || counterItems[0]?.account_id || '');
+  const isMultiSplit = counterItems.length > 1;
+  const targets = RECLASSIFY_TARGETS.filter(t =>
+    !(ctx.accounts?.length) || ctx.accounts.some(a => String(a.id) === t.accountId && a.is_active !== false)
+  );
+  const selectedAcc = String(dlg.targetAccountId || (currentAcc === '1900' ? '4990' : '1900'));
+
+  return `
+    <div id="oi-cat-backdrop" class="fixed inset-0 z-[60] bg-black/75 backdrop-blur-sm flex items-center justify-center p-3">
+      <div class="bg-zinc-900 border border-zinc-700 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden text-zinc-100">
+        <div class="px-4 py-3 border-b border-zinc-800 flex items-center justify-between bg-zinc-950/70">
+          <div>
+            <h4 class="text-sm font-semibold text-white">Konto / Kategorie ändern</h4>
+            <p class="text-[11px] text-zinc-400">Revisionssichere Umbuchung (Storno &amp; Neu) – Status bleibt <span class="text-rose-300">Offen</span>.</p>
+          </div>
+          <button type="button" id="oi-cat-cancel-x" class="px-2 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs">✕</button>
+        </div>
+        <div class="p-4 space-y-3 text-xs">
+          <div class="p-2.5 rounded-xl bg-zinc-950 border border-zinc-800 space-y-0.5">
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-medium text-zinc-100 truncate">${esc(entry.merchant)}</span>
+              <span class="font-mono font-medium shrink-0 ${entry.amount >= 0 ? 'text-emerald-400' : 'text-red-400'}">${esc(formatEur(entry.amount))}</span>
+            </div>
+            <div class="text-[11px] text-zinc-400 truncate">${esc(entry.date)} · Aktuell: <span class="font-mono text-zinc-200">${esc(currentAcc || '—')}</span> · ${esc(entry.description || '—')}</div>
+          </div>
+
+          ${isMultiSplit ? `
+            <div class="p-2.5 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-200 text-[11px]">
+              Dieser Beleg hat ${counterItems.length} Gegenpositionen. Eine Schnell-Umbuchung fasst sie auf das gewählte Zielkonto zusammen. Für einzelne Teilpositionen nutze den Split-Editor.
+            </div>
+          ` : ''}
+
+          <div class="space-y-1.5">
+            <div class="text-[11px] text-zinc-400">Zielkonto wählen</div>
+            ${targets.map(t => {
+              const active = selectedAcc === t.accountId;
+              const isCurrent = currentAcc === t.accountId;
+              return `
+                <button type="button" data-oi-cat-pick="${esc(t.accountId)}" class="w-full text-left px-3 py-2 rounded-xl border transition flex items-center justify-between gap-2 ${active ? 'bg-emerald-500/15 border-emerald-500/60 text-emerald-200' : 'bg-zinc-950/70 border-zinc-800 hover:bg-zinc-800/80 text-zinc-200'}">
+                  <div class="min-w-0">
+                    <div class="font-medium flex items-center gap-1.5">
+                      <span>${esc(t.label)}</span>
+                      ${isCurrent ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400 border border-zinc-700">aktuell</span>` : ''}
+                    </div>
+                    <div class="text-[11px] text-zinc-400 truncate">${esc(t.hint)}</div>
+                  </div>
+                  <span class="font-mono text-xs shrink-0">${active ? '✓' : esc(t.accountId)}</span>
+                </button>
+              `;
+            }).join('')}
+          </div>
+        </div>
+        <div class="px-4 py-3 border-t border-zinc-800 flex flex-wrap items-center justify-between gap-2 bg-zinc-950/60">
+          <button type="button" id="oi-cat-open-split" class="px-2.5 py-1.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs text-zinc-200 transition">Split-Editor öffnen</button>
+          <div class="flex items-center gap-2">
+            <button type="button" id="oi-cat-cancel" class="px-3 py-1.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs text-zinc-200 transition">Abbrechen</button>
+            <button type="button" id="oi-cat-confirm" ${selectedAcc === currentAcc ? 'disabled' : ''} class="px-3.5 py-1.5 rounded-xl text-xs font-semibold transition ${selectedAcc === currentAcc ? 'bg-zinc-800 text-zinc-500 border border-zinc-700 cursor-not-allowed' : 'stash-brand-grad hover:opacity-90'}">Umbuchen</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
 function renderClearingGroupDialogHtml(ctx) {
   const st = ctx.openItems;
   const gid = st?.clearingGroupDialogId;
@@ -1063,6 +1168,85 @@ function bindDialogEvents(ctx, modal) {
     }
   });
 
+  // Konto-/Kategorie-Änderungsdialog (revisionssichere Umbuchung über Storno & Neu)
+  const closeCat = () => {
+    if (ctx.openItems) ctx.openItems.categoryDialog = null;
+    renderOpenItemsModal(ctx);
+  };
+  modal.querySelector('#oi-cat-cancel')?.addEventListener('click', closeCat);
+  modal.querySelector('#oi-cat-cancel-x')?.addEventListener('click', closeCat);
+  modal.querySelector('#oi-cat-backdrop')?.addEventListener('click', (e) => {
+    if (e.target === e.currentTarget) closeCat();
+  });
+  modal.querySelectorAll('[data-oi-cat-pick]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      if (ctx.openItems?.categoryDialog) {
+        ctx.openItems.categoryDialog.targetAccountId = btn.dataset.oiCatPick;
+        renderOpenItemsModal(ctx);
+      }
+    });
+  });
+  modal.querySelector('#oi-cat-open-split')?.addEventListener('click', () => {
+    const dlg = ctx.openItems?.categoryDialog;
+    const entry = (ctx.openItems?.entries || []).find(x => x.id === dlg?.entryId);
+    if (!entry) return;
+    openDocDetailById(ctx, entry.docId);
+  });
+  modal.querySelector('#oi-cat-confirm')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    const dlg = ctx.openItems?.categoryDialog;
+    const entry = (ctx.openItems?.entries || []).find(x => x.id === dlg?.entryId);
+    const targetAcc = String(dlg?.targetAccountId || '').trim();
+    if (!entry || !targetAcc) return;
+
+    const doc = ctx.openItems?.docById?.get(String(entry.docId));
+    if (!doc) {
+      ctx.onNotify('Belegdaten konnten nicht geladen werden.');
+      return;
+    }
+    const items = doc.fin_document_items || [];
+    const bankItem = ctx.findBankItem ? ctx.findBankItem(doc) : items[0];
+    const bankAmount = Number(bankItem?.amount);
+    if (!bankItem?.account_id || !Number.isFinite(bankAmount) || Math.abs(bankAmount) < 0.005) {
+      ctx.onNotify('Keine eindeutige Bankseite gefunden – bitte im Split-Editor umbuchen.');
+      openDocDetailById(ctx, entry.docId);
+      return;
+    }
+    const counterItems = items.filter(i => i !== bankItem && String(i.id) !== String(bankItem.id));
+    const counterAmount = Math.round((-bankAmount) * 100) / 100;
+    const desc = (counterItems[0]?.description || entry.description || bankItem.description || '').trim();
+
+    btn.disabled = true;
+    try {
+      await ctx.ledger.reclassifyOrSplitDocument(
+        doc.id,
+        String(bankItem.account_id),
+        bankAmount,
+        [{ account_id: targetAcc, amount: counterAmount, description: desc }],
+        {
+          preserveOpen: true,
+          bankDescription: bankItem.description || entry.description || '',
+          notes: doc.notes || '',
+          localStatus: doc.status,
+          localReversedBy: doc.reversed_by_doc_id || null,
+          localUpdatedAt: doc.updated_at || null
+        }
+      );
+      const targetLabel = RECLASSIFY_TARGETS.find(t => t.accountId === targetAcc)?.label || targetAcc;
+      const prevCat = ctx.openItems.category;
+      ctx.openItems.categoryDialog = null;
+      ctx.onNotify(`✓ Posten auf „${targetLabel}“ umgebucht (bleibt offen).`);
+      await openOpenItemsModal(ctx, {
+        force: true,
+        state: prevCat === 'other' ? { category: 'all' } : null
+      });
+      ctx.refresh?.().catch(() => {});
+    } catch (err) {
+      btn.disabled = false;
+      ctx.onNotify('Umbuchung fehlgeschlagen: ' + (err.message || err));
+    }
+  });
+
   // Ausgleichsgruppen-Dialog (Details / FBRA)
   const closeClr = () => {
     ctx.openItems.clearingGroupDialogId = null;
@@ -1189,6 +1373,20 @@ function bindOpenItemsRowEvents(ctx, modal) {
       closeOpenItemsModal(ctx);
       ctx.openModal(doc, null, { queueContext });
     }
+  });
+
+  modal.querySelectorAll('[data-oi-edit-cat]').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const entryId = btn.dataset.oiEditCat;
+      const entry = (ctx.openItems?.entries || []).find(x => x.id === entryId);
+      if (!entry || !canEditEntryCategory(entry)) return;
+      ctx.openItems.categoryDialog = {
+        entryId,
+        targetAccountId: String(entry.accountId) === '1900' ? '4990' : '1900'
+      };
+      renderOpenItemsModal(ctx);
+    });
   });
 
   modal.querySelectorAll('[data-oi-open-clr]').forEach(btn => {
@@ -1355,6 +1553,7 @@ export function renderOpenItemsModal(ctx) {
       </div>
 
       ${renderDiffDialogHtml(ctx)}
+      ${renderCategoryDialogHtml(ctx)}
       ${renderClearingGroupDialogHtml(ctx)}
     </div>
   `;
