@@ -47,6 +47,28 @@ function hideDateEditor() {
   }
 }
 
+export function parseSplitAmount(val) {
+  if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
+  let s = String(val ?? '').trim().replace(/\s+/g, '');
+  if (!s) return 0;
+  s = s.replace(/[\u2212\u2013\u2014]/g, '-');
+  if (/^-?\d{1,3}(\.\d{3})+(,\d+)?$/.test(s)) {
+    s = s.replace(/\./g, '').replace(',', '.');
+  } else {
+    s = s.replace(',', '.');
+  }
+  const n = parseFloat(s);
+  return Number.isFinite(n) ? n : 0;
+}
+
+export function formatSplitAmountInput(value) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return '';
+  const rounded = Math.round(num * 100) / 100;
+  if (rounded === 0) return '';
+  return rounded.toFixed(2).replace('.', ',');
+}
+
 export const FORBIDDEN_SUMMARY_ACCOUNTS = new Set([
   '1000', '1100', '1300', '1400',
   '4300', '4400', '4500', '4600', '4700'
@@ -415,13 +437,15 @@ export function openModal(ctx, doc, paypalPayment = null, opts = {}) {
     ctx._modalMetaBaseSuffix = ppSuffix;
     document.getElementById('modal-meta').textContent += ppSuffix;
   } else {
+    const sign = bankAmt < 0 ? 1 : -1;
     counterItems.forEach(item => {
       let acc = item.account_id;
       if (acc === '4990' && window.FinRules && manualRules.length) {
         const sg = window.FinRules.suggest(`${merchantName} ${item.description || ''}`, manualRules);
         acc = pickValidAcc(sg) || acc;
       }
-      appendSplitRow(ctx, acc, Math.abs(Number(item.amount)), item.description || '', item.cost_object_id || '', item.accrual_months || 1, item.equipment_id || '');
+      const signedAmt = sign * (Number(item.amount) || 0);
+      appendSplitRow(ctx, acc, signedAmt, item.description || '', item.cost_object_id || '', item.accrual_months || 1, item.equipment_id || '');
     });
   }
 
@@ -795,21 +819,24 @@ export async function showModalSuggestion(ctx, doc, counterItems) {
         const existingEqs = [...rowsEl.querySelectorAll('.split-row')].map(r =>
           r.querySelector('.split-equipment')?.value || ''
         );
+        const bankAmt = Number(ctx.activeBankItem?.amount) || 0;
+        const sign = bankAmt < 0 ? 1 : -1;
         rowsEl.innerHTML = '';
         counterItems.forEach((item, idx) => {
           const preservedCo = existingCos[idx] || item.cost_object_id || '';
           const preservedEq = existingEqs[idx] || item.equipment_id || '';
+          const signedAmt = sign * (Number(item.amount) || 0);
           if (item.account_id === '4990') {
             appendSplitRow(ctx,
               sg.account_id,
-              Math.abs(Number(item.amount)),
+              signedAmt,
               item.description || '',
               sg.source === 'ai' ? preservedCo : (sg.cost_object_id || preservedCo),
               sg.accrual_months || item.accrual_months || 1,
               preservedEq
             );
           } else {
-            appendSplitRow(ctx, item.account_id, Math.abs(Number(item.amount)), item.description || '', preservedCo, item.accrual_months || 1, preservedEq);
+            appendSplitRow(ctx, item.account_id, signedAmt, item.description || '', preservedCo, item.accrual_months || 1, preservedEq);
           }
         });
         recalcSplitBalance(ctx);
@@ -952,7 +979,7 @@ export async function loadReceiptLines(ctx, doc) {
     </div>`;
 }
 
-export function appendSplitRow(ctx, selectedAccountId = '4100', absAmount = 0, note = '', costObjectId = '', accrualMonths = 1, equipmentId = '') {
+export function appendSplitRow(ctx, selectedAccountId = '4100', signedAmount = 0, note = '', costObjectId = '', accrualMonths = 1, equipmentId = '') {
   const rowsEl = document.getElementById('split-rows');
   const row = document.createElement('div');
   row.className = 'split-row grid grid-cols-12 gap-2 items-center min-w-0 bg-zinc-950 p-2 rounded-lg border border-zinc-800';
@@ -973,7 +1000,7 @@ export function appendSplitRow(ctx, selectedAccountId = '4100', absAmount = 0, n
   row.innerHTML = `
     <div class="acc-slot col-span-12 sm:col-span-5"></div>
     <input type="text" placeholder="Belegtext / Artikelname" value="${esc(note)}" class="split-note col-span-7 sm:col-span-4 min-w-0 w-full bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs text-zinc-200">
-    <input type="number" step="0.01" min="0.01" value="${absAmount ? absAmount.toFixed(2) : ''}" placeholder="0.00" class="split-amount col-span-4 sm:col-span-2 min-w-0 w-full bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs font-mono text-right text-white">
+    <input type="text" inputmode="decimal" value="${formatSplitAmountInput(signedAmount)}" placeholder="0,00" class="split-amount col-span-4 sm:col-span-2 min-w-0 w-full bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs font-mono text-right text-white">
     <button type="button" class="btn-remove-row col-span-1 min-w-0 text-zinc-500 hover:text-red-400 text-center text-sm">✕</button>
     ${withEq ? `<label class="col-span-12 sm:col-span-6 flex items-center gap-1.5 text-[11px] text-zinc-400 min-w-0">
       <span class="shrink-0">Equipment / Kfz</span>
@@ -1198,7 +1225,7 @@ export function appendSplitRow(ctx, selectedAccountId = '4100', absAmount = 0, n
 export function recalcSplitBalance(ctx) {
   const targetAbs = Math.abs(Number(ctx.activeBankItem.amount) || 0);
   const inputs = [...document.querySelectorAll('.split-amount')];
-  const sum = inputs.reduce((acc, inp) => acc + (parseFloat(inp.value) || 0), 0);
+  const sum = inputs.reduce((acc, inp) => acc + parseSplitAmount(inp.value), 0);
   const diff = Number((targetAbs - sum).toFixed(2));
 
   const indicator = document.getElementById('split-balance-indicator');
@@ -1281,7 +1308,7 @@ export function bindModalEvents(ctx) {
   document.getElementById('btn-add-split')?.addEventListener('click', () => {
     const targetAbs = Math.abs(Number(ctx.activeBankItem.amount) || 0);
     const currentSum = [...document.querySelectorAll('.split-amount')]
-      .reduce((acc, inp) => acc + (parseFloat(inp.value) || 0), 0);
+      .reduce((acc, inp) => acc + parseSplitAmount(inp.value), 0);
     const rest = Math.max(0, Number((targetAbs - currentSum).toFixed(2)));
     const summaryIds = ctx.getSummaryIds();
     const fallbackAcc = ctx.accounts.find(a => a.id === '4200' && !summaryIds.has(a.id))?.id || ctx.accounts.find(a => !summaryIds.has(a.id))?.id || '4990';
@@ -1660,7 +1687,7 @@ export async function postVoucher(ctx) {
   const sign = bankAmt < 0 ? 1 : -1;
 
   const splits = [...document.querySelectorAll('.split-row')].map(row => {
-    const rawVal = parseFloat(String(row.querySelector('.split-amount').value).replace(',', '.')) || 0;
+    const rawVal = parseSplitAmount(row.querySelector('.split-amount').value);
     return {
       account_id: row.querySelector('.split-account').value,
       amount: sign * rawVal,
