@@ -1,5 +1,5 @@
 // importView.js – CSV-Import-Tab, SAP-PDF-Gehaltsimport & Live-Verbuchungsmonitor für Stash
-import { createPayslipView } from './payslipView.js?v=20261226-002';
+import { createPayslipView } from './payslipView.js?v=20261226-003';
 
 export function createImportView(ctx) {
   const { sb, $, esc, eur, CARD, INPUT, BTN, toast, fetchAll, getPaymentAccounts, refreshOpenBadge, importer, ledger, diag, BANK_PROFILES, onImportDoneTx, openDocumentInJournal } = ctx;
@@ -986,10 +986,16 @@ async function runImport() {
   };
   // Reiner Verbindungstest: Antwortzeit des Supabase-Servers ohne Datenbank
   (async () => {
+    const supabaseUrl = String(ctx.supabaseUrl || sb?.supabaseUrl || '').replace(/\/+$/, '');
+    const supabaseAnonKey = String(ctx.supabaseAnonKey || sb?.supabaseKey || '');
+    if (!supabaseUrl || !supabaseAnonKey) {
+      diag.add('Diagnose-Pings übersprungen: Supabase-Konfiguration (URL oder Anon-Key) fehlt.');
+      return;
+    }
     for (let i = 1; i <= 3; i++) {
       const t = performance.now();
       try {
-        const r = await fetch(`${SUPABASE_URL}/auth/v1/health`, { headers: { apikey: SUPABASE_ANON_KEY }, cache: 'no-store' });
+        const r = await fetch(`${supabaseUrl}/auth/v1/health`, { headers: { apikey: supabaseAnonKey }, cache: 'no-store' });
         diag.add(`Ping Auth-Server #${i}: HTTP ${r.status} (${Math.round(performance.now() - t)} ms)`);
       } catch (e) {
         diag.add(`Ping Auth-Server #${i}: FEHLER ${e.message || e} (${Math.round(performance.now() - t)} ms)`);
@@ -1011,8 +1017,8 @@ async function runImport() {
       const ctrl = new AbortController();
       const killer = setTimeout(() => ctrl.abort(), 20000);
       try {
-        const r = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
-          headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${token || SUPABASE_ANON_KEY}` },
+        const r = await fetch(`${supabaseUrl}/rest/v1/${path}`, {
+          headers: { apikey: supabaseAnonKey, Authorization: `Bearer ${token || supabaseAnonKey}` },
           cache: 'no-store', signal: ctrl.signal
         });
         const body = await r.text();
