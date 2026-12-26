@@ -1,5 +1,5 @@
 // importer.js – CSV-Parser & Hauptbuch-Belegbuchung
-import { callWithRetry } from './ledger.js?v=20261226-004';
+import { callWithRetry } from './ledger.js?v=20261226-005';
 
 export const BANK_PROFILES = {
   dkb_giro: {
@@ -192,6 +192,7 @@ export class BankImporter {
    */
   async importCsvFile(file, profileKey, { bankAccountId, previewData, signal, onProgress, skipIndices, previewDedupeDone = false, invoiceMatches = null, emberMatches = null } = {}) {
     const skipSet = skipIndices instanceof Set ? skipIndices : new Set(Array.isArray(skipIndices) ? skipIndices : []);
+    const hasExplicitInvMap = invoiceMatches !== null && invoiceMatches !== undefined;
     const invMatchMap = invoiceMatches instanceof Map
       ? invoiceMatches
       : new Map(Object.entries(invoiceMatches || {}).map(([k, v]) => [Number(k), v]));
@@ -228,6 +229,7 @@ export class BankImporter {
       ignoredZero: preview.ignoredZero,
       skippedInvalid: preview.skippedInvalid,
       openEmberCandidates: 0,
+      openInvoiceCandidates: 0,
       aborted: false,
       total: preview.rows.length
     };
@@ -247,19 +249,21 @@ export class BankImporter {
     //    - CO2e-Kontext (optional)
     emit({
       phase: 'dedupe',
-      message: 'Prüfe Duplikate & lade Kassenbons (1900), Händler- und Stichwortregeln parallel…',
+      message: 'Prüfe Duplikate & lade offene Posten (2120/1900), Händler- und Stichwortregeln parallel…',
       done: 0,
       total: stats.total,
       stats: { ...stats }
     });
     const hasSplitMerchantContext = typeof this.ledger.preloadMerchantContext === 'function';
-    const [existingHashes, openEmberDocs] = await Promise.all([
+    const [existingHashes, openEmberDocs, openInvoices] = await Promise.all([
       this.fetchExistingHashes(prepared, notifyRetry),
       this.fetchOpenEmberReceipts(notifyRetry),
+      hasExplicitInvMap ? Promise.resolve([]) : this.fetchOpenInvoices(notifyRetry),
       hasSplitMerchantContext ? this.ledger.preloadMerchantContext(notifyRetry) : Promise.resolve(),
       typeof this.ledger.preloadCarbonContext === 'function' ? this.ledger.preloadCarbonContext() : Promise.resolve()
     ]);
     stats.openEmberCandidates = openEmberDocs.length;
+    stats.openInvoiceCandidates = openInvoices.length;
 
     // 2b. Inhaltliche Dublettenprüfung (Fallback, falls Vorschau-Check noch nicht abgeschlossen war)
     if (!previewDedupeDone) {
@@ -324,8 +328,24 @@ export class BankImporter {
           continue;
         }
 
-        // Bestätigter Rechnungs-Ausgleich (nur wenn Nutzer im Vorschau-Schritt bestätigt hat)
-        const confirmedInvMatch = tx.amount < 0 ? invMatchMap.get(idx) : null;
+        // Strikter Vorrang: ZUERST offene Posten (Sonstige Verbindlichkeiten / fin_invoices) prüfen,
+        // bevor Ember-Bons oder Auto-Kategorisierungsregeln (z. B. "Apotheke" -> 4630) greifen.
+        let confirmedInvMatch = tx.amount < 0 ? invMatchMap.get(idx) : null;
+        let reservedInvoice = null;
+        if (!confirmedInvMatch && !hasExplicitInvMap && tx.amount < 0 && openInvoices.length && globalThis.FinInvoices?.matchCsvRowToInvoices) {
+          const autoMatch = globalThis.FinInvoices.matchCsvRowToInvoices(tx, openInvoices);
+          if (autoMatch?.tier === 'strong' && autoMatch.preselect && autoMatch.best?.invoice) {
+            const matchedInv = autoMatch.best.invoice;
+            const invIdx = openInvoices.indexOf(matchedInv);
+            if (invIdx > -1) openInvoices.splice(invIdx, 1);
+            reservedInvoice = matchedInv;
+            confirmedInvMatch = {
+              invoice: matchedInv,
+              score: autoMatch.best.score ?? null,
+              breakdown: autoMatch.best.breakdown ?? null
+            };
+          }
+        }
         const confirmedEmber = tx.amount < 0 ? emberMatchMap.get(idx) : null;
 
         // Synchron in JS reservieren, damit kein zweiter Worker denselben Bon greift
@@ -375,6 +395,7 @@ export class BankImporter {
             outcome = 'cleared_invoice';
             targetAccount = String(confirmedInvMatch.invoice.payable_account_id || '2120');
           } catch (err) {
+            if (reservedInvoice) openInvoices.push(reservedInvoice);
             if (err.code === '23505') {
               stats.skippedDuplicates++;
               outcome = 'duplicate';
@@ -641,6 +662,33 @@ export class BankImporter {
       console.warn('Vorab-Hash-Prüfung übersprungen (DB-Constraint schützt weiterhin):', e.message || e);
     }
     return known;
+  }
+
+  /**
+   * Lädt offene Eingangsrechnungen / Verbindlichkeiten (fin_invoices, Status 'open' / 'partially_cleared').
+   * Nicht kritisch: Fehlt die Tabelle oder tritt ein Fehler auf, läuft der Import weiter.
+   */
+  async fetchOpenInvoices(onRetry = null) {
+    try {
+      const { data, error } = await callWithRetry(
+        () => this.sb
+          .from('fin_invoices')
+          .select('*')
+          .in('clearing_status', ['open', 'partially_cleared'])
+          .order('due_date', { ascending: true })
+          .limit(2000),
+        { timeoutMs: 15000, retries: 1, label: 'Offene Rechnungen laden', onRetry }
+      );
+      if (error) {
+        if (/fin_invoices|does not exist|42P01|PGRST205/i.test(String(error.message || ''))) return [];
+        throw error;
+      }
+      return data || [];
+    } catch (e) {
+      if (/fin_invoices|does not exist|42P01|PGRST205/i.test(String(e?.message || ''))) return [];
+      console.warn('OP-Abgleich (fin_invoices) übersprungen:', e.message || e);
+      return [];
+    }
   }
 
   /**

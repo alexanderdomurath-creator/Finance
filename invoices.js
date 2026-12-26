@@ -373,6 +373,8 @@
 
   // ---------- Score-basiertes CSV-Matching gegen offene Rechnungen ----------
 
+  const OP_DATE_WINDOW_DAYS = 7;
+
   function dateDiffDays(fromIso, toIso) {
     const t1 = Date.parse(String(fromIso || '') + 'T00:00:00Z');
     const t2 = Date.parse(String(toIso || '') + 'T00:00:00Z');
@@ -380,26 +382,67 @@
     return Math.round((t2 - t1) / 86400000);
   }
 
-  function normText(s) {
-    return String(s || '')
+  /**
+   * Zentrale String-Normalisierung für Geschäftspartnernamen (OP-Matching):
+   * - toLowerCase() + trim()
+   * - deutsche Sonderzeichen: ß -> ss, ä -> ae, ö -> oe, ü -> ue
+   * - übrige Diakritika entfernen, Satz-/Sonderzeichen entfernen (nur a-z, 0-9, Leerzeichen)
+   * - Mehrfach-Leerzeichen auf ein Leerzeichen reduzieren
+   */
+  function normalizePartnerName(str) {
+    return String(str || '')
       .toLowerCase()
+      .trim()
+      .replace(/ß/g, 'ss')
+      .replace(/ä/g, 'ae')
+      .replace(/ö/g, 'oe')
+      .replace(/ü/g, 'ue')
       .normalize('NFD')
       .replace(/[\u0300-\u036f]/g, '')
-      .replace(/[^a-z0-9]/g, ' ')
+      .replace(/[^a-z0-9\s]/g, ' ')
       .replace(/\s+/g, ' ')
       .trim();
+  }
+
+  /**
+   * Prüft, ob zwei Geschäftspartnernamen nach Normalisierung übereinstimmen.
+   * Berücksichtigt abgeschnittene Bank-/VISA-Namen über:
+   * - normA.includes(normB) || normB.includes(normA) (kürzerer String >= minSubstringLen, Default 8)
+   * - identische erste prefixLen Zeichen (Default 12)
+   */
+  function partnerNamesMatch(nameA, nameB, { minSubstringLen = 8, prefixLen = 12 } = {}) {
+    const normA = normalizePartnerName(nameA);
+    const normB = normalizePartnerName(nameB);
+    if (!normA || !normB) return false;
+    if (normA === normB) return true;
+    const shorter = normA.length <= normB.length ? normA : normB;
+    const longer = normA.length <= normB.length ? normB : normA;
+    if (shorter.length >= minSubstringLen && longer.includes(shorter)) return true;
+    if (normA.length >= prefixLen && normB.length >= prefixLen && normA.slice(0, prefixLen) === normB.slice(0, prefixLen)) {
+      return true;
+    }
+    return false;
+  }
+
+  function normText(s) {
+    return normalizePartnerName(s);
   }
 
   function normToken(s) {
     return String(s || '')
       .toLowerCase()
+      .replace(/ß/g, 'ss')
+      .replace(/ä/g, 'ae')
+      .replace(/ö/g, 'oe')
+      .replace(/ü/g, 'ue')
       .replace(/[\s\-_./]/g, '');
   }
 
   function hasVendorNameMatch(vendorName, counterparty, purpose) {
-    const vNorm = normText(vendorName);
+    if (partnerNamesMatch(vendorName, counterparty)) return true;
+    const vNorm = normalizePartnerName(vendorName);
     if (!vNorm || vNorm.length < 3) return false;
-    const hay = `${normText(counterparty)} ${normText(purpose)}`.trim();
+    const hay = `${normalizePartnerName(counterparty)} ${normalizePartnerName(purpose)}`.trim();
     if (!hay) return false;
     if (hay.includes(vNorm)) return true;
     const legalStopwords = new Set(['gmbh', 'ag', 'kg', 'ohg', 'ug', 'inc', 'ltd', 'llc', 'co', 'e', 'v', 'mbh', 'se', 'sarl', 'bv', 'und', 'der', 'die', 'das']);
@@ -412,7 +455,7 @@
   /**
    * Bewertet eine CSV-Umsatzzeile gegen eine offene Rechnung (0..100 Punkte).
    */
-  function scoreInvoiceMatch(csvRow, invoice) {
+  function scoreInvoiceMatch(csvRow, invoice, { dateWindowDays = OP_DATE_WINDOW_DAYS } = {}) {
     const openAmount = r2(Number(invoice?.open_amount ?? invoice?.total_amount ?? 0));
     const csvAmount = Number(csvRow?.amount ?? 0);
     const absAmt = r2(Math.abs(csvAmount));
@@ -420,12 +463,14 @@
 
     // 1. Betrag (max. 45 Punkte)
     let amountScore = 0;
+    let amountExact = false;
     let isPartial = false;
     let remainingAfter = null;
     if (openAmount > 0 && csvAmount < 0) {
       const diff = Math.abs(absAmt - openAmount);
       if (diff <= 0.01) {
         amountScore = 45;
+        amountExact = true;
         reasons.push(`Betrag exakt (${absAmt.toFixed(2)} €)`);
       } else if (absAmt > 0 && absAmt < openAmount - 0.01) {
         amountScore = 30;
@@ -438,9 +483,10 @@
       }
     }
 
-    // 2. IBAN / Referenz (max. 35 Punkte)
+    // 2. IBAN / Referenz / Partnername (max. 35 Punkte)
     let ibanScore = 0;
     let refScore = 0;
+    const partnerMatched = partnerNamesMatch(invoice?.vendor_name, csvRow?.counterparty);
     const invIban = normalizeIban(invoice?.vendor_iban);
     const rowIbans = new Set([
       ...(csvRow?.counterpartyIban ? [normalizeIban(csvRow.counterpartyIban)] : []),
@@ -463,6 +509,9 @@
     if (refMatched) {
       refScore = 15;
       reasons.push('Rechnungs-/Zahlungsreferenz erkannt');
+    } else if (ibanScore === 0 && partnerMatched) {
+      refScore = 15;
+      reasons.push('Partnername stimmt überein (normalisiert/Prefix)');
     } else if (ibanScore === 0 && hasVendorNameMatch(invoice?.vendor_name, csvRow?.counterparty, csvRow?.purpose)) {
       refScore = 5;
       reasons.push('Lieferantenname erkannt');
@@ -470,14 +519,16 @@
 
     // 3. Datum (max. 20 Punkte)
     let dateScore = 0;
+    let inDateWindow = false;
     const postingDate = csvRow?.postingDate || csvRow?.docDate || null;
     if (postingDate) {
       if (invoice?.due_date) {
         const d = dateDiffDays(invoice.due_date, postingDate);
         if (d !== null) {
-          if (d >= -7 && d <= 30) {
+          if (Math.abs(d) <= dateWindowDays || (d >= -dateWindowDays && d <= 30)) {
             dateScore = 20;
-            reasons.push('Datum im Fälligkeitsfenster');
+            inDateWindow = Math.abs(d) <= dateWindowDays;
+            reasons.push(inDateWindow ? `Datum im OP-Fenster (±${dateWindowDays} T.)` : 'Datum im Fälligkeitsfenster');
           } else if (d >= -14 && d <= 60) {
             dateScore = 12;
             reasons.push('Datum nah an Fälligkeit');
@@ -488,7 +539,11 @@
       } else if (invoice?.invoice_date) {
         const d = dateDiffDays(invoice.invoice_date, postingDate);
         if (d !== null) {
-          if (d >= 0 && d <= 30) {
+          if (Math.abs(d) <= dateWindowDays) {
+            dateScore = 20;
+            inDateWindow = true;
+            reasons.push(`Datum im OP-Fenster (±${dateWindowDays} T.)`);
+          } else if (d >= 0 && d <= 30) {
             dateScore = 20;
             reasons.push('Datum innerhalb 30 T. nach Rechnungsdatum');
           } else if (d >= 0 && d <= 60) {
@@ -511,6 +566,9 @@
         reference: refScore,
         date: dateScore
       },
+      amountExact,
+      partnerMatched,
+      inDateWindow,
       isPartial,
       remainingAfter,
       reasons
@@ -701,6 +759,9 @@
   const api = {
     INVOICE_GEMINI_SCHEMA,
     FALLBACK_SUMMARY_ACCOUNTS,
+    OP_DATE_WINDOW_DAYS,
+    normalizePartnerName,
+    partnerNamesMatch,
     getSummaryAccountIds,
     isSummaryAccount,
     isBookableInvoiceGlAccount,

@@ -347,6 +347,130 @@ assert.strictEqual(mInflow.tier, 'none');
   assert.strictEqual(demo.getTable('fin_documents').length, beforeDocs + 1);
   assert.strictEqual(demo.getTable('fin_invoices').length, beforeInvs + 1);
 
+  // 8. OP-Matching: normalizePartnerName, partnerNamesMatch & Apotheke-Regressionsfall
+  assert.strictEqual(FinInvoices.normalizePartnerName('  Apotheke am Weißen Wall!  '), 'apotheke am weissen wall');
+  assert.strictEqual(FinInvoices.normalizePartnerName('Bäckerei Müller & Söhne GmbH'), 'baeckerei mueller soehne gmbh');
+  assert.strictEqual(FinInvoices.partnerNamesMatch('Apotheke am Weißen Wall', 'Apotheke Am Weissen Wa'), true);
+  assert.strictEqual(FinInvoices.partnerNamesMatch('Müller-Bürobedarf GmbH', 'Mueller Buer'), true); // 12-Zeichen-Prefix
+  assert.strictEqual(FinInvoices.partnerNamesMatch('REWE Markt', 'Aldi Süd'), false);
+
+  const invApotheke = {
+    id: 'inv-apo-1',
+    vendor_name: 'Apotheke am Weißen Wall',
+    vendor_iban: null,
+    invoice_number: '184999',
+    payment_reference: 'Rechnung 184999',
+    invoice_date: '2026-12-22',
+    due_date: null,
+    total_amount: 5.00,
+    open_amount: 5.00,
+    payable_account_id: '2120',
+    clearing_status: 'open'
+  };
+  const mApo = FinInvoices.matchCsvRowToInvoices({
+    postingDate: '2026-12-22',
+    amount: -5.00,
+    counterparty: 'Apotheke Am Weissen Wa',
+    purpose: 'VISA Debitkartenumsatz vom 22.12.2026'
+  }, [invApotheke]);
+  assert.strictEqual(mApo.tier, 'strong', 'Apotheke-Testpaar muss als starker OP-Match erkannt werden');
+  assert.strictEqual(mApo.preselect, true);
+  assert.strictEqual(mApo.best.partnerMatched, true);
+  assert.strictEqual(mApo.best.score, 80); // 45 Betrag + 15 Partner + 20 Datum
+
+  // Gleicher Betrag + Datum ±7 Tage, aber völlig anderer Partner -> unsicherer Vorschlag (nicht vorausgewählt)
+  const mDiffPartner = FinInvoices.matchCsvRowToInvoices({
+    postingDate: '2026-12-24',
+    amount: -5.00,
+    counterparty: 'Kiosk Hauptbahnhof',
+    purpose: 'Einkauf'
+  }, [invApotheke]);
+  assert.strictEqual(mDiffPartner.tier, 'possible', 'Ohne Partner-Match nur unsicherer/manueller Vorschlag');
+  assert.strictEqual(mDiffPartner.preselect, false);
+
+  // 9. Vorrang des OP-Matchings vor Auto-Kategorisierungsregeln im BankImporter
+  const { BankImporter } = await import('../importer.js');
+  const FinRules = require('../rules.js');
+  globalThis.FinInvoices = FinInvoices;
+  globalThis.FinRules = FinRules;
+  const opSeed = {
+    seedVersion: 2,
+    tables: {
+      fin_accounts: [
+        ...ACCOUNTS,
+        { id: '4630', name: 'Gesundheit', account_class: 'expense', parent_id: null, is_active: true }
+      ],
+      fin_cost_objects: [],
+      fin_merchants: [],
+      fin_documents: [],
+      fin_document_items: [],
+      fin_invoices: [],
+      fin_invoice_clearings: [],
+      fin_category_rules: [
+        { id: 'r-apo', keyword: 'apotheke', account_id: '4630', hits: 5, source: 'manual' }
+      ]
+    }
+  };
+  const opDemo = new DemoStorage(opSeed);
+  const opSb = { from: (...a) => opDemo.from(...a), rpc: (...a) => opDemo.rpc(...a) };
+  const opLedger = new LedgerService(opSb);
+  const opImporter = new BankImporter(opSb, opLedger);
+
+  // Offene Eingangsrechnung "Apotheke am Weißen Wall", 5,00 € auf 2120 anlegen
+  await opLedger.postInvoiceDocument({
+    vendorName: 'Apotheke am Weißen Wall',
+    invoiceNumber: '184999',
+    invoiceDate: '2026-12-22',
+    totalAmount: 5.00,
+    glAccountId: '4630',
+    payableAccountId: '2120'
+  });
+
+  // Bankumsatz importieren (ohne manuell vorbestätigte invoiceMatches -> Auto-Vorrang!)
+  const opStats1 = await opImporter.importCsvFile(null, 'dkb_giro', {
+    bankAccountId: '1010',
+    previewDedupeDone: true,
+    previewData: {
+      profileKey: 'dkb_giro',
+      profile: { accountId: '1010' },
+      ignoredZero: 0,
+      skippedInvalid: 0,
+      rows: [{
+        docDate: '2026-12-22',
+        postingDate: '2026-12-22',
+        amount: -5.00,
+        counterparty: 'Apotheke Am Weissen Wa',
+        purpose: 'VISA Debitkartenumsatz vom 22.12.2026'
+      }]
+    }
+  });
+  assert.strictEqual(opStats1.clearedInvoices, 1, 'Offener Posten auf 2120 muss Vorrang vor Auto-Regel haben');
+  assert.strictEqual(opStats1.autoCategorized, 0, 'Auto-Regel Apotheke -> 4630 darf nicht greifen');
+  const clearedApoInv = opDemo.getTable('fin_invoices').find((i) => i.invoice_number === '184999');
+  assert.strictEqual(clearedApoInv.clearing_status, 'cleared');
+  assert.strictEqual(clearedApoInv.open_amount, 0);
+
+  // Zweite Apotheke-Zahlung ohne offenen Posten -> jetzt darf die Regel Apotheke -> 4630 greifen
+  const opStats2 = await opImporter.importCsvFile(null, 'dkb_giro', {
+    bankAccountId: '1010',
+    previewDedupeDone: true,
+    previewData: {
+      profileKey: 'dkb_giro',
+      profile: { accountId: '1010' },
+      ignoredZero: 0,
+      skippedInvalid: 0,
+      rows: [{
+        docDate: '2026-12-23',
+        postingDate: '2026-12-23',
+        amount: -9.95,
+        counterparty: 'Apotheke Am Weissen Wa',
+        purpose: 'VISA Debitkartenumsatz vom 23.12.2026'
+      }]
+    }
+  });
+  assert.strictEqual(opStats2.clearedInvoices, 0);
+  assert.strictEqual(opStats2.autoCategorized, 1, 'Ohne offenen Posten greift die Auto-Regel');
+
   console.log('invoices.test.js OK');
 })().catch((e) => {
   console.error(e);
