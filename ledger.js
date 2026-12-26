@@ -14,6 +14,17 @@ export const diag = {
   reset() { this.entries = []; this.t0 = Date.now(); this.listeners.forEach(fn => { try { fn(); } catch {} }); }
 };
 
+export function formatSupabaseError(err, fallback = 'Unbekannter Datenbankfehler') {
+  if (!err) return fallback;
+  const parts = [];
+  const msg = err.message || (typeof err === 'string' ? err : '');
+  if (msg) parts.push(msg);
+  if (err.code) parts.push(`Code: ${err.code}`);
+  if (err.details) parts.push(`Details: ${err.details}`);
+  if (err.hint) parts.push(`Hinweis: ${err.hint}`);
+  return parts.length ? parts.join(' | ') : fallback;
+}
+
 export async function callWithRetry(fn, { timeoutMs = 15000, retries = 2, label = 'Supabase-Anfrage', onRetry = null } = {}) {
   let lastErr = null;
   for (let attempt = 0; attempt <= retries; attempt++) {
@@ -37,7 +48,7 @@ export async function callWithRetry(fn, { timeoutMs = 15000, retries = 2, label 
         })
       ]);
       clearTimeout(timer);
-      diag.add(`${label} #${attempt + 1}: ${res?.error ? 'FEHLER ' + (res.error.code || '') + ' ' + (res.error.message || '') : 'ok'} (${Math.round(performance.now() - started)} ms)`);
+      diag.add(`${label} #${attempt + 1}: ${res?.error ? 'FEHLER ' + formatSupabaseError(res.error) : 'ok'} (${Math.round(performance.now() - started)} ms)`);
       return res;
     } catch (err) {
       clearTimeout(timer);
@@ -590,7 +601,14 @@ export class LedgerService {
           }
         }
         console.error('[Stash/Ledger] Atomare Umbuchung fehlgeschlagen:', atomicErr);
-        throw atomicErr || new Error('Atomare Umbuchung fehlgeschlagen.');
+        const enriched = new Error(formatSupabaseError(atomicErr, 'Atomare Umbuchung fehlgeschlagen.'));
+        if (atomicErr && typeof atomicErr === 'object') {
+          enriched.code = atomicErr.code ?? null;
+          enriched.details = atomicErr.details ?? null;
+          enriched.hint = atomicErr.hint ?? null;
+          enriched.status = atomicStatus ?? atomicErr.status ?? null;
+        }
+        throw enriched;
       }
 
       // Fallback für Umgebungen, in denen supabase/reclassify-document.sql noch nicht eingespielt wurde
