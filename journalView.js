@@ -1,14 +1,15 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { confirmDialog } from './confirmDialog.js?v=20261226-011';
-import { makePicker } from './picker.js?v=20261226-011';
-import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch, rematchDetailResult } from './journalDetailMatcher.js?v=20261226-011';
-import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261226-011';
-import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261226-011';
-import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261226-011';
-import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl, bindRowSplitDelegation } from './journalSplitModal.js?v=20261226-011';
-import { openDepositModal } from './depositModal.js?v=20261226-011';
-import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261226-011';
-import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261226-011';
+import { confirmDialog } from './confirmDialog.js?v=20261226-012';
+import { makePicker } from './picker.js?v=20261226-012';
+import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch, rematchDetailResult } from './journalDetailMatcher.js?v=20261226-012';
+import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261226-012';
+import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261226-012';
+import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261226-012';
+import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl, bindRowSplitDelegation } from './journalSplitModal.js?v=20261226-012';
+import { openDepositModal } from './depositModal.js?v=20261226-012';
+import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261226-012';
+import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261226-012';
+import { openManualBookingModal, buildManualPrefillFromDoc } from './manualBookingModal.js?v=20261226-012';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v2';
@@ -1149,7 +1150,7 @@ export class JournalController {
       let q = this.sb
         .from('fin_documents')
         .select(`
-          id, created_at, doc_date, posting_date, total_amount, status, reversed_by_doc_id, source, ember_receipt_id${notesCol}${dmsCol}${verCols},
+          id, created_at, doc_date, posting_date, total_amount, status, reversed_by_doc_id, source, raw_hash, ember_receipt_id${notesCol}${dmsCol}${verCols},
           fin_merchants ( id, name, default_account_id ),
           fin_document_items ( id, line_no, account_id, amount, description${coCol}${eqCol}${clrCol} )
         `)
@@ -2539,6 +2540,28 @@ export class JournalController {
       });
     }
     this.container?.querySelectorAll('.doc-row').forEach(row => {
+      row.querySelectorAll('.rebook-doc-btn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const docId = btn.dataset.docId;
+          const doc = this.documents.find(d => String(d.id) === String(docId))
+            || this.rawDocuments.find(d => String(d.id) === String(docId));
+          if (!doc) return;
+          const merchantName = doc.fin_merchants?.name || '';
+          openManualBookingModal({
+            sb: this.sb,
+            ledger: this.ledger,
+            prefill: buildManualPrefillFromDoc(doc, { merchantName }),
+            onNotify: this.onNotify,
+            onSaved: async () => {
+              await this.refresh();
+              try {
+                window.dispatchEvent(new CustomEvent('stash:documents-changed', { detail: { source: 'manual_booking' } }));
+              } catch {}
+            }
+          });
+        });
+      });
       row.querySelectorAll('.clearing-jump-btn').forEach(jumpBtn => {
         jumpBtn.addEventListener('click', (e) => {
           e.stopPropagation();
@@ -4110,7 +4133,7 @@ export class JournalController {
                 ${verBadge}
                 ${clearingStatusBadge}
                 ${clearingChipHtml}
-                ${isReversed ? `<span class="text-[10px] uppercase bg-red-950 text-red-400 px-1.5 py-0.5 rounded whitespace-nowrap shrink-0">${esc(revBadgeText)}</span>` : ''}
+                ${isReversed ? `<span class="text-[10px] uppercase bg-red-950 text-red-400 px-1.5 py-0.5 rounded whitespace-nowrap shrink-0">${esc(revBadgeText)}</span><button type="button" data-doc-id="${esc(doc.id)}" class="rebook-doc-btn text-[10px] font-medium px-1.5 py-0.5 rounded border border-violet-500/40 bg-violet-500/15 hover:bg-violet-500/25 text-violet-200 whitespace-nowrap shrink-0 transition" title="Als neue aktive Buchung übernehmen">Als neue Buchung übernehmen</button>` : ''}
               </div>` : ''}
             </div>
             <div class="journal-desktop-counter-cell">${categoryBadges}</div>
@@ -4136,7 +4159,9 @@ export class JournalController {
             ${clearingChipHtml}
           </div>
           ${mobileBadges ? `<div class="flex flex-wrap items-center gap-1 pt-0.5">${mobileBadges}</div>` : ''}
-          ${!isReversed ? `<div class="pt-1 flex justify-end"><button type="button" data-split-trigger class="doc-mobile-open-btn px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-[11px] font-medium text-emerald-300 transition">Bearbeiten / Aufteilen →</button></div>` : ''}
+          ${!isReversed
+            ? `<div class="pt-1 flex justify-end"><button type="button" data-split-trigger class="doc-mobile-open-btn px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-[11px] font-medium text-emerald-300 transition">Bearbeiten / Aufteilen →</button></div>`
+            : `<div class="pt-1 flex justify-end"><button type="button" data-doc-id="${esc(doc.id)}" class="rebook-doc-btn px-2.5 py-1 rounded-lg bg-violet-500/15 hover:bg-violet-500/25 border border-violet-500/40 text-[11px] font-medium text-violet-200 transition">Als neue Buchung übernehmen</button></div>`}
         </div>
       </div>
       ${clearingGroup && this.expandedClearingGroups.has(clearingGroup.groupId) ? this.renderClearingThreadHtml(clearingGroup) : ''}

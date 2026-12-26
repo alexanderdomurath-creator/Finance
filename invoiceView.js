@@ -1,9 +1,9 @@
 // invoiceView.js – Eingangsrechnungen erfassen (Foto/PDF + Gemini Vision), prüfen, buchen & ausgleichen.
-import { callWithRetry } from './ledger.js?v=20261226-011';
-import { getAiConfig, aiGenerate } from './aiSuggest.js?v=20261226-011';
-import { confirmDialog } from './confirmDialog.js?v=20261226-011';
-import { makePicker, closePicker } from './picker.js?v=20261226-011';
-import { triggerCaptureInput, openCaptureSourceDialog, validateCaptureFile } from './capture.js?v=20261226-011';
+import { callWithRetry } from './ledger.js?v=20261226-012';
+import { getAiConfig, aiGenerate } from './aiSuggest.js?v=20261226-012';
+import { confirmDialog } from './confirmDialog.js?v=20261226-012';
+import { makePicker, closePicker } from './picker.js?v=20261226-012';
+import { triggerCaptureInput, openCaptureSourceDialog, validateCaptureFile } from './capture.js?v=20261226-012';
 import {
   uploadDmsFile,
   openDmsPreviewModal,
@@ -11,7 +11,7 @@ import {
   computeFileHash,
   lookupDmsRefInStorage,
   getDmsBucket
-} from './dms.js?v=20261226-011';
+} from './dms.js?v=20261226-012';
 
 const PDFJS_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
 const PDFJS_WORKER_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';

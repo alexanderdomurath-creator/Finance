@@ -1715,4 +1715,195 @@ export class LedgerService {
     );
     if (upErr) throw upErr;
   }
+
+  /**
+   * 8. Manuelle Buchung erfassen („FB50“-Dialog): Soll (positiv) an Haben (negativ).
+   *    Optional mit Ember-Referenz & automatischem Status-Sync zurück in fuel_sync.
+   */
+  async postManualDocument({
+    postingDate,
+    docDate = null,
+    counterparty,
+    purpose,
+    debitAccountId,
+    creditAccountId,
+    amount,
+    costObjectId = null,
+    accrualMonths = 1,
+    emberRef = null,
+    syncEmber = false,
+    onRetry = null
+  }) {
+    const pDate = String(postingDate || '').trim();
+    const dDate = String(docDate || pDate).trim();
+    const cp = String(counterparty || '').trim();
+    const desc = String(purpose || '').trim();
+    const debitAcc = String(debitAccountId || '').trim();
+    const creditAcc = String(creditAccountId || '').trim();
+    const amt = Math.round(Number(amount) * 100) / 100;
+
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(pDate)) throw new Error('Bitte ein gültiges Buchungsdatum angeben.');
+    if (!cp) throw new Error('Bitte einen Geschäftspartner / Empfänger angeben.');
+    if (!desc) throw new Error('Bitte einen Verwendungszweck / Buchungstext angeben.');
+    if (!debitAcc || !creditAcc) throw new Error('Bitte Konto (Soll) und Gegenkonto (Haben) auswählen.');
+    if (debitAcc === creditAcc) throw new Error('Konto (Soll) und Gegenkonto (Haben) dürfen nicht identisch sein.');
+    if (!Number.isFinite(amt) || amt <= 0) throw new Error('Der Betrag muss größer als 0,00 € sein.');
+
+    const merchant = await this.upsertMerchant(cp, onRetry);
+    const hasEmberRef = Boolean(emberRef && (emberRef.origDocId || emberRef.emberReceiptId || emberRef.purchaseId || emberRef.rawHash || emberRef.documentKey));
+    const isOpenClearing = debitAcc === '4990' || creditAcc === '4990' || debitAcc === '1900' || creditAcc === '1900';
+    const docStatus = isOpenClearing ? 'open' : 'cleared';
+    const docSource = hasEmberRef && syncEmber ? 'ember_receipt' : 'manual';
+
+    const items = [
+      {
+        account_id: debitAcc,
+        amount: amt,
+        description: desc
+      },
+      {
+        account_id: creditAcc,
+        amount: -amt,
+        description: desc
+      }
+    ];
+
+    const { data: docId, error } = await callWithRetry(
+      () => this.sb.rpc('fin_post_document', {
+        p_doc_date: dDate,
+        p_posting_date: pDate,
+        p_merchant_id: merchant?.id || null,
+        p_total_amount: amt,
+        p_status: docStatus,
+        p_source: docSource,
+        p_raw_hash: null,
+        p_ember_receipt_id: hasEmberRef ? (emberRef.emberReceiptId || null) : null,
+        p_items: items
+      }),
+      { timeoutMs: 15000, retries: 0, label: 'Manuelle Buchung speichern', onRetry }
+    );
+    if (error) throw error;
+
+    // CO-Kontierung auf die Erfolgszeile (3xxx/4xxx) legen, sonst auf die Soll-Zeile.
+    let coError = null;
+    if (docId && (costObjectId || (accrualMonths || 1) > 1)) {
+      try {
+        const isPnL = (acc) => /^[34]/.test(String(acc || ''));
+        const targetIndex = isPnL(debitAcc) ? 0 : (isPnL(creditAcc) ? 1 : 0);
+        const { data: docRow, error: readErr } = await callWithRetry(
+          () => this.sb.from('fin_documents').select('id, fin_document_items ( id, line_no )').eq('id', docId).single(),
+          { timeoutMs: 12000, retries: 1, label: 'Positionen lesen', onRetry }
+        );
+        if (readErr) throw readErr;
+        const sortedItems = [...(docRow?.fin_document_items || [])].sort((a, b) => a.line_no - b.line_no);
+        const targetItem = sortedItems[targetIndex] || sortedItems[0];
+        if (targetItem) {
+          const { error: upErr } = await callWithRetry(
+            () => this.sb.from('fin_document_items')
+              .update({ cost_object_id: costObjectId || null, accrual_months: Math.max(1, Number(accrualMonths) || 1) })
+              .eq('id', targetItem.id),
+            { timeoutMs: 12000, retries: 1, label: 'Kontierung setzen', onRetry }
+          );
+          if (upErr) throw upErr;
+        }
+      } catch (e) {
+        coError = e?.message || String(e);
+      }
+    }
+
+    let emberSync = null;
+    if (hasEmberRef && syncEmber && docId) {
+      emberSync = await this.syncEmberReceiptStatus({
+        origDocId: emberRef.origDocId || null,
+        newDocId: docId,
+        newStatus: docStatus,
+        emberReceiptId: emberRef.emberReceiptId || null,
+        purchaseId: emberRef.purchaseId || null,
+        rawHash: emberRef.rawHash || null,
+        documentKey: emberRef.documentKey || null,
+        onRetry
+      });
+    }
+
+    return { docId, status: docStatus, source: docSource, coError, emberSync };
+  }
+
+  /**
+   * 9. Synchronisiert den Status eines neu gebuchten Ember-Bons zurück nach fuel_sync.payload.purchases[].
+   *    So verschwindet in ember das Badge „Reversed (Stash)“ und finDocId zeigt auf die neue aktive Buchung.
+   */
+  async syncEmberReceiptStatus({
+    origDocId = null,
+    newDocId,
+    newStatus = 'open',
+    emberReceiptId = null,
+    purchaseId = null,
+    rawHash = null,
+    documentKey = null,
+    onRetry = null
+  }) {
+    if (!newDocId) return { ok: false, reason: 'Keine neue Beleg-ID vorhanden.' };
+    if (typeof this.sb?.from !== 'function') return { ok: false, reason: 'Datenbank-Client nicht verfügbar.' };
+
+    try {
+      const { data: rows, error } = await callWithRetry(
+        () => this.sb.from('fuel_sync').select('sync_key, payload, updated_at').limit(5),
+        { timeoutMs: 12000, retries: 1, label: 'Ember-Daten lesen', onRetry }
+      );
+      if (error) return { ok: false, reason: error.message || 'Zugriff auf fuel_sync fehlgeschlagen.' };
+      if (!Array.isArray(rows) || !rows.length) {
+        return { ok: false, reason: 'Kein verknüpfter Ember-Datensatz (fuel_sync) gefunden.' };
+      }
+
+      const normOrig = origDocId ? String(origDocId) : '';
+      const normRec = emberReceiptId ? String(emberReceiptId) : '';
+      const normPur = purchaseId ? String(purchaseId) : '';
+      const normRaw = rawHash ? String(rawHash) : '';
+      const normKey = documentKey ? String(documentKey) : '';
+      const nowIso = new Date().toISOString();
+
+      for (const row of rows) {
+        const payload = row?.payload;
+        if (!payload || !Array.isArray(payload.purchases)) continue;
+        const idx = payload.purchases.findIndex(p => {
+          if (!p) return false;
+          const pId = String(p.id || '');
+          const pDoc = String(p.finDocId || '');
+          if (normOrig && pDoc && pDoc === normOrig) return true;
+          if (normPur && pId && pId === normPur) return true;
+          if (normRec && pId && pId === normRec) return true;
+          if (normRaw && pId && ('ember:' + pId) === normRaw) return true;
+          if (normKey && pId && ('ember:' + pId) === normKey) return true;
+          return false;
+        });
+        if (idx === -1) continue;
+
+        const nextPurchases = payload.purchases.slice();
+        nextPurchases[idx] = {
+          ...nextPurchases[idx],
+          finDocId: String(newDocId),
+          finStatus: String(newStatus || 'open'),
+          finStatusAt: nowIso
+        };
+        const nextPayload = {
+          ...payload,
+          purchases: nextPurchases,
+          ...(payload._updatedAt !== undefined ? { _updatedAt: nowIso } : {})
+        };
+
+        const { error: upErr } = await callWithRetry(
+          () => this.sb.from('fuel_sync')
+            .update({ payload: nextPayload, updated_at: nowIso })
+            .eq('sync_key', row.sync_key),
+          { timeoutMs: 12000, retries: 1, label: 'Ember-Status aktualisieren', onRetry }
+        );
+        if (upErr) return { ok: false, reason: upErr.message || 'Update in fuel_sync fehlgeschlagen.' };
+        return { ok: true, purchaseId: nextPurchases[idx].id || null, syncKey: row.sync_key };
+      }
+
+      return { ok: false, reason: 'Zugehöriger Ember-Bon wurde in fuel_sync nicht gefunden.' };
+    } catch (e) {
+      return { ok: false, reason: e?.message || String(e) };
+    }
+  }
 }

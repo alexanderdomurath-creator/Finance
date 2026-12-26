@@ -1,23 +1,24 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
-import { LedgerService, diag } from './ledger.js?v=20261226-011';
-import { BankImporter, BANK_PROFILES } from './importer.js?v=20261226-011';
-import { JournalController } from './journalView.js?v=20261226-011';
-import { DashboardController } from './dashboard.js?v=20261226-011';
-import { StatementsController } from './statements.js?v=20261226-011';
-import { CostObjectController } from './costObjects.js?v=20261226-011';
-import { AssetsController } from './assetsView.js?v=20261226-011';
-import { CarbonController } from './carbonView.js?v=20261226-011';
-import { ChatController } from './chatView.js?v=20261226-011';
-import { loadUserProfile, clearProfileLocalCache, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile } from './profile.js?v=20261226-011';
-import { createImportView } from './importView.js?v=20261226-011';
-import { createInvoiceView } from './invoiceView.js?v=20261226-011';
-import { createAccountsView } from './accountsView.js?v=20261226-011';
-import { DemoStorage, isDemoMode, DEMO_FLAG_KEY, DEMO_STATE_KEY } from './demoStorage.js?v=20261226-011';
-import { confirmDialog } from './confirmDialog.js?v=20261226-011';
-import { openCaptureSourceDialog } from './capture.js?v=20261226-011';
+import { LedgerService, diag } from './ledger.js?v=20261226-012';
+import { BankImporter, BANK_PROFILES } from './importer.js?v=20261226-012';
+import { JournalController } from './journalView.js?v=20261226-012';
+import { DashboardController } from './dashboard.js?v=20261226-012';
+import { StatementsController } from './statements.js?v=20261226-012';
+import { CostObjectController } from './costObjects.js?v=20261226-012';
+import { AssetsController } from './assetsView.js?v=20261226-012';
+import { CarbonController } from './carbonView.js?v=20261226-012';
+import { ChatController } from './chatView.js?v=20261226-012';
+import { loadUserProfile, clearProfileLocalCache, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile } from './profile.js?v=20261226-012';
+import { createImportView } from './importView.js?v=20261226-012';
+import { createInvoiceView } from './invoiceView.js?v=20261226-012';
+import { createAccountsView } from './accountsView.js?v=20261226-012';
+import { DemoStorage, isDemoMode, DEMO_FLAG_KEY, DEMO_STATE_KEY } from './demoStorage.js?v=20261226-012';
+import { confirmDialog } from './confirmDialog.js?v=20261226-012';
+import { openCaptureSourceDialog } from './capture.js?v=20261226-012';
+import { openManualBookingModal } from './manualBookingModal.js?v=20261226-012';
 
-const APP_VERSION = 'v20261226-011';
-const CACHE_VER = '20261226-011';
+const APP_VERSION = 'v20261226-012';
+const CACHE_VER = '20261226-012';
 
 const SUPABASE_URL = 'https://odaxtofsxgzptrmwmpge.supabase.co';           // gleiches Projekt wie Fuel & Flow
 const SUPABASE_ANON_KEY = 'sb_publishable_g6QltrJ_o277vLibdAx8AQ_XY74jXcq'; // publishable Key, Schutz liegt in RLS
@@ -953,6 +954,13 @@ function openCaptureHub() {
       tone: 'text-emerald-300 bg-emerald-500/15 border-emerald-500/30'
     },
     {
+      id: 'manual_booking',
+      title: 'Manuelle Buchung erfassen',
+      sub: 'Soll/Haben-Buchung, Korrektur oder Verrechnungskonto-Ausgleich',
+      icon: '<path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4Z"/>',
+      tone: 'text-violet-300 bg-violet-500/15 border-violet-500/30'
+    },
+    {
       id: 'import',
       title: 'Kontoauszug / Gehalts-PDF importieren',
       sub: 'DKB Giro, DKB Visa, Trade Republic oder SAP-PDF',
@@ -1019,6 +1027,19 @@ function openCaptureHub() {
       if (act === 'chat') {
         chat.setVisible(true);
         chat.toggleOpen(true);
+      } else if (act === 'manual_booking') {
+        openManualBookingModal({
+          sb,
+          ledger,
+          onNotify: toast,
+          onSaved: async () => {
+            if (typeof dashboard?.invalidate === 'function') dashboard.invalidate();
+            else if (dashboard) dashboard.docs = null;
+            await refreshOpenBadge?.();
+            if (currentTab === 'tx') await renderTx();
+            else if (currentTab === 'dash' && typeof dashboard?.render === 'function') await dashboard.render();
+          }
+        });
       } else if (act === 'import') {
         navigateTo('import');
       } else if (act === 'invoices') {
@@ -1326,7 +1347,7 @@ async function renderClosing() {
   const root = $('tab-content');
   try {
     if (!closingWizard) {
-      const { ClosingWizardController } = await import('./closingWizard.js?v=20261226-011');
+      const { ClosingWizardController } = await import('./closingWizard.js?v=20261226-012');
       closingWizard = new ClosingWizardController(sb, { toast, esc, eur });
     }
     await closingWizard.init(root);

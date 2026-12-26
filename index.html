@@ -577,7 +577,7 @@
     }
   </style>
   <link rel="preconnect" href="https://odaxtofsxgzptrmwmpge.supabase.co" crossorigin>
-  <link rel="stylesheet" href="styles.css?v=20261226-011">
+  <link rel="stylesheet" href="styles.css?v=20261226-012">
 </head>
 <body class="bg-zinc-950 text-zinc-200 min-h-screen">
   <div class="sticky top-0 z-40">
@@ -695,24 +695,24 @@
   </nav>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
-  <script src="parse.js?v=20261226-011"></script>
-  <script src="report.js?v=20261226-011"></script>
-  <script src="paypal.js?v=20261226-011"></script>
-  <script src="amazon.js?v=20261226-011"></script>
-  <script src="myprotein.js?v=20261226-011"></script>
-  <script src="bahn.js?v=20261226-011"></script>
-  <script src="booking.js?v=20261226-011"></script>
-  <script src="detailProviders.js?v=20261226-011"></script>
-  <script src="rules.js?v=20261226-011"></script>
-  <script src="suggest.js?v=20261226-011"></script>
-  <script src="assets.js?v=20261226-011"></script>
-  <script src="carbon.js?v=20261226-011"></script>
-  <script src="timeline.js?v=20261226-011"></script>
-  <script src="timelineCarbon.js?v=20261226-011"></script>
-  <script src="payslip.js?v=20261226-011"></script>
-  <script src="invoices.js?v=20261226-011"></script>
-  <script src="clearing.js?v=20261226-011"></script>
-  <script type="module" src="app.js?v=20261226-011"></script>
+  <script src="parse.js?v=20261226-012"></script>
+  <script src="report.js?v=20261226-012"></script>
+  <script src="paypal.js?v=20261226-012"></script>
+  <script src="amazon.js?v=20261226-012"></script>
+  <script src="myprotein.js?v=20261226-012"></script>
+  <script src="bahn.js?v=20261226-012"></script>
+  <script src="booking.js?v=20261226-012"></script>
+  <script src="detailProviders.js?v=20261226-012"></script>
+  <script src="rules.js?v=20261226-012"></script>
+  <script src="suggest.js?v=20261226-012"></script>
+  <script src="assets.js?v=20261226-012"></script>
+  <script src="carbon.js?v=20261226-012"></script>
+  <script src="timeline.js?v=20261226-012"></script>
+  <script src="timelineCarbon.js?v=20261226-012"></script>
+  <script src="payslip.js?v=20261226-012"></script>
+  <script src="invoices.js?v=20261226-012"></script>
+  <script src="clearing.js?v=20261226-012"></script>
+  <script type="module" src="app.js?v=20261226-012"></script>
   
 <!-- Split- & Kategorisierungs-Modal -->
 <div id="doc-modal" class="fixed inset-0 z-50 hidden bg-black/80 backdrop-blur-sm flex stash-modal-backdrop justify-center">
@@ -857,6 +857,91 @@
       <button type="button" id="capture-hub-close" aria-label="Schließen" class="stash-utility-btn">✕</button>
     </div>
     <div id="capture-hub-actions" class="space-y-2"></div>
+  </div>
+</div>
+
+<!-- Manuelle Buchung erfassen („FB50“-Dialog) -->
+<div id="manual-booking-modal" class="fixed inset-0 z-50 hidden bg-black/80 backdrop-blur-sm flex stash-modal-backdrop justify-center">
+  <div class="bg-zinc-900 border border-zinc-800 stash-sheet w-full max-w-lg overflow-y-auto overscroll-contain p-5 text-zinc-100 shadow-2xl" style="max-height:90vh;max-height:90dvh">
+    <div class="flex items-center justify-between gap-3 mb-4">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <span class="stash-logo-box bg-violet-500/15 border border-violet-500/30 text-violet-300 flex items-center justify-center shrink-0">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>
+        </span>
+        <div class="min-w-0">
+          <h3 id="mb-title" class="text-base font-semibold truncate">Manuelle Buchung erfassen</h3>
+          <p id="mb-subtitle" class="text-xs text-zinc-400 truncate">Soll/Haben-Buchung, Korrektur oder Verrechnungskonto-Ausgleich</p>
+        </div>
+      </div>
+      <button type="button" id="mb-close" aria-label="Schließen" class="stash-utility-btn shrink-0">✕</button>
+    </div>
+
+    <form id="mb-form" class="space-y-3" novalidate>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div>
+          <label for="mb-date" class="block text-xs text-zinc-400 mb-1">Buchungsdatum *</label>
+          <input id="mb-date" type="date" required class="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-sm text-zinc-100 focus:outline-none focus:border-emerald-500/70">
+        </div>
+        <div>
+          <label for="mb-amount" class="block text-xs text-zinc-400 mb-1">Betrag (€) *</label>
+          <input id="mb-amount" type="text" inputmode="decimal" placeholder="0,00" required class="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-sm font-mono tabular-nums text-zinc-100 focus:outline-none focus:border-emerald-500/70">
+        </div>
+      </div>
+
+      <div>
+        <label for="mb-counterparty" class="block text-xs text-zinc-400 mb-1">Geschäftspartner / Empfänger *</label>
+        <input id="mb-counterparty" type="text" placeholder="z. B. EDEKA" required class="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-sm text-zinc-100 focus:outline-none focus:border-emerald-500/70">
+      </div>
+
+      <div>
+        <label for="mb-purpose" class="block text-xs text-zinc-400 mb-1">Verwendungszweck / Buchungstext *</label>
+        <input id="mb-purpose" type="text" placeholder="z. B. EDEKA – Ember-Bon" required class="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-sm text-zinc-100 focus:outline-none focus:border-emerald-500/70">
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div>
+          <label for="mb-debit" class="block text-xs text-zinc-400 mb-1">Konto (Soll / Quelle) *</label>
+          <select id="mb-debit" required class="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-sm text-zinc-100 focus:outline-none focus:border-emerald-500/70"></select>
+        </div>
+        <div>
+          <label for="mb-credit" class="block text-xs text-zinc-400 mb-1">Gegenkonto (Haben / Ziel) *</label>
+          <select id="mb-credit" required class="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-sm text-zinc-100 focus:outline-none focus:border-emerald-500/70"></select>
+        </div>
+      </div>
+
+      <details id="mb-co-details" class="rounded-xl border border-zinc-800 bg-zinc-950/50 px-3 py-2">
+        <summary class="text-xs font-medium text-zinc-300 cursor-pointer select-none">Optionales Controlling (Kostenstelle, Innenauftrag, Profit Center)</summary>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 mt-3">
+          <div>
+            <label for="mb-cc" class="block text-[11px] text-zinc-400 mb-1">Kostenstelle</label>
+            <select id="mb-cc" class="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-100"></select>
+          </div>
+          <div>
+            <label for="mb-io" class="block text-[11px] text-zinc-400 mb-1">Innenauftrag</label>
+            <select id="mb-io" class="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-100"></select>
+          </div>
+          <div>
+            <label for="mb-pc" class="block text-[11px] text-zinc-400 mb-1">Profit Center</label>
+            <select id="mb-pc" class="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-100"></select>
+          </div>
+        </div>
+      </details>
+
+      <div id="mb-ember-wrap" class="hidden rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 space-y-1">
+        <label class="flex items-start gap-2.5 cursor-pointer text-xs text-amber-100">
+          <input id="mb-ember-sync" type="checkbox" checked class="mt-0.5 rounded border-amber-400/50 bg-zinc-950 text-emerald-500 focus:ring-0">
+          <span>Zugehörigen Ember-Bon wieder als aktiv/verbucht markieren</span>
+        </label>
+        <p id="mb-ember-hint" class="text-[11px] text-amber-200/80 pl-6"></p>
+      </div>
+
+      <p id="mb-error" class="hidden text-xs text-red-400 bg-red-950/60 border border-red-900/60 rounded-xl px-3 py-2"></p>
+
+      <div class="flex items-center justify-end gap-2 pt-2 border-t border-zinc-800">
+        <button type="button" id="mb-cancel" class="px-3.5 py-2 text-sm rounded-xl border border-zinc-800 text-zinc-300 hover:bg-zinc-800 transition">Abbrechen</button>
+        <button type="submit" id="mb-submit" class="px-4 py-2 text-sm font-semibold rounded-xl stash-brand-grad transition hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed">Buchung speichern</button>
+      </div>
+    </form>
   </div>
 </div>
 
