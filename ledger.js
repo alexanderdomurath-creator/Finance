@@ -674,7 +674,11 @@ export class LedgerService {
 
     const plainItems = items.map(({ account_id, amount, description }) => ({ account_id, amount, description }));
     const reclassHash = `reclass:${origDocId}`;
-    const keepOpen = Boolean(options.preserveOpen) || newSplits.some(s => s.account_id === '4990') || (origDoc.source === 'ember_receipt' && origDoc.status === 'open');
+    const hasOpSplit = newSplits.some(s => ['4990', '1900', '1300', '1310', '1320'].includes(String(s.account_id)));
+    const keepOpen = Boolean(options.preserveOpen)
+      || newSplits.some(s => s.account_id === '4990')
+      || (origDoc.status === 'open' && hasOpSplit)
+      || (origDoc.source === 'ember_receipt' && origDoc.status === 'open');
     let { data, error } = await callWithRetry(
       () => this.sb.rpc('fin_post_document', {
         p_doc_date: origDoc.doc_date,

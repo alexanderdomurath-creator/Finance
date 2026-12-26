@@ -1,9 +1,9 @@
 // journalSplitModal.js – Split- & Kategorisierungs-Modal inkl. KI-/Historien-Vorschläge, Bon-Positionen und Storno
-import { confirmDialog } from './confirmDialog.js?v=20261226-010';
-import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261226-010';
-import { makePicker, closePicker } from './picker.js?v=20261226-010';
-import { uploadDmsFile, openDmsPreviewModal, enqueueOfflineDms, hasPendingDmsForDoc, normalizeDmsRef } from './dms.js?v=20261226-010';
-import { openCaptureSourceDialog } from './capture.js?v=20261226-010';
+import { confirmDialog } from './confirmDialog.js?v=20261226-011';
+import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261226-011';
+import { makePicker, closePicker } from './picker.js?v=20261226-011';
+import { uploadDmsFile, openDmsPreviewModal, enqueueOfflineDms, hasPendingDmsForDoc, normalizeDmsRef } from './dms.js?v=20261226-011';
+import { openCaptureSourceDialog } from './capture.js?v=20261226-011';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const isReversedDoc = doc => Boolean(doc && (String(doc.status || '').toLowerCase() === 'reversed' || doc.reversed_by_doc_id));
@@ -1360,7 +1360,10 @@ export async function postVoucher(ctx) {
   const docNotes = document.getElementById('modal-doc-notes')?.value.trim() || '';
   const snap = ctx.snapshotDoc(activeDoc, bookedDocId);
   setModalProgress(35, 'Beleg wird umgebucht…');
-  const preserveOpen = (activeDoc?.source === 'ember_receipt' && activeDoc?.status === 'open') || splits.some(sp => sp.account_id === '4990');
+  const hasOpSplit = splits.some(sp => ['4990', '1900', '1300', '1310', '1320'].includes(String(sp.account_id)));
+  const preserveOpen = (activeDoc?.status === 'open' && hasOpSplit)
+    || (activeDoc?.source === 'ember_receipt' && activeDoc?.status === 'open')
+    || splits.some(sp => String(sp.account_id) === '4990');
   const origBankDesc = String(activeBankItem?.description || '').trim();
   const baseBankDesc = (origBankDesc && origBankDesc !== 'Split-Buchung Bankseite') ? origBankDesc : '';
   const pendingOid = ctx.ppPending?.orderId ? String(ctx.ppPending.orderId).trim() : '';
