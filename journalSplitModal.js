@@ -1,9 +1,9 @@
 // journalSplitModal.js – Split- & Kategorisierungs-Modal inkl. KI-/Historien-Vorschläge, Bon-Positionen und Storno
-import { confirmDialog } from './confirmDialog.js?v=20261226-012';
-import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261226-012';
-import { makePicker, closePicker } from './picker.js?v=20261226-012';
-import { uploadDmsFile, openDmsPreviewModal, enqueueOfflineDms, hasPendingDmsForDoc, normalizeDmsRef } from './dms.js?v=20261226-012';
-import { openCaptureSourceDialog } from './capture.js?v=20261226-012';
+import { confirmDialog } from './confirmDialog.js?v=20261226-013';
+import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261226-013';
+import { makePicker, closePicker } from './picker.js?v=20261226-013';
+import { uploadDmsFile, openDmsPreviewModal, enqueueOfflineDms, hasPendingDmsForDoc, normalizeDmsRef } from './dms.js?v=20261226-013';
+import { openCaptureSourceDialog } from './capture.js?v=20261226-013';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const isReversedDoc = doc => Boolean(doc && (String(doc.status || '').toLowerCase() === 'reversed' || doc.reversed_by_doc_id));
@@ -392,7 +392,153 @@ export function openModal(ctx, doc, paypalPayment = null, opts = {}) {
   if (modalCard) modalCard.scrollTop = 0;
   updateModalNav(ctx, doc);
   loadReceiptLines(ctx, doc);
+  loadModalCounterparts(ctx, doc);
   showModalSuggestion(ctx, doc, paypalPayment ? [] : counterItems);
+}
+
+function renderModalCounterpartsHtml(clearingId, clearedAt, summary) {
+  const shortId = window.FinClearing?.shortClearingId
+    ? window.FinClearing.shortClearingId(clearingId)
+    : String(clearingId || '').replace(/-/g, '').slice(0, 8).toUpperCase();
+  const s = String(clearedAt || '').slice(0, 10);
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  const dateDe = m ? `${m[3]}.${m[2]}.${m[1]}` : s;
+  const peers = summary?.peers || [];
+  const label = summary?.label || (peers.length > 1 ? `Gegenbelege (${peers.length})` : 'Gegenbeleg');
+  return `
+    <div class="rounded-xl border border-emerald-500/30 bg-emerald-950/15 px-3 py-2 text-xs space-y-1.5">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="inline-flex items-center px-2 py-0.5 rounded-md border border-emerald-500/35 bg-emerald-500/15 font-mono text-[11px] font-medium text-emerald-300">AUGBL ${esc(shortId)}</span>
+          ${dateDe ? `<span class="text-[11px] text-zinc-400">ausgeglichen am ${esc(dateDe)}</span>` : ''}
+        </div>
+        <span class="text-[11px] text-zinc-400">${esc(label)}</span>
+      </div>
+      <div class="flex flex-wrap gap-1.5">
+        ${peers.map(p => {
+          const text = window.FinClearing?.formatCounterpartRef
+            ? window.FinClearing.formatCounterpartRef(p)
+            : `${p.merchant || 'Beleg'} (${p.date || ''})`;
+          return `<button type="button" data-modal-open-peer="${esc(p.docId)}" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-950/80 hover:bg-zinc-800 border border-zinc-700/80 text-zinc-200 transition text-left max-w-full" title="Gegenbeleg öffnen">
+            <span class="text-emerald-400 shrink-0">↔</span>
+            <span class="truncate">${esc(text)}</span>
+          </button>`;
+        }).join('')}
+      </div>
+    </div>
+  `;
+}
+
+async function loadModalCounterparts(ctx, doc) {
+  const box = document.getElementById('modal-counterpart-box');
+  if (!box) return;
+  const items = Array.isArray(doc?.fin_document_items) ? doc.fin_document_items : [];
+  const clrItem = items.find(i => Boolean(i?.clearing_id));
+  if (!clrItem?.clearing_id) {
+    box.classList.add('hidden');
+    box.innerHTML = '';
+    return;
+  }
+
+  const clearingId = String(clrItem.clearing_id);
+  const clearedAt = clrItem.cleared_at || null;
+  const token = ctx._modalActionToken;
+
+  const bindPeerClicks = (docCache) => {
+    box.querySelectorAll('[data-modal-open-peer]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const peerId = String(btn.dataset.modalOpenPeer || '');
+        if (!peerId) return;
+        let peerDoc = docCache?.get(peerId)
+          || (ctx.rawDocuments || []).find(d => String(d.id) === peerId)
+          || (ctx.documents || []).find(d => String(d.id) === peerId)
+          || null;
+        if (!peerDoc && ctx.sb) {
+          try {
+            const coCol = ctx.hasCoColumn && ctx.coAvailable ? ', cost_object_id, accrual_months' : '';
+            const clrCol = ctx.hasClearingIdColumn !== false ? ', clearing_id, cleared_at' : '';
+            const { data } = await ctx.sb
+              .from('fin_documents')
+              .select(`id, created_at, doc_date, posting_date, total_amount, status, source, ember_receipt_id, merchant_id, fin_merchants(name), fin_document_items(id, line_no, account_id, amount, description${coCol}${clrCol})`)
+              .eq('id', peerId)
+              .single();
+            peerDoc = data || null;
+          } catch { /* non-fatal */ }
+        }
+        if (peerDoc && typeof ctx.openModal === 'function') {
+          ctx.openModal(peerDoc, null, { preserveQueue: true });
+        }
+      });
+    });
+  };
+
+  // 1. Sofortige Vorschau aus lokalem Cache (falls bereits geladen)
+  const localMembers = [];
+  const localDocs = new Map();
+  const seenLocal = new Set();
+  for (const d of [...(ctx.rawDocuments || []), ...(ctx.documents || [])]) {
+    if (!d || seenLocal.has(String(d.id))) continue;
+    seenLocal.add(String(d.id));
+    const dItems = (d.fin_document_items || []).filter(i => String(i?.clearing_id || '') === clearingId);
+    if (!dItems.length) continue;
+    localDocs.set(String(d.id), d);
+    for (const it of dItems) {
+      localMembers.push({
+        id: it.id,
+        docId: String(d.id),
+        merchant: d.fin_merchants?.name || (d.source === 'manual_clearing_diff' ? 'Differenzbuchung' : ''),
+        description: it.description || '',
+        date: d.posting_date || d.doc_date || '',
+        amount: Number(it.amount) || 0,
+        accountId: it.account_id || '',
+        source: d.source || ''
+      });
+    }
+  }
+  const localSummary = window.FinClearing?.buildCounterpartSummary
+    ? window.FinClearing.buildCounterpartSummary({ docId: String(doc.id) }, localMembers)
+    : null;
+  if (localSummary) {
+    box.innerHTML = renderModalCounterpartsHtml(clearingId, clearedAt, localSummary);
+    box.classList.remove('hidden');
+    bindPeerClicks(localDocs);
+  } else {
+    box.classList.add('hidden');
+    box.innerHTML = '';
+  }
+
+  // 2. Vollständige Geschwister-Zeilen aus Supabase nachladen
+  if (!ctx.sb || ctx.hasClearingIdColumn === false) return;
+  try {
+    const { data, error } = await ctx.sb
+      .from('fin_document_items')
+      .select('id, document_id, account_id, amount, description, clearing_id, cleared_at, fin_documents(id, doc_date, posting_date, total_amount, status, source, fin_merchants(name))')
+      .eq('clearing_id', clearingId);
+    if (error || !Array.isArray(data) || ctx._modalActionToken !== token) return;
+    const remoteMembers = data
+      .filter(r => r && r.fin_documents && r.fin_documents.status !== 'reversed')
+      .map(r => {
+        const d = r.fin_documents;
+        return {
+          id: r.id,
+          docId: String(r.document_id),
+          merchant: d.fin_merchants?.name || (d.source === 'manual_clearing_diff' ? 'Differenzbuchung' : ''),
+          description: r.description || '',
+          date: d.posting_date || d.doc_date || '',
+          amount: Number(r.amount) || 0,
+          accountId: r.account_id || '',
+          source: d.source || ''
+        };
+      });
+    const remoteSummary = window.FinClearing?.buildCounterpartSummary
+      ? window.FinClearing.buildCounterpartSummary({ docId: String(doc.id) }, remoteMembers)
+      : null;
+    if (remoteSummary && ctx._modalActionToken === token) {
+      box.innerHTML = renderModalCounterpartsHtml(clearingId, clearedAt || data[0]?.cleared_at || null, remoteSummary);
+      box.classList.remove('hidden');
+      bindPeerClicks(localDocs);
+    }
+  } catch { /* non-fatal */ }
 }
 
 export function getNavigableDocs(ctx) {

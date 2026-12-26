@@ -339,4 +339,47 @@ console.log('clearing.test.js (part 1) OK');
   assert.equal(state.docs.find(d => d.id === res.diffDocId).status, 'cleared');
 }
 
+// 6. Gegenbeleg-Formatierung & Zusammenfassung (1:1, Gruppen > 2, Einzelposten)
+{
+  const ref = FinClearing.formatCounterpartRef({
+    merchant: 'EDEKA',
+    description: 'Ember-Bon',
+    date: '2026-11-30',
+    amount: -20.12
+  });
+  assert.equal(ref, 'EDEKA – Ember-Bon (30.11.2026, -20,12 €)');
+
+  // Keine null/undefined-Strings bei fehlenden Feldern
+  const sparseRef = FinClearing.formatCounterpartRef({ merchant: '', description: null, date: '', amount: null });
+  assert.equal(sparseRef, 'Beleg');
+  assert.ok(!/null|undefined|NaN/i.test(sparseRef));
+
+  // 1:1-Paar
+  const members1to1 = [
+    { docId: 'd1', merchant: 'Clearing Kassenbon ember', description: 'Bank', date: '2026-12-08', amount: 32.75 },
+    { docId: 'd2', merchant: 'EDEKA', description: 'Kassenbon EDEKA (Ember)', date: '2026-12-07', amount: -32.75 }
+  ];
+  const cp1 = FinClearing.buildCounterpartSummary(members1to1[0], members1to1);
+  assert.equal(cp1.isMulti, false);
+  assert.equal(cp1.label, 'Gegenbeleg');
+  assert.equal(cp1.peers.length, 1);
+  assert.equal(cp1.primaryPeer.docId, 'd2');
+  assert.equal(cp1.text, 'EDEKA – Kassenbon EDEKA (Ember) (07.12.2026, -32,75 €)');
+
+  // Gruppe mit > 2 Posten (inkl. Differenzbuchung)
+  const membersMulti = [
+    { docId: 'e1', merchant: 'Alioli.Tapasbar', description: 'Ember-Bon', date: '2026-12-03', amount: -93.90 },
+    { docId: 'b1', merchant: 'Alioli.Tapasbar', description: 'Kartenzahlung', date: '2026-12-04', amount: 100.00 },
+    { docId: 'x1', merchant: 'Differenzbuchung', description: 'Trinkgeld', date: '2026-12-04', amount: -6.10 }
+  ];
+  const cpMulti = FinClearing.buildCounterpartSummary(membersMulti[0], membersMulti);
+  assert.equal(cpMulti.isMulti, true);
+  assert.equal(cpMulti.label, 'Gegenbelege (2)');
+  assert.equal(cpMulti.peers.length, 2);
+  assert.ok(cpMulti.text.includes('+ 1 weitere'));
+
+  // Einzelposten ohne Gruppe -> null
+  assert.equal(FinClearing.buildCounterpartSummary({ docId: 'solo' }, [{ docId: 'solo', amount: 0.24 }]), null);
+}
+
 console.log('clearing.test.js OK');

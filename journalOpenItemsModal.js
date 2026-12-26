@@ -1,8 +1,8 @@
 // journalOpenItemsModal.js – Offene Postenliste (Klärung 4990, Ember 1900, Forderungen 1310, Pfand 1320)
 // Inkl. revisionssicherem Postenausgleich (clearing_id / cleared_at, SAP AUGBL/AUGDT),
 // Ein-Klick-Differenzbuchung (z. B. Trinkgeld auf 4510 – Essen) & Ausgleich-Rücknahme (FBRA).
-import { bindRowSplitDelegation } from './journalSplitModal.js?v=20261226-012';
-import { confirmDialog } from './confirmDialog.js?v=20261226-012';
+import { bindRowSplitDelegation } from './journalSplitModal.js?v=20261226-013';
+import { confirmDialog } from './confirmDialog.js?v=20261226-013';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -44,6 +44,49 @@ function formatDateDe(iso) {
 function shortAugbl(id) {
   if (window.FinClearing?.shortClearingId) return window.FinClearing.shortClearingId(id);
   return String(id || '').replace(/-/g, '').slice(0, 8).toUpperCase();
+}
+
+function getCounterpartSummary(entry, allEntries = []) {
+  if (!entry || !Array.isArray(allEntries) || !allEntries.length) return null;
+  let members = [];
+  if (entry.clearingId) {
+    members = allEntries.filter(x => x && x.clearingId === entry.clearingId);
+  } else if (entry.pairId) {
+    members = allEntries.filter(x => x && x.pairId === entry.pairId);
+  } else {
+    return null;
+  }
+  if (members.length < 2) return null;
+  if (window.FinClearing?.buildCounterpartSummary) {
+    return window.FinClearing.buildCounterpartSummary(entry, members);
+  }
+  const peers = members.filter(m => String(m.docId) !== String(entry.docId));
+  if (!peers.length) return null;
+  const fmt = p => `${p.merchant || 'Beleg'} (${formatDateDe(p.date)}, ${formatEur(p.amount)})`;
+  return {
+    peers,
+    label: peers.length > 1 ? `Gegenbelege (${peers.length})` : 'Gegenbeleg',
+    text: peers.length > 1 ? `${fmt(peers[0])} + ${peers.length - 1} weitere` : fmt(peers[0]),
+    fullText: peers.map(fmt).join(' · '),
+    isMulti: peers.length > 1,
+    primaryPeer: peers[0]
+  };
+}
+
+function openDocDetailById(ctx, docId) {
+  const st = ctx.openItems;
+  const id = String(docId || '');
+  if (!st || !id) return;
+  const doc = st.docById?.get(id);
+  if (!doc || String(doc.status || '').toLowerCase() === 'reversed' || doc.reversed_by_doc_id) return;
+  const savedState = {
+    category: st.category || 'all',
+    statusFilter: st.statusFilter || 'all',
+    search: st.search || ''
+  };
+  ctx.returnToOpenItems = savedState;
+  closeOpenItemsModal(ctx);
+  ctx.openModal(doc, null);
 }
 
 function calcBalance(items) {
@@ -605,7 +648,7 @@ export function closeOpenItemsModal(ctx) {
   renderOpenItemsModal(ctx);
 }
 
-function renderSingleRowHtml(e, { inGroup = false, selectedIds = null } = {}) {
+function renderSingleRowHtml(e, { inGroup = false, selectedIds = null, allEntries = null } = {}) {
   const badgeStyle = BADGE_STYLE[e.category] || BADGE_STYLE.other;
   const catLabel = CATEGORIES.find(c => c.key === e.category)?.label || e.category;
   const amtCls = e.amount > 0 ? 'text-emerald-400' : (e.amount < 0 ? 'text-red-400' : 'text-zinc-300');
@@ -618,6 +661,13 @@ function renderSingleRowHtml(e, { inGroup = false, selectedIds = null } = {}) {
 
   const augblChip = e.clearingId
     ? `<button type="button" data-oi-open-clr="${esc(e.clearingId)}" class="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-emerald-500/35 bg-emerald-500/10 hover:bg-emerald-500/20 text-[11px] font-mono text-emerald-300 transition" title="Verknüpfte Ausgleichsgruppe anzeigen / Ausgleich aufheben">AUGBL ${esc(shortAugbl(e.clearingId))}${e.clearedAt ? ` · ${esc(formatDateDe(e.clearedAt))}` : ''}</button>`
+    : '';
+
+  const cp = e.clearingId ? getCounterpartSummary(e, allEntries) : null;
+  const counterpartChip = cp
+    ? (cp.isMulti
+        ? `<button type="button" data-oi-open-clr="${esc(e.clearingId)}" class="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-zinc-700/80 bg-zinc-900/90 hover:bg-zinc-800 text-[11px] text-zinc-300 transition max-w-full" title="${esc(cp.label + ': ' + cp.fullText)}"><span class="text-zinc-500 shrink-0">${esc(cp.label)}:</span><span class="truncate">${esc(cp.text)}</span></button>`
+        : `<button type="button" data-oi-open-doc="${esc(cp.primaryPeer.docId)}" class="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-zinc-700/80 bg-zinc-900/90 hover:bg-zinc-800 text-[11px] text-zinc-300 transition max-w-full" title="Gegenbeleg öffnen: ${esc(cp.fullText)}"><span class="text-zinc-500 shrink-0">${esc(cp.label)}:</span><span class="truncate">${esc(cp.text)}</span></button>`)
     : '';
 
   const partnerChip = !inGroup && !e.clearingId && e.partner
@@ -649,7 +699,7 @@ function renderSingleRowHtml(e, { inGroup = false, selectedIds = null } = {}) {
         <div class="min-w-0 flex-1">
           <div class="text-sm font-medium text-zinc-100 truncate">${esc(e.merchant)}</div>
           <div class="text-xs text-zinc-400 truncate">${esc(e.description || '—')}${e.notes ? ` · <span class="text-zinc-500">${esc(e.notes)}</span>` : ''}</div>
-          <div class="flex flex-wrap items-center gap-1.5">${augblChip}${partnerChip}</div>
+          <div class="flex flex-wrap items-center gap-1.5">${augblChip}${counterpartChip}${partnerChip}</div>
         </div>
       </div>
       <div class="flex items-center gap-2 shrink-0 ml-auto">
@@ -695,6 +745,7 @@ function groupVisibleBlocks(filtered) {
 
 function renderRowsHtml(ctx, filtered) {
   const selectedIds = ctx.openItems?.selectedIds || new Set();
+  const allEntries = ctx.openItems?.entries || filtered;
   if (ctx.openItems?.loading && !filtered.length) {
     return `<div class="max-w-5xl mx-auto py-12 text-center text-sm text-zinc-400">Lade offene Posten…</div>`;
   }
@@ -706,7 +757,7 @@ function renderRowsHtml(ctx, filtered) {
     <div class="max-w-5xl mx-auto space-y-2 pb-16">
       ${blocks.map(b => {
         if (b.type === 'single') {
-          return `<div class="bg-zinc-950/60 border border-zinc-800 rounded-xl overflow-hidden">${renderSingleRowHtml(b.item, { selectedIds })}</div>`;
+          return `<div class="bg-zinc-950/60 border border-zinc-800 rounded-xl overflow-hidden">${renderSingleRowHtml(b.item, { selectedIds, allEntries })}</div>`;
         }
         if (b.type === 'clearing') {
           const bal = calcBalance(b.items);
@@ -722,7 +773,7 @@ function renderRowsHtml(ctx, filtered) {
                 <span class="font-mono ${bal.isBalanced ? 'text-emerald-400' : 'text-amber-300'}">Saldo ${esc(formatEur(bal.sum))}</span>
               </div>
               <div class="divide-y divide-zinc-800/70 bg-zinc-950/50">
-                ${b.items.map(it => renderSingleRowHtml(it, { inGroup: true, selectedIds })).join('')}
+                ${b.items.map(it => renderSingleRowHtml(it, { inGroup: true, selectedIds, allEntries })).join('')}
               </div>
             </div>
           `;
@@ -741,7 +792,7 @@ function renderRowsHtml(ctx, filtered) {
               <span class="font-mono text-zinc-400">Saldo ${esc(formatEur(pairSum))}</span>
             </div>
             <div class="divide-y divide-zinc-800/70 bg-zinc-950/50">
-              ${b.items.map(it => renderSingleRowHtml(it, { inGroup: true, selectedIds })).join('')}
+              ${b.items.map(it => renderSingleRowHtml(it, { inGroup: true, selectedIds, allEntries })).join('')}
             </div>
           </div>
         `;
@@ -878,14 +929,17 @@ function renderClearingGroupDialogHtml(ctx) {
         </div>
         <div class="p-4 space-y-3 text-xs max-h-[60vh] overflow-y-auto">
           <div class="divide-y divide-zinc-800 rounded-xl border border-zinc-800 bg-zinc-950/70 overflow-hidden">
-            ${items.map(it => `
+            ${items.map(it => {
+              const cp = getCounterpartSummary(it, items);
+              return `
               <div class="px-3 py-2 flex items-center justify-between gap-2">
                 <div class="min-w-0">
                   <div class="font-medium text-zinc-100 flex items-center gap-1.5">
-                    <span>${esc(it.merchant)}</span>
+                    <button type="button" data-oi-open-doc="${esc(it.docId)}" class="text-left hover:text-emerald-300 transition truncate" title="Belegdetails öffnen">${esc(it.merchant)}</button>
                     ${(it.isDiffDoc || it.source === 'manual_clearing_diff') ? `<span class="px-1.5 py-0.5 rounded bg-fuchsia-500/15 text-fuchsia-300 border border-fuchsia-500/30 text-[10px]">Differenzbuchung</span>` : ''}
                   </div>
                   <div class="text-[11px] text-zinc-400 truncate">${esc(it.date)} · Konto ${esc(it.accountId)} · ${esc(it.description || '—')}</div>
+                  ${cp ? `<div class="text-[11px] text-zinc-500 truncate mt-0.5" title="${esc(cp.fullText)}">${esc(cp.label)}: <span class="text-zinc-300">${esc(cp.text)}</span></div>` : ''}
                 </div>
                 <div class="flex items-center gap-2 shrink-0">
                   ${(it.isDiffDoc || it.source === 'manual_clearing_diff') && it.status !== 'reversed' ? `
@@ -894,7 +948,8 @@ function renderClearingGroupDialogHtml(ctx) {
                   <span class="font-mono font-medium ${it.amount >= 0 ? 'text-emerald-400' : 'text-red-400'}">${esc(formatEur(it.amount))}</span>
                 </div>
               </div>
-            `).join('') || `<div class="p-3 text-zinc-500 text-center">Keine weiteren Positionen geladen.</div>`}
+            `;
+            }).join('') || `<div class="p-3 text-zinc-500 text-center">Keine weiteren Positionen geladen.</div>`}
           </div>
 
           <div class="flex justify-between font-mono text-xs px-1">
@@ -1015,6 +1070,12 @@ function bindDialogEvents(ctx, modal) {
   };
   modal.querySelector('#oi-clr-close')?.addEventListener('click', closeClr);
   modal.querySelector('#oi-clr-close-x')?.addEventListener('click', closeClr);
+  modal.querySelectorAll('#oi-clr-backdrop [data-oi-open-doc]').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openDocDetailById(ctx, btn.dataset.oiOpenDoc);
+    });
+  });
   modal.querySelector('#oi-clr-reset')?.addEventListener('click', async (e) => {
     const gid = ctx.openItems?.clearingGroupDialogId;
     if (!gid) return;
@@ -1135,6 +1196,13 @@ function bindOpenItemsRowEvents(ctx, modal) {
       e.stopPropagation();
       ctx.openItems.clearingGroupDialogId = btn.dataset.oiOpenClr;
       renderOpenItemsModal(ctx);
+    });
+  });
+
+  modal.querySelectorAll('[data-oi-open-doc]').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openDocDetailById(ctx, btn.dataset.oiOpenDoc);
     });
   });
 

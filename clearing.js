@@ -373,6 +373,94 @@
     };
   }
 
+  function formatDateDe(iso) {
+    const s = String(iso || '').slice(0, 10);
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+    return m ? `${m[3]}.${m[2]}.${m[1]}` : s;
+  }
+
+  function formatSignedEur(val) {
+    const n = Math.round((Number(val) || 0) * 100) / 100 || 0;
+    const abs = Math.abs(n).toFixed(2).replace('.', ',');
+    return `${n >= 0 ? '+' : '-'}${abs} €`;
+  }
+
+  /**
+   * Formatiert einen einzelnen Gegenbeleg kompakt und null-/undefined-sicher, z. B.:
+   *   "EDEKA – Ember-Bon (30.11.2026, -20,12 €)"
+   */
+  function formatCounterpartRef(peer) {
+    if (!peer || typeof peer !== 'object') return '';
+    const merchant = String(peer.merchant || '').trim();
+    const desc = String(peer.description || '').trim();
+    let title = '';
+    if (merchant && desc && desc.toLowerCase() !== merchant.toLowerCase() && !desc.toLowerCase().startsWith(merchant.toLowerCase())) {
+      const shortDesc = desc.length > 42 ? desc.slice(0, 41).trimEnd() + '…' : desc;
+      title = `${merchant} – ${shortDesc}`;
+    } else if (merchant) {
+      title = merchant;
+    } else if (desc) {
+      title = desc.length > 42 ? desc.slice(0, 41).trimEnd() + '…' : desc;
+    } else {
+      title = 'Beleg';
+    }
+    const meta = [];
+    const dateDe = formatDateDe(peer.date || peer.posting_date || peer.doc_date || '');
+    if (dateDe) meta.push(dateDe);
+    if (peer.amount != null && Number.isFinite(Number(peer.amount))) {
+      meta.push(formatSignedEur(peer.amount));
+    }
+    return meta.length ? `${title} (${meta.join(', ')})` : title;
+  }
+
+  /**
+   * Ermittelt die Gegenbeleg-Zusammenfassung für einen Posten innerhalb einer Ausgleichsgruppe.
+   * Dedupliziert mehrere Positionen desselben Partner-Belegs auf einen Eintrag.
+   */
+  function buildCounterpartSummary(self, members = []) {
+    if (!self || !Array.isArray(members) || !members.length) return null;
+    const selfDocId = String(self.docId || self.doc_id || self.document_id || '');
+    const selfEntryId = String(self.id || '');
+    const byDoc = new Map();
+    for (const m of members) {
+      if (!m) continue;
+      const mDocId = String(m.docId || m.doc_id || m.document_id || '');
+      const mEntryId = String(m.id || '');
+      if (selfDocId && mDocId && mDocId === selfDocId) continue;
+      if (!selfDocId && selfEntryId && mEntryId === selfEntryId) continue;
+      const key = mDocId || mEntryId;
+      if (!key) continue;
+      if (!byDoc.has(key)) {
+        byDoc.set(key, {
+          docId: mDocId || key,
+          merchant: m.merchant || '',
+          description: m.description || '',
+          date: m.date || m.posting_date || m.doc_date || '',
+          amount: Number(m.amount) || 0,
+          accountId: m.accountId || m.account_id || '',
+          source: m.source || '',
+          isDiffDoc: Boolean(m.isDiffDoc || m.source === 'manual_clearing_diff')
+        });
+      } else {
+        const cur = byDoc.get(key);
+        cur.amount = r2(cur.amount + (Number(m.amount) || 0));
+      }
+    }
+    const peers = [...byDoc.values()].sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+    if (!peers.length) return null;
+    const refs = peers.map(formatCounterpartRef).filter(Boolean);
+    if (!refs.length) return null;
+    const isMulti = peers.length > 1;
+    return {
+      peers,
+      label: isMulti ? `Gegenbelege (${peers.length})` : 'Gegenbeleg',
+      text: isMulti ? `${refs[0]} + ${peers.length - 1} weitere` : refs[0],
+      fullText: refs.join(' · '),
+      isMulti,
+      primaryPeer: peers[0]
+    };
+  }
+
   root.FinClearing = {
     r2,
     getDoc1900Amount,
@@ -382,7 +470,9 @@
     generateClearingId,
     shortClearingId,
     isLineItemCleared,
-    calcClearingBalance
+    calcClearingBalance,
+    formatCounterpartRef,
+    buildCounterpartSummary
   };
 
   if (typeof module !== 'undefined' && module.exports) {
