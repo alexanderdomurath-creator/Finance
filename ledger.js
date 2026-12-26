@@ -535,13 +535,19 @@ export class LedgerService {
       if (!atomicErr && atomicId) {
         this._recentlyReclassified.set(docKey, { newDocId: atomicId, ts: Date.now() });
         if (options.preserveOpen || newSplits.some(s => s.account_id === '4990')) {
-          const { error: openErr } = await callWithRetry(
-            () => this.sb.from('fin_documents').update({ status: 'open' }).eq('id', atomicId),
+          const { data: openRow, error: openErr } = await callWithRetry(
+            () => this.sb
+              .from('fin_documents')
+              .update({ status: 'open' })
+              .eq('id', atomicId)
+              .select('id, status')
+              .maybeSingle(),
             { timeoutMs: 12000, retries: 1, label: 'Offenen Status erhalten' }
           );
-          if (openErr) {
-            diag.add(`Offenen Status für ${atomicId} nicht gesetzt: ${openErr.message || openErr}`);
-            console.warn('[Stash/Ledger] Offener Status konnte nicht gesetzt werden:', openErr);
+          if (openErr || !openRow || openRow.status !== 'open') {
+            const detail = openErr?.message || `status=${openRow?.status ?? 'unbekannt'}`;
+            diag.add(`Offenen Status für ${atomicId} nicht gesetzt: ${detail}`);
+            throw openErr || new Error(`Umbuchung wurde gespeichert, aber der Status „Offen“ konnte nicht erhalten werden (${detail}). Bitte Ansicht aktualisieren.`);
           }
         }
         return atomicId;

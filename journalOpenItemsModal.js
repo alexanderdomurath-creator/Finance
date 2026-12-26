@@ -1,8 +1,8 @@
 // journalOpenItemsModal.js – Offene Postenliste (Klärung 4990, Ember 1900, Forderungen 1310, Pfand 1320)
 // Inkl. revisionssicherem Postenausgleich (clearing_id / cleared_at, SAP AUGBL/AUGDT),
 // Ein-Klick-Differenzbuchung (z. B. Trinkgeld auf 4510 – Essen) & Ausgleich-Rücknahme (FBRA).
-import { bindRowSplitDelegation } from './journalSplitModal.js?v=20261227-005';
-import { confirmDialog } from './confirmDialog.js?v=20261227-005';
+import { bindRowSplitDelegation } from './journalSplitModal.js?v=20261227-006';
+import { confirmDialog } from './confirmDialog.js?v=20261227-006';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -603,13 +603,16 @@ async function fetchRelevantOpenItemDocs(ctx) {
   }
 }
 
-export async function openOpenItemsModal(ctx, { force = false, state = null } = {}) {
-  if (ctx._loadingOpenItems) return;
-
+export async function openOpenItemsModal(ctx, { force = false, state = null, keepEntries = false } = {}) {
   const prevCat = state?.category ?? ctx.openItems?.category ?? 'all';
   const prevStatus = state?.statusFilter ?? ctx.openItems?.statusFilter ?? 'all';
   const prevSearch = state?.search ?? ctx.openItems?.search ?? '';
   const prevSelected = state?.selectedIds ?? ctx.openItems?.selectedIds ?? new Set();
+
+  if (ctx._loadingOpenItems && !force) return;
+
+  const seq = (ctx._openItemsFetchSeq || 0) + 1;
+  ctx._openItemsFetchSeq = seq;
 
   const hasFullLocal = !force
     && ctx.loadLimit === 'all'
@@ -617,22 +620,35 @@ export async function openOpenItemsModal(ctx, { force = false, state = null } = 
     && (ctx.filterMode === 'active' || ctx.filterMode === 'all')
     && Array.isArray(ctx.rawDocuments);
 
-  const localActive = (ctx.rawDocuments || []).filter(d => d.status !== 'reversed');
-  const localClassified = classifyOpenItems(ctx, localActive);
-
-  ctx.openItems = {
-    loading: !hasFullLocal,
-    entries: localClassified.entries,
-    docById: localClassified.docById,
-    summary: summarizeCategories(localClassified.entries),
-    category: prevCat,
-    statusFilter: prevStatus,
-    search: prevSearch,
-    selectedIds: new Set(prevSelected),
-    diffDialog: null,
-    categoryDialog: null,
-    clearingGroupDialogId: null
-  };
+  if (keepEntries && ctx.openItems) {
+    ctx.openItems = {
+      ...ctx.openItems,
+      loading: true,
+      category: prevCat,
+      statusFilter: prevStatus,
+      search: prevSearch,
+      selectedIds: new Set(prevSelected),
+      diffDialog: null,
+      categoryDialog: null,
+      clearingGroupDialogId: null
+    };
+  } else {
+    const localActive = (ctx.rawDocuments || []).filter(d => d.status !== 'reversed' && !d.reversed_by_doc_id);
+    const localClassified = classifyOpenItems(ctx, localActive);
+    ctx.openItems = {
+      loading: !hasFullLocal,
+      entries: localClassified.entries,
+      docById: localClassified.docById,
+      summary: summarizeCategories(localClassified.entries),
+      category: prevCat,
+      statusFilter: prevStatus,
+      search: prevSearch,
+      selectedIds: new Set(prevSelected),
+      diffDialog: null,
+      categoryDialog: null,
+      clearingGroupDialogId: null
+    };
+  }
   renderOpenItemsModal(ctx);
 
   if (hasFullLocal) return;
@@ -643,7 +659,7 @@ export async function openOpenItemsModal(ctx, { force = false, state = null } = 
 
   try {
     const relevantDocs = await fetchRelevantOpenItemDocs(ctx);
-    if (!ctx.openItems) return; // Falls Nutzer das Modal während des Ladens geschlossen hat
+    if (ctx._openItemsFetchSeq !== seq || !ctx.openItems) return; // Veraltet oder Modal inzwischen geschlossen
     const { entries, docById } = classifyOpenItems(ctx, relevantDocs);
     const validOpenIds = new Set(entries.filter(e => e.isOpen).map(e => e.id));
     const prunedSelection = new Set([...(ctx.openItems.selectedIds || [])].filter(id => validOpenIds.has(id)));
@@ -661,9 +677,17 @@ export async function openOpenItemsModal(ctx, { force = false, state = null } = 
       clearingGroupDialogId: null
     };
     renderOpenItemsModal(ctx);
+  } catch (err) {
+    if (ctx._openItemsFetchSeq === seq && ctx.openItems) {
+      ctx.openItems.loading = false;
+      renderOpenItemsModal(ctx);
+    }
+    throw err;
   } finally {
-    ctx._loadingOpenItems = false;
-    if (btn) btn.disabled = false;
+    if (ctx._openItemsFetchSeq === seq) {
+      ctx._loadingOpenItems = false;
+      if (btn) btn.disabled = false;
+    }
   }
 }
 
@@ -981,13 +1005,19 @@ function renderCategoryDialogHtml(ctx) {
             </div>
           ` : ''}
 
+          ${dlg.error ? `
+            <div role="alert" class="p-2.5 rounded-xl bg-rose-500/15 border border-rose-500/45 text-rose-200 text-[11px]">
+              <strong>Umbuchung fehlgeschlagen:</strong> ${esc(dlg.error)}
+            </div>
+          ` : ''}
+
           <div class="space-y-1.5">
             <div class="text-[11px] text-zinc-400">Zielkonto wählen</div>
             ${targets.map(t => {
               const active = selectedAcc === t.accountId;
               const isCurrent = currentAcc === t.accountId;
               return `
-                <button type="button" data-oi-cat-pick="${esc(t.accountId)}" class="w-full text-left px-3 py-2 rounded-xl border transition flex items-center justify-between gap-2 ${active ? 'bg-emerald-500/15 border-emerald-500/60 text-emerald-200' : 'bg-zinc-950/70 border-zinc-800 hover:bg-zinc-800/80 text-zinc-200'}">
+                <button type="button" data-oi-cat-pick="${esc(t.accountId)}" ${dlg.saving ? 'disabled' : ''} class="w-full text-left px-3 py-2 rounded-xl border transition flex items-center justify-between gap-2 ${active ? 'bg-emerald-500/15 border-emerald-500/60 text-emerald-200' : 'bg-zinc-950/70 border-zinc-800 hover:bg-zinc-800/80 text-zinc-200'} ${dlg.saving ? 'opacity-60 cursor-wait' : ''}">
                   <div class="min-w-0">
                     <div class="font-medium flex items-center gap-1.5">
                       <span>${esc(t.label)}</span>
@@ -1002,10 +1032,10 @@ function renderCategoryDialogHtml(ctx) {
           </div>
         </div>
         <div class="px-4 py-3 border-t border-zinc-800 flex flex-wrap items-center justify-between gap-2 bg-zinc-950/60">
-          <button type="button" id="oi-cat-open-split" class="px-2.5 py-1.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs text-zinc-200 transition">Split-Editor öffnen</button>
+          <button type="button" id="oi-cat-open-split" ${dlg.saving ? 'disabled' : ''} class="px-2.5 py-1.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs text-zinc-200 transition disabled:opacity-50">Split-Editor öffnen</button>
           <div class="flex items-center gap-2">
-            <button type="button" id="oi-cat-cancel" class="px-3 py-1.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs text-zinc-200 transition">Abbrechen</button>
-            <button type="button" id="oi-cat-confirm" ${selectedAcc === currentAcc ? 'disabled' : ''} class="px-3.5 py-1.5 rounded-xl text-xs font-semibold transition ${selectedAcc === currentAcc ? 'bg-zinc-800 text-zinc-500 border border-zinc-700 cursor-not-allowed' : 'stash-brand-grad hover:opacity-90'}">Umbuchen</button>
+            <button type="button" id="oi-cat-cancel" ${dlg.saving ? 'disabled' : ''} class="px-3 py-1.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs text-zinc-200 transition disabled:opacity-50">Abbrechen</button>
+            <button type="button" id="oi-cat-confirm" ${(selectedAcc === currentAcc || dlg.saving) ? 'disabled' : ''} class="px-3.5 py-1.5 rounded-xl text-xs font-semibold transition ${(selectedAcc === currentAcc || dlg.saving) ? 'bg-zinc-800 text-zinc-500 border border-zinc-700 cursor-not-allowed' : 'stash-brand-grad hover:opacity-90'}">${dlg.saving ? 'Buche um…' : 'Umbuchen'}</button>
           </div>
         </div>
       </div>
@@ -1170,6 +1200,7 @@ function bindDialogEvents(ctx, modal) {
 
   // Konto-/Kategorie-Änderungsdialog (revisionssichere Umbuchung über Storno & Neu)
   const closeCat = () => {
+    if (ctx.openItems?.categoryDialog?.saving) return;
     if (ctx.openItems) ctx.openItems.categoryDialog = null;
     renderOpenItemsModal(ctx);
   };
@@ -1180,28 +1211,32 @@ function bindDialogEvents(ctx, modal) {
   });
   modal.querySelectorAll('[data-oi-cat-pick]').forEach(btn => {
     btn.addEventListener('click', () => {
-      if (ctx.openItems?.categoryDialog) {
+      if (ctx.openItems?.categoryDialog && !ctx.openItems.categoryDialog.saving) {
         ctx.openItems.categoryDialog.targetAccountId = btn.dataset.oiCatPick;
+        ctx.openItems.categoryDialog.error = null;
         renderOpenItemsModal(ctx);
       }
     });
   });
   modal.querySelector('#oi-cat-open-split')?.addEventListener('click', () => {
     const dlg = ctx.openItems?.categoryDialog;
+    if (dlg?.saving) return;
     const entry = (ctx.openItems?.entries || []).find(x => x.id === dlg?.entryId);
     if (!entry) return;
     openDocDetailById(ctx, entry.docId);
   });
-  modal.querySelector('#oi-cat-confirm')?.addEventListener('click', async (e) => {
-    const btn = e.currentTarget;
+  modal.querySelector('#oi-cat-confirm')?.addEventListener('click', async () => {
     const dlg = ctx.openItems?.categoryDialog;
+    if (!dlg || dlg.saving) return;
     const entry = (ctx.openItems?.entries || []).find(x => x.id === dlg?.entryId);
     const targetAcc = String(dlg?.targetAccountId || '').trim();
-    if (!entry || !targetAcc) return;
+    if (!entry || !targetAcc || targetAcc === String(entry.accountId || '')) return;
 
     const doc = ctx.openItems?.docById?.get(String(entry.docId));
     if (!doc) {
-      ctx.onNotify('Belegdaten konnten nicht geladen werden.');
+      dlg.error = 'Belegdaten konnten nicht geladen werden.';
+      renderOpenItemsModal(ctx);
+      ctx.onNotify(dlg.error);
       return;
     }
     const items = doc.fin_document_items || [];
@@ -1215,36 +1250,106 @@ function bindDialogEvents(ctx, modal) {
     const counterItems = items.filter(i => i !== bankItem && String(i.id) !== String(bankItem.id));
     const counterAmount = Math.round((-bankAmount) * 100) / 100;
     const desc = (counterItems[0]?.description || entry.description || bankItem.description || '').trim();
+    const bankDesc = (bankItem.description || entry.description || '').trim();
 
-    btn.disabled = true;
+    dlg.saving = true;
+    dlg.error = null;
+    renderOpenItemsModal(ctx);
+
+    let newDocId;
     try {
-      await ctx.ledger.reclassifyOrSplitDocument(
+      newDocId = await ctx.ledger.reclassifyOrSplitDocument(
         doc.id,
         String(bankItem.account_id),
         bankAmount,
         [{ account_id: targetAcc, amount: counterAmount, description: desc }],
         {
           preserveOpen: true,
-          bankDescription: bankItem.description || entry.description || '',
+          bankDescription: bankDesc,
           notes: doc.notes || '',
           localStatus: doc.status,
           localReversedBy: doc.reversed_by_doc_id || null,
           localUpdatedAt: doc.updated_at || null
         }
       );
-      const targetLabel = RECLASSIFY_TARGETS.find(t => t.accountId === targetAcc)?.label || targetAcc;
-      const prevCat = ctx.openItems.category;
-      ctx.openItems.categoryDialog = null;
-      ctx.onNotify(`✓ Posten auf „${targetLabel}“ umgebucht (bleibt offen).`);
+    } catch (err) {
+      const msg = err?.message || String(err);
+      if (ctx.openItems?.categoryDialog) {
+        ctx.openItems.categoryDialog.saving = false;
+        ctx.openItems.categoryDialog.error = msg;
+        renderOpenItemsModal(ctx);
+      }
+      ctx.onNotify('Umbuchung fehlgeschlagen: ' + msg);
+      return;
+    }
+
+    // Lokalen Zustand (openItems + rawDocuments) sofort synchronisieren,
+    // damit der alte stornierte 4100-Beleg niemals kurzzeitig wieder aufblitzt.
+    const prevCat = ctx.openItems.category;
+    const targetLabel = RECLASSIFY_TARGETS.find(t => t.accountId === targetAcc)?.label || targetAcc;
+    const newDoc = {
+      ...doc,
+      id: String(newDocId),
+      status: 'open',
+      reversed_by_doc_id: null,
+      raw_hash: `reclass:${doc.id}`,
+      total_amount: Math.round(Math.abs(bankAmount) * 100) / 100,
+      fin_document_items: [
+        {
+          id: `tmp:${newDocId}:1`,
+          line_no: 1,
+          account_id: String(bankItem.account_id),
+          amount: Math.round(bankAmount * 100) / 100,
+          description: bankDesc,
+          clearing_id: null,
+          cleared_at: null
+        },
+        {
+          id: `tmp:${newDocId}:2`,
+          line_no: 2,
+          account_id: targetAcc,
+          amount: counterAmount,
+          description: desc,
+          clearing_id: null,
+          cleared_at: null
+        }
+      ]
+    };
+
+    if (typeof ctx.markDocumentReversedLocally === 'function') {
+      ctx.markDocumentReversedLocally(doc.id);
+    } else if (Array.isArray(ctx.rawDocuments)) {
+      ctx.rawDocuments = ctx.rawDocuments.filter(d => String(d.id) !== String(doc.id));
+    }
+    if (Array.isArray(ctx.rawDocuments) && !ctx.rawDocuments.some(d => String(d.id) === String(newDocId))) {
+      ctx.rawDocuments.unshift(newDoc);
+      ctx.rebuildReversalIndex?.();
+    }
+
+    const patchedDocs = [...(ctx.openItems.docById?.values() || [])]
+      .filter(d => String(d.id) !== String(doc.id) && String(d.id) !== String(newDocId));
+    patchedDocs.push(newDoc);
+    const patched = classifyOpenItems(ctx, patchedDocs);
+    const nextCat = prevCat === 'other' ? 'all' : prevCat;
+    ctx.openItems.categoryDialog = null;
+    ctx.openItems.entries = patched.entries;
+    ctx.openItems.docById = patched.docById;
+    ctx.openItems.summary = summarizeCategories(patched.entries);
+    ctx.openItems.category = nextCat;
+    ctx.openItems.selectedIds?.delete(entry.id);
+    ctx.onNotify(`✓ Posten auf „${targetLabel}“ umgebucht (bleibt offen).`);
+    renderOpenItemsModal(ctx);
+
+    try {
       await openOpenItemsModal(ctx, {
         force: true,
-        state: prevCat === 'other' ? { category: 'all' } : null
+        keepEntries: true,
+        state: { category: nextCat }
       });
-      ctx.refresh?.().catch(() => {});
-    } catch (err) {
-      btn.disabled = false;
-      ctx.onNotify('Umbuchung fehlgeschlagen: ' + (err.message || err));
+    } catch (reloadErr) {
+      ctx.onNotify('Postenliste konnte nicht neu geladen werden: ' + (reloadErr?.message || reloadErr));
     }
+    ctx.refresh?.().catch(() => {});
   });
 
   // Ausgleichsgruppen-Dialog (Details / FBRA)
@@ -1383,7 +1488,9 @@ function bindOpenItemsRowEvents(ctx, modal) {
       if (!entry || !canEditEntryCategory(entry)) return;
       ctx.openItems.categoryDialog = {
         entryId,
-        targetAccountId: String(entry.accountId) === '1900' ? '4990' : '1900'
+        targetAccountId: String(entry.accountId) === '1900' ? '4990' : '1900',
+        saving: false,
+        error: null
       };
       renderOpenItemsModal(ctx);
     });
