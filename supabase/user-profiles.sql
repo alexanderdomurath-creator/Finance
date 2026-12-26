@@ -5,7 +5,7 @@
 create table if not exists user_profiles (
   user_id           uuid primary key default auth.uid() references auth.users(id) on delete cascade,
   timeline_sync_key text,
-  ai_provider       text not null default 'gemini' check (ai_provider in ('gemini', 'openai')),
+  ai_provider       text not null default 'gemini' check (ai_provider in ('gemini', 'openai', 'anthropic')),
   ai_model          text,
   ai_api_key        text,
   avatar_url        text,

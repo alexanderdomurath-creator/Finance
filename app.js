@@ -1,20 +1,20 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
-import { LedgerService, diag } from './ledger.js?v=20261226-005';
-import { BankImporter, BANK_PROFILES } from './importer.js?v=20261226-005';
-import { JournalController } from './journalView.js?v=20261226-005';
-import { DashboardController } from './dashboard.js?v=20261226-005';
-import { StatementsController } from './statements.js?v=20261226-005';
-import { CostObjectController } from './costObjects.js?v=20261226-005';
-import { AssetsController } from './assetsView.js?v=20261226-005';
-import { CarbonController } from './carbonView.js?v=20261226-005';
-import { ChatController } from './chatView.js?v=20261226-005';
-import { loadUserProfile, clearProfileLocalCache, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile } from './profile.js?v=20261226-005';
-import { createImportView } from './importView.js?v=20261226-005';
-import { createInvoiceView } from './invoiceView.js?v=20261226-005';
-import { createAccountsView } from './accountsView.js?v=20261226-005';
-import { DemoStorage, isDemoMode, DEMO_FLAG_KEY, DEMO_STATE_KEY } from './demoStorage.js?v=20261226-005';
-import { confirmDialog } from './confirmDialog.js?v=20261226-005';
-import { openCaptureSourceDialog } from './capture.js?v=20261226-005';
+import { LedgerService, diag } from './ledger.js?v=20261226-006';
+import { BankImporter, BANK_PROFILES } from './importer.js?v=20261226-006';
+import { JournalController } from './journalView.js?v=20261226-006';
+import { DashboardController } from './dashboard.js?v=20261226-006';
+import { StatementsController } from './statements.js?v=20261226-006';
+import { CostObjectController } from './costObjects.js?v=20261226-006';
+import { AssetsController } from './assetsView.js?v=20261226-006';
+import { CarbonController } from './carbonView.js?v=20261226-006';
+import { ChatController } from './chatView.js?v=20261226-006';
+import { loadUserProfile, clearProfileLocalCache, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile } from './profile.js?v=20261226-006';
+import { createImportView } from './importView.js?v=20261226-006';
+import { createInvoiceView } from './invoiceView.js?v=20261226-006';
+import { createAccountsView } from './accountsView.js?v=20261226-006';
+import { DemoStorage, isDemoMode, DEMO_FLAG_KEY, DEMO_STATE_KEY } from './demoStorage.js?v=20261226-006';
+import { confirmDialog } from './confirmDialog.js?v=20261226-006';
+import { openCaptureSourceDialog } from './capture.js?v=20261226-006';
 
 const APP_VERSION = 'v20261226-005';
 const CACHE_VER = '20261226-005';
@@ -826,6 +826,20 @@ async function auth(kind) {
 }
 $('login-form').onsubmit = (e) => { e.preventDefault(); auth('login'); };
 $('btn-signup').onclick = () => auth('signup');
+$('btn-magic-link')?.addEventListener('click', async () => {
+  const email = $('email').value.trim();
+  if (!email) { $('login-msg').textContent = 'Bitte zuerst deine E-Mail-Adresse eingeben.'; return; }
+  const redirectTo = `${location.origin}${location.pathname}`;
+  const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: redirectTo } });
+  $('login-msg').textContent = error ? error.message : 'Magic Link gesendet – bitte Postfach prüfen.';
+});
+$('btn-reset-pw')?.addEventListener('click', async () => {
+  const email = $('email').value.trim();
+  if (!email) { $('login-msg').textContent = 'Bitte zuerst deine E-Mail-Adresse eingeben.'; return; }
+  const redirectTo = `${location.origin}${location.pathname}`;
+  const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo });
+  $('login-msg').textContent = error ? error.message : 'Reset-Link gesendet – bitte Postfach prüfen.';
+});
 $('btn-start-demo')?.addEventListener('click', () => {
   try { sessionStorage.setItem(DEMO_FLAG_KEY, '1'); } catch {}
   const url = new URL(location.href);
@@ -1312,7 +1326,7 @@ async function renderClosing() {
   const root = $('tab-content');
   try {
     if (!closingWizard) {
-      const { ClosingWizardController } = await import('./closingWizard.js?v=20261226-005');
+      const { ClosingWizardController } = await import('./closingWizard.js?v=20261226-006');
       closingWizard = new ClosingWizardController(sb, { toast, esc, eur });
     }
     await closingWizard.init(root);

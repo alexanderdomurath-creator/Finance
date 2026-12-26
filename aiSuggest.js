@@ -1,10 +1,43 @@
-// aiSuggest.js – Stufe 2: Optionale KI-Vorschläge für 4990-Klärfälle über eigenen API-Key im localStorage.
+// aiSuggest.js – Multi-Provider KI-Adapter (BYOK) für Stash: Gemini, Anthropic Claude, OpenAI.
+// API-Keys werden lokal im Browser (localStorage) gespeichert und bei Logout aufgeräumt.
 const STORAGE_KEY = 'stash_ai_config_v1';
 
 export const AI_DEFAULTS = {
-  gemini: { label: 'Google Gemini', model: 'gemini-3.5-flash-lite' },
-  openai: { label: 'OpenAI', model: 'gpt-4o-mini' }
+  gemini: {
+    label: 'Google Gemini',
+    model: 'gemini-3.5-flash-lite',
+    placeholder: 'AIza…',
+    portalUrl: 'https://aistudio.google.com/apikey',
+    portalName: 'Google AI Studio',
+    billingNote: 'Google bietet in der Regel ein kostenloses Free Tier (mit Ratenlimits). Optional ist Billing für höhere Limits aktivierbar.',
+    browserNote: 'Direkter Browser-Aufruf wird von Google unterstützt.'
+  },
+  anthropic: {
+    label: 'Anthropic Claude',
+    model: 'claude-sonnet-4-20250514',
+    placeholder: 'sk-ant-…',
+    portalUrl: 'https://console.anthropic.com/settings/keys',
+    portalName: 'Anthropic Console',
+    billingNote: 'Wichtig: Ein Claude-Pro-Abo ist getrennt von der API. Für die API-Nutzung wird separates Prepaid-Guthaben benötigt.',
+    browserNote: 'Nutzt den Header „anthropic-dangerous-direct-browser-access: true“ für direkte Browser-Requests.'
+  },
+  openai: {
+    label: 'OpenAI ChatGPT',
+    model: 'gpt-4o-mini',
+    placeholder: 'sk-…',
+    portalUrl: 'https://platform.openai.com/api-keys',
+    portalName: 'OpenAI Platform',
+    billingNote: 'Wichtig: ChatGPT Plus ist getrennt von der OpenAI API. Für API-Aufrufe ist ein eigenes API-Guthaben nötig.',
+    browserNote: 'Direkter Browser-Aufruf wird per Bearer-Token unterstützt.'
+  }
 };
+
+function normalizeProvider(provider) {
+  const v = String(provider || '').trim().toLowerCase();
+  if (v === 'anthropic' || v === 'claude') return 'anthropic';
+  if (v === 'openai' || v === 'chatgpt') return 'openai';
+  return 'gemini';
+}
 
 function normalizeGeminiModel(model) {
   const m = String(model || '').trim();
@@ -19,7 +52,7 @@ export function getAiConfig() {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return { provider: 'gemini', apiKey: '', model: AI_DEFAULTS.gemini.model };
     const p = JSON.parse(raw);
-    const provider = p.provider === 'openai' ? 'openai' : 'gemini';
+    const provider = normalizeProvider(p.provider);
     const rawModel = String(p.model || AI_DEFAULTS[provider].model).trim() || AI_DEFAULTS[provider].model;
     return {
       provider,
@@ -32,7 +65,7 @@ export function getAiConfig() {
 }
 
 export function setAiConfig({ provider, apiKey, model }) {
-  const prov = provider === 'openai' ? 'openai' : 'gemini';
+  const prov = normalizeProvider(provider);
   const rawModel = String(model || AI_DEFAULTS[prov].model).trim() || AI_DEFAULTS[prov].model;
   const cfg = {
     provider: prov,
@@ -46,6 +79,228 @@ export function setAiConfig({ provider, apiKey, model }) {
 
 export function clearAiConfig() {
   localStorage.removeItem(STORAGE_KEY);
+}
+
+export function formatAiError(err, provider = 'gemini', status = 0) {
+  const prov = normalizeProvider(provider);
+  const label = (AI_DEFAULTS[prov] || AI_DEFAULTS.gemini).label;
+  const raw = String(err?.message || err || '').trim();
+  const st = Number(status || err?.status || 0);
+  if (st === 401 || /invalid.*key|api[_ ]?key.*invalid|unauthorized|authentication/i.test(raw)) {
+    return `${label}: API-Key ungültig oder abgelaufen (HTTP 401). Bitte unter Konten → KI-Vorschläge prüfen.`;
+  }
+  if (st === 402 || /credit|billing|insufficient_quota|quota.*exceeded/i.test(raw)) {
+    return `${label}: Kein API-Guthaben oder Limit erreicht. Hinweis: ChatGPT Plus / Claude Pro ist getrennt vom API-Billing.`;
+  }
+  if (st === 403) {
+    return `${label}: Zugriff verweigert (HTTP 403). Bitte Key-Berechtigungen und Billing prüfen.`;
+  }
+  if (st === 429) {
+    return `${label}: Rate Limit erreicht (HTTP 429). Bitte kurz warten und erneut versuchen.`;
+  }
+  if (/failed to fetch|cors|networkerror|load failed/i.test(raw)) {
+    return `${label}: Direkter Browser-Aufruf blockiert oder offline (CORS/Netzwerkfehler).`;
+  }
+  if (/abort|timeout|zeitüberschreitung/i.test(raw)) {
+    return `${label}: Zeitüberschreitung bei der Anfrage.`;
+  }
+  return raw ? `${label}: ${raw}` : `${label}: Unbekannter Fehler.`;
+}
+
+function normalizeImageInput(img) {
+  if (!img) return null;
+  if (typeof img === 'string') {
+    const m = img.match(/^data:([^;]+);base64,(.+)$/);
+    if (m) return { mimeType: m[1], base64: m[2] };
+    return { mimeType: 'image/jpeg', base64: img };
+  }
+  const b64 = img.base64 || img.data || '';
+  if (!b64) return null;
+  return {
+    mimeType: img.mimeType || img.mime_type || 'image/jpeg',
+    base64: String(b64).replace(/^data:[^;]+;base64,/, '')
+  };
+}
+
+/**
+ * Einheitlicher Multi-Provider KI-Call (Text, JSON-Mode & Vision) für Gemini, Anthropic Claude und OpenAI.
+ */
+export async function aiGenerate({
+  prompt = '',
+  system = '',
+  images = [],
+  jsonMode = false,
+  temperature = 0.1,
+  maxTokens = 2048,
+  timeoutMs = 20000,
+  overrideConfig = null
+} = {}) {
+  const cfg = overrideConfig
+    ? {
+        provider: normalizeProvider(overrideConfig.provider),
+        apiKey: String(overrideConfig.apiKey || '').trim(),
+        model: String(overrideConfig.model || '').trim() || AI_DEFAULTS[normalizeProvider(overrideConfig.provider)].model
+      }
+    : getAiConfig();
+
+  if (!cfg.apiKey) {
+    const err = new Error('Kein KI-API-Key hinterlegt. Bitte unter Konten → KI-Vorschläge einen Key für Gemini, Claude oder OpenAI eintragen.');
+    err.code = 'MISSING_AI_KEY';
+    throw err;
+  }
+
+  const normImages = (Array.isArray(images) ? images : []).map(normalizeImageInput).filter(Boolean);
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+
+  try {
+    if (cfg.provider === 'gemini') {
+      const parts = [];
+      normImages.forEach(im => parts.push({ inlineData: { mimeType: im.mimeType, data: im.base64 } }));
+      if (prompt) parts.push({ text: prompt });
+      const body = {
+        contents: [{ role: 'user', parts }],
+        generationConfig: {
+          temperature,
+          maxOutputTokens: maxTokens,
+          ...(jsonMode ? { responseMimeType: 'application/json' } : {})
+        }
+      };
+      if (system) body.systemInstruction = { parts: [{ text: system }] };
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cfg.model)}:generateContent?key=${encodeURIComponent(cfg.apiKey)}`;
+      const res = await fetch(url, {
+        method: 'POST',
+        signal: ctrl.signal,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        const e = new Error(formatAiError(errBody?.error?.message || `HTTP ${res.status}`, 'gemini', res.status));
+        e.status = res.status;
+        throw e;
+      }
+      const data = await res.json();
+      const text = (data?.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('');
+      return { text, raw: data, provider: 'gemini', model: cfg.model };
+    }
+
+    if (cfg.provider === 'anthropic') {
+      const content = [];
+      normImages.forEach(im => {
+        content.push({
+          type: 'image',
+          source: { type: 'base64', media_type: im.mimeType, data: im.base64 }
+        });
+      });
+      const finalPrompt = jsonMode
+        ? `${prompt}\n\nAntworte ausschließlich mit validem JSON ohne Markdown-Codeblöcke.`
+        : prompt;
+      if (finalPrompt) content.push({ type: 'text', text: finalPrompt });
+      const res = await fetch('https://api.anthropic.com/v1/messages', {
+        method: 'POST',
+        signal: ctrl.signal,
+        headers: {
+          'Content-Type': 'application/json',
+          'x-api-key': cfg.apiKey,
+          'anthropic-version': '2023-06-01',
+          'anthropic-dangerous-direct-browser-access': 'true'
+        },
+        body: JSON.stringify({
+          model: cfg.model,
+          max_tokens: maxTokens,
+          temperature,
+          ...(system ? { system } : {}),
+          messages: [{ role: 'user', content }]
+        })
+      });
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        const e = new Error(formatAiError(errBody?.error?.message || `HTTP ${res.status}`, 'anthropic', res.status));
+        e.status = res.status;
+        throw e;
+      }
+      const data = await res.json();
+      const text = (Array.isArray(data?.content) ? data.content : [])
+        .filter(c => c?.type === 'text')
+        .map(c => c.text || '')
+        .join('');
+      return { text, raw: data, provider: 'anthropic', model: cfg.model };
+    }
+
+    const userContent = [];
+    if (prompt) userContent.push({ type: 'text', text: prompt });
+    normImages.forEach(im => {
+      userContent.push({
+        type: 'image_url',
+        image_url: { url: `data:${im.mimeType};base64,${im.base64}` }
+      });
+    });
+    const messages = [];
+    if (system) messages.push({ role: 'system', content: system });
+    messages.push({ role: 'user', content: normImages.length ? userContent : prompt });
+    const res = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST',
+      signal: ctrl.signal,
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${cfg.apiKey}`
+      },
+      body: JSON.stringify({
+        model: cfg.model,
+        temperature,
+        max_tokens: maxTokens,
+        messages,
+        ...(jsonMode ? { response_format: { type: 'json_object' } } : {})
+      })
+    });
+    if (!res.ok) {
+      const errBody = await res.json().catch(() => ({}));
+      const e = new Error(formatAiError(errBody?.error?.message || `HTTP ${res.status}`, 'openai', res.status));
+      e.status = res.status;
+      throw e;
+    }
+    const data = await res.json();
+    const text = data?.choices?.[0]?.message?.content || '';
+    return { text, raw: data, provider: 'openai', model: cfg.model };
+  } catch (e) {
+    if (e?.name === 'AbortError') throw new Error(formatAiError('Zeitüberschreitung', cfg.provider, 408));
+    if (e?.status) throw e;
+    throw new Error(formatAiError(e, cfg.provider));
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function aiTestConnection(overrideConfig = null) {
+  const r = await aiGenerate({
+    prompt: 'Antworte nur mit OK.',
+    maxTokens: 16,
+    temperature: 0,
+    timeoutMs: 15000,
+    overrideConfig
+  });
+  return { ok: Boolean(r.text), provider: r.provider, model: r.model, reply: String(r.text || '').trim().slice(0, 40) };
+}
+
+export function renderAiHowToHtml() {
+  return `
+    <div class="space-y-1.5 pt-1 text-[11px]">
+      ${Object.values(AI_DEFAULTS).map(p => `
+        <details class="rounded-lg bg-zinc-950/70 border border-zinc-800 px-3 py-2 text-zinc-300">
+          <summary class="cursor-pointer font-medium text-zinc-200 select-none">${p.label} – Kurzanleitung</summary>
+          <div class="mt-1.5 space-y-1 text-zinc-400 leading-relaxed">
+            <p><strong class="text-zinc-200">1. Key erstellen:</strong> <a href="${p.portalUrl}" target="_blank" rel="noopener noreferrer" class="text-emerald-400 underline decoration-dotted hover:text-emerald-300">${p.portalName}</a> öffnen, API-Key anlegen und kopieren.</p>
+            <p><strong class="text-zinc-200">2. Billing vs. Abo:</strong> ${p.billingNote}</p>
+            <p><strong class="text-zinc-200">3. Browser-Hinweis:</strong> ${p.browserNote}</p>
+          </div>
+        </details>
+      `).join('')}
+      <p class="text-[10px] text-zinc-500 leading-relaxed">
+        🔒 <strong class="text-zinc-400">Datenschutz:</strong> Dein API-Key wird lokal im Browser (<code class="text-zinc-400">localStorage</code>) gespeichert, niemals im Repository oder für andere Nutzer sichtbar, und beim Abmelden entfernt.
+      </p>
+    </div>
+  `;
 }
 
 const maskIbans = s => String(s || '').replace(/\b[A-Z]{2}\d{2}[A-Z0-9]{10,30}\b/gi, '[IBAN]');
@@ -176,56 +431,12 @@ export async function suggestWithAi({
     closedCoIds
   });
 
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 15000);
-  let rawText = '';
-
-  try {
-    if (cfg.provider === 'gemini') {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cfg.model)}:generateContent?key=${encodeURIComponent(cfg.apiKey)}`;
-      const res = await fetch(url, {
-        method: 'POST',
-        signal: ctrl.signal,
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: { responseMimeType: 'application/json', temperature: 0.1 }
-        })
-      });
-      if (!res.ok) {
-        const errBody = await res.json().catch(() => ({}));
-        throw new Error(errBody?.error?.message || `Gemini HTTP ${res.status}`);
-      }
-      const data = await res.json();
-      rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-    } else {
-      const res = await fetch('https://api.openai.com/v1/chat/completions', {
-        method: 'POST',
-        signal: ctrl.signal,
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${cfg.apiKey}`
-        },
-        body: JSON.stringify({
-          model: cfg.model,
-          temperature: 0.1,
-          response_format: { type: 'json_object' },
-          messages: [{ role: 'user', content: prompt }]
-        })
-      });
-      if (!res.ok) {
-        const errBody = await res.json().catch(() => ({}));
-        throw new Error(errBody?.error?.message || `OpenAI HTTP ${res.status}`);
-      }
-      const data = await res.json();
-      rawText = data?.choices?.[0]?.message?.content || '';
-    }
-  } catch (e) {
-    if (e.name === 'AbortError') throw new Error('KI-Anfrage Zeitüberschreitung (15 s).');
-    throw e;
-  } finally {
-    clearTimeout(timer);
-  }
+  const { text: rawText } = await aiGenerate({
+    prompt,
+    jsonMode: true,
+    temperature: 0.1,
+    timeoutMs: 15000
+  });
 
   const parsed = parseJsonResponse(rawText);
   return normalizeAiSuggestion(parsed, {

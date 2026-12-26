@@ -1,8 +1,8 @@
 // accountsView.js – Depot- & Kontenrahmen-Tab für Stash
-import { showDrilldown } from './drilldown.js?v=20261226-005';
-import { AI_DEFAULTS, getAiConfig } from './aiSuggest.js?v=20261226-005';
-import { saveTimelineSyncKeyToProfile, saveAiConfigToProfile, isProfileSyncAvailable, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile, isAvatarSyncAvailable } from './profile.js?v=20261226-005';
-import { openCaptureSourceDialog } from './capture.js?v=20261226-005';
+import { showDrilldown } from './drilldown.js?v=20261226-006';
+import { AI_DEFAULTS, getAiConfig, aiTestConnection, renderAiHowToHtml } from './aiSuggest.js?v=20261226-006';
+import { saveTimelineSyncKeyToProfile, saveAiConfigToProfile, isProfileSyncAvailable, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile, isAvatarSyncAvailable } from './profile.js?v=20261226-006';
+import { openCaptureSourceDialog } from './capture.js?v=20261226-006';
 
 export function createAccountsView(ctx) {
   const { sb, $, esc, eur, CARD, INPUT, BTN, toast, fetchAll, loadAccounts, openDocumentInJournal } = ctx;
@@ -268,21 +268,62 @@ async function renderAccounts() {
       <div class="grid grid-cols-12 gap-2 text-xs">
         <select id="ai-provider" class="col-span-12 sm:col-span-3 bg-zinc-950 border border-zinc-800 rounded px-2.5 py-2 text-zinc-200">
           <option value="gemini" ${aiCfg.provider === 'gemini' ? 'selected' : ''}>Google Gemini</option>
-          <option value="openai" ${aiCfg.provider === 'openai' ? 'selected' : ''}>OpenAI</option>
+          <option value="anthropic" ${aiCfg.provider === 'anthropic' ? 'selected' : ''}>Anthropic Claude</option>
+          <option value="openai" ${aiCfg.provider === 'openai' ? 'selected' : ''}>OpenAI ChatGPT</option>
         </select>
         <input id="ai-model" type="text" value="${esc(aiCfg.model)}" placeholder="Modell (z. B. gemini-3.5-flash-lite)" class="col-span-12 sm:col-span-4 bg-zinc-950 border border-zinc-800 rounded px-2.5 py-2 text-zinc-200 font-mono">
-        <input id="ai-key" type="text" value="${esc(aiCfg.apiKey)}" placeholder="API-Key einfügen…" autocomplete="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" style="-webkit-text-security:disc" class="col-span-12 sm:col-span-5 bg-zinc-950 border border-zinc-800 rounded px-2.5 py-2 text-zinc-200 font-mono">
+        <div class="col-span-12 sm:col-span-5 flex gap-1.5">
+          <input id="ai-key" type="password" value="${esc(aiCfg.apiKey)}" placeholder="${esc(AI_DEFAULTS[aiCfg.provider]?.placeholder || 'API-Key einfügen…')}" autocomplete="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" class="flex-1 min-w-0 bg-zinc-950 border border-zinc-800 rounded px-2.5 py-2 text-zinc-200 font-mono">
+          <button id="ai-key-toggle" type="button" title="Key anzeigen / ausblenden" class="px-2.5 rounded border border-zinc-700 hover:bg-zinc-800 text-zinc-300">👁</button>
+        </div>
       </div>
-      <div class="flex justify-end gap-2">
+      <div id="ai-test-msg" class="text-[11px] hidden"></div>
+      <div class="flex flex-wrap justify-end gap-2">
+        <button id="ai-test" type="button" class="px-3 py-1.5 text-xs rounded border border-zinc-700 hover:bg-zinc-800 text-zinc-200">Verbindung testen</button>
         ${aiCfg.apiKey ? '<button id="ai-clear" type="button" class="px-3 py-1.5 text-xs rounded border border-zinc-700 hover:bg-zinc-800 text-zinc-300">Key entfernen</button>' : ''}
         <button id="ai-save" type="button" class="px-3 py-1.5 text-xs rounded-xl stash-brand-grad font-semibold transition hover:opacity-90">${profileSynced ? 'Im Profil speichern' : 'Lokal speichern'}</button>
       </div>
+      ${renderAiHowToHtml()}
     </div>`);
 
   $('ai-provider').onchange = () => {
     const prov = $('ai-provider').value;
     $('ai-model').value = AI_DEFAULTS[prov]?.model || '';
+    if ($('ai-key')) $('ai-key').placeholder = AI_DEFAULTS[prov]?.placeholder || 'API-Key einfügen…';
   };
+  $('ai-key-toggle')?.addEventListener('click', () => {
+    const k = $('ai-key');
+    if (k) k.type = k.type === 'password' ? 'text' : 'password';
+  });
+  $('ai-test')?.addEventListener('click', async () => {
+    const btn = $('ai-test');
+    const msg = $('ai-test-msg');
+    const apiKey = $('ai-key')?.value?.trim() || '';
+    if (!apiKey) {
+      msg.className = 'text-[11px] text-amber-300';
+      msg.textContent = 'Bitte zuerst einen API-Key eingeben.';
+      msg.classList.remove('hidden');
+      return;
+    }
+    btn.disabled = true;
+    msg.className = 'text-[11px] text-zinc-400';
+    msg.textContent = 'Teste Verbindung…';
+    msg.classList.remove('hidden');
+    try {
+      const r = await aiTestConnection({
+        provider: $('ai-provider').value,
+        model: $('ai-model').value,
+        apiKey
+      });
+      msg.className = 'text-[11px] text-emerald-400';
+      msg.textContent = `✓ Verbindung erfolgreich (${AI_DEFAULTS[r.provider]?.label || r.provider} · ${r.model})`;
+    } catch (e) {
+      msg.className = 'text-[11px] text-red-400';
+      msg.textContent = String(e?.message || e);
+    } finally {
+      btn.disabled = false;
+    }
+  });
   $('ai-save').onclick = async () => {
     const btn = $('ai-save');
     btn.disabled = true;
