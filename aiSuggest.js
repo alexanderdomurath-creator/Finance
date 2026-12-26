@@ -4,12 +4,12 @@ const STORAGE_KEY = 'stash_ai_config_v1';
 
 export const AI_DEFAULTS = {
   gemini: {
-    label: 'Google Gemini',
+    label: 'Google Gemini (Empfohlen · Free Tier)',
     model: 'gemini-3.5-flash-lite',
     placeholder: 'AIza…',
     portalUrl: 'https://aistudio.google.com/apikey',
     portalName: 'Google AI Studio',
-    billingNote: 'Google bietet in der Regel ein kostenloses Free Tier (mit Ratenlimits). Optional ist Billing für höhere Limits aktivierbar.',
+    billingNote: 'Kostenlos nutzbar: Google bietet ein kostenloses Free Tier (mit fairen Ratenlimits) – in der Regel ohne Kreditkarte und ohne Abo. Billing ist nur optional für sehr hohe Limits nötig.',
     browserNote: 'Direkter Browser-Aufruf wird von Google unterstützt.'
   },
   anthropic: {
@@ -286,16 +286,25 @@ export async function aiTestConnection(overrideConfig = null) {
 export function renderAiHowToHtml() {
   return `
     <div class="space-y-1.5 pt-1 text-[11px]">
-      ${Object.values(AI_DEFAULTS).map(p => `
-        <details class="rounded-lg bg-zinc-950/70 border border-zinc-800 px-3 py-2 text-zinc-300">
-          <summary class="cursor-pointer font-medium text-zinc-200 select-none">${p.label} – Kurzanleitung</summary>
+      <div class="rounded-lg bg-emerald-500/10 border border-emerald-500/25 px-3 py-2 text-emerald-200 leading-relaxed">
+        💡 <strong>Tipp für den Start:</strong> Ohne OpenAI-/Claude-API-Guthaben kannst du einfach den <strong>kostenlosen Google-Gemini-Key</strong> (Free Tier in Google AI Studio) nutzen.
+      </div>
+      ${Object.entries(AI_DEFAULTS).map(([id, p]) => {
+        const isFree = id === 'gemini';
+        const step1 = isFree
+          ? 'Mit normalem Google-Konto anmelden → „Create API key“ klicken → Key kopieren (i. d. R. sofort kostenlos aktiv).'
+          : 'öffnen, API-Key anlegen und kopieren.';
+        return `
+        <details class="rounded-lg bg-zinc-950/70 border ${isFree ? 'border-emerald-500/30' : 'border-zinc-800'} px-3 py-2 text-zinc-300" ${isFree ? 'open' : ''}>
+          <summary class="cursor-pointer font-medium ${isFree ? 'text-emerald-300' : 'text-zinc-200'} select-none">${p.label} – Kurzanleitung</summary>
           <div class="mt-1.5 space-y-1 text-zinc-400 leading-relaxed">
-            <p><strong class="text-zinc-200">1. Key erstellen:</strong> <a href="${p.portalUrl}" target="_blank" rel="noopener noreferrer" class="text-emerald-400 underline decoration-dotted hover:text-emerald-300">${p.portalName}</a> öffnen, API-Key anlegen und kopieren.</p>
-            <p><strong class="text-zinc-200">2. Billing vs. Abo:</strong> ${p.billingNote}</p>
+            <p><strong class="text-zinc-200">1. Key erstellen:</strong> <a href="${p.portalUrl}" target="_blank" rel="noopener noreferrer" class="text-emerald-400 underline decoration-dotted hover:text-emerald-300">${p.portalName}</a> ${step1}</p>
+            <p><strong class="text-zinc-200">2. Kosten / Billing vs. Abo:</strong> ${p.billingNote}</p>
             <p><strong class="text-zinc-200">3. Browser-Hinweis:</strong> ${p.browserNote}</p>
           </div>
         </details>
-      `).join('')}
+      `;
+      }).join('')}
       <p class="text-[10px] text-zinc-500 leading-relaxed">
         🔒 <strong class="text-zinc-400">Datenschutz:</strong> Dein API-Key wird lokal im Browser (<code class="text-zinc-400">localStorage</code>) gespeichert, niemals im Repository oder für andere Nutzer sichtbar, und beim Abmelden entfernt.
       </p>
