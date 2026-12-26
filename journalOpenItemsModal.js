@@ -1,9 +1,9 @@
 // journalOpenItemsModal.js – Offene Postenliste (Klärung 4990, Ember 1900, Forderungen 1310, Pfand 1320)
 // Inkl. revisionssicherem Postenausgleich (clearing_id / cleared_at, SAP AUGBL/AUGDT),
 // Ein-Klick-Differenzbuchung (z. B. Trinkgeld auf 4510 – Essen) & Ausgleich-Rücknahme (FBRA).
-import { bindRowSplitDelegation } from './journalSplitModal.js?v=20261227-008';
-import { confirmDialog } from './confirmDialog.js?v=20261227-008';
-import { formatSupabaseError } from './ledger.js?v=20261227-008';
+import { bindRowSplitDelegation } from './journalSplitModal.js?v=20261227-009';
+import { confirmDialog } from './confirmDialog.js?v=20261227-009';
+import { formatSupabaseError } from './ledger.js?v=20261227-009';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -843,18 +843,29 @@ function renderRowsHtml(ctx, filtered) {
             </div>
           `;
         }
-        const pairSum = b.items.reduce((s, x) => s + (Number(x.amount) || 0), 0);
+        const bal = calcBalance(b.items);
         const allClosed = b.items.every(x => !x.isOpen);
+        const canClearPair = !allClosed
+          && b.items.length >= 2
+          && b.items.every(x => x.isOpen && x.selectable && x.itemIds?.length);
         const accent = allClosed ? 'border-emerald-500/35 bg-emerald-950/10' : 'border-sky-500/35 bg-sky-950/10';
         const pillCls = allClosed
           ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
           : 'bg-sky-500/15 text-sky-300 border-sky-500/30';
         const pillText = allClosed ? 'Verbunden · Ausgeglichen' : 'Verbunden · Offener Abgleich';
+        const pairActionBtn = canClearPair
+          ? (bal.isBalanced
+              ? `<button type="button" data-oi-clear-pair="${esc(b.pairId)}" class="px-2.5 py-0.5 rounded-md border border-emerald-500/45 bg-emerald-500/15 hover:bg-emerald-500/25 focus:outline-none focus:ring-2 focus:ring-emerald-500/50 text-emerald-300 font-medium transition whitespace-nowrap disabled:opacity-50 disabled:cursor-wait" title="Alle Buchungen dieser Gruppe direkt verbinden und als ausgeglichen markieren">Verbinden</button>`
+              : `<button type="button" data-oi-clear-pair="${esc(b.pairId)}" disabled class="px-2.5 py-0.5 rounded-md border border-amber-500/35 bg-amber-500/10 text-amber-300/80 font-medium whitespace-nowrap cursor-not-allowed opacity-75" title="Ausgleich nicht möglich: Saldo ist ${esc(formatEur(bal.sum))} (muss 0,00 € sein). Bitte Checkboxen und „Differenz ausbuchen“ nutzen.">Saldo ≠ 0,00 €</button>`)
+          : '';
         return `
           <div data-oi-pair="${esc(b.pairId)}" class="rounded-xl border ${accent} overflow-hidden">
-            <div class="px-3 sm:px-4 py-1.5 bg-zinc-950/80 border-b border-zinc-800/80 flex items-center justify-between gap-2 text-[11px]">
+            <div class="px-3 sm:px-4 py-1.5 bg-zinc-950/80 border-b border-zinc-800/80 flex flex-wrap items-center justify-between gap-2 text-[11px]">
               <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border font-medium ${pillCls}">↔ ${esc(pillText)}</span>
-              <span class="font-mono text-zinc-400">Saldo ${esc(formatEur(pairSum))}</span>
+              <div class="flex items-center gap-2 ml-auto">
+                ${pairActionBtn}
+                <span class="font-mono ${bal.isBalanced ? 'text-emerald-400' : 'text-amber-300'}">Saldo ${esc(formatEur(bal.sum))}</span>
+              </div>
             </div>
             <div class="divide-y divide-zinc-800/70 bg-zinc-950/50">
               ${b.items.map(it => renderSingleRowHtml(it, { inGroup: true, selectedIds, allEntries })).join('')}
@@ -1567,6 +1578,43 @@ function bindOpenItemsRowEvents(ctx, modal) {
       renderOpenItemsModal(ctx);
       const target = document.getElementById('open-items-modal')?.querySelector(`[data-oi-pair="${CSS.escape(pairId)}"]`);
       target?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    });
+  });
+
+  modal.querySelectorAll('[data-oi-clear-pair]').forEach(btn => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      if (btn.disabled) return;
+      const pairId = btn.dataset.oiClearPair;
+      const members = (ctx.openItems?.entries || []).filter(
+        x => !x.clearingId && x.pairId === pairId && x.isOpen && x.selectable && x.itemIds?.length
+      );
+      if (members.length < 2) {
+        ctx.onNotify('Keine vollständige offene Vorschlagsgruppe gefunden.');
+        return;
+      }
+      const bal = calcBalance(members);
+      if (!bal.isBalanced) {
+        ctx.onNotify(`Ausgleich nicht möglich: Saldo ist ${formatEur(bal.sum)} (muss 0,00 € sein).`);
+        return;
+      }
+
+      const prevLabel = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = 'Verbinde…';
+      try {
+        const itemIds = members.flatMap(it => it.itemIds || []).filter(Boolean);
+        const docIds = members.map(it => it.docId).filter(Boolean);
+        const res = await ctx.ledger.clearLineItems({ itemIds, docIds });
+        for (const it of members) ctx.openItems?.selectedIds?.delete(it.id);
+        ctx.onNotify(`✓ ${members.length} Posten verbunden & ausgeglichen (AUGBL ${shortAugbl(res.clearingId)}).`);
+        await openOpenItemsModal(ctx, { force: true });
+        ctx.refresh?.().catch(() => {});
+      } catch (err) {
+        btn.disabled = false;
+        btn.textContent = prevLabel;
+        ctx.onNotify('Verbinden fehlgeschlagen: ' + formatSupabaseError(err));
+      }
     });
   });
 
