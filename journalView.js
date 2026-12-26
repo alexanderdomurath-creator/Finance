@@ -1,14 +1,14 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { confirmDialog } from './confirmDialog.js?v=20261226-009';
-import { makePicker } from './picker.js?v=20261226-009';
-import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch, rematchDetailResult } from './journalDetailMatcher.js?v=20261226-009';
-import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261226-009';
-import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261226-009';
-import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261226-009';
-import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl, bindRowSplitDelegation } from './journalSplitModal.js?v=20261226-009';
-import { openDepositModal } from './depositModal.js?v=20261226-009';
-import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261226-009';
-import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261226-009';
+import { confirmDialog } from './confirmDialog.js?v=20261226-010';
+import { makePicker } from './picker.js?v=20261226-010';
+import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch, rematchDetailResult } from './journalDetailMatcher.js?v=20261226-010';
+import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261226-010';
+import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261226-010';
+import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261226-010';
+import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl, bindRowSplitDelegation } from './journalSplitModal.js?v=20261226-010';
+import { openDepositModal } from './depositModal.js?v=20261226-010';
+import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261226-010';
+import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261226-010';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v2';
@@ -75,6 +75,7 @@ export class JournalController {
     this.mass = { open: false, merchants: null, merchantIds: [], sourceAccountIds: [], purposeFilter: '', dateFrom: '', dateTo: '', accountId: '', coId: '', accrual: 1, overwrite: false, setDefault: false, preview: null, token: 0 };
     this.coAvailable = false;       // true, sobald fin_cost_objects lesbar ist (auch ohne Einträge)
     this.hasCoColumn = true;        // false, falls fin_document_items.cost_object_id noch nicht existiert
+    this.hasClearingIdColumn = true; // false, falls fin_document_items.clearing_id noch nicht existiert
     this.hasNotesColumn = true;     // false, falls fin_documents.notes noch nicht existiert
     this.hasDmsColumn = true;       // false, falls fin_documents.dms_ref noch nicht existiert
     this.hasVersionColumns = true;  // false, falls Versions-/Idempotenz-Spalten noch nicht existieren
@@ -1140,6 +1141,7 @@ export class JournalController {
   async fetchDocuments(loadAll = false) {
     const coCol = this.hasCoColumn && this.coAvailable ? ', cost_object_id, accrual_months' : '';
     const eqCol = this.hasEquipmentColumn && this.equipmentAvailable ? ', equipment_id' : '';
+    const clrCol = this.hasClearingIdColumn ? ', clearing_id, cleared_at' : '';
     const notesCol = this.hasNotesColumn ? ', notes' : '';
     const dmsCol = this.hasDmsColumn ? ', dms_ref' : '';
     const verCols = this.hasVersionColumns ? ', document_key, document_version, document_idempotency_key, superseded_by_version, reversal_of_key' : '';
@@ -1149,7 +1151,7 @@ export class JournalController {
         .select(`
           id, created_at, doc_date, posting_date, total_amount, status, reversed_by_doc_id, source, ember_receipt_id${notesCol}${dmsCol}${verCols},
           fin_merchants ( id, name, default_account_id ),
-          fin_document_items ( id, line_no, account_id, amount, description${coCol}${eqCol} )
+          fin_document_items ( id, line_no, account_id, amount, description${coCol}${eqCol}${clrCol} )
         `)
         .order('posting_date', { ascending: false })
         .order('created_at', { ascending: false })
@@ -1167,6 +1169,11 @@ export class JournalController {
       if (error && eqCol && /equipment_id/.test(error.message || '')) {
         // Migration supabase/migrations/20261224_equipment_id_tco.sql noch nicht eingespielt: ohne equipment_id weiterarbeiten
         this.hasEquipmentColumn = false;
+        return true;
+      }
+      if (error && clrCol && /clearing_id|cleared_at/.test(error.message || '')) {
+        // Migration supabase/migrations/20261226_document_items_clearing_id.sql noch nicht eingespielt: ohne clearing_id weiterarbeiten
+        this.hasClearingIdColumn = false;
         return true;
       }
       if (error && notesCol && /\bnotes\b/.test(error.message || '')) {

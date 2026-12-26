@@ -193,4 +193,150 @@ import { LedgerService } from '../ledger.js';
   assert.equal(state.links[0].cleared_amount, 30);
 }
 
+console.log('clearing.test.js (part 1) OK');
+
+// 5. Line-item clearing (clearing_id / cleared_at, AUGBL/AUGDT):
+//    ember-Bon (-93,90 € auf 1900) + ungesplittete Bankbuchung (+100,00 € auf 1900)
+//    -> Live-Saldo +6,10 € -> Differenzbuchung +6,10 € auf 4510 / -6,10 € auf 1900
+//    -> gemeinsame clearing_id -> Saldo 0,00 € -> FBRA Ausgleich aufheben
+{
+  // Rundungssicherheit
+  const fpBal = FinClearing.calcClearingBalance([{ amount: 0.1 }, { amount: 0.2 }, { amount: -0.3 }]);
+  assert.equal(fpBal.sumCents, 0);
+  assert.equal(fpBal.isBalanced, true);
+
+  const emberBal = FinClearing.calcClearingBalance([
+    { amount: -93.90 },
+    { amount: 100.00 }
+  ]);
+  assert.equal(emberBal.sumCents, 610);
+  assert.equal(emberBal.sum, 6.1);
+  assert.equal(emberBal.isBalanced, false);
+  assert.equal(emberBal.diffItemAmount, -6.1);
+  assert.equal(emberBal.diffOffsetAmount, 6.1);
+  assert.equal(emberBal.isLargeDiff, false);
+
+  const bigDiffBal = FinClearing.calcClearingBalance([{ amount: -93.90 }, { amount: 130.00 }]);
+  assert.equal(bigDiffBal.isLargeDiff, true);
+
+  const state = {
+    docs: [
+      { id: 'ember-1', status: 'open', source: 'ember_receipt', total_amount: 93.90 },
+      { id: 'bank-1', status: 'open', source: 'bank_import', total_amount: 100.00 }
+    ],
+    items: [
+      { id: 'it-e-exp', document_id: 'ember-1', line_no: 1, account_id: '4510', amount: 93.90, clearing_id: null, cleared_at: null },
+      { id: 'it-e-1900', document_id: 'ember-1', line_no: 2, account_id: '1900', amount: -93.90, clearing_id: null, cleared_at: null },
+      { id: 'it-b-bank', document_id: 'bank-1', line_no: 1, account_id: '1010', amount: -100.00, clearing_id: null, cleared_at: null },
+      { id: 'it-b-1900', document_id: 'bank-1', line_no: 2, account_id: '1900', amount: 100.00, clearing_id: null, cleared_at: null }
+    ]
+  };
+  let seq = 1;
+  const applyFilters = (rows, filters) => rows.filter(r => filters.every(([op, col, val]) => {
+    if (op === 'eq') return r[col] === val;
+    if (op === 'in') return val.includes(r[col]);
+    return true;
+  }));
+  const sb = {
+    rpc: async (name, params) => {
+      if (name === 'fin_post_document') {
+        const docId = `diff-${seq++}`;
+        const sumCents = params.p_items.reduce((s, i) => s + Math.round(Number(i.amount) * 100), 0);
+        assert.equal(sumCents, 0, 'Differenzbeleg muss exakt ausgeglichen sein');
+        state.docs.push({
+          id: docId,
+          status: params.p_status,
+          source: params.p_source,
+          total_amount: params.p_total_amount
+        });
+        params.p_items.forEach((it, idx) => {
+          state.items.push({
+            id: `it-diff-${seq++}`,
+            document_id: docId,
+            line_no: idx + 1,
+            account_id: it.account_id,
+            amount: it.amount,
+            description: it.description,
+            clearing_id: null,
+            cleared_at: null,
+            cost_object_id: null
+          });
+        });
+        return { data: docId, error: null };
+      }
+      return { data: null, error: null };
+    },
+    from: (table) => {
+      const rowsRef = () => table === 'fin_documents' ? state.docs : state.items;
+      const makeChain = (filters = [], patch = null) => {
+        const execute = () => {
+          const matched = applyFilters(rowsRef(), filters);
+          if (patch) {
+            for (const r of matched) Object.assign(r, patch);
+          }
+          if (table === 'fin_documents') {
+            return matched.map(d => ({ ...d, fin_document_items: state.items.filter(i => i.document_id === d.id) }));
+          }
+          return matched;
+        };
+        const chain = {
+          select: () => chain,
+          eq: (col, val) => makeChain([...filters, ['eq', col, val]], patch),
+          in: (col, vals) => makeChain([...filters, ['in', col, vals]], patch),
+          single: async () => ({ data: execute()[0] || null, error: null }),
+          then: (resolve) => resolve({ data: execute(), error: null })
+        };
+        return chain;
+      };
+      return {
+        select: () => makeChain([]),
+        update: (patch) => makeChain([], patch)
+      };
+    }
+  };
+
+  const ledger = new LedgerService(sb);
+  const res = await ledger.postClearingDifferenceAndClear({
+    items: [
+      { id: 'ember-1:1900', docId: 'ember-1', itemIds: ['it-e-1900'], amount: -93.90 },
+      { id: 'bank-1:1900', docId: 'bank-1', itemIds: ['it-b-1900'], amount: 100.00 }
+    ],
+    clearingAccountId: '1900',
+    offsetAccountId: '4510',
+    costObjectId: 'co-alltag',
+    description: 'Trinkgeld / Differenz',
+    postingDate: '2026-12-26'
+  });
+
+  assert.ok(res.clearingId);
+  assert.ok(res.diffDocId);
+  assert.equal(res.differenceAmount, 6.1);
+
+  const cleared1900 = state.items.filter(i => i.clearing_id === res.clearingId);
+  assert.equal(cleared1900.length, 3);
+  assert.equal(FinClearing.calcClearingBalance(cleared1900).isBalanced, true);
+
+  // Prüfe 4510-Aufwand gesamt = 93,90 + 6,10 = 100,00 €
+  const exp4510Cents = state.items
+    .filter(i => String(i.account_id) === '4510')
+    .reduce((s, i) => s + Math.round(Number(i.amount) * 100), 0);
+  assert.equal(exp4510Cents, 10000);
+  const diffExpItem = state.items.find(i => i.document_id === res.diffDocId && i.account_id === '4510');
+  assert.equal(diffExpItem.cost_object_id, 'co-alltag');
+
+  // Original-Belege wurden als cleared markiert
+  assert.equal(state.docs.find(d => d.id === 'ember-1').status, 'cleared');
+  assert.equal(state.docs.find(d => d.id === 'bank-1').status, 'cleared');
+
+  // Ausgleich aufheben (FBRA)
+  const resetRes = await ledger.resetLineItemClearing({ clearingId: res.clearingId });
+  assert.equal(resetRes.itemIds.length, 3);
+  assert.deepEqual(resetRes.diffDocIds, [res.diffDocId]);
+  assert.equal(state.items.every(i => i.clearing_id === null && i.cleared_at === null), true);
+  assert.equal(state.docs.find(d => d.id === 'ember-1').status, 'open');
+  assert.equal(state.docs.find(d => d.id === 'bank-1').status, 'open');
+  // Differenzbeleg bleibt unangetastet (nicht automatisch gelöscht/storniert)
+  assert.equal(state.docs.find(d => d.id === res.diffDocId).status, 'cleared');
+}
+
 console.log('clearing.test.js OK');

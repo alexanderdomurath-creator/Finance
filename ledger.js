@@ -1172,6 +1172,201 @@ export class LedgerService {
     });
   }
 
+  /**
+   * 3d. Revisionssicherer Postenausgleich auf Positionsebene (analog SAP AUGBL / AUGDT).
+   * Setzt clearing_id und cleared_at auf alle übergebenen fin_document_items.
+   */
+  async clearLineItems({ itemIds = [], docIds = [], clearingId = null, clearedAt = null, onRetry = null } = {}) {
+    const uniqueItemIds = [...new Set((itemIds || []).filter(Boolean).map(String))];
+    if (!uniqueItemIds.length) {
+      throw new Error('Mindestens eine Buchungszeile muss zum Ausgleichen ausgewählt sein.');
+    }
+    const gid = clearingId || (typeof globalThis.crypto?.randomUUID === 'function'
+      ? globalThis.crypto.randomUUID()
+      : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
+          const r = Math.random() * 16 | 0;
+          return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16);
+        }));
+    const ts = clearedAt || new Date().toISOString();
+
+    const { error: upErr } = await callWithRetry(
+      () => this.sb
+        .from('fin_document_items')
+        .update({ clearing_id: gid, cleared_at: ts })
+        .in('id', uniqueItemIds),
+      { timeoutMs: 12000, retries: 1, label: 'Ausgleichs-ID (clearing_id) setzen', onRetry }
+    );
+    if (upErr) {
+      if (/clearing_id|cleared_at|42703|PGRST204/i.test(String(upErr.message || ''))) {
+        throw new Error('Spalten clearing_id / cleared_at fehlen in Supabase. Bitte Migration supabase/migrations/20261226_document_items_clearing_id.sql ausführen.');
+      }
+      throw upErr;
+    }
+
+    // Status betroffener Belege auf 'cleared' setzen, falls keine offenen OP-Zeilen mehr verbleiben
+    const uniqueDocIds = [...new Set((docIds || []).filter(Boolean).map(String))];
+    for (const docId of uniqueDocIds) {
+      try {
+        const { data: docItems, error: iErr } = await this.sb
+          .from('fin_document_items')
+          .select('id, account_id, clearing_id')
+          .eq('document_id', docId);
+        if (iErr || !docItems) continue;
+        const opItems = docItems.filter(it => ['1900', '1300', '1310', '1320'].includes(String(it.account_id)));
+        const hasOpen4990 = docItems.some(it => String(it.account_id) === '4990');
+        if (opItems.length > 0 && !hasOpen4990 && opItems.every(it => Boolean(it.clearing_id))) {
+          await this.sb.from('fin_documents').update({ status: 'cleared' }).eq('id', docId);
+        }
+      } catch { /* non-fatal */ }
+    }
+
+    return { clearingId: gid, clearedAt: ts, itemIds: uniqueItemIds, docIds: uniqueDocIds };
+  }
+
+  /**
+   * 3e. Differenz ausbuchen (z. B. Trinkgeld auf 4510 – Essen) & alle beteiligten Zeilen mit
+   * derselben clearing_id / cleared_at ausgleichen, sodass Summe(clearingAccountId) === 0,00 €.
+   */
+  async postClearingDifferenceAndClear({
+    items = [],
+    clearingAccountId = '1900',
+    offsetAccountId = '4510',
+    costObjectId = null,
+    description = 'Trinkgeld / Differenz',
+    postingDate = null,
+    merchantId = null,
+    onRetry = null
+  } = {}) {
+    if (!Array.isArray(items) || items.length < 2) {
+      throw new Error('Mindestens zwei offene Positionen sind erforderlich.');
+    }
+    const sumCents = items.reduce((s, it) => s + Math.round((Number(it.amount) || 0) * 100), 0);
+    if (sumCents === 0) {
+      // Keine Differenz: direkt ohne Differenzbeleg ausgleichen
+      const itemIds = items.flatMap(it => Array.isArray(it.itemIds) ? it.itemIds : [it.id]).filter(Boolean);
+      const docIds = items.map(it => it.docId).filter(Boolean);
+      return { ...(await this.clearLineItems({ itemIds, docIds, onRetry })), diffDocId: null, differenceAmount: 0 };
+    }
+
+    const diffItemAmt = -sumCents / 100;   // Ausgleichszeile auf Verrechnungskonto (z. B. -6,10 auf 1900)
+    const diffOffsetAmt = sumCents / 100;  // Gegenzeile auf Aufwandskonto (z. B. +6,10 auf 4510)
+    const absDiff = Math.abs(sumCents) / 100;
+    const effDate = postingDate || new Date().toISOString().slice(0, 10);
+    const cleanDesc = String(description || 'Trinkgeld / Differenz').trim() || 'Trinkgeld / Differenz';
+
+    const docItems = [
+      {
+        account_id: String(clearingAccountId || '1900'),
+        amount: diffItemAmt,
+        description: cleanDesc
+      },
+      {
+        account_id: String(offsetAccountId || '4510'),
+        amount: diffOffsetAmt,
+        description: cleanDesc
+      }
+    ];
+
+    const { data: diffDocId, error: postErr } = await callWithRetry(
+      () => this.sb.rpc('fin_post_document', {
+        p_doc_date: effDate,
+        p_posting_date: effDate,
+        p_merchant_id: merchantId || null,
+        p_total_amount: absDiff,
+        p_status: 'cleared',
+        p_source: 'manual_clearing_diff',
+        p_raw_hash: null,
+        p_ember_receipt_id: null,
+        p_items: docItems
+      }),
+      { timeoutMs: 15000, retries: 1, label: 'Differenzbeleg buchen', onRetry }
+    );
+    if (postErr) throw postErr;
+
+    // Optionales Kontierungsobjekt auf die Gegenkonto-Position (Index 1) setzen
+    if (costObjectId && diffDocId) {
+      try {
+        await this.applyCostObjects(diffDocId, [{ cost_object_id: costObjectId }]);
+      } catch (e) {
+        diag.add('CO-Zuordnung für Differenzbeleg fehlgeschlagen: ' + (e.message || e));
+      }
+    }
+
+    // Neue Verrechnungskonto-Zeilen-ID ermitteln
+    const { data: diffDocItems, error: readErr } = await callWithRetry(
+      () => this.sb
+        .from('fin_document_items')
+        .select('id, account_id, line_no')
+        .eq('document_id', diffDocId),
+      { timeoutMs: 12000, retries: 1, label: 'Differenzzeile lesen', onRetry }
+    );
+    if (readErr) throw readErr;
+
+    const clearingLine = (diffDocItems || []).find(it => String(it.account_id) === String(clearingAccountId || '1900'));
+    const origItemIds = items.flatMap(it => Array.isArray(it.itemIds) ? it.itemIds : [it.id]).filter(Boolean);
+    const allItemIds = [...origItemIds, ...(clearingLine?.id ? [clearingLine.id] : [])];
+    const allDocIds = [...items.map(it => it.docId).filter(Boolean), diffDocId];
+
+    const cleared = await this.clearLineItems({ itemIds: allItemIds, docIds: allDocIds, onRetry });
+    return {
+      ...cleared,
+      diffDocId,
+      differenceAmount: diffOffsetAmt
+    };
+  }
+
+  /**
+   * 3f. Ausgleich auf Positionsebene aufheben (analog SAP FBRA).
+   * Setzt clearing_id = NULL und cleared_at = NULL auf allen Zeilen derselben clearing_id,
+   * ohne Belege zu löschen oder zu stornieren.
+   */
+  async resetLineItemClearing({ clearingId, onRetry = null } = {}) {
+    if (!clearingId) throw new Error('Ausgleichs-ID (clearing_id) fehlt.');
+    const { data: linkedItems, error: qErr } = await callWithRetry(
+      () => this.sb
+        .from('fin_document_items')
+        .select('id, document_id, account_id, amount')
+        .eq('clearing_id', clearingId),
+      { timeoutMs: 12000, retries: 1, label: 'Ausgleichsgruppe laden', onRetry }
+    );
+    if (qErr) throw qErr;
+    if (!linkedItems?.length) return { clearingId, itemIds: [], docIds: [], diffDocIds: [] };
+
+    const itemIds = linkedItems.map(it => it.id);
+    const docIds = [...new Set(linkedItems.map(it => String(it.document_id)).filter(Boolean))];
+
+    const { error: resetErr } = await callWithRetry(
+      () => this.sb
+        .from('fin_document_items')
+        .update({ clearing_id: null, cleared_at: null })
+        .eq('clearing_id', clearingId),
+      { timeoutMs: 12000, retries: 1, label: 'Ausgleich aufheben', onRetry }
+    );
+    if (resetErr) throw resetErr;
+
+    // Betroffene Belege auf 'open' zurücksetzen (nicht Differenzbelege / nicht stornierte)
+    const diffDocIds = [];
+    for (const docId of docIds) {
+      try {
+        const { data: docRow } = await this.sb
+          .from('fin_documents')
+          .select('id, status, source')
+          .eq('id', docId)
+          .single();
+        if (!docRow || docRow.status === 'reversed') continue;
+        if (docRow.source === 'manual_clearing_diff') {
+          diffDocIds.push(String(docRow.id));
+          continue;
+        }
+        if (docRow.status === 'cleared') {
+          await this.sb.from('fin_documents').update({ status: 'open' }).eq('id', docId);
+        }
+      } catch { /* non-fatal */ }
+    }
+
+    return { clearingId, itemIds, docIds, diffDocIds };
+  }
+
   async upsertMerchant(name, onRetry = null) {
     if (!name) return null;
     const cleanName = name.trim();

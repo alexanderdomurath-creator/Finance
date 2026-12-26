@@ -1,5 +1,8 @@
 // journalOpenItemsModal.js – Offene Postenliste (Klärung 4990, Ember 1900, Forderungen 1310, Pfand 1320)
-import { bindRowSplitDelegation } from './journalSplitModal.js?v=20261226-009';
+// Inkl. revisionssicherem Postenausgleich (clearing_id / cleared_at, SAP AUGBL/AUGDT),
+// Ein-Klick-Differenzbuchung (z. B. Trinkgeld auf 4510 – Essen) & Ausgleich-Rücknahme (FBRA).
+import { bindRowSplitDelegation } from './journalSplitModal.js?v=20261226-010';
+import { confirmDialog } from './confirmDialog.js?v=20261226-010';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -25,6 +28,46 @@ const BADGE_STYLE = {
 function formatEur(val) {
   const n = Math.round((Number(val) || 0) * 100) / 100 || 0;
   return `${n >= 0 ? '+' : '-'}${Math.abs(n).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
+}
+
+function formatAbsEur(val) {
+  const n = Math.abs(Math.round((Number(val) || 0) * 100) / 100 || 0);
+  return `${n.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
+}
+
+function formatDateDe(iso) {
+  const s = String(iso || '').slice(0, 10);
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  return m ? `${m[3]}.${m[2]}.${m[1]}` : s;
+}
+
+function shortAugbl(id) {
+  if (window.FinClearing?.shortClearingId) return window.FinClearing.shortClearingId(id);
+  return String(id || '').replace(/-/g, '').slice(0, 8).toUpperCase();
+}
+
+function calcBalance(items) {
+  if (window.FinClearing?.calcClearingBalance) return window.FinClearing.calcClearingBalance(items);
+  let sumCents = 0;
+  let maxAbsCents = 0;
+  for (const it of items || []) {
+    const c = Math.round((Number(it?.amount) || 0) * 100);
+    sumCents += c;
+    if (Math.abs(c) > maxAbsCents) maxAbsCents = Math.abs(c);
+  }
+  const sum = (sumCents / 100) || 0;
+  const absDiff = Math.abs(sumCents) / 100;
+  const pctOfMax = maxAbsCents > 0 ? Math.abs(sumCents) / maxAbsCents : 0;
+  return {
+    sum,
+    sumCents,
+    isBalanced: sumCents === 0,
+    absDiff,
+    diffItemAmount: (-sumCents / 100) || 0,
+    diffOffsetAmount: (sumCents / 100) || 0,
+    pctOfMax,
+    isLargeDiff: sumCents !== 0 && (absDiff > 25 || (maxAbsCents > 0 && pctOfMax > 0.25))
+  };
 }
 
 function daysAgoLabel(dateStr) {
@@ -55,13 +98,24 @@ function dateDiffDays(d1, d2) {
   return Math.abs(t1 - t2) / 86400000;
 }
 
+function getClearingMeta(items) {
+  const withId = (items || []).filter(i => Boolean(i?.clearing_id));
+  if (!withId.length) return { clearingId: null, clearedAt: null, allCleared: false };
+  const allCleared = withId.length === (items || []).length;
+  return {
+    clearingId: String(withId[0].clearing_id),
+    clearedAt: withId[0].cleared_at || null,
+    allCleared
+  };
+}
+
 function markSettledAccountEntries(entries, category) {
   const list = entries.filter(e => e.category === category);
   if (!list.length) return;
   const total = list.reduce((s, e) => s + (Number(e.amount) || 0), 0);
   const used = new Set();
-  const pos = list.filter(e => e.amount > 0.005);
-  const neg = list.filter(e => e.amount < -0.005);
+  const pos = list.filter(e => !e.clearingId && e.amount > 0.005);
+  const neg = list.filter(e => !e.clearingId && e.amount < -0.005);
   let seq = 1;
 
   for (const p of pos) {
@@ -89,12 +143,13 @@ function markSettledAccountEntries(entries, category) {
   if (Math.abs(total) < 0.01) {
     for (const e of list) e.isOpen = false;
   } else {
-    for (const e of list) e.isOpen = !used.has(e.id);
+    for (const e of list) e.isOpen = !e.clearingId && !used.has(e.id);
   }
 }
 
 function pairEmber1900Entries(entries) {
-  const list = entries.filter(e => e.category === '1900' || e.category === 'clearing1900');
+  // Bereits über clearing_id (AUGBL) verbundene Zeilen nicht noch einmal heuristisch paaren
+  const list = entries.filter(e => !e.clearingId && (e.category === '1900' || e.category === 'clearing1900'));
   if (!list.length) return;
   const used = new Set();
   const emberList = list.filter(e => e.category === '1900');
@@ -131,6 +186,30 @@ function pairEmber1900Entries(entries) {
   tryMatch(emberList, otherList, { sameMerchant: false, maxDays: Infinity });
 }
 
+function findDefaultCostObjectId(ctx, selectedEntries) {
+  // 1. Kostenstelle aus erstem markierten Ursprungsbeleg übernehmen
+  for (const e of selectedEntries || []) {
+    if (e.costObjectId) return e.costObjectId;
+  }
+  // 2. Sonst Fallback auf 1100-ALLTAG (falls vorhanden)
+  const cos = ctx.costObjects || [];
+  const alltag = cos.find(c =>
+    String(c.status || '').toUpperCase() !== 'CLOSED' &&
+    (/1100-ALLTAG/i.test(String(c.code || '')) || /1100-ALLTAG/i.test(String(c.name || '')))
+  );
+  return alltag ? String(alltag.id) : '';
+}
+
+function findDefaultOffsetAccountId(ctx) {
+  const accounts = (ctx.accounts || []).filter(a => a && a.is_active !== false);
+  const acc4510 = accounts.find(a => String(a.id) === '4510');
+  if (acc4510) return '4510';
+  const essen = accounts.find(a => /^4\d{3}$/.test(String(a.id)) && /essen|restaurant|gastro|lebensmittel/i.test(String(a.name || '')));
+  if (essen) return String(essen.id);
+  const firstExp = accounts.find(a => /^4\d{3}$/.test(String(a.id)) && String(a.id) !== '4990');
+  return firstExp ? String(firstExp.id) : '4510';
+}
+
 function classifyOpenItems(ctx, docs) {
   const entries = [];
   const docById = new Map();
@@ -140,27 +219,36 @@ function classifyOpenItems(ctx, docs) {
     const items = doc.fin_document_items || [];
     const bankItem = ctx.findBankItem ? ctx.findBankItem(doc) : items[0];
     const merchant = doc.fin_merchants?.name || 'Ohne Geschäftspartner';
+    const merchantId = doc.merchant_id || doc.fin_merchants?.id || null;
     const baseDesc = (bankItem?.description || items[0]?.description || '').trim();
+    const docCostObjectId = items.find(i => i.cost_object_id)?.cost_object_id || null;
 
     const items4990 = items.filter(i => String(i.account_id) === '4990');
     if (items4990.length) {
       const amt4990 = items4990.reduce((s, i) => s + (Number(i.amount) || 0), 0);
       const displayAmt = bankItem && String(bankItem.account_id) !== '4990' ? Number(bankItem.amount) || 0 : -amt4990;
       const desc4990 = items4990.map(i => i.description).filter(Boolean).join(' · ').trim();
+      const clr = getClearingMeta(items4990);
       entries.push({
         id: `${doc.id}:4990`,
         docId: String(doc.id),
+        itemIds: items4990.map(i => i.id).filter(Boolean),
         category: '4990',
         accountId: '4990',
         date: doc.posting_date || doc.doc_date || '',
         merchant,
+        merchantId,
+        costObjectId: docCostObjectId,
         description: desc4990 || baseDesc,
         notes: doc.notes || '',
         amount: displayAmt,
         rawAmount: amt4990,
-        isOpen: doc.status === 'open',
+        isOpen: !clr.allCleared && doc.status === 'open',
+        clearingId: clr.allCleared ? clr.clearingId : null,
+        clearedAt: clr.allCleared ? clr.clearedAt : null,
         status: doc.status,
-        source: doc.source || ''
+        source: doc.source || '',
+        selectable: false
       });
     }
 
@@ -176,61 +264,84 @@ function classifyOpenItems(ctx, docs) {
         ctx.coAvailable && ctx.hasCoColumn && isEmberDoc &&
         items.some(i => ctx.isExpenseAccount?.(i.account_id) && !i.cost_object_id)
       );
+      const clr = getClearingMeta(items1900);
+      const isDiffDoc = doc.source === 'manual_clearing_diff';
       entries.push({
         id: `${doc.id}:${cat1900}`,
         docId: String(doc.id),
+        itemIds: items1900.map(i => i.id).filter(Boolean),
         category: cat1900,
         accountId: '1900',
         date: doc.posting_date || doc.doc_date || '',
-        merchant,
+        merchant: isDiffDoc ? 'Differenzbuchung' : merchant,
+        merchantId,
+        costObjectId: docCostObjectId,
         description: items1900[0]?.description || baseDesc || (isEmberDoc ? 'Ember-Kassenbon' : 'Verrechnung 1900'),
         notes: doc.notes || '',
         amount: amt1900,
         rawAmount: amt1900,
-        isOpen: doc.status === 'open' || doc.status === 'partially_cleared',
+        isOpen: !clr.allCleared && (doc.status === 'open' || doc.status === 'partially_cleared' || isDiffDoc),
+        clearingId: clr.allCleared ? clr.clearingId : null,
+        clearedAt: clr.allCleared ? clr.clearedAt : null,
         status: doc.status,
         source: doc.source || '',
-        coOpen
+        isDiffDoc,
+        coOpen,
+        selectable: items1900.length > 0
       });
     }
 
     const items1310 = items.filter(i => ['1310', '1300'].includes(String(i.account_id)));
     if (items1310.length) {
       const amt1310 = items1310.reduce((s, i) => s + (Number(i.amount) || 0), 0);
+      const clr = getClearingMeta(items1310);
       entries.push({
         id: `${doc.id}:1310`,
         docId: String(doc.id),
+        itemIds: items1310.map(i => i.id).filter(Boolean),
         category: '1310',
         accountId: String(items1310[0].account_id),
         date: doc.posting_date || doc.doc_date || '',
         merchant,
+        merchantId,
+        costObjectId: docCostObjectId,
         description: items1310.map(i => i.description).filter(Boolean).join(' · ') || baseDesc,
         notes: doc.notes || '',
         amount: amt1310,
         rawAmount: amt1310,
-        isOpen: true,
+        isOpen: !clr.allCleared,
+        clearingId: clr.allCleared ? clr.clearingId : null,
+        clearedAt: clr.allCleared ? clr.clearedAt : null,
         status: doc.status,
-        source: doc.source || ''
+        source: doc.source || '',
+        selectable: items1310.length > 0
       });
     }
 
     const items1320 = items.filter(i => String(i.account_id) === '1320');
     if (items1320.length) {
       const amt1320 = items1320.reduce((s, i) => s + (Number(i.amount) || 0), 0);
+      const clr = getClearingMeta(items1320);
       entries.push({
         id: `${doc.id}:1320`,
         docId: String(doc.id),
+        itemIds: items1320.map(i => i.id).filter(Boolean),
         category: '1320',
         accountId: '1320',
         date: doc.posting_date || doc.doc_date || '',
         merchant,
+        merchantId,
+        costObjectId: docCostObjectId,
         description: items1320.map(i => i.description).filter(Boolean).join(' · ') || baseDesc,
         notes: doc.notes || '',
         amount: amt1320,
         rawAmount: amt1320,
-        isOpen: true,
+        isOpen: !clr.allCleared,
+        clearingId: clr.allCleared ? clr.clearingId : null,
+        clearedAt: clr.allCleared ? clr.clearedAt : null,
         status: doc.status,
-        source: doc.source || ''
+        source: doc.source || '',
+        selectable: items1320.length > 0
       });
     }
 
@@ -238,17 +349,23 @@ function classifyOpenItems(ctx, docs) {
       entries.push({
         id: `${doc.id}:other`,
         docId: String(doc.id),
+        itemIds: [],
         category: 'other',
         accountId: bankItem?.account_id || '',
         date: doc.posting_date || doc.doc_date || '',
         merchant,
+        merchantId,
+        costObjectId: docCostObjectId,
         description: baseDesc,
         notes: doc.notes || '',
         amount: Number(bankItem?.amount ?? doc.total_amount) || 0,
         rawAmount: Number(doc.total_amount) || 0,
         isOpen: true,
+        clearingId: null,
+        clearedAt: null,
         status: doc.status,
-        source: doc.source || ''
+        source: doc.source || '',
+        selectable: false
       });
     }
   }
@@ -284,19 +401,26 @@ function getFilteredEntries(state) {
     if (state.statusFilter === 'open' && !e.isOpen) return false;
     if (state.statusFilter === 'closed' && e.isOpen) return false;
     if (!q) return true;
-    const hay = `${e.merchant} ${e.description} ${e.notes} ${e.accountId} ${e.date}`.toLowerCase();
+    const hay = `${e.merchant} ${e.description} ${e.notes} ${e.accountId} ${e.date} ${e.clearingId || ''}`.toLowerCase();
     return hay.includes(q);
   });
 }
 
+function getSelectedEntries(state) {
+  if (!state?.selectedIds?.size) return [];
+  return (state.entries || []).filter(e => state.selectedIds.has(e.id) && e.isOpen && e.selectable && e.itemIds?.length);
+}
+
 function exportOpenItemsCsv(entries) {
   const rows = [
-    ['Datum', 'Status', 'Kategorie', 'Konto', 'Geschäftspartner', 'Verwendungszweck', 'Notiz', 'Betrag'],
+    ['Datum', 'Status', 'Kategorie', 'Konto', 'Ausgleichs-ID', 'Ausgleichsdatum', 'Geschäftspartner', 'Verwendungszweck', 'Notiz', 'Betrag'],
     ...entries.map(e => [
       e.date,
-      e.isOpen ? 'Offen' : 'Geschlossen',
+      e.isOpen ? 'Offen' : 'Ausgeglichen',
       CATEGORIES.find(c => c.key === e.category)?.label || e.category,
       e.accountId,
+      e.clearingId || '',
+      e.clearedAt ? String(e.clearedAt).slice(0, 10) : '',
       e.merchant,
       e.description,
       e.notes,
@@ -348,54 +472,70 @@ async function fetchAllPages(buildQuery, pageSize = 1000) {
 
 async function fetchRelevantOpenItemDocs(ctx) {
   const coCol = ctx.hasCoColumn && ctx.coAvailable ? ', cost_object_id, accrual_months' : '';
+  const clrCol = ctx.hasClearingIdColumn !== false ? ', clearing_id, cleared_at' : '';
   const notesCol = ctx.hasNotesColumn ? ', notes' : '';
-  const selectStr = `id, created_at, doc_date, posting_date, total_amount, status, source, ember_receipt_id, merchant_id${notesCol}, fin_merchants(name), fin_document_items(id, line_no, account_id, amount, description${coCol})`;
 
-  const [openDocs, specialRows] = await Promise.all([
-    fetchAllPages((from, to, withCount) =>
-      ctx.sb
-        .from('fin_documents')
-        .select(selectStr, withCount ? { count: 'exact' } : undefined)
-        .in('status', ['open', 'partially_cleared'])
-        .order('posting_date', { ascending: false })
-        .order('id', { ascending: true })
-        .range(from, to)
-    ),
-    fetchAllPages((from, to, withCount) =>
-      ctx.sb
-        .from('fin_document_items')
-        .select('document_id', withCount ? { count: 'exact' } : undefined)
-        .in('account_id', ['1900', '1300', '1310', '1320'])
-        .range(from, to)
-    )
-  ]);
+  const buildSelect = (withClr) =>
+    `id, created_at, doc_date, posting_date, total_amount, status, source, ember_receipt_id, merchant_id${notesCol}, fin_merchants(name), fin_document_items(id, line_no, account_id, amount, description${coCol}${withClr ? clrCol : ''})`;
 
-  const byId = new Map();
-  for (const doc of openDocs) byId.set(String(doc.id), doc);
-
-  const missingIds = [...new Set(specialRows.map(r => r.document_id).filter(Boolean).map(String))]
-    .filter(id => !byId.has(id));
-
-  if (missingIds.length) {
-    const chunkJobs = [];
-    for (let i = 0; i < missingIds.length; i += 200) {
-      const chunk = missingIds.slice(i, i + 200);
-      chunkJobs.push(
+  const runLoad = async (withClr) => {
+    const selectStr = buildSelect(withClr);
+    const [openDocs, specialRows] = await Promise.all([
+      fetchAllPages((from, to, withCount) =>
         ctx.sb
           .from('fin_documents')
-          .select(selectStr)
-          .in('id', chunk)
-          .neq('status', 'reversed')
-      );
-    }
-    const chunkResults = await Promise.all(chunkJobs);
-    for (const { data, error } of chunkResults) {
-      if (error) throw error;
-      for (const doc of data || []) byId.set(String(doc.id), doc);
-    }
-  }
+          .select(selectStr, withCount ? { count: 'exact' } : undefined)
+          .in('status', ['open', 'partially_cleared'])
+          .order('posting_date', { ascending: false })
+          .order('id', { ascending: true })
+          .range(from, to)
+      ),
+      fetchAllPages((from, to, withCount) =>
+        ctx.sb
+          .from('fin_document_items')
+          .select('document_id', withCount ? { count: 'exact' } : undefined)
+          .in('account_id', ['1900', '1300', '1310', '1320'])
+          .range(from, to)
+      )
+    ]);
 
-  return [...byId.values()];
+    const byId = new Map();
+    for (const doc of openDocs) byId.set(String(doc.id), doc);
+
+    const missingIds = [...new Set(specialRows.map(r => r.document_id).filter(Boolean).map(String))]
+      .filter(id => !byId.has(id));
+
+    if (missingIds.length) {
+      const chunkJobs = [];
+      for (let i = 0; i < missingIds.length; i += 200) {
+        const chunk = missingIds.slice(i, i + 200);
+        chunkJobs.push(
+          ctx.sb
+            .from('fin_documents')
+            .select(selectStr)
+            .in('id', chunk)
+            .neq('status', 'reversed')
+        );
+      }
+      const chunkResults = await Promise.all(chunkJobs);
+      for (const { data, error } of chunkResults) {
+        if (error) throw error;
+        for (const doc of data || []) byId.set(String(doc.id), doc);
+      }
+    }
+
+    return [...byId.values()];
+  };
+
+  try {
+    return await runLoad(Boolean(clrCol));
+  } catch (err) {
+    if (clrCol && /clearing_id|cleared_at|42703|PGRST204/i.test(String(err?.message || ''))) {
+      ctx.hasClearingIdColumn = false;
+      return await runLoad(false);
+    }
+    throw err;
+  }
 }
 
 export async function openOpenItemsModal(ctx, { force = false, state = null } = {}) {
@@ -404,6 +544,7 @@ export async function openOpenItemsModal(ctx, { force = false, state = null } = 
   const prevCat = state?.category ?? ctx.openItems?.category ?? 'all';
   const prevStatus = state?.statusFilter ?? ctx.openItems?.statusFilter ?? 'all';
   const prevSearch = state?.search ?? ctx.openItems?.search ?? '';
+  const prevSelected = state?.selectedIds ?? ctx.openItems?.selectedIds ?? new Set();
 
   const hasFullLocal = !force
     && ctx.loadLimit === 'all'
@@ -421,7 +562,10 @@ export async function openOpenItemsModal(ctx, { force = false, state = null } = 
     summary: summarizeCategories(localClassified.entries),
     category: prevCat,
     statusFilter: prevStatus,
-    search: prevSearch
+    search: prevSearch,
+    selectedIds: new Set(prevSelected),
+    diffDialog: null,
+    clearingGroupDialogId: null
   };
   renderOpenItemsModal(ctx);
 
@@ -435,6 +579,8 @@ export async function openOpenItemsModal(ctx, { force = false, state = null } = 
     const relevantDocs = await fetchRelevantOpenItemDocs(ctx);
     if (!ctx.openItems) return; // Falls Nutzer das Modal während des Ladens geschlossen hat
     const { entries, docById } = classifyOpenItems(ctx, relevantDocs);
+    const validOpenIds = new Set(entries.filter(e => e.isOpen).map(e => e.id));
+    const prunedSelection = new Set([...(ctx.openItems.selectedIds || [])].filter(id => validOpenIds.has(id)));
     ctx.openItems = {
       loading: false,
       entries,
@@ -442,7 +588,10 @@ export async function openOpenItemsModal(ctx, { force = false, state = null } = 
       summary: summarizeCategories(entries),
       category: ctx.openItems.category || 'all',
       statusFilter: ctx.openItems.statusFilter || 'all',
-      search: ctx.openItems.search || ''
+      search: ctx.openItems.search || '',
+      selectedIds: prunedSelection,
+      diffDialog: null,
+      clearingGroupDialogId: null
     };
     renderOpenItemsModal(ctx);
   } finally {
@@ -456,39 +605,55 @@ export function closeOpenItemsModal(ctx) {
   renderOpenItemsModal(ctx);
 }
 
-function renderSingleRowHtml(e, { inGroup = false } = {}) {
+function renderSingleRowHtml(e, { inGroup = false, selectedIds = null } = {}) {
   const badgeStyle = BADGE_STYLE[e.category] || BADGE_STYLE.other;
   const catLabel = CATEGORIES.find(c => c.key === e.category)?.label || e.category;
   const amtCls = e.amount > 0 ? 'text-emerald-400' : (e.amount < 0 ? 'text-red-400' : 'text-zinc-300');
   const age = daysAgoLabel(e.date);
+  const canSelect = Boolean(e.isOpen && e.selectable && e.itemIds?.length);
+  const isSelected = canSelect && selectedIds?.has(e.id);
   const stateBadge = e.isOpen
     ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-medium shrink-0" style="background:rgba(244,63,94,0.14);color:#fda4af;border-color:rgba(244,63,94,0.35)"><span class="rounded-full" style="width:6px;height:6px;background:#f43f5e;display:inline-block"></span>Offen</span>`
-    : `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-medium shrink-0" style="background:rgba(16,185,129,0.14);color:#6ee7b7;border-color:rgba(16,185,129,0.35)"><span class="rounded-full" style="width:6px;height:6px;background:#10b981;display:inline-block"></span>Geschlossen</span>`;
-  const partnerChip = !inGroup && e.partner
+    : `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-medium shrink-0" style="background:rgba(16,185,129,0.14);color:#6ee7b7;border-color:rgba(16,185,129,0.35)"><span class="rounded-full" style="width:6px;height:6px;background:#10b981;display:inline-block"></span>Ausgeglichen</span>`;
+
+  const augblChip = e.clearingId
+    ? `<button type="button" data-oi-open-clr="${esc(e.clearingId)}" class="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-emerald-500/35 bg-emerald-500/10 hover:bg-emerald-500/20 text-[11px] font-mono text-emerald-300 transition" title="Verknüpfte Ausgleichsgruppe anzeigen / Ausgleich aufheben">AUGBL ${esc(shortAugbl(e.clearingId))}${e.clearedAt ? ` · ${esc(formatDateDe(e.clearedAt))}` : ''}</button>`
+    : '';
+
+  const partnerChip = !inGroup && !e.clearingId && e.partner
     ? (() => {
         const pCat = CATEGORIES.find(c => c.key === e.partner.category)?.label || e.partner.category;
         return `<button type="button" data-oi-show-pair="${esc(e.pairId)}" class="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-sky-500/30 bg-sky-500/10 hover:bg-sky-500/20 text-[11px] text-sky-300 transition">↔ ${esc(pCat)} · ${esc(e.partner.date)} (${esc(formatEur(e.partner.amount))})</button>`;
       })()
     : '';
+
   const isDisabled = String(e.status || '').toLowerCase() === 'reversed';
+  const checkboxHtml = canSelect
+    ? `<label class="shrink-0 flex items-center justify-center w-8 h-8 -ml-1 rounded-lg hover:bg-zinc-800/80 cursor-pointer" data-oi-check-wrap="1" title="Zum Ausgleichen auswählen">
+         <input type="checkbox" class="oi-select-cb w-4 h-4 rounded border-zinc-600 bg-zinc-950 accent-emerald-500 cursor-pointer" data-oi-select="${esc(e.id)}" ${isSelected ? 'checked' : ''}>
+       </label>`
+    : '';
+
   return `
-    <div ${isDisabled ? `data-split-row-id="${esc(e.docId)}" data-split-disabled="true" aria-disabled="true"` : `role="button" tabindex="0" data-oi-open="${esc(e.docId)}" data-split-row-id="${esc(e.docId)}"`} style="border-left:3px solid ${e.isOpen ? '#f43f5e' : '#10b981'};${isDisabled ? 'opacity:0.5;' : (e.isOpen ? '' : 'opacity:0.86;')}" class="px-3 sm:px-4 py-2.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 sm:gap-4 transition ${isDisabled ? '' : 'hover:bg-zinc-900/70 cursor-pointer'}">
-      <div class="flex items-center gap-2.5 min-w-0 flex-1">
+    <div ${isDisabled ? `data-split-row-id="${esc(e.docId)}" data-split-disabled="true" aria-disabled="true"` : `role="button" tabindex="0" data-oi-open="${esc(e.docId)}" data-split-row-id="${esc(e.docId)}"`} style="border-left:3px solid ${isSelected ? '#10b981' : (e.isOpen ? '#f43f5e' : '#10b981')};${isDisabled ? 'opacity:0.5;' : (e.isOpen ? '' : 'opacity:0.88;')}${isSelected ? 'background:rgba(16,185,129,0.08);' : ''}" class="px-3 sm:px-4 py-2.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 sm:gap-4 transition ${isDisabled ? '' : 'hover:bg-zinc-900/70 cursor-pointer'}">
+      <div class="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
+        ${checkboxHtml}
         <div class="w-20 shrink-0">
           <div class="text-xs font-mono text-zinc-300">${esc(e.date)}</div>
           ${age ? `<div class="text-[10px] text-zinc-500">${esc(age)}</div>` : ''}
         </div>
         ${stateBadge}
         <span class="px-2 py-0.5 rounded-md border text-[11px] font-medium shrink-0" style="${badgeStyle}">${esc(catLabel)}</span>
+        ${e.isDiffDoc ? `<span class="px-2 py-0.5 rounded-md border text-[11px] font-medium shrink-0 bg-fuchsia-500/15 text-fuchsia-300 border-fuchsia-500/35">Differenz</span>` : ''}
         ${e.coOpen ? `<span class="px-2 py-0.5 rounded-md border text-[11px] font-medium shrink-0 bg-amber-500/15 text-amber-300 border-amber-500/35" title="Kostenstelle / Innenauftrag noch nicht zugeordnet">Kontierung offen</span>` : ''}
         <div class="min-w-0 flex-1">
           <div class="text-sm font-medium text-zinc-100 truncate">${esc(e.merchant)}</div>
           <div class="text-xs text-zinc-400 truncate">${esc(e.description || '—')}${e.notes ? ` · <span class="text-zinc-500">${esc(e.notes)}</span>` : ''}</div>
-          ${partnerChip}
+          <div class="flex flex-wrap items-center gap-1.5">${augblChip}${partnerChip}</div>
         </div>
       </div>
       <div class="flex items-center gap-2 shrink-0 ml-auto">
-        ${(e.category === '1900' || e.category === 'clearing1900') && (e.status === 'open' || e.status === 'cleared') ? `
+        ${!e.clearingId && (e.category === '1900' || e.category === 'clearing1900') && (e.status === 'open' || e.status === 'cleared') ? `
           <button type="button" data-oi-toggle="${esc(e.docId)}" data-next-status="${e.status === 'open' ? 'cleared' : 'open'}" class="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs ${e.status === 'open' ? 'text-sky-300' : 'text-amber-300'} transition whitespace-nowrap">${e.status === 'open' ? 'Geklärt' : 'Wieder öffnen'}</button>
         ` : ''}
         <span class="font-mono text-sm font-medium w-24 text-right ${amtCls}">${formatEur(e.amount)}</span>
@@ -497,17 +662,27 @@ function renderSingleRowHtml(e, { inGroup = false } = {}) {
   `;
 }
 
-function groupVisiblePairs(filtered) {
+function groupVisibleBlocks(filtered) {
+  const byClr = new Map();
   const byPair = new Map();
   for (const e of filtered) {
-    if (!e.pairId) continue;
-    if (!byPair.has(e.pairId)) byPair.set(e.pairId, []);
-    byPair.get(e.pairId).push(e);
+    if (e.clearingId) {
+      if (!byClr.has(e.clearingId)) byClr.set(e.clearingId, []);
+      byClr.get(e.clearingId).push(e);
+    } else if (e.pairId) {
+      if (!byPair.has(e.pairId)) byPair.set(e.pairId, []);
+      byPair.get(e.pairId).push(e);
+    }
   }
+  const renderedClr = new Set();
   const renderedPairs = new Set();
   const blocks = [];
   for (const e of filtered) {
-    if (e.pairId && byPair.get(e.pairId).length > 1) {
+    if (e.clearingId && byClr.get(e.clearingId).length > 1) {
+      if (renderedClr.has(e.clearingId)) continue;
+      renderedClr.add(e.clearingId);
+      blocks.push({ type: 'clearing', clearingId: e.clearingId, items: byClr.get(e.clearingId) });
+    } else if (!e.clearingId && e.pairId && byPair.get(e.pairId).length > 1) {
       if (renderedPairs.has(e.pairId)) continue;
       renderedPairs.add(e.pairId);
       blocks.push({ type: 'pair', pairId: e.pairId, items: byPair.get(e.pairId) });
@@ -519,18 +694,38 @@ function groupVisiblePairs(filtered) {
 }
 
 function renderRowsHtml(ctx, filtered) {
+  const selectedIds = ctx.openItems?.selectedIds || new Set();
   if (ctx.openItems?.loading && !filtered.length) {
     return `<div class="max-w-5xl mx-auto py-12 text-center text-sm text-zinc-400">Lade offene Posten…</div>`;
   }
   if (!filtered.length) {
-    return `<div class="max-w-5xl mx-auto py-12 text-center text-sm text-zinc-500">Keine offenen Posten in dieser Auswahl.</div>`;
+    return `<div class="max-w-5xl mx-auto py-12 text-center text-sm text-zinc-500">Keine Posten in dieser Auswahl.</div>`;
   }
-  const blocks = groupVisiblePairs(filtered);
+  const blocks = groupVisibleBlocks(filtered);
   return `
-    <div class="max-w-5xl mx-auto space-y-2">
+    <div class="max-w-5xl mx-auto space-y-2 pb-16">
       ${blocks.map(b => {
         if (b.type === 'single') {
-          return `<div class="bg-zinc-950/60 border border-zinc-800 rounded-xl overflow-hidden">${renderSingleRowHtml(b.item)}</div>`;
+          return `<div class="bg-zinc-950/60 border border-zinc-800 rounded-xl overflow-hidden">${renderSingleRowHtml(b.item, { selectedIds })}</div>`;
+        }
+        if (b.type === 'clearing') {
+          const bal = calcBalance(b.items);
+          const clearedDate = b.items.find(x => x.clearedAt)?.clearedAt;
+          return `
+            <div data-oi-clr-group="${esc(b.clearingId)}" class="rounded-xl border border-emerald-500/35 bg-emerald-950/10 overflow-hidden">
+              <div class="px-3 sm:px-4 py-1.5 bg-zinc-950/80 border-b border-zinc-800/80 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border font-mono font-medium bg-emerald-500/15 text-emerald-300 border-emerald-500/35">AUGBL ${esc(shortAugbl(b.clearingId))}</span>
+                  ${clearedDate ? `<span class="text-zinc-400">ausgeglichen am ${esc(formatDateDe(clearedDate))}</span>` : ''}
+                  <button type="button" data-oi-open-clr="${esc(b.clearingId)}" class="px-2 py-0.5 rounded-md bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 transition">Details / Aufheben</button>
+                </div>
+                <span class="font-mono ${bal.isBalanced ? 'text-emerald-400' : 'text-amber-300'}">Saldo ${esc(formatEur(bal.sum))}</span>
+              </div>
+              <div class="divide-y divide-zinc-800/70 bg-zinc-950/50">
+                ${b.items.map(it => renderSingleRowHtml(it, { inGroup: true, selectedIds })).join('')}
+              </div>
+            </div>
+          `;
         }
         const pairSum = b.items.reduce((s, x) => s + (Number(x.amount) || 0), 0);
         const allClosed = b.items.every(x => !x.isOpen);
@@ -546,7 +741,7 @@ function renderRowsHtml(ctx, filtered) {
               <span class="font-mono text-zinc-400">Saldo ${esc(formatEur(pairSum))}</span>
             </div>
             <div class="divide-y divide-zinc-800/70 bg-zinc-950/50">
-              ${b.items.map(it => renderSingleRowHtml(it, { inGroup: true })).join('')}
+              ${b.items.map(it => renderSingleRowHtml(it, { inGroup: true, selectedIds })).join('')}
             </div>
           </div>
         `;
@@ -555,8 +750,338 @@ function renderRowsHtml(ctx, filtered) {
   `;
 }
 
+function renderActionBarHtml(ctx) {
+  const st = ctx.openItems;
+  const selected = getSelectedEntries(st);
+  if (selected.length < 2) return '';
+  const bal = calcBalance(selected);
+  const defaultOffsetAcc = findDefaultOffsetAccountId(ctx);
+  const diffLabel = `${formatAbsEur(bal.absDiff)} auf ${defaultOffsetAcc} ausbuchen`;
+  const saldoCls = bal.isBalanced ? 'text-emerald-400' : 'text-amber-300';
+
+  return `
+    <div id="oi-action-bar" class="sticky bottom-0 z-20 shrink-0 px-3 sm:px-5 py-2.5 sm:py-3 border-t border-emerald-500/35 bg-zinc-950/95 backdrop-blur-md flex flex-wrap items-center justify-between gap-2.5 shadow-2xl">
+      <div class="flex flex-wrap items-center gap-2 sm:gap-3 text-xs">
+        <span class="px-2 py-0.5 rounded-md bg-zinc-800 border border-zinc-700 text-zinc-200 font-medium">${selected.length} ausgewählt</span>
+        <span class="text-zinc-400">Live-Ausgleichssaldo:</span>
+        <span class="font-mono text-sm font-semibold ${saldoCls}">${esc(formatEur(bal.sum))}</span>
+        ${bal.isBalanced ? `<span class="text-emerald-400 text-[11px] font-medium">✓ Exakt ausgeglichen</span>` : ''}
+        <button type="button" id="oi-clear-selection" class="text-[11px] text-zinc-400 hover:text-zinc-200 underline underline-offset-2 ml-1">Auswahl aufheben</button>
+      </div>
+      <div class="flex flex-wrap items-center gap-2 ml-auto">
+        <button type="button" id="oi-btn-clear" ${bal.isBalanced ? '' : 'disabled'} class="px-3 py-1.5 rounded-xl text-xs font-semibold transition ${bal.isBalanced ? 'stash-brand-grad hover:opacity-90' : 'bg-zinc-800 text-zinc-500 border border-zinc-700 cursor-not-allowed'}">Ausgleichen</button>
+        ${!bal.isBalanced ? `
+          <button type="button" id="oi-btn-diff-clear" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/45 transition">
+            Differenz ausbuchen &amp; ausgleichen <span class="font-mono opacity-90">(${esc(diffLabel)})</span>
+          </button>
+        ` : ''}
+      </div>
+    </div>
+  `;
+}
+
+function renderDiffDialogHtml(ctx) {
+  const st = ctx.openItems;
+  const dlg = st?.diffDialog;
+  if (!dlg) return '';
+  const selected = getSelectedEntries(st);
+  const bal = calcBalance(selected);
+  const accounts = (ctx.accounts || []).filter(a => a && a.is_active !== false && !['1000', '1100', '2000', '2100'].includes(String(a.id)));
+  const expenseFirst = [
+    ...accounts.filter(a => /^4\d{3}$/.test(String(a.id)) && String(a.id) !== '4990'),
+    ...accounts.filter(a => !/^4\d{3}$/.test(String(a.id)) && String(a.id) !== '1900')
+  ].sort((a, b) => String(a.id).localeCompare(String(b.id)));
+  const activeCos = (ctx.costObjects || []).filter(c => String(c.status || '').toUpperCase() !== 'CLOSED');
+  const clearingAcc = selected[0]?.accountId || '1900';
+
+  return `
+    <div id="oi-diff-backdrop" class="fixed inset-0 z-[60] bg-black/75 backdrop-blur-sm flex items-center justify-center p-3">
+      <div class="bg-zinc-900 border border-zinc-700 rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden text-zinc-100">
+        <div class="px-4 py-3 border-b border-zinc-800 flex items-center justify-between bg-zinc-950/70">
+          <div>
+            <h4 class="text-sm font-semibold text-white">Differenz ausbuchen &amp; ausgleichen</h4>
+            <p class="text-[11px] text-zinc-400">Bucht die exakte Differenz gegen das Gegenkonto und gleicht alle ${selected.length} markierten Positionen gemeinsam aus.</p>
+          </div>
+          <button type="button" id="oi-diff-cancel-x" class="px-2 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs">✕</button>
+        </div>
+        <div class="p-4 space-y-3 text-xs">
+          <div class="p-2.5 rounded-xl bg-zinc-950 border border-zinc-800 space-y-1 font-mono">
+            <div class="flex justify-between text-zinc-400">
+              <span>Saldo markierte Posten (${esc(clearingAcc)}):</span>
+              <span class="text-amber-300">${esc(formatEur(bal.sum))}</span>
+            </div>
+            <div class="flex justify-between text-zinc-300">
+              <span>Ausgleichszeile (${esc(clearingAcc)}):</span>
+              <span class="${bal.diffItemAmount >= 0 ? 'text-emerald-400' : 'text-red-400'}">${esc(formatEur(bal.diffItemAmount))}</span>
+            </div>
+            <div class="flex justify-between text-zinc-100 font-semibold border-t border-zinc-800 pt-1">
+              <span>Differenzbuchung (${esc(dlg.offsetAccountId)}):</span>
+              <span class="${bal.diffOffsetAmount >= 0 ? 'text-amber-300' : 'text-emerald-400'}">${esc(formatEur(bal.diffOffsetAmount))} ${bal.diffOffsetAmount > 0 ? '(Aufwand)' : '(Minderung)'}</span>
+            </div>
+          </div>
+
+          ${bal.isLargeDiff ? `
+            <div class="p-2.5 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-200 text-[11px]">
+              <strong>Hinweis:</strong> Ungewöhnlich große Differenz (${esc(formatAbsEur(bal.absDiff))}${bal.pctOfMax > 0 ? ` / ${Math.round(bal.pctOfMax * 100)} %` : ''}). Bitte prüfe, ob wirklich alle zusammengehörigen Posten markiert wurden.
+            </div>
+          ` : ''}
+
+          <div>
+            <label class="block text-[11px] text-zinc-400 mb-1">Gegenkonto</label>
+            <select id="oi-diff-account" class="w-full bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-2 text-xs text-zinc-100 focus:outline-none focus:border-emerald-500">
+              ${expenseFirst.map(a => `<option value="${esc(a.id)}" ${String(a.id) === String(dlg.offsetAccountId) ? 'selected' : ''}>${esc(a.id)} – ${esc(a.name)}</option>`).join('')}
+            </select>
+          </div>
+
+          ${activeCos.length ? `
+            <div>
+              <label class="block text-[11px] text-zinc-400 mb-1">Kostenstelle / Innenauftrag (optional)</label>
+              <select id="oi-diff-co" class="w-full bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-2 text-xs text-zinc-100 focus:outline-none focus:border-emerald-500">
+                <option value="">– Ohne Kontierung –</option>
+                ${activeCos.map(c => `<option value="${esc(c.id)}" ${String(c.id) === String(dlg.costObjectId || '') ? 'selected' : ''}>${esc(c.code ? `${c.code} · ${c.name}` : c.name)}</option>`).join('')}
+              </select>
+            </div>
+          ` : ''}
+
+          <div>
+            <label class="block text-[11px] text-zinc-400 mb-1">Buchungstext</label>
+            <input id="oi-diff-desc" type="text" value="${esc(dlg.description)}" placeholder="Trinkgeld / Differenz" class="w-full bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-2 text-xs text-zinc-100 focus:outline-none focus:border-emerald-500">
+          </div>
+        </div>
+        <div class="px-4 py-3 border-t border-zinc-800 flex items-center justify-end gap-2 bg-zinc-950/60">
+          <button type="button" id="oi-diff-cancel" class="px-3 py-1.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs text-zinc-200 transition">Abbrechen</button>
+          <button type="button" id="oi-diff-confirm" class="px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold text-xs transition">Differenz buchen &amp; ausgleichen</button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderClearingGroupDialogHtml(ctx) {
+  const st = ctx.openItems;
+  const gid = st?.clearingGroupDialogId;
+  if (!gid) return '';
+  const items = (st.entries || []).filter(e => e.clearingId === gid);
+  const bal = calcBalance(items);
+  const diffItems = items.filter(e => e.isDiffDoc || e.source === 'manual_clearing_diff');
+  const clearedDate = items.find(e => e.clearedAt)?.clearedAt;
+
+  return `
+    <div id="oi-clr-backdrop" class="fixed inset-0 z-[60] bg-black/75 backdrop-blur-sm flex items-center justify-center p-3">
+      <div class="bg-zinc-900 border border-zinc-700 rounded-2xl w-full max-w-xl shadow-2xl overflow-hidden text-zinc-100">
+        <div class="px-4 py-3 border-b border-zinc-800 flex items-center justify-between bg-zinc-950/70">
+          <div>
+            <h4 class="text-sm font-semibold text-white">Ausgleichsgruppe <span class="font-mono text-emerald-300">AUGBL ${esc(shortAugbl(gid))}</span></h4>
+            <p class="text-[11px] text-zinc-400">${clearedDate ? `Ausgeglichen am ${esc(formatDateDe(clearedDate))}` : 'Ausgeglichene Positionen'} · ID: <span class="font-mono">${esc(gid)}</span></p>
+          </div>
+          <button type="button" id="oi-clr-close-x" class="px-2 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs">✕</button>
+        </div>
+        <div class="p-4 space-y-3 text-xs max-h-[60vh] overflow-y-auto">
+          <div class="divide-y divide-zinc-800 rounded-xl border border-zinc-800 bg-zinc-950/70 overflow-hidden">
+            ${items.map(it => `
+              <div class="px-3 py-2 flex items-center justify-between gap-2">
+                <div class="min-w-0">
+                  <div class="font-medium text-zinc-100 flex items-center gap-1.5">
+                    <span>${esc(it.merchant)}</span>
+                    ${(it.isDiffDoc || it.source === 'manual_clearing_diff') ? `<span class="px-1.5 py-0.5 rounded bg-fuchsia-500/15 text-fuchsia-300 border border-fuchsia-500/30 text-[10px]">Differenzbuchung</span>` : ''}
+                  </div>
+                  <div class="text-[11px] text-zinc-400 truncate">${esc(it.date)} · Konto ${esc(it.accountId)} · ${esc(it.description || '—')}</div>
+                </div>
+                <div class="flex items-center gap-2 shrink-0">
+                  ${(it.isDiffDoc || it.source === 'manual_clearing_diff') && it.status !== 'reversed' ? `
+                    <button type="button" data-oi-reverse-diff="${esc(it.docId)}" class="px-2 py-0.5 rounded bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-300 text-[10px] transition">Stornieren</button>
+                  ` : ''}
+                  <span class="font-mono font-medium ${it.amount >= 0 ? 'text-emerald-400' : 'text-red-400'}">${esc(formatEur(it.amount))}</span>
+                </div>
+              </div>
+            `).join('') || `<div class="p-3 text-zinc-500 text-center">Keine weiteren Positionen geladen.</div>`}
+          </div>
+
+          <div class="flex justify-between font-mono text-xs px-1">
+            <span class="text-zinc-400">Gesamtsaldo der Gruppe:</span>
+            <span class="${bal.isBalanced ? 'text-emerald-400' : 'text-amber-300'}">${esc(formatEur(bal.sum))}</span>
+          </div>
+
+          ${diffItems.length ? `
+            <div class="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-[11px]">
+              Zu dieser Ausgleichsgruppe gehört eine automatische Differenzbuchung. „Ausgleich aufheben“ setzt alle Zeilen zurück auf <strong>offen</strong>, ohne Belege zu löschen – die Differenzbuchung kannst du bei Bedarf hier separat stornieren.
+            </div>
+          ` : ''}
+        </div>
+        <div class="px-4 py-3 border-t border-zinc-800 flex flex-wrap items-center justify-between gap-2 bg-zinc-950/60">
+          <button type="button" id="oi-clr-reset" class="px-3 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-300 text-xs font-medium transition">Ausgleich aufheben (FBRA)</button>
+          <button type="button" id="oi-clr-close" class="px-3 py-1.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs text-zinc-200 transition">Schließen</button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function bindActionBarEvents(ctx, modal) {
+  modal.querySelector('#oi-clear-selection')?.addEventListener('click', () => {
+    ctx.openItems.selectedIds.clear();
+    refreshOpenItemsBody(ctx);
+  });
+
+  modal.querySelector('#oi-btn-clear')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    const selected = getSelectedEntries(ctx.openItems);
+    if (selected.length < 2) return;
+    const bal = calcBalance(selected);
+    if (!bal.isBalanced) return;
+
+    btn.disabled = true;
+    try {
+      const itemIds = selected.flatMap(it => it.itemIds || []).filter(Boolean);
+      const docIds = selected.map(it => it.docId).filter(Boolean);
+      const res = await ctx.ledger.clearLineItems({ itemIds, docIds });
+      ctx.openItems.selectedIds.clear();
+      ctx.onNotify(`✓ ${selected.length} Posten ausgeglichen (AUGBL ${shortAugbl(res.clearingId)}).`);
+      await openOpenItemsModal(ctx, { force: true });
+      ctx.refresh?.().catch(() => {});
+    } catch (err) {
+      btn.disabled = false;
+      ctx.onNotify('Ausgleich fehlgeschlagen: ' + (err.message || err));
+    }
+  });
+
+  modal.querySelector('#oi-btn-diff-clear')?.addEventListener('click', () => {
+    const selected = getSelectedEntries(ctx.openItems);
+    if (selected.length < 2) return;
+    ctx.openItems.diffDialog = {
+      offsetAccountId: findDefaultOffsetAccountId(ctx),
+      costObjectId: findDefaultCostObjectId(ctx, selected),
+      description: 'Trinkgeld / Differenz'
+    };
+    renderOpenItemsModal(ctx);
+  });
+}
+
+function bindDialogEvents(ctx, modal) {
+  // Differenz-Dialog
+  const closeDiff = () => {
+    ctx.openItems.diffDialog = null;
+    renderOpenItemsModal(ctx);
+  };
+  modal.querySelector('#oi-diff-cancel')?.addEventListener('click', closeDiff);
+  modal.querySelector('#oi-diff-cancel-x')?.addEventListener('click', closeDiff);
+  modal.querySelector('#oi-diff-account')?.addEventListener('change', (e) => {
+    if (ctx.openItems?.diffDialog) {
+      ctx.openItems.diffDialog.offsetAccountId = e.target.value;
+      renderOpenItemsModal(ctx);
+    }
+  });
+  modal.querySelector('#oi-diff-co')?.addEventListener('change', (e) => {
+    if (ctx.openItems?.diffDialog) ctx.openItems.diffDialog.costObjectId = e.target.value;
+  });
+  modal.querySelector('#oi-diff-desc')?.addEventListener('input', (e) => {
+    if (ctx.openItems?.diffDialog) ctx.openItems.diffDialog.description = e.target.value;
+  });
+  modal.querySelector('#oi-diff-confirm')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    const dlg = ctx.openItems?.diffDialog;
+    const selected = getSelectedEntries(ctx.openItems);
+    if (!dlg || selected.length < 2) return;
+
+    btn.disabled = true;
+    try {
+      const clearingAccountId = selected[0]?.accountId || '1900';
+      const merchantId = selected.find(s => s.merchantId)?.merchantId || null;
+      const latestDate = [...selected].map(s => s.date).filter(Boolean).sort().pop() || new Date().toISOString().slice(0, 10);
+      const res = await ctx.ledger.postClearingDifferenceAndClear({
+        items: selected,
+        clearingAccountId,
+        offsetAccountId: dlg.offsetAccountId || '4510',
+        costObjectId: dlg.costObjectId || null,
+        description: dlg.description || 'Trinkgeld / Differenz',
+        postingDate: latestDate,
+        merchantId
+      });
+      ctx.openItems.diffDialog = null;
+      ctx.openItems.selectedIds.clear();
+      ctx.onNotify(`✓ Differenz (${formatAbsEur(res.differenceAmount)}) auf ${dlg.offsetAccountId} ausgebucht & ausgeglichen (AUGBL ${shortAugbl(res.clearingId)}).`);
+      await openOpenItemsModal(ctx, { force: true });
+      ctx.refresh?.().catch(() => {});
+    } catch (err) {
+      btn.disabled = false;
+      ctx.onNotify('Differenzausgleich fehlgeschlagen: ' + (err.message || err));
+    }
+  });
+
+  // Ausgleichsgruppen-Dialog (Details / FBRA)
+  const closeClr = () => {
+    ctx.openItems.clearingGroupDialogId = null;
+    renderOpenItemsModal(ctx);
+  };
+  modal.querySelector('#oi-clr-close')?.addEventListener('click', closeClr);
+  modal.querySelector('#oi-clr-close-x')?.addEventListener('click', closeClr);
+  modal.querySelector('#oi-clr-reset')?.addEventListener('click', async (e) => {
+    const gid = ctx.openItems?.clearingGroupDialogId;
+    if (!gid) return;
+    const ok = await confirmDialog({
+      title: 'Ausgleich aufheben?',
+      message: `Alle Positionen der Gruppe AUGBL ${shortAugbl(gid)} werden wieder als offene Posten markiert (clearing_id = NULL). Belege werden nicht gelöscht.`,
+      confirmLabel: 'Ausgleich aufheben',
+      danger: true
+    });
+    if (!ok) return;
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    try {
+      const res = await ctx.ledger.resetLineItemClearing({ clearingId: gid });
+      ctx.openItems.clearingGroupDialogId = null;
+      const hint = res.diffDocIds?.length
+        ? ' Hinweis: Eine zugehörige Differenzbuchung blieb bestehen und kann separat storniert werden.'
+        : '';
+      ctx.onNotify(`✓ Ausgleich AUGBL ${shortAugbl(gid)} aufgehoben.${hint}`);
+      await openOpenItemsModal(ctx, { force: true });
+      ctx.refresh?.().catch(() => {});
+    } catch (err) {
+      btn.disabled = false;
+      ctx.onNotify('Fehler beim Aufheben: ' + (err.message || err));
+    }
+  });
+  modal.querySelectorAll('[data-oi-reverse-diff]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const docId = btn.dataset.oiReverseDiff;
+      const ok = await confirmDialog({
+        title: 'Differenzbeleg stornieren?',
+        message: 'Der automatisch erzeugte Differenzbeleg wird revisionssicher storniert.',
+        confirmLabel: 'Stornieren',
+        danger: true
+      });
+      if (!ok) return;
+      btn.disabled = true;
+      try {
+        await ctx.ledger.reverseDocument(docId);
+        ctx.onNotify('✓ Differenzbeleg storniert.');
+        await openOpenItemsModal(ctx, { force: true });
+        ctx.refresh?.().catch(() => {});
+      } catch (err) {
+        btn.disabled = false;
+        ctx.onNotify('Storno fehlgeschlagen: ' + (err.message || err));
+      }
+    });
+  });
+}
+
 function bindOpenItemsRowEvents(ctx, modal) {
   const listWrap = modal.querySelector('#oi-list-wrap') || modal;
+
+  // Checkboxen abfangen, damit ein Klick nicht den Split-Editor öffnet
+  listWrap.querySelectorAll('[data-oi-check-wrap]').forEach(lbl => {
+    lbl.addEventListener('click', (e) => e.stopPropagation());
+  });
+  listWrap.querySelectorAll('[data-oi-select]').forEach(cb => {
+    cb.addEventListener('click', (e) => e.stopPropagation());
+    cb.addEventListener('change', (e) => {
+      const id = e.currentTarget.dataset.oiSelect;
+      if (e.currentTarget.checked) ctx.openItems.selectedIds.add(id);
+      else ctx.openItems.selectedIds.delete(id);
+      refreshOpenItemsBody(ctx);
+    });
+  });
+
   bindRowSplitDelegation(listWrap, {
     rowSelector: '[data-oi-open][data-split-row-id]',
     triggerSelector: '[data-split-trigger]',
@@ -604,6 +1129,15 @@ function bindOpenItemsRowEvents(ctx, modal) {
       ctx.openModal(doc, null, { queueContext });
     }
   });
+
+  modal.querySelectorAll('[data-oi-open-clr]').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      ctx.openItems.clearingGroupDialogId = btn.dataset.oiOpenClr;
+      renderOpenItemsModal(ctx);
+    });
+  });
+
   modal.querySelectorAll('[data-oi-show-pair]').forEach(btn => {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -615,6 +1149,7 @@ function bindOpenItemsRowEvents(ctx, modal) {
       target?.scrollIntoView({ block: 'center', behavior: 'smooth' });
     });
   });
+
   modal.querySelectorAll('[data-oi-toggle]').forEach(btn => {
     btn.addEventListener('click', async (e) => {
       e.stopPropagation();
@@ -642,8 +1177,15 @@ function refreshOpenItemsBody(ctx) {
   const filtered = getFilteredEntries(st);
   const wrap = modal.querySelector('#oi-list-wrap');
   if (wrap) {
+    const prevScroll = wrap.scrollTop;
     wrap.innerHTML = renderRowsHtml(ctx, filtered);
+    wrap.scrollTop = prevScroll;
     bindOpenItemsRowEvents(ctx, modal);
+  }
+  const barWrap = modal.querySelector('#oi-action-bar-wrap');
+  if (barWrap) {
+    barWrap.innerHTML = renderActionBarHtml(ctx);
+    bindActionBarEvents(ctx, modal);
   }
   const countEl = modal.querySelector('#oi-filtered-count');
   if (countEl) {
@@ -694,11 +1236,11 @@ export function renderOpenItemsModal(ctx) {
   };
 
   modal.innerHTML = `
-    <div class="bg-zinc-900 border border-zinc-800 rounded-2xl w-full max-w-5xl flex flex-col shadow-2xl overflow-hidden text-zinc-100" style="height:90vh;height:90dvh;max-height:90vh;max-height:90dvh;">
+    <div class="relative bg-zinc-900 border border-zinc-800 rounded-2xl w-full max-w-5xl flex flex-col shadow-2xl overflow-hidden text-zinc-100" style="height:90vh;height:90dvh;max-height:90vh;max-height:90dvh;">
       <div class="shrink-0 px-4 sm:px-5 py-3.5 border-b border-zinc-800 flex flex-wrap items-center justify-between gap-3 bg-zinc-950/60" style="flex-shrink:0;">
         <div>
           <h3 class="text-base font-semibold text-white">Offene Postenliste</h3>
-          <p class="text-xs text-zinc-400">Klärungsfälle, offene Ember-Kassenbons sowie Forderungs- und Pfandkonten. Klick auf eine Zeile öffnet den Beleg.</p>
+          <p class="text-xs text-zinc-400">Markiere 2+ offene Posten zum Ausgleichen (inkl. Differenzbuchung wie Trinkgeld). Klick auf eine Zeile öffnet den Beleg.</p>
         </div>
         <div class="flex items-center gap-2">
           <button type="button" id="oi-refresh" class="px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs text-zinc-200 transition">Aktualisieren</button>
@@ -724,12 +1266,12 @@ export function renderOpenItemsModal(ctx) {
             </div>
             <div class="flex bg-zinc-950 p-1 rounded-lg border border-zinc-800 text-xs">
               <button type="button" data-oi-status="all" class="px-2 py-1 rounded whitespace-nowrap transition ${st.statusFilter === 'all' ? 'bg-zinc-700 text-white' : 'text-zinc-400 hover:text-white'}">Alle</button>
-              <button type="button" data-oi-status="open" style="${st.statusFilter === 'open' ? 'background:#e11d48;color:#fff;' : ''}" class="inline-flex items-center gap-1.5 px-2 py-1 rounded whitespace-nowrap transition ${st.statusFilter === 'open' ? '' : 'text-zinc-400 hover:text-white'}"><span class="rounded-full" style="width:6px;height:6px;background:${st.statusFilter === 'open' ? '#fff' : '#f43f5e'};display:inline-block"></span>Offen</button>
-              <button type="button" data-oi-status="closed" class="inline-flex items-center gap-1.5 px-2 py-1 rounded whitespace-nowrap transition ${st.statusFilter === 'closed' ? 'stash-brand-grad font-semibold' : 'text-zinc-400 hover:text-zinc-200'}"><span class="rounded-full" style="width:6px;height:6px;background:${st.statusFilter === 'closed' ? '#09090B' : '#10b981'};display:inline-block"></span>Geschlossen</button>
+              <button type="button" data-oi-status="open" style="${st.statusFilter === 'open' ? 'background:#e11d48;color:#fff;' : ''}" class="inline-flex items-center gap-1.5 px-2 py-1 rounded whitespace-nowrap transition ${st.statusFilter === 'open' ? '' : 'text-zinc-400 hover:text-white'}"><span class="rounded-full" style="width:6px;height:6px;background:${st.statusFilter === 'open' ? '#fff' : '#f43f5e'};display:inline-block"></span>Offene Posten</button>
+              <button type="button" data-oi-status="closed" class="inline-flex items-center gap-1.5 px-2 py-1 rounded whitespace-nowrap transition ${st.statusFilter === 'closed' ? 'stash-brand-grad font-semibold' : 'text-zinc-400 hover:text-zinc-200'}"><span class="rounded-full" style="width:6px;height:6px;background:${st.statusFilter === 'closed' ? '#09090B' : '#10b981'};display:inline-block"></span>Ausgeglichene Posten</button>
             </div>
           </div>
           <div class="flex items-center gap-2 flex-1 sm:flex-initial sm:min-w-[260px]">
-            <input id="oi-search" type="search" value="${esc(st.search)}" placeholder="Suche (Partner, Text, Datum…)" class="w-full py-1.5 bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-emerald-500">
+            <input id="oi-search" type="search" value="${esc(st.search)}" placeholder="Suche (Partner, Text, AUGBL, Datum…)" class="w-full py-1.5 bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-emerald-500">
             <button type="button" id="oi-filter-journal" class="${activeCat?.accountIds ? '' : 'hidden '}px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs text-emerald-300 whitespace-nowrap transition">Im Journal zeigen</button>
           </div>
         </div>
@@ -739,6 +1281,13 @@ export function renderOpenItemsModal(ctx) {
       <div id="oi-list-wrap" class="flex-1 overflow-y-auto p-3 sm:p-5" style="min-height:0;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;">
         ${renderRowsHtml(ctx, filtered)}
       </div>
+
+      <div id="oi-action-bar-wrap" class="shrink-0">
+        ${renderActionBarHtml(ctx)}
+      </div>
+
+      ${renderDiffDialogHtml(ctx)}
+      ${renderClearingGroupDialogHtml(ctx)}
     </div>
   `;
 
@@ -781,4 +1330,6 @@ export function renderOpenItemsModal(ctx) {
   });
 
   bindOpenItemsRowEvents(ctx, modal);
+  bindActionBarEvents(ctx, modal);
+  bindDialogEvents(ctx, modal);
 }

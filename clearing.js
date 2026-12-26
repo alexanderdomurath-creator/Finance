@@ -317,12 +317,72 @@
     };
   }
 
+  function generateClearingId() {
+    if (typeof globalThis !== 'undefined' && typeof globalThis.crypto?.randomUUID === 'function') {
+      return globalThis.crypto.randomUUID();
+    }
+    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
+      const r = Math.random() * 16 | 0;
+      return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16);
+    });
+  }
+
+  function shortClearingId(id) {
+    const s = String(id || '').replace(/-/g, '').trim();
+    return s ? s.slice(0, 8).toUpperCase() : '';
+  }
+
+  function isLineItemCleared(item) {
+    return Boolean(item && item.clearing_id);
+  }
+
+  /**
+   * Rundungssichere Saldo-Prüfung für markierte OP-Positionen (analog SAP AUGBL).
+   * Vorzeichen-Konvention in Stash (Soll = +, Haben = -):
+   *   Beispiel: ember-Bon (-93,90 auf 1900) + Bankzahlung (+100,00 auf 1900) => sum = +6,10 €
+   *   Um 1900 auf 0,00 € auszugleichen:
+   *     - Differenzzeile auf Verrechnungskonto (1900): diffItemAmount = -sum = -6,10 €
+   *     - Gegenzeile auf Aufwandskonto (4510 Essen):   diffOffsetAmount = +sum = +6,10 € (Aufwand/Soll)
+   */
+  function calcClearingBalance(items = []) {
+    let sumCents = 0;
+    let maxAbsCents = 0;
+    for (const it of items || []) {
+      const amt = Number(it?.amount) || 0;
+      const cents = Math.round(amt * 100);
+      sumCents += cents;
+      const absC = Math.abs(cents);
+      if (absC > maxAbsCents) maxAbsCents = absC;
+    }
+    const sum = (sumCents / 100) || 0;
+    const absDiff = Math.abs(sumCents) / 100;
+    const isBalanced = sumCents === 0;
+    const diffItemAmount = (-sumCents / 100) || 0;
+    const diffOffsetAmount = (sumCents / 100) || 0;
+    const pctOfMax = maxAbsCents > 0 ? Math.abs(sumCents) / maxAbsCents : 0;
+    const isLargeDiff = !isBalanced && (absDiff > 25 || (maxAbsCents > 0 && pctOfMax > 0.25));
+    return {
+      sum,
+      sumCents,
+      isBalanced,
+      absDiff,
+      diffItemAmount,
+      diffOffsetAmount,
+      pctOfMax,
+      isLargeDiff
+    };
+  }
+
   root.FinClearing = {
     r2,
     getDoc1900Amount,
     computeOpenAmounts,
     matchCsvRowsToEmber1900,
-    buildClearingIndex
+    buildClearingIndex,
+    generateClearingId,
+    shortClearingId,
+    isLineItemCleared,
+    calcClearingBalance
   };
 
   if (typeof module !== 'undefined' && module.exports) {
