@@ -1,5 +1,5 @@
-// dashboard.js – Dashboard & Reporting für Stash (liest nur, bucht nichts). Rechenlogik: report.js (window.FinReport).
-import { showDrilldown } from './drilldown.js?v=20261227-014';
+﻿// dashboard.js – Dashboard & Reporting für Stash (liest nur, bucht nichts). Rechenlogik: report.js (window.FinReport).
+import { showDrilldown } from './drilldown.js?v=20261227-015';
 const R = window.FinReport;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
@@ -43,8 +43,38 @@ export class DashboardController {
     catch { this.openDbBlocks = new Set(); }
     this.hasCo = true; // false, solange die CO-Migration fehlt
     this.coFilter = { q: '', type: 'all', status: 'all', budget: 'all', sort: 'code' };
-    try { this.coCompact = localStorage.getItem('stash_dash_co_compact_v1') === '1'; }
-    catch { this.coCompact = false; }
+    this.coFiltersExpanded = false;
+    try {
+      const savedCoCompact = localStorage.getItem('stash_dash_co_compact_v1');
+      this.coCompact = savedCoCompact != null ? savedCoCompact === '1' : (window.innerWidth < 640);
+      this._coCompactManual = savedCoCompact != null;
+    } catch {
+      this.coCompact = window.innerWidth < 640;
+      this._coCompactManual = false;
+    }
+    try {
+      const savedMobTab = localStorage.getItem('stash_dash_mobile_tab_v1');
+      this.mobileTab = ['overview', 'analysis', 'wealth', 'export'].includes(savedMobTab) ? savedMobTab : 'overview';
+    } catch {
+      this.mobileTab = 'overview';
+    }
+    this.merchantsExpanded = false;
+    this.selectedChartMonth = null;
+    this._isMobileView = window.innerWidth < 1024;
+    this._onResize = () => {
+      const nowMob = window.innerWidth < 1024;
+      const changed = nowMob !== this._isMobileView;
+      this._isMobileView = nowMob;
+      if (!this._coCompactManual) {
+        const wantCompact = window.innerWidth < 640;
+        if (wantCompact !== this.coCompact) {
+          this.coCompact = wantCompact;
+          if (this.el?.isConnected && this.docs) { this.render(); return; }
+        }
+      }
+      if (changed && this.el?.isConnected && this.docs) this.render();
+    };
+    window.addEventListener('resize', this._onResize);
     this.accounts = [];
     this.loadedAt = null;
     this._nwClose = null;
@@ -147,6 +177,8 @@ export class DashboardController {
 
   // ---------- Darstellung ----------
   render() {
+    const isMobile = window.innerWidth < 1024;
+    this._isMobileView = isMobile;
     const docs = window.FinPrivacy?.filterDocs ? window.FinPrivacy.filterDocs(this.docs || []) : (this.docs || []);
     const accounts = window.FinPrivacy?.filterAccounts ? window.FinPrivacy.filterAccounts(this.accounts || []) : (this.accounts || []);
     const map = R.accountMap(accounts);
@@ -167,12 +199,18 @@ export class DashboardController {
     const bal = R.balances(docs);
     const seriesFrom = range.kind === 'all' ? R.addMonths(range.toMonth, -Math.min(35, Math.max(11, R.monthRange(range.fromMonth, range.toMonth).length - 1))) : range.kind === 'last12' ? range.fromMonth : R.addMonths(range.toMonth, -11);
     const series = R.monthlySeries(docs, map, seriesFrom, range.toMonth);
+    if (!this.selectedChartMonth || !series.some(s => s.month === this.selectedChartMonth)) {
+      this.selectedChartMonth = series.length ? series[series.length - 1].month : null;
+    }
+    this._chartSeries = series;
     const canNav = ['month', 'quarter', 'year'].includes(this.kind);
     const atEnd = canNav && R.periodRange(this.kind, R.shiftAnchor(this.kind, this.anchor, 1)).fromMonth > nowMonth();
-    const coCardHtml = this.costObjectCard(docs, map, range);
-    const eqCardHtml = this.equipmentTcoCard();
+    const coCardHtml = this.costObjectCard(docs, map, range, isMobile);
+    const eqCardHtml = this.equipmentTcoCard(isMobile);
     this._curRange = range;
     const costElements = this.hasCo && this.costObjects.length ? R.costElementReport(docs, map, this.costObjects, range) : null;
+    this._ceMap = new Map((costElements?.rows || []).map(r => [r.id, r]));
+    this._curCur = cur;
     const hideSal = !!window.FinPrivacy?.isSalaryHidden();
     if (!hideSal && this._payslipsSkippedWhileHidden && !this._reloadingPayslips) {
       this._reloadingPayslips = true;
@@ -185,7 +223,6 @@ export class DashboardController {
         })
         .catch(() => { this._reloadingPayslips = false; });
     }
-    const mask = window.FinPrivacy?.MASK || '•••• €';
     const anchors = [
       ['sec:db', 'Deckungsbeitrag'],
       ['sec:chart', 'Monatschart'],
@@ -201,100 +238,165 @@ export class DashboardController {
 
     const nwLabel = showTotalNw ? 'Gesamtvermögen' : 'Nettovermögen';
     this._nwCtx = { docs, map, hasRealAssets };
+    const mobTab = this.mobileTab || 'overview';
+
+    const clearingBannerHtml = clearing.count ? (isMobile
+      ? `<button id="dash-clearing" class="w-full flex items-center justify-between gap-2 bg-amber-500/10 border border-amber-500/30 text-amber-300 rounded-full px-3.5 py-2 text-xs hover:bg-amber-500/15">
+          <span class="truncate"><b>${clearing.count} Beleg${clearing.count === 1 ? '' : 'e'}</b> · 4990 (${eur(clearing.sum)})</span>
+          <span class="shrink-0 font-semibold underline">Klären →</span>
+        </button>`
+      : `<button id="dash-clearing" class="w-full text-left bg-amber-500/10 border border-amber-500/30 text-amber-300 rounded-xl px-4 py-3 text-sm hover:bg-amber-500/15">
+          <b>${clearing.count} Beleg${clearing.count === 1 ? '' : 'e'}</b> warten auf Zuordnung (Konto 4990, ${eur(clearing.sum)}) – ohne Zuordnung sind Kategorien unvollständig. <span class="underline">Jetzt klären →</span>
+        </button>`) : '';
+
+    const kpiGridHtml = `<div class="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+      ${this.tile('Einnahmen', eur(cur.income), 'text-emerald-400', this.delta(cur.income, old?.income, true))}
+      ${this.tile('Ausgaben', eur(cur.expense), 'text-zinc-100', this.delta(cur.expense, old?.expense, false))}
+      ${this.tile('Saldo', (cur.net > 0 ? '+' : '') + eur(cur.net), cur.net >= 0 ? 'text-emerald-400' : 'text-amber-400', cur.savingsRate == null ? 'keine Einnahmen' : `Sparquote ${pct(cur.savingsRate)}`)}
+      ${this.netWorthTile(nwLabel, eur(nwDisplay), nwDisplay >= 0 ? 'text-zinc-100' : 'text-amber-400', nwSub, { showMicroToggle: isMobile && hasRealAssets })}
+    </div>`;
+
+    const chartCardHtml = this.collapsibleCard(
+      'sec:chart',
+      '<h3 class="font-medium text-zinc-100">Einnahmen &amp; Ausgaben je Monat</h3>',
+      this.chart(series, range, isMobile),
+      {
+        rightHtml: `<div class="flex gap-3 text-xs text-zinc-400">
+          <span class="flex items-center gap-1.5"><i class="inline-block w-2.5 h-2.5 rounded-sm stash-brand-grad"></i>Einnahmen</span>
+          <span class="flex items-center gap-1.5"><i class="inline-block w-2.5 h-2.5 rounded-sm" style="background-color:var(--text-muted)"></i>Ausgaben</span>
+        </div>`
+      }
+    );
+
+    const dbCardHtml = this.collapsibleCard('sec:db', '<h3 class="font-medium text-zinc-100">Deckungsbeitragsrechnung</h3>', this.dbCascade(cur, old, isMobile));
+    const catCardHtml = this.collapsibleCard('sec:cat', '<h3 class="font-medium text-zinc-100">Gesamtreport nach Kostenarten</h3>', this.categoryList(cur, old, costElements, isMobile));
+    const merchantCardHtml = this.collapsibleCard('sec:merchants', '<h3 class="font-medium text-zinc-100">Top-Händler</h3>', this.merchantList(cur, isMobile));
+    const incomeCardHtml = this.collapsibleCard('sec:income', '<h3 class="font-medium text-zinc-100">Einnahmequellen</h3>', this.simpleList(cur.incomeByCategory, 'Keine Einnahmen im Zeitraum.'));
+    const accountsCardHtml = this.collapsibleCard('sec:accounts', '<h3 class="font-medium text-zinc-100">Kontostände (alle Belege bis heute)</h3>', this.accountList(map, bal, isMobile));
+    const payslipCardHtml = hideSal ? '' : this.payslipCard(range, isMobile);
+    const exportCardHtml = this.collapsibleCard(
+      'sec:export',
+      '<h3 class="font-medium text-zinc-100">Reporting</h3>',
+      `<div class="flex flex-wrap items-center justify-between gap-3">
+        <p class="text-xs text-zinc-400">Export für den gewählten Zeitraum (${esc(range.label)}) – CSV mit Semikolon, öffnet direkt in Excel. Stornierte Belege sind nie enthalten.</p>
+        <div class="flex flex-wrap gap-2">
+          <button id="dash-csv-matrix" class="px-3 py-2 text-sm rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700">Monatsbericht (Konto × Monat)</button>
+          <button id="dash-csv-docs" class="px-3 py-2 text-sm rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700">Belegliste</button>
+        </div>
+      </div>
+      <p class="text-xs text-zinc-500 mt-3">${docs.length} aktive Belege geladen${this.loadedAt ? ` · Stand ${this.loadedAt.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} Uhr` : ''} · <button id="dash-reload" class="underline hover:text-zinc-300">Neu laden</button></p>`
+    );
+
+    const mobileTabs = [
+      ['overview', 'Überblick'],
+      ['analysis', 'Analyse'],
+      ['wealth', 'Vermögen'],
+      ['export', 'Export']
+    ];
+
+    const stickyHeaderHtml = isMobile ? `
+      <div class="sticky top-14 z-20 -mx-1 px-1 pt-1 pb-2 bg-[var(--bg)]/95 backdrop-blur space-y-2">
+        <div class="min-h-[48px] flex items-center justify-between gap-2 bg-zinc-950/90 border border-zinc-800 rounded-xl px-2 py-1.5 shadow-lg">
+          <div class="flex items-center gap-1 min-w-0 flex-1">
+            ${canNav ? `<button type="button" data-nav="-1" class="w-9 h-9 flex items-center justify-center rounded-lg bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 text-base shrink-0" aria-label="Zurück">‹</button>` : ''}
+            <button type="button" id="dash-mob-period-btn" class="flex-1 min-w-0 h-9 px-3 rounded-lg bg-zinc-900/90 border border-zinc-800 hover:bg-zinc-800 flex items-center justify-center gap-1.5 text-sm font-medium text-zinc-100">
+              <span class="truncate">${esc(range.label)}</span>
+              <span class="text-zinc-400 text-xs shrink-0">▾</span>
+            </button>
+            ${canNav ? `<button type="button" data-nav="1" ${atEnd ? 'disabled' : ''} class="w-9 h-9 flex items-center justify-center rounded-lg bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 disabled:opacity-30 text-base shrink-0" aria-label="Weiter">›</button>` : ''}
+          </div>
+          <button type="button" id="dash-mob-reload" aria-label="Neu laden" title="Neu laden" class="w-9 h-9 flex items-center justify-center rounded-lg bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 text-zinc-300 shrink-0">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
+          </button>
+        </div>
+        <div role="tablist" aria-label="Dashboard-Bereiche" class="flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          ${mobileTabs.map(([id, label]) => `<button type="button" role="tab" aria-selected="${mobTab === id}" data-mob-tab="${id}" class="px-3 py-1.5 rounded-xl text-xs whitespace-nowrap shrink-0 border transition-colors ${mobTab === id ? 'stash-brand-grad font-semibold border-transparent' : 'bg-zinc-900 text-zinc-400 border-zinc-800 hover:text-zinc-200'}">${label}</button>`).join('')}
+        </div>
+      </div>` : `
+      <div class="sticky top-2 z-20 bg-zinc-950/90 backdrop-blur border border-zinc-800 rounded-xl p-2.5 shadow-lg space-y-2">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            ${canNav ? `<button data-nav="-1" class="px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-800 hover:bg-zinc-800" aria-label="Zurück">‹</button>` : ''}
+            <h2 class="text-base font-medium text-zinc-100 min-w-[8rem] text-center">${esc(range.label)}</h2>
+            ${canNav ? `<button data-nav="1" ${atEnd ? 'disabled' : ''} class="px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 disabled:opacity-30" aria-label="Weiter">›</button>` : ''}
+          </div>
+          <div class="flex bg-zinc-900/90 p-1 rounded-lg border border-zinc-800 text-xs overflow-x-auto max-w-full">
+            ${KINDS.map(([k, l]) => `<button data-kind="${k}" class="px-2.5 py-1 rounded whitespace-nowrap ${this.kind === k ? SEG_ON : SEG_OFF}">${l}</button>`).join('')}
+          </div>
+        </div>
+        <nav aria-label="Sektionen der Übersicht" class="flex items-center gap-1.5 pt-2 border-t border-zinc-800/80">
+          <span class="text-[11px] uppercase tracking-wider text-zinc-500 shrink-0 hidden sm:inline mr-1">Sektionen</span>
+          <div class="flex items-center gap-1.5 overflow-x-auto flex-1 min-w-0">
+            ${anchors.map(([k, label]) => `<button type="button" data-anchor-sec="${k}" class="px-2.5 py-1 rounded-lg text-xs whitespace-nowrap bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 hover:border-zinc-700 text-zinc-300 hover:text-white transition-colors shrink-0">${label}</button>`).join('')}
+          </div>
+          <button type="button" id="dash-scroll-top" title="Nach oben" aria-label="Nach oben" class="px-2 py-1 rounded-lg text-xs bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-400 hover:text-white transition-colors shrink-0">↑</button>
+        </nav>
+      </div>`;
+
+    const realAssetBarHtml = !isMobile ? (hasRealAssets ? `
+      <div class="flex flex-wrap items-center justify-between gap-2 bg-zinc-900/70 border border-zinc-800 rounded-xl px-3 py-2 text-xs">
+        <span class="text-zinc-400">Vermögensansicht:</span>
+        <div class="flex bg-zinc-950 p-0.5 rounded-lg border border-zinc-800">
+          <button data-nw-mode="liquid" class="px-2.5 py-1 rounded ${!this.includeRealAssets ? SEG_ON : SEG_OFF}">Nur liquide Mittel</button>
+          <button data-nw-mode="total" class="px-2.5 py-1 rounded ${this.includeRealAssets ? SEG_ON : SEG_OFF}">Gesamtvermögen (inkl. Sachwerte)</button>
+        </div>
+      </div>` : `
+      <div class="flex justify-end text-xs">
+        <button id="dash-add-asset" class="text-zinc-500 hover:text-emerald-400 transition-colors">+ Sachwert erfassen</button>
+      </div>`) : '';
+
+    let contentHtml = '';
+    if (isMobile) {
+      if (mobTab === 'overview') {
+        contentHtml = `${clearingBannerHtml}${kpiGridHtml}${chartCardHtml}${dbCardHtml}`;
+      } else if (mobTab === 'analysis') {
+        contentHtml = `${catCardHtml}${coCardHtml}${merchantCardHtml}${incomeCardHtml}`;
+      } else if (mobTab === 'wealth') {
+        contentHtml = `${hasRealAssets ? '' : `<div class="flex justify-end text-xs"><button id="dash-add-asset" class="text-zinc-500 hover:text-emerald-400 transition-colors">+ Sachwert erfassen</button></div>`}${accountsCardHtml}${eqCardHtml}${payslipCardHtml}`;
+      } else {
+        contentHtml = exportCardHtml;
+      }
+    } else {
+      contentHtml = `
+        ${realAssetBarHtml}
+        ${clearingBannerHtml}
+        ${kpiGridHtml}
+        <div class="grid xl:grid-cols-12 gap-4 items-start">
+          <div class="xl:col-span-5 min-w-0">${dbCardHtml}</div>
+          <div class="xl:col-span-7 min-w-0">${chartCardHtml}</div>
+        </div>
+        ${payslipCardHtml}
+        ${coCardHtml}
+        ${eqCardHtml}
+        <div class="grid lg:grid-cols-2 gap-4 items-start">
+          ${catCardHtml}
+          <div class="space-y-4 min-w-0">
+            ${merchantCardHtml}
+            ${incomeCardHtml}
+          </div>
+        </div>
+        ${accountsCardHtml}
+        ${exportCardHtml}`;
+    }
 
     this.el.innerHTML = `
-      <div class="space-y-4">
-        <div class="sticky top-2 z-20 bg-zinc-950/90 backdrop-blur border border-zinc-800 rounded-xl p-2.5 shadow-lg space-y-2">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="flex items-center gap-2">
-              ${canNav ? `<button data-nav="-1" class="px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-800 hover:bg-zinc-800" aria-label="Zurück">‹</button>` : ''}
-              <h2 class="text-base font-medium text-zinc-100 min-w-[8rem] text-center">${esc(range.label)}</h2>
-              ${canNav ? `<button data-nav="1" ${atEnd ? 'disabled' : ''} class="px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 disabled:opacity-30" aria-label="Weiter">›</button>` : ''}
-            </div>
-            <div class="flex bg-zinc-900/90 p-1 rounded-lg border border-zinc-800 text-xs overflow-x-auto max-w-full">
-              ${KINDS.map(([k, l]) => `<button data-kind="${k}" class="px-2.5 py-1 rounded whitespace-nowrap ${this.kind === k ? SEG_ON : SEG_OFF}">${l}</button>`).join('')}
-            </div>
-          </div>
-          <nav aria-label="Sektionen der Übersicht" class="flex items-center gap-1.5 pt-2 border-t border-zinc-800/80">
-            <span class="text-[11px] uppercase tracking-wider text-zinc-500 shrink-0 hidden sm:inline mr-1">Sektionen</span>
-            <div class="flex items-center gap-1.5 overflow-x-auto flex-1 min-w-0">
-              ${anchors.map(([k, label]) => `<button type="button" data-anchor-sec="${k}" class="px-2.5 py-1 rounded-lg text-xs whitespace-nowrap bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 hover:border-zinc-700 text-zinc-300 hover:text-white transition-colors shrink-0">${label}</button>`).join('')}
-            </div>
-            <button type="button" id="dash-scroll-top" title="Nach oben" aria-label="Nach oben" class="px-2 py-1 rounded-lg text-xs bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-400 hover:text-white transition-colors shrink-0">↑</button>
-          </nav>
-        </div>
-
-        ${hasRealAssets ? `
-        <div class="flex flex-wrap items-center justify-between gap-2 bg-zinc-900/70 border border-zinc-800 rounded-xl px-3 py-2 text-xs">
-          <span class="text-zinc-400">Vermögensansicht:</span>
-          <div class="flex bg-zinc-950 p-0.5 rounded-lg border border-zinc-800">
-            <button data-nw-mode="liquid" class="px-2.5 py-1 rounded ${!this.includeRealAssets ? SEG_ON : SEG_OFF}">Nur liquide Mittel</button>
-            <button data-nw-mode="total" class="px-2.5 py-1 rounded ${this.includeRealAssets ? SEG_ON : SEG_OFF}">Gesamtvermögen (inkl. Sachwerte)</button>
-          </div>
-        </div>` : `
-        <div class="flex justify-end text-xs">
-          <button id="dash-add-asset" class="text-zinc-500 hover:text-emerald-400 transition-colors">+ Sachwert erfassen</button>
-        </div>`}
-
-        ${clearing.count ? `
-        <button id="dash-clearing" class="w-full text-left bg-amber-500/10 border border-amber-500/30 text-amber-300 rounded-xl px-4 py-3 text-sm hover:bg-amber-500/15">
-          <b>${clearing.count} Beleg${clearing.count === 1 ? '' : 'e'}</b> warten auf Zuordnung (Konto 4990, ${eur(clearing.sum)}) – ohne Zuordnung sind Kategorien unvollständig. <span class="underline">Jetzt klären →</span>
-        </button>` : ''}
-
-        <div class="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
-          ${this.tile('Einnahmen', eur(cur.income), 'text-emerald-400', this.delta(cur.income, old?.income, true))}
-          ${this.tile('Ausgaben', eur(cur.expense), 'text-zinc-100', this.delta(cur.expense, old?.expense, false))}
-          ${this.tile('Saldo', (cur.net > 0 ? '+' : '') + eur(cur.net), cur.net >= 0 ? 'text-emerald-400' : 'text-amber-400', cur.savingsRate == null ? 'keine Einnahmen' : `Sparquote ${pct(cur.savingsRate)}`)}
-          ${this.netWorthTile(nwLabel, eur(nwDisplay), nwDisplay >= 0 ? 'text-zinc-100' : 'text-amber-400', nwSub)}
-        </div>
-
-        ${this.collapsibleCard('sec:db', '<h3 class="font-medium text-zinc-100">Deckungsbeitragsrechnung</h3>', this.dbCascade(cur, old))}
-
-        ${this.collapsibleCard(
-          'sec:chart',
-          '<h3 class="font-medium text-zinc-100">Einnahmen &amp; Ausgaben je Monat</h3>',
-          this.chart(series, range),
-          {
-            rightHtml: `<div class="flex gap-3 text-xs text-zinc-400">
-              <span class="flex items-center gap-1.5"><i class="inline-block w-2.5 h-2.5 rounded-sm stash-brand-grad"></i>Einnahmen</span>
-              <span class="flex items-center gap-1.5"><i class="inline-block w-2.5 h-2.5 rounded-sm" style="background-color:var(--text-muted)"></i>Ausgaben</span>
-            </div>`
-          }
-        )}
-
-        ${hideSal ? '' : this.payslipCard(range)}
-
-        ${coCardHtml}
-
-        ${eqCardHtml}
-
-        <div class="grid lg:grid-cols-2 gap-4 items-start">
-          ${this.collapsibleCard('sec:cat', '<h3 class="font-medium text-zinc-100">Gesamtreport nach Kostenarten</h3>', this.categoryList(cur, old, costElements))}
-          <div class="space-y-4">
-            ${this.collapsibleCard('sec:merchants', '<h3 class="font-medium text-zinc-100">Top-Händler</h3>', this.merchantList(cur))}
-            ${this.collapsibleCard('sec:income', '<h3 class="font-medium text-zinc-100">Einnahmequellen</h3>', this.simpleList(cur.incomeByCategory, 'Keine Einnahmen im Zeitraum.'))}
-          </div>
-        </div>
-
-        ${this.collapsibleCard('sec:accounts', '<h3 class="font-medium text-zinc-100">Kontostände (alle Belege bis heute)</h3>', this.accountList(map, bal))}
-
-        ${this.collapsibleCard(
-          'sec:export',
-          '<h3 class="font-medium text-zinc-100">Reporting</h3>',
-          `<div class="flex flex-wrap items-center justify-between gap-3">
-            <p class="text-xs text-zinc-400">Export für den gewählten Zeitraum (${esc(range.label)}) – CSV mit Semikolon, öffnet direkt in Excel. Stornierte Belege sind nie enthalten.</p>
-            <div class="flex flex-wrap gap-2">
-              <button id="dash-csv-matrix" class="px-3 py-2 text-sm rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700">Monatsbericht (Konto × Monat)</button>
-              <button id="dash-csv-docs" class="px-3 py-2 text-sm rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700">Belegliste</button>
-            </div>
-          </div>
-          <p class="text-xs text-zinc-500 mt-3">${docs.length} aktive Belege geladen${this.loadedAt ? ` · Stand ${this.loadedAt.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} Uhr` : ''} · <button id="dash-reload" class="underline hover:text-zinc-300">Neu laden</button></p>`
-        )}
+      <div class="w-full max-w-none space-y-4">
+        ${stickyHeaderHtml}
+        ${contentHtml}
       </div>
       <div id="dash-chart-tip" class="fixed z-50 hidden px-2.5 py-1.5 rounded-lg bg-zinc-950/95 border border-zinc-700 shadow-xl text-xs text-zinc-100 whitespace-nowrap"></div>`;
 
     this.el.querySelectorAll('[data-kind]').forEach(b => b.onclick = () => this.setPeriod(b.dataset.kind));
-    this.el.querySelectorAll('[data-nw-mode]').forEach(b => b.onclick = () => {
+    this.el.querySelectorAll('[data-mob-tab]').forEach(b => b.onclick = () => {
+      this.mobileTab = b.dataset.mobTab;
+      try { localStorage.setItem('stash_dash_mobile_tab_v1', this.mobileTab); } catch {}
+      this.render();
+    });
+    this.el.querySelector('#dash-mob-period-btn')?.addEventListener('click', () => this.openPeriodSheet());
+    this.el.querySelector('#dash-mob-reload')?.addEventListener('click', () => this.reload().catch(e => this.toast('Laden fehlgeschlagen: ' + (e.message || e))));
+    this.el.querySelectorAll('[data-nw-mode]').forEach(b => b.onclick = e => {
+      e.preventDefault();
+      e.stopPropagation();
       this.includeRealAssets = b.dataset.nwMode === 'total';
       try { localStorage.setItem('stash_dash_include_real_assets_v1', this.includeRealAssets ? '1' : '0'); } catch {}
       this.render();
@@ -309,6 +411,11 @@ export class DashboardController {
       const cnt = b.dataset.drillCnt != null && b.dataset.drillCnt !== '' ? Number(b.dataset.drillCnt) : undefined;
       const creditNature = b.dataset.drillNature === 'credit' ? true : (b.dataset.drillNature === 'debit' ? false : undefined);
       this.drillAcc(b.dataset.drillAcc, null, { expectedAmount: amt, expectedCount: cnt, creditNature });
+    });
+    this.el.querySelectorAll('[data-cat-sheet]').forEach(b => b.onclick = e => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.openCategorySheet(b.dataset.catSheet);
     });
     this.el.querySelectorAll('[data-db-toggle]').forEach(el => el.onclick = () => {
       const k = el.dataset.dbToggle;
@@ -329,17 +436,24 @@ export class DashboardController {
       const id = row.dataset.eqDrill;
       if (id) this.drillEquipmentTco(id, map);
     });
+    this.el.querySelector('#dash-merchants-toggle')?.addEventListener('click', () => {
+      this.merchantsExpanded = !this.merchantsExpanded;
+      this.render();
+    });
     this.el.querySelector('#dash-clearing')?.addEventListener('click', () => this.onNavigate('tx', 'unassigned'));
-    this.el.querySelector('#dash-nw-tile')?.addEventListener('click', () => this.toggleNetWorthModal());
+    this.el.querySelector('#dash-nw-tile')?.addEventListener('click', e => {
+      if (e.target.closest('[data-nw-mode]')) return;
+      this.toggleNetWorthModal();
+    });
     this.el.querySelector('#dash-goto-import-payslip')?.addEventListener('click', () => this.onNavigate('import'));
     this.el.querySelector('#dash-uncoded')?.addEventListener('click', () => this.drillUncoded(range));
-    this.el.querySelector('#dash-reload').onclick = () => this.reload().catch(e => this.toast('Laden fehlgeschlagen: ' + (e.message || e)));
-    this.el.querySelector('#dash-csv-matrix').onclick = () => {
+    this.el.querySelector('#dash-reload')?.addEventListener('click', () => this.reload().catch(e => this.toast('Laden fehlgeschlagen: ' + (e.message || e))));
+    this.el.querySelector('#dash-csv-matrix')?.addEventListener('click', () => {
       const expDocs = hideSal && window.FinPrivacy?.isSalaryDoc ? docs.filter(d => !window.FinPrivacy.isSalaryDoc(d)) : docs;
       const mx = R.monthMatrix(expDocs, map, range);
       if (!mx.rows.length) return this.toast('Keine Buchungen im Zeitraum.');
       this.download(`stash-monatsbericht-${range.from}_${range.to}.csv`, R.monthMatrixCsv(mx));
-    };
+    });
     this.el.querySelectorAll('details[data-sec-key]').forEach(d => {
       d.addEventListener('toggle', () => this.toggleSection(d.dataset.secKey, d.open));
     });
@@ -356,12 +470,143 @@ export class DashboardController {
     this.el.querySelector('#dash-scroll-top')?.addEventListener('click', () => {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     });
+    // Mobile chart: tap bar selects month & updates summary strip, scroll to current month
+    const mobScroll = this.el.querySelector('#dash-chart-scroll');
+    if (mobScroll) {
+      requestAnimationFrame(() => { mobScroll.scrollLeft = mobScroll.scrollWidth; });
+      mobScroll.querySelectorAll('[data-chart-month]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          this.selectedChartMonth = btn.dataset.chartMonth;
+          this.updateChartSummaryStrip();
+          mobScroll.querySelectorAll('[data-chart-month]').forEach(el => {
+            const on = el.dataset.chartMonth === this.selectedChartMonth;
+            el.classList.toggle('bg-zinc-800/80', on);
+            el.classList.toggle('ring-1', on);
+            el.classList.toggle('ring-emerald-500/40', on);
+          });
+        });
+      });
+    }
+    this.el.querySelector('#dash-chart-strip-go')?.addEventListener('click', () => {
+      if (this.selectedChartMonth) this.openJournalWithFilters(monthBounds(this.selectedChartMonth));
+    });
     this.bindCoFilters();
     this.bindChartTooltips();
-    this.el.querySelector('#dash-csv-docs').onclick = () => {
+    this.el.querySelector('#dash-csv-docs')?.addEventListener('click', () => {
       const expDocs = hideSal && window.FinPrivacy?.isSalaryDoc ? docs.filter(d => !window.FinPrivacy.isSalaryDoc(d)) : docs;
       this.download(`stash-belege-${range.from}_${range.to}.csv`, R.documentsCsv(expDocs, map, range));
-    };
+    });
+  }
+
+  openPeriodSheet() {
+    const overlay = document.createElement('div');
+    overlay.className = 'fixed inset-0 z-[60] bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4';
+    overlay.setAttribute('role', 'dialog');
+    overlay.setAttribute('aria-modal', 'true');
+    overlay.setAttribute('aria-label', 'Zeitraum wählen');
+    const close = () => { overlay.remove(); document.removeEventListener('keydown', onKey); };
+    const onKey = e => { if (e.key === 'Escape') close(); };
+    document.addEventListener('keydown', onKey);
+    overlay.addEventListener('click', e => { if (e.target === overlay) close(); });
+    overlay.innerHTML = `
+      <div class="bg-zinc-900 border border-zinc-800 rounded-t-2xl sm:rounded-2xl w-full sm:max-w-sm overflow-hidden text-zinc-100 shadow-2xl max-h-[85vh] overflow-y-auto">
+        <div class="flex items-center justify-between gap-2 px-4 py-3 border-b border-zinc-800">
+          <h3 class="text-sm font-semibold text-white">Zeitraum wählen</h3>
+          <button type="button" data-ps-close class="text-zinc-400 hover:text-white text-lg leading-none px-1" aria-label="Schließen">✕</button>
+        </div>
+        <div class="p-3 grid grid-cols-1 gap-1.5">
+          ${KINDS.map(([k, l]) => `<button type="button" data-ps-kind="${k}" class="w-full text-left px-3.5 py-2.5 rounded-xl text-sm border transition ${this.kind === k ? 'stash-brand-grad font-semibold border-transparent' : 'bg-zinc-950 border-zinc-800 text-zinc-200 hover:bg-zinc-800'}">${esc(l)}</button>`).join('')}
+        </div>
+      </div>`;
+    overlay.querySelector('[data-ps-close]')?.addEventListener('click', close);
+    overlay.querySelectorAll('[data-ps-kind]').forEach(b => b.addEventListener('click', () => {
+      close();
+      this.setPeriod(b.dataset.psKind);
+    }));
+    document.body.appendChild(overlay);
+  }
+
+  openCategorySheet(accountId) {
+    const c = (this._curCur?.byCategory || []).find(x => String(x.id) === String(accountId));
+    const ce = this._ceMap?.get(String(accountId));
+    if (!c) return;
+    const ceRef = Math.max(1, ce?.total || c.amount);
+    const overlay = document.createElement('div');
+    overlay.className = 'fixed inset-0 z-[60] bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4';
+    overlay.setAttribute('role', 'dialog');
+    overlay.setAttribute('aria-modal', 'true');
+    overlay.setAttribute('aria-label', `${c.name} Aufschlüsselung`);
+    const close = () => { overlay.remove(); document.removeEventListener('keydown', onKey); };
+    const onKey = e => { if (e.key === 'Escape') close(); };
+    document.addEventListener('keydown', onKey);
+    overlay.addEventListener('click', e => { if (e.target === overlay) close(); });
+
+    const objRows = (ce?.objects || []).map(o => {
+      const w = Math.min(100, Math.max(2, (Math.abs(o.ist) / ceRef) * 100));
+      const tag = o.type === 'INTERNAL_ORDER' ? 'IA' : 'KSt';
+      const tagCls = o.type === 'INTERNAL_ORDER' ? 'bg-sky-500/15 text-sky-300 border-sky-500/30' : 'bg-zinc-800 text-zinc-300 border-zinc-700';
+      return `<button type="button" data-cs-drill-co="${esc(o.id)}" class="w-full text-left py-2.5 space-y-1 active:bg-zinc-800/50 rounded-lg px-2 -mx-2">
+        <div class="flex items-center justify-between gap-2 text-sm">
+          <span class="truncate text-zinc-100 flex items-center gap-1.5 min-w-0">
+            <span class="text-[10px] px-1.5 py-0 rounded border ${tagCls} shrink-0">${tag}</span>
+            <span class="font-mono text-xs text-zinc-500 shrink-0">${esc(o.code)}</span>
+            <span class="truncate">${esc(o.name)}</span>
+          </span>
+          <span class="font-mono text-xs shrink-0 text-zinc-200 tabular-nums">${eur(o.ist)} <span class="text-zinc-500">${pct(o.ist / ceRef)}</span></span>
+        </div>
+        <div class="h-1.5 bg-zinc-950 rounded-full overflow-hidden"><div class="h-full bg-sky-500/80 rounded-full" style="width:${w.toFixed(1)}%"></div></div>
+      </button>`;
+    }).join('');
+
+    overlay.innerHTML = `
+      <div class="bg-zinc-900 border border-zinc-800 rounded-t-2xl sm:rounded-2xl w-full sm:max-w-lg overflow-hidden text-zinc-100 shadow-2xl max-h-[85vh] overflow-y-auto">
+        <div class="flex items-start justify-between gap-3 p-4 border-b border-zinc-800">
+          <div class="min-w-0">
+            <h3 class="text-base font-semibold text-white truncate">${esc(c.name)}</h3>
+            <p class="text-xs text-zinc-400 font-mono tabular-nums">${esc(c.id)} · ${eur(c.amount)} · ${c.count} Belege</p>
+          </div>
+          <button type="button" data-cs-close class="text-zinc-400 hover:text-white text-xl leading-none px-1" aria-label="Schließen">✕</button>
+        </div>
+        <div class="p-4 space-y-3">
+          ${objRows ? `<div class="divide-y divide-zinc-800/70">${objRows}</div>` : '<p class="text-xs text-zinc-400">Keine Kontierungsobjekte zugeordnet.</p>'}
+          ${ce?.uncoded >= 0.005 ? `<div class="flex items-center justify-between gap-2 text-xs text-zinc-400 pt-2 border-t border-zinc-800">
+            <span>Ohne Kontierung</span>
+            <span class="font-mono tabular-nums">${eur(ce.uncoded)} (${pct(ce.uncoded / ceRef)})</span>
+          </div>` : ''}
+          <button type="button" data-cs-all class="w-full py-2.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-sm font-medium text-zinc-100">Alle Belege dieser Kostenart öffnen</button>
+        </div>
+      </div>`;
+    overlay.querySelector('[data-cs-close]')?.addEventListener('click', close);
+    overlay.querySelector('[data-cs-all]')?.addEventListener('click', () => {
+      close();
+      this.drillAcc(c.id, null, { expectedAmount: c.amount, expectedCount: c.count, creditNature: false });
+    });
+    overlay.querySelectorAll('[data-cs-drill-co]').forEach(b => b.addEventListener('click', () => {
+      const coId = b.dataset.csDrillCo;
+      close();
+      this.drillAcc(c.id, coId);
+    }));
+    document.body.appendChild(overlay);
+  }
+
+  updateChartSummaryStrip() {
+    const strip = this.el?.querySelector('#dash-chart-strip');
+    if (!strip || !this._chartSeries?.length) return;
+    const s = this._chartSeries.find(x => x.month === this.selectedChartMonth) || this._chartSeries[this._chartSeries.length - 1];
+    if (!s) return;
+    const netSign = s.net > 0 ? '+' : (s.net < 0 ? '−' : '');
+    strip.innerHTML = `<div class="min-w-0 flex-1 text-xs leading-snug text-zinc-200 tabular-nums">
+      <span class="font-semibold text-white">${esc(R.monthLabel(s.month))}:</span>
+      <span class="text-emerald-400 font-mono">+${esc(eur0(s.income))}</span>
+      <span class="text-zinc-600 mx-1">|</span>
+      <span class="text-zinc-300 font-mono">−${esc(eur0(s.expense))}</span>
+      <span class="text-zinc-600 mx-1">|</span>
+      <span class="font-mono ${s.net >= 0 ? 'text-emerald-400' : 'text-amber-400'}">Saldo: ${netSign}${esc(eur0(Math.abs(s.net)))}</span>
+    </div>
+    <button type="button" id="dash-chart-strip-go" class="shrink-0 text-xs font-semibold text-emerald-400 hover:text-emerald-300 whitespace-nowrap">Journal →</button>`;
+    strip.querySelector('#dash-chart-strip-go')?.addEventListener('click', () => {
+      this.openJournalWithFilters(monthBounds(s.month));
+    });
   }
 
   openJournalWithFilters(journalFilters) {
@@ -526,15 +771,21 @@ export class DashboardController {
       <div class="text-[11px] text-zinc-500 truncate">${sub || '&nbsp;'}</div></div>`;
   }
 
-  netWorthTile(label, value, cls, sub) {
+  netWorthTile(label, value, cls, sub, { showMicroToggle = false } = {}) {
     const isOpen = !!this._nwClose;
+    const microHtml = showMicroToggle
+      ? `<div class="inline-flex bg-zinc-900 p-0.5 rounded-md border border-zinc-800 text-[10px] normal-case tracking-normal shrink-0" role="group" aria-label="Vermögensmodus">
+          <span role="button" tabindex="0" data-nw-mode="liquid" class="px-1.5 py-0.5 rounded ${!this.includeRealAssets ? SEG_ON : SEG_OFF}">Liquid</span>
+          <span role="button" tabindex="0" data-nw-mode="total" class="px-1.5 py-0.5 rounded ${this.includeRealAssets ? SEG_ON : SEG_OFF}">Gesamt</span>
+        </div>`
+      : `<span class="text-emerald-400/80 group-hover:text-emerald-300 normal-case tracking-normal shrink-0 flex items-center gap-0.5">Details <span aria-hidden="true">›</span></span>`;
     return `<button type="button" id="dash-nw-tile" aria-expanded="${isOpen}" aria-haspopup="dialog" title="Aufschlüsselung & Überleitungsrechnung anzeigen"
       class="${TILE} text-left w-full hover:border-emerald-500/50 hover:bg-zinc-900/70 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/60 transition cursor-pointer group">
-      <div class="flex items-center justify-between gap-2 text-[11px] uppercase tracking-wider text-zinc-500">
+      <div class="flex items-center justify-between gap-1.5 text-[11px] uppercase tracking-wider text-zinc-500">
         <span class="truncate">${esc(label)}</span>
-        <span class="text-emerald-400/80 group-hover:text-emerald-300 normal-case tracking-normal shrink-0 flex items-center gap-0.5">Details <span aria-hidden="true">›</span></span>
+        ${microHtml}
       </div>
-      <div class="text-lg font-mono font-semibold ${cls} mt-0.5 truncate">${value}</div>
+      <div class="text-lg font-mono font-semibold ${cls} mt-0.5 truncate tabular-nums">${value}</div>
       <div class="text-[11px] text-zinc-500 truncate">${sub || '&nbsp;'}</div>
     </button>`;
   }
@@ -562,7 +813,7 @@ export class DashboardController {
     const { docs, map, hasRealAssets } = this._nwCtx;
     const dateDe = d => d ? String(d).split('-').reverse().join('.') : '';
     const overlay = document.createElement('div');
-    overlay.className = 'fixed inset-0 z-[60] bg-black/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4';
+    overlay.className = 'fixed inset-0 z-[60] bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4';
     overlay.setAttribute('role', 'dialog');
     overlay.setAttribute('aria-modal', 'true');
     overlay.setAttribute('aria-label', 'Aufschlüsselung Vermögen');
@@ -663,7 +914,7 @@ export class DashboardController {
       const liabLabel = rec.liabilities <= 0 ? `− ${eur(liabAbs)}` : `+ ${eur(rec.liabilities)}`;
 
       overlay.innerHTML = `
-        <div class="bg-zinc-900 border border-zinc-800 rounded-xl w-full max-w-3xl overflow-hidden text-zinc-100 shadow-2xl flex flex-col" style="max-height:92vh;max-height:92dvh">
+        <div class="bg-zinc-900 border border-zinc-800 rounded-t-2xl sm:rounded-2xl w-full sm:max-w-2xl lg:max-w-3xl overflow-hidden text-zinc-100 shadow-2xl flex flex-col max-h-[85vh] sm:max-h-[90vh]">
           <div class="flex justify-between items-start gap-3 p-4 border-b border-zinc-800 shrink-0">
             <div class="min-w-0">
               <div class="flex flex-wrap items-center gap-2">
@@ -798,8 +1049,47 @@ export class DashboardController {
     return `<span class="${good ? 'text-emerald-400' : 'text-amber-400'}">${d > 0 ? '▲' : '▼'} ${eur0(Math.abs(d))}</span> zur Vorperiode`;
   }
 
-  chart(series, range) {
+  chart(series, range, isMobile = false) {
+    const total = series.reduce((a, s) => a + s.expense + s.income, 0);
+    if (total === 0) return '<p class="text-sm text-zinc-500 py-6 text-center">Noch keine Buchungen im Zeitraum.</p>';
     const max = Math.max(1, ...series.map(s => Math.max(s.income, s.expense)));
+
+    if (isMobile) {
+      const mobileSeries = series.slice(-12);
+      const selected = mobileSeries.find(s => s.month === this.selectedChartMonth) || mobileSeries[mobileSeries.length - 1];
+      const netSign = selected.net > 0 ? '+' : (selected.net < 0 ? '−' : '');
+      const barsHtml = mobileSeries.map((s, i) => {
+        const isSelected = s.month === selected.month;
+        const incH = Math.max(s.income > 0 ? 3 : 0, Math.round((Math.max(0, s.income) / max) * 100));
+        const expH = Math.max(s.expense > 0 ? 3 : 0, Math.round((Math.max(0, s.expense) / max) * 100));
+        const inR = s.month >= range.fromMonth && s.month <= range.toMonth;
+        return `<button type="button" data-chart-month="${esc(s.month)}" class="snap-end shrink-0 min-w-[48px] flex-1 flex flex-col items-center gap-1 px-1 py-1.5 rounded-lg transition-colors ${isSelected ? 'bg-zinc-800/80 ring-1 ring-emerald-500/40' : 'hover:bg-zinc-900/60'} ${inR ? '' : 'opacity-45'}">
+          <div class="h-32 w-full flex items-end justify-center gap-1">
+            <div class="w-3 rounded-t stash-brand-grad" style="height:${incH}%"></div>
+            <div class="w-3 rounded-t" style="height:${expH}%;background-color:var(--text-muted)"></div>
+          </div>
+          <span class="text-[10px] leading-none text-zinc-400 whitespace-nowrap">${esc(R.monthShort(s.month))}${s.month.endsWith('-01') || i === 0 ? ' ' + s.month.slice(2, 4) : ''}</span>
+        </button>`;
+      }).join('');
+
+      return `<div class="space-y-2.5">
+        <div id="dash-chart-scroll" class="flex items-stretch gap-1 overflow-x-auto snap-x snap-mandatory pb-1 [scrollbar-width:thin]">
+          ${barsHtml}
+        </div>
+        <div id="dash-chart-strip" class="flex items-center justify-between gap-2 bg-zinc-950/80 border border-zinc-800 rounded-xl px-3 py-2">
+          <div class="min-w-0 flex-1 text-xs leading-snug text-zinc-200 tabular-nums">
+            <span class="font-semibold text-white">${esc(R.monthLabel(selected.month))}:</span>
+            <span class="text-emerald-400 font-mono">+${esc(eur0(selected.income))}</span>
+            <span class="text-zinc-600 mx-1">|</span>
+            <span class="text-zinc-300 font-mono">−${esc(eur0(selected.expense))}</span>
+            <span class="text-zinc-600 mx-1">|</span>
+            <span class="font-mono ${selected.net >= 0 ? 'text-emerald-400' : 'text-amber-400'}">Saldo: ${netSign}${esc(eur0(Math.abs(selected.net)))}</span>
+          </div>
+          <button type="button" id="dash-chart-strip-go" class="shrink-0 text-xs font-semibold text-emerald-400 hover:text-emerald-300 whitespace-nowrap">Journal →</button>
+        </div>
+      </div>`;
+    }
+
     const W = 640, H = 190, pl = 8, pr = 8, pt = 8, pb = 24;
     const bw = (W - pl - pr) / series.length;
     const y = v => pt + (H - pt - pb) * (1 - Math.max(0, v) / max);
@@ -818,14 +1108,11 @@ export class DashboardController {
     const gridV = [0.5, 1].map(f => `<line x1="${pl}" x2="${W - pr}" y1="${y(max * f).toFixed(1)}" y2="${y(max * f).toFixed(1)}" stroke="var(--border)" stroke-dasharray="3 3"/>
       <text x="${W - pr}" y="${(y(max * f) - 3).toFixed(1)}" text-anchor="end" font-size="9" fill="var(--text-dim)">${eur0(max * f)}</text>`).join('');
     const defs = `<defs><linearGradient id="stash-chart-inc" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#34D399"/><stop offset="50%" stop-color="#2DD4BF"/><stop offset="100%" stop-color="#22D3EE"/></linearGradient></defs>`;
-    const total = series.reduce((a, s) => a + s.expense + s.income, 0);
-    return total === 0
-      ? '<p class="text-sm text-zinc-500 py-6 text-center">Noch keine Buchungen im Zeitraum.</p>'
-      : `<svg viewBox="0 0 ${W} ${H}" class="w-full h-auto" role="img" aria-label="Balkendiagramm Einnahmen und Ausgaben je Monat">${defs}${gridV}<line x1="${pl}" x2="${W - pr}" y1="${H - pb}" y2="${H - pb}" stroke="var(--border-strong)"/>${bars}</svg>`;
+    return `<svg viewBox="0 0 ${W} ${H}" class="w-full h-auto" role="img" aria-label="Balkendiagramm Einnahmen und Ausgaben je Monat">${defs}${gridV}<line x1="${pl}" x2="${W - pr}" y1="${H - pb}" y2="${H - pb}" stroke="var(--border-strong)"/>${bars}</svg>`;
   }
 
   /** Kaskade Einnahmen → DB I → DB II → Rest; Beträge mit Anteil an den Einnahmen, Vorperiode und aufklappbaren Kostenarten. */
-  dbCascade(cur, old) {
+  dbCascade(cur, old, isMobile = false) {
     const N = R.DB_NAMES;
     const hideSal = !!window.FinPrivacy?.isSalaryHidden();
     const mask = window.FinPrivacy?.MASK || '•••• €';
@@ -845,11 +1132,11 @@ export class DashboardController {
       return `${countLbl} · ${top}${more}`;
     };
 
-    const row = (label, v, o, { sub = false, bold = false, tone = '', masked = false } = {}) => `<tr class="border-t border-zinc-800/80 ${bold ? 'font-semibold' : ''}">
+    const row = (label, v, o, { sub = false, bold = false, tone = '', masked = false } = {}) => `<tr class="border-t ${bold ? 'border-zinc-700 font-semibold' : 'border-zinc-800/80'}">
       <td class="py-1.5 pr-2 ${sub ? 'text-zinc-400 pl-3' : 'text-zinc-100'}">${label}</td>
-      <td class="py-1.5 px-2 text-right font-mono ${tone}">${masked ? mask : eur(v)}</td>
-      <td class="py-1.5 px-2 text-right text-xs text-zinc-500 w-14">${share(v)}</td>
-      <td class="py-1.5 pl-2 text-right text-xs text-zinc-500 font-mono hidden sm:table-cell">${prevOf(o, masked)}</td></tr>`;
+      <td class="py-1.5 px-2 text-right font-mono tabular-nums whitespace-nowrap ${tone}">${masked ? mask : eur(v)}</td>
+      <td class="py-1.5 px-2 text-right text-xs text-zinc-500 tabular-nums whitespace-nowrap w-14">${share(v)}</td>
+      ${isMobile ? '' : `<td class="py-1.5 pl-2 text-right text-xs text-zinc-500 font-mono tabular-nums hidden sm:table-cell">${prevOf(o, masked)}</td>`}</tr>`;
 
     const blockRows = (key, label, v, o, items, oldMap, { sub = true, bold = false, toneCls = '', masked = false } = {}) => {
       if (!items.length) return row(label, v, o, { sub, bold, tone: toneCls, masked });
@@ -865,9 +1152,9 @@ export class DashboardController {
             </span>
           </button>
         </td>
-        <td class="py-1.5 px-2 text-right font-mono align-top ${toneCls}">${masked ? mask : eur(v)}</td>
-        <td class="py-1.5 px-2 text-right text-xs text-zinc-500 w-14 align-top">${share(v)}</td>
-        <td class="py-1.5 pl-2 text-right text-xs text-zinc-500 font-mono hidden sm:table-cell align-top">${prevOf(o, masked)}</td>
+        <td class="py-1.5 px-2 text-right font-mono tabular-nums whitespace-nowrap align-top ${toneCls}">${masked ? mask : eur(v)}</td>
+        <td class="py-1.5 px-2 text-right text-xs text-zinc-500 tabular-nums whitespace-nowrap w-14 align-top">${share(v)}</td>
+        ${isMobile ? '' : `<td class="py-1.5 pl-2 text-right text-xs text-zinc-500 font-mono tabular-nums hidden sm:table-cell align-top">${prevOf(o, masked)}</td>`}
       </tr>`;
       if (!open) return head;
       const details = items.map(c => {
@@ -882,9 +1169,9 @@ export class DashboardController {
               <button type="button" data-drill-acc="${esc(c.id)}" data-drill-amt="${c.amount}" data-drill-cnt="${c.count}" data-drill-nature="${key === 'inc' ? 'credit' : 'debit'}" class="px-1.5 py-0 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[10px] text-zinc-400 hover:text-zinc-100">Belege</button>
             </span>
           </td>
-          <td class="py-1 px-2 text-right font-mono text-zinc-300">${itemMasked ? mask : eur(c.amount)}</td>
-          <td class="py-1 px-2 text-right text-zinc-500">${share(c.amount)}</td>
-          <td class="py-1 pl-2 text-right text-zinc-500 font-mono hidden sm:table-cell">${prevOf(oldMap.get(c.id), itemMasked)}</td>
+          <td class="py-1 px-2 text-right font-mono tabular-nums whitespace-nowrap text-zinc-300">${itemMasked ? mask : eur(c.amount)}</td>
+          <td class="py-1 px-2 text-right text-zinc-500 tabular-nums whitespace-nowrap">${share(c.amount)}</td>
+          ${isMobile ? '' : `<td class="py-1 pl-2 text-right text-zinc-500 font-mono tabular-nums hidden sm:table-cell">${prevOf(oldMap.get(c.id), itemMasked)}</td>`}
         </tr>`;
       }).join('');
       return head + details;
@@ -892,7 +1179,7 @@ export class DashboardController {
 
     const c = cur.cascade, oc = old?.cascade, od = old?.db;
     return `<div class="overflow-auto"><table class="w-full text-sm">
-      <thead><tr class="text-left text-xs text-zinc-500"><th class="pb-1 font-normal"></th><th class="pb-1 px-2 font-normal text-right">Betrag</th><th class="pb-1 px-2 font-normal text-right">% Einn.</th><th class="pb-1 pl-2 font-normal text-right hidden sm:table-cell">Vorperiode</th></tr></thead>
+      <thead><tr class="text-left text-xs text-zinc-500"><th class="pb-1 font-normal"></th><th class="pb-1 px-2 font-normal text-right">Betrag</th><th class="pb-1 px-2 font-normal text-right">% Einn.</th>${isMobile ? '' : '<th class="pb-1 pl-2 font-normal text-right hidden sm:table-cell">Vorperiode</th>'}</tr></thead>
       <tbody>
       ${blockRows('inc', 'Einnahmen', cur.income, old?.income, cur.incomeByCategory || [], oldIncById, { sub: false, bold: true, toneCls: 'text-emerald-400' })}
       ${blockRows('1', '– ' + N[1], cur.db[1], od?.[1], expByLevel(1), oldExpById)}
@@ -907,7 +1194,7 @@ export class DashboardController {
   }
 
   /** Soll/Ist je Kostenstelle (Monatsbudget × Monate) und Innenauftrag (Gesamt-Ist vs. Gesamtbudget). */
-  costObjectCard(docs, map, range) {
+  costObjectCard(docs, map, range, isMobile = false) {
     if (!this.hasCo || !this.costObjects.length) { this._coCtx = null; return ''; }
     this.coRange = range;
     const rep = R.costObjectReport(docs, map, this.costObjects, range);
@@ -955,6 +1242,9 @@ export class DashboardController {
       </div>
       <div class="flex flex-wrap items-center gap-2 mb-4 p-2.5 rounded-xl bg-zinc-950/60 border border-zinc-800/80">
         <input id="co-filter-q" type="search" value="${esc(f.q)}" placeholder="Suchen (Code, Name)…" class="flex-1 min-w-[10rem] bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-200 placeholder-zinc-500">
+        ${isMobile ? `<button type="button" id="co-filter-toggle" aria-expanded="${!!this.coFiltersExpanded}" class="px-2.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs text-zinc-200 shrink-0">Filter ${this.coFiltersExpanded ? '▴' : '▾'}</button>` : ''}
+        <div id="co-filter-extra" class="${isMobile && !this.coFiltersExpanded ? 'hidden' : 'contents'}">
+        <div class="${isMobile ? 'w-full flex flex-wrap items-center gap-2 pt-1' : 'contents'}">
         <select id="co-filter-type" aria-label="Typ filtern" class="${selCls}">
           <option value="all" ${f.type === 'all' ? 'selected' : ''}>Alle Typen</option>
           <option value="COST_CENTER" ${f.type === 'COST_CENTER' ? 'selected' : ''}>Kostenstellen</option>
@@ -982,6 +1272,8 @@ export class DashboardController {
         <div class="flex bg-zinc-950 p-0.5 rounded-lg border border-zinc-800 text-xs shrink-0" role="group" aria-label="Ansicht">
           <button type="button" data-co-view="detail" class="px-2.5 py-1 rounded ${!this.coCompact ? SEG_ON : SEG_OFF}">Detail</button>
           <button type="button" data-co-view="compact" class="px-2.5 py-1 rounded ${this.coCompact ? SEG_ON : SEG_OFF}">Kompakt</button>
+        </div>
+        </div>
         </div>
         <div id="co-filter-meta" class="flex items-center gap-2 text-xs text-zinc-400 ml-auto">${this.renderCoMeta()}</div>
       </div>
@@ -1325,12 +1617,21 @@ export class DashboardController {
     };
 
     qEl?.addEventListener('input', () => { this.coFilter.q = qEl.value; refresh(); });
+    this.el.querySelector('#co-filter-toggle')?.addEventListener('click', (e) => {
+      this.coFiltersExpanded = !this.coFiltersExpanded;
+      const extra = this.el.querySelector('#co-filter-extra');
+      if (extra) extra.className = this.coFiltersExpanded ? 'contents' : 'hidden';
+      const btn = e.currentTarget;
+      btn.setAttribute('aria-expanded', String(this.coFiltersExpanded));
+      btn.textContent = `Filter ${this.coFiltersExpanded ? '▴' : '▾'}`;
+    });
     typeEl?.addEventListener('change', () => { this.coFilter.type = typeEl.value; refresh(); });
     statusEl?.addEventListener('change', () => { this.coFilter.status = statusEl.value; refresh(); });
     budgetEl?.addEventListener('change', () => { this.coFilter.budget = budgetEl.value; refresh(); });
     sortEl?.addEventListener('change', () => { this.coFilter.sort = sortEl.value; refresh(); });
     viewBtns.forEach(btn => btn.addEventListener('click', () => {
       this.coCompact = btn.dataset.coView === 'compact';
+      this._coCompactManual = true;
       try { localStorage.setItem('stash_dash_co_compact_v1', this.coCompact ? '1' : '0'); } catch {}
       viewBtns.forEach(b => {
         const on = (b.dataset.coView === 'compact') === this.coCompact;
@@ -1341,7 +1642,7 @@ export class DashboardController {
     this.el.querySelectorAll('[data-co-reset]').forEach(b => b.onclick = reset);
   }
 
-  categoryList(cur, old, costElements = null) {
+  categoryList(cur, old, costElements = null, isMobile = false) {
     const rows = cur.byCategory.filter(c => c.amount > 0);
     if (!rows.length) return '<p class="text-sm text-zinc-500">Keine Ausgaben im Zeitraum.</p>';
     const oldMap = new Map((old?.byCategory || []).map(c => [c.id, c.amount]));
@@ -1353,7 +1654,7 @@ export class DashboardController {
       const ce = ceMap.get(c.id);
       const hasBreakdown = ce && (ce.objects.length > 0 || (ce.uncoded > 0 && ce.coded > 0));
       const ceRef = Math.max(1, ce?.total || c.amount);
-      const ceHtml = hasBreakdown ? `<details class="mt-1.5 group/ce">
+      const ceHtml = hasBreakdown && !isMobile ? `<details class="mt-1.5 group/ce">
         <summary class="list-none [&::-webkit-details-marker]:hidden text-[11px] text-zinc-400 cursor-pointer hover:text-zinc-200 flex items-center gap-1.5 select-none">
           <span class="text-zinc-500 group-open/ce:rotate-90 transition-transform inline-block">›</span>
           <span>Drilldown · ${ce.objects.length} ${ce.objects.length === 1 ? 'Kontierungsobjekt' : 'Kontierungsobjekte'}${ce.uncoded >= 0.005 ? ` + ohne Kontierung` : ''}</span>
@@ -1384,16 +1685,22 @@ export class DashboardController {
           </div>` : ''}
         </div>
       </details>` : '';
-      return `<div>
+      const tapAttr = isMobile
+        ? (hasBreakdown ? `data-cat-sheet="${esc(c.id)}"` : `data-drill-acc="${esc(c.id)}" data-drill-amt="${c.amount}" data-drill-cnt="${c.count}" data-drill-nature="debit"`)
+        : '';
+      return `<div ${tapAttr} class="${isMobile ? 'cursor-pointer active:bg-zinc-800/40 rounded-lg px-1.5 py-1 -mx-1.5 transition-colors' : ''}">
         <div class="flex justify-between gap-2 text-sm items-center">
           <span class="truncate ${unclear ? 'text-amber-300' : 'text-zinc-200'}">${unclear ? 'Ungeklärt (4990)' : esc(c.name)}</span>
           <span class="flex items-center gap-1.5 shrink-0">
-            <span class="font-mono">${eur(c.amount)} <span class="text-xs text-zinc-500">${pct(c.amount / total)}</span></span>
-            <button type="button" data-drill-acc="${esc(c.id)}" data-drill-amt="${c.amount}" data-drill-cnt="${c.count}" data-drill-nature="debit" class="px-1.5 py-0.5 rounded bg-zinc-950 hover:bg-zinc-800 border border-zinc-800 text-[10px] text-zinc-400 hover:text-zinc-100">Belege</button>
+            <span class="font-mono tabular-nums">${eur(c.amount)} <span class="text-xs text-zinc-500">${pct(c.amount / total)}</span></span>
+            ${isMobile
+              ? `<span class="text-zinc-500 text-xs">${hasBreakdown ? '›' : ''}</span>`
+              : `<button type="button" data-drill-acc="${esc(c.id)}" data-drill-amt="${c.amount}" data-drill-cnt="${c.count}" data-drill-nature="debit" class="px-1.5 py-0.5 rounded bg-zinc-950 hover:bg-zinc-800 border border-zinc-800 text-[10px] text-zinc-400 hover:text-zinc-100">Belege</button>`}
           </span>
         </div>
         <div class="h-1.5 mt-1 bg-zinc-950 rounded-full overflow-hidden"><div class="h-full ${unclear ? 'bg-amber-500' : 'bg-emerald-500'}" style="width:${Math.max(2, (c.amount / max) * 100).toFixed(1)}%"></div></div>
         ${d != null && Math.abs(d) >= 0.1 ? `<div class="text-[11px] mt-0.5 ${d > 0 ? 'text-amber-400' : 'text-emerald-400'}">${d > 0 ? '▲' : '▼'} ${pct(Math.abs(d))} zur Vorperiode</div>` : ''}
+        ${isMobile && hasBreakdown ? `<div class="text-[10px] text-zinc-500 mt-0.5">${ce.objects.length} ${ce.objects.length === 1 ? 'Objekt' : 'Objekte'} · Tippen für Details</div>` : ''}
         ${ceHtml}
       </div>`;
     };
@@ -1401,15 +1708,19 @@ export class DashboardController {
       const g = rows.filter(c => c.db === l);
       if (!g.length) return '';
       return `<div class="mb-4 last:mb-0">
-        <div class="flex justify-between gap-2 text-xs uppercase tracking-wider ${l ? 'text-zinc-400' : 'text-amber-400'} border-b border-zinc-800 pb-1 mb-2.5"><span>${esc(R.DB_NAMES[l])}</span><span class="font-mono normal-case">${eur(cur.db[l])}</span></div>
+        <div class="flex justify-between gap-2 text-xs uppercase tracking-wider ${l ? 'text-zinc-400' : 'text-amber-400'} border-b border-zinc-800 pb-1 mb-2.5"><span>${esc(R.DB_NAMES[l])}</span><span class="font-mono normal-case tabular-nums">${eur(cur.db[l])}</span></div>
         <div class="space-y-2.5">${g.map(item).join('')}</div></div>`;
     }).join('');
   }
 
-  merchantList(cur) {
-    const rows = cur.byMerchant.filter(m => m.amount > 0).slice(0, 8);
-    if (!rows.length) return '<p class="text-sm text-zinc-500">Keine Ausgaben im Zeitraum.</p>';
-    return `<div class="divide-y divide-zinc-800/80">${rows.map(m => `<div class="flex justify-between gap-2 py-1.5 text-sm"><span class="truncate text-zinc-200">${esc(m.name)} <span class="text-xs text-zinc-500">${m.count}×</span></span><span class="font-mono shrink-0">${eur(m.amount)}</span></div>`).join('')}</div>`;
+  merchantList(cur, isMobile = false) {
+    const allRows = cur.byMerchant.filter(m => m.amount > 0).slice(0, 8);
+    if (!allRows.length) return '<p class="text-sm text-zinc-500">Keine Ausgaben im Zeitraum.</p>';
+    const limit = isMobile && !this.merchantsExpanded ? 5 : 8;
+    const rows = allRows.slice(0, limit);
+    const hasMore = isMobile && allRows.length > 5;
+    return `<div class="divide-y divide-zinc-800/80">${rows.map(m => `<div class="flex justify-between gap-2 py-1.5 text-sm"><span class="truncate text-zinc-200">${esc(m.name)} <span class="text-xs text-zinc-500">${m.count}×</span></span><span class="font-mono shrink-0 tabular-nums">${eur(m.amount)}</span></div>`).join('')}</div>` +
+      (hasMore ? `<button type="button" id="dash-merchants-toggle" class="mt-2 w-full py-1.5 rounded-lg bg-zinc-950 hover:bg-zinc-800 border border-zinc-800 text-xs text-zinc-300">${this.merchantsExpanded ? 'Weniger anzeigen' : `Alle ${allRows.length} zeigen`}</button>` : '');
   }
 
   simpleList(rows, empty) {
@@ -1422,15 +1733,34 @@ export class DashboardController {
     }).join('')}</div>`;
   }
 
-  accountList(map, bal) {
-    const rows = [...bal.entries()].filter(([id]) => PAYMENT_ID.test(id) || id === R.EMBER_ACCOUNT)
+  accountList(map, bal, isMobile = false) {
+    const rows = [...bal.entries()].filter(([id]) => PAYMENT_ID.test(id) || id === R.EMBER_ACCOUNT || /^13\d{2}$/.test(id))
       .map(([id, v]) => ({ id, v, name: map.get(id)?.name || id })).filter(r => Math.abs(r.v) >= 0.005).sort((a, b) => a.id.localeCompare(b.id));
     if (!rows.length) return '<p class="text-sm text-zinc-500">Keine Kontostände vorhanden.</p>';
-    return `<div class="grid sm:grid-cols-2 gap-x-6 divide-y sm:divide-y-0 divide-zinc-800/80">${rows.map(r => `<div class="flex justify-between gap-2 py-1.5 text-sm"><span class="truncate text-zinc-200"><span class="font-mono text-xs text-zinc-500">${esc(r.id)}</span> ${esc(r.name)}${r.id === R.EMBER_ACCOUNT ? ' <span class="text-xs text-zinc-500">(offene Bons)</span>' : ''}</span><span class="font-mono shrink-0 ${r.v < 0 ? 'text-amber-400' : 'text-zinc-100'}">${eur(r.v)}</span></div>`).join('')}</div>
+    if (isMobile) {
+      const groups = [
+        ['Liquide Mittel (10xx / 11xx)', rows.filter(r => /^(10|11)\d{2}$/.test(r.id))],
+        ['Forderungen & Bons (13xx / 1900)', rows.filter(r => /^13\d{2}$/.test(r.id) || r.id === R.EMBER_ACCOUNT || /^12\d{2}$/.test(r.id))],
+        ['Verbindlichkeiten (21xx)', rows.filter(r => /^21\d{2}$/.test(r.id))]
+      ].filter(([, list]) => list.length > 0);
+      return `<div class="space-y-3">${groups.map(([title, list]) => {
+        const gSum = list.reduce((s, r) => s + r.v, 0);
+        return `<div>
+          <div class="flex items-baseline justify-between gap-2 text-[11px] uppercase tracking-wider text-zinc-400 border-b border-zinc-800 pb-1 mb-1">
+            <span>${esc(title)}</span>
+            <span class="font-mono normal-case tabular-nums ${gSum < 0 ? 'text-amber-400' : 'text-zinc-200'}">${eur(gSum)}</span>
+          </div>
+          <div class="divide-y divide-zinc-800/70">${list.map(r => `<div class="flex justify-between gap-2 py-1.5 text-sm"><span class="truncate text-zinc-200"><span class="font-mono text-xs text-zinc-500">${esc(r.id)}</span> ${esc(r.name)}${r.id === R.EMBER_ACCOUNT ? ' <span class="text-xs text-zinc-500">(offene Bons)</span>' : ''}</span><span class="font-mono shrink-0 tabular-nums ${r.v < 0 ? 'text-amber-400' : 'text-zinc-100'}">${eur(r.v)}</span></div>`).join('')}</div>
+        </div>`;
+      }).join('')}</div>
+      <p class="text-xs text-zinc-500 mt-2">Salden entstehen nur aus importierten Belegen – Anfangsbestände vor dem ersten Import fehlen, falls nicht gebucht.</p>`;
+    }
+    const payRows = rows.filter(r => PAYMENT_ID.test(r.id) || r.id === R.EMBER_ACCOUNT);
+    return `<div class="grid sm:grid-cols-2 gap-x-6 divide-y sm:divide-y-0 divide-zinc-800/80">${payRows.map(r => `<div class="flex justify-between gap-2 py-1.5 text-sm"><span class="truncate text-zinc-200"><span class="font-mono text-xs text-zinc-500">${esc(r.id)}</span> ${esc(r.name)}${r.id === R.EMBER_ACCOUNT ? ' <span class="text-xs text-zinc-500">(offene Bons)</span>' : ''}</span><span class="font-mono shrink-0 tabular-nums ${r.v < 0 ? 'text-amber-400' : 'text-zinc-100'}">${eur(r.v)}</span></div>`).join('')}</div>
       <p class="text-xs text-zinc-500 mt-2">Salden entstehen nur aus importierten Belegen – Anfangsbestände vor dem ersten Import fehlen, falls nicht gebucht.</p>`;
   }
 
-  payslipCard(range) {
+  payslipCard(range, isMobile = false) {
     const PS = window.FinPayslip;
     if (!PS || !this.payslips.length) {
       return this.collapsibleCard(
@@ -1519,6 +1849,29 @@ export class DashboardController {
             const statNet = sum.netStatutory > 0 ? sum.netStatutory : sum.netPayout;
             const barTotal = Math.max(sum.grossTotal, statNet + sum.totalSv + sum.totalTaxes, 1);
             const netLbl = sum.netStatutory > 0 ? 'Ges. Netto' : 'Netto';
+            const detailsHtml = `<div class="grid sm:grid-cols-2 gap-x-6 gap-y-1 text-xs pt-1">
+              <div class="flex justify-between py-1 border-b border-zinc-800/70"><span class="text-zinc-400">Grundgehalt</span><span class="font-mono text-zinc-200 tabular-nums">${eur(sum.grossBase)}</span></div>
+              <div class="flex justify-between py-1 border-b border-zinc-800/70"><span class="text-zinc-400">Lohnsteuer / Soli / KiSt</span><span class="font-mono text-amber-300 tabular-nums">−${eur(sum.totalTaxes)}</span></div>
+              ${sum.grossBonus > 0 ? `<div class="flex justify-between py-1 border-b border-zinc-800/70"><span class="text-zinc-400">Bonus / Sonderzahlung</span><span class="font-mono text-zinc-200 tabular-nums">${eur(sum.grossBonus)}</span></div>` : ''}
+              <div class="flex justify-between py-1 border-b border-zinc-800/70"><span class="text-zinc-400">KV / RV / AV / PV</span><span class="font-mono text-sky-300 tabular-nums">−${eur(sum.totalSv)}</span></div>
+              ${sum.grossBenefit > 0 ? `<div class="flex justify-between py-1 border-b border-zinc-800/70"><span class="text-zinc-400">Geldwerter Vorteil</span><span class="font-mono text-zinc-200 tabular-nums">${eur(sum.grossBenefit)}</span></div>` : ''}
+              ${sum.netStatutory > 0 ? `<div class="flex justify-between py-1 border-b border-zinc-800/70"><span class="text-zinc-400">Gesetzliches Netto</span><span class="font-mono text-zinc-200 tabular-nums">${eur(sum.netStatutory)}</span></div>` : ''}
+              ${sum.otherDeductions > 0 || sum.otherAdditions > 0 ? `<div class="flex justify-between py-1 border-b border-zinc-800/70"><span class="text-zinc-400">Sonstige Abzüge / Zuschüsse</span><span class="font-mono text-zinc-300 tabular-nums">${eur(sum.otherAdditions - sum.otherDeductions)}</span></div>` : ''}
+              ${sum.netStatutory > 0 ? `<div class="flex justify-between py-1 border-b border-zinc-800/70"><span class="text-zinc-400">Diff. Netto → Auszahlung</span><span class="font-mono text-zinc-300 tabular-nums">${sum.netToPayoutDiff >= 0 ? '+' : ''}${eur(sum.netToPayoutDiff)}</span></div>` : ''}
+            </div>
+            ${sum.netStatutory > 0 && (postNetItems.length || Math.abs(sum.netToPayoutDiff) >= 0.01) ? `
+            <div class="bg-zinc-950/60 border border-zinc-800/80 rounded-lg p-2.5 space-y-1 text-xs mt-2">
+              <div class="flex justify-between text-zinc-400 font-medium pb-1 border-b border-zinc-800/70">
+                <span>Weg vom Netto zur Auszahlung</span>
+                <span class="font-mono text-zinc-200 tabular-nums">${eur(sum.netStatutory)} → <b class="text-emerald-400">${eur(sum.netPayout)}</b></span>
+              </div>
+              ${postNetItems.length
+                ? postNetItems.map(([lbl, amt]) => `<div class="flex justify-between gap-2 text-zinc-400"><span class="truncate">${esc(lbl)}</span><span class="font-mono shrink-0 tabular-nums ${amt < 0 ? 'text-zinc-300' : 'text-emerald-300'}">${amt >= 0 ? '+' : ''}${eur(amt)}</span></div>`).join('')
+                : [
+                    sum.otherDeductions > 0 ? `<div class="flex justify-between text-zinc-400"><span>Sonstige Abzüge</span><span class="font-mono text-zinc-300 tabular-nums">−${eur(sum.otherDeductions)}</span></div>` : '',
+                    sum.otherAdditions > 0 ? `<div class="flex justify-between text-zinc-400"><span>Zuschüsse / Erstattungen</span><span class="font-mono text-emerald-300 tabular-nums">+${eur(sum.otherAdditions)}</span></div>` : ''
+                  ].join('')}
+            </div>` : ''}`;
             return `
           <div class="space-y-2">
             <div class="h-3 w-full rounded-full overflow-hidden bg-zinc-950 border border-zinc-800 flex">
@@ -1526,29 +1879,13 @@ export class DashboardController {
               <div class="bg-sky-400 h-full" style="width:${Math.max(0, (sum.totalSv / barTotal) * 100).toFixed(1)}%" title="SV ${eur(sum.totalSv)} / Brutto ${eur(sum.grossTotal)}"></div>
               <div class="bg-amber-400 h-full" style="width:${Math.max(0, (sum.totalTaxes / barTotal) * 100).toFixed(1)}%" title="Steuern ${eur(sum.totalTaxes)} / Brutto ${eur(sum.grossTotal)}"></div>
             </div>
-            <div class="grid sm:grid-cols-2 gap-x-6 gap-y-1 text-xs pt-1">
-              <div class="flex justify-between py-1 border-b border-zinc-800/70"><span class="text-zinc-400">Grundgehalt</span><span class="font-mono text-zinc-200">${eur(sum.grossBase)}</span></div>
-              <div class="flex justify-between py-1 border-b border-zinc-800/70"><span class="text-zinc-400">Lohnsteuer / Soli / KiSt</span><span class="font-mono text-amber-300">−${eur(sum.totalTaxes)}</span></div>
-              ${sum.grossBonus > 0 ? `<div class="flex justify-between py-1 border-b border-zinc-800/70"><span class="text-zinc-400">Bonus / Sonderzahlung</span><span class="font-mono text-zinc-200">${eur(sum.grossBonus)}</span></div>` : ''}
-              <div class="flex justify-between py-1 border-b border-zinc-800/70"><span class="text-zinc-400">KV / RV / AV / PV</span><span class="font-mono text-sky-300">−${eur(sum.totalSv)}</span></div>
-              ${sum.grossBenefit > 0 ? `<div class="flex justify-between py-1 border-b border-zinc-800/70"><span class="text-zinc-400">Geldwerter Vorteil</span><span class="font-mono text-zinc-200">${eur(sum.grossBenefit)}</span></div>` : ''}
-              ${sum.netStatutory > 0 ? `<div class="flex justify-between py-1 border-b border-zinc-800/70"><span class="text-zinc-400">Gesetzliches Netto</span><span class="font-mono text-zinc-200">${eur(sum.netStatutory)}</span></div>` : ''}
-              ${sum.otherDeductions > 0 || sum.otherAdditions > 0 ? `<div class="flex justify-between py-1 border-b border-zinc-800/70"><span class="text-zinc-400">Sonstige Abzüge / Zuschüsse</span><span class="font-mono text-zinc-300">${eur(sum.otherAdditions - sum.otherDeductions)}</span></div>` : ''}
-              ${sum.netStatutory > 0 ? `<div class="flex justify-between py-1 border-b border-zinc-800/70"><span class="text-zinc-400">Diff. Netto → Auszahlung</span><span class="font-mono text-zinc-300">${sum.netToPayoutDiff >= 0 ? '+' : ''}${eur(sum.netToPayoutDiff)}</span></div>` : ''}
-            </div>
-            ${sum.netStatutory > 0 && (postNetItems.length || Math.abs(sum.netToPayoutDiff) >= 0.01) ? `
-            <div class="bg-zinc-950/60 border border-zinc-800/80 rounded-lg p-2.5 space-y-1 text-xs">
-              <div class="flex justify-between text-zinc-400 font-medium pb-1 border-b border-zinc-800/70">
-                <span>Weg vom Netto zur Auszahlung</span>
-                <span class="font-mono text-zinc-200">${eur(sum.netStatutory)} → <b class="text-emerald-400">${eur(sum.netPayout)}</b></span>
-              </div>
-              ${postNetItems.length
-                ? postNetItems.map(([lbl, amt]) => `<div class="flex justify-between gap-2 text-zinc-400"><span class="truncate">${esc(lbl)}</span><span class="font-mono shrink-0 ${amt < 0 ? 'text-zinc-300' : 'text-emerald-300'}">${amt >= 0 ? '+' : ''}${eur(amt)}</span></div>`).join('')
-                : [
-                    sum.otherDeductions > 0 ? `<div class="flex justify-between text-zinc-400"><span>Sonstige Abzüge</span><span class="font-mono text-zinc-300">−${eur(sum.otherDeductions)}</span></div>` : '',
-                    sum.otherAdditions > 0 ? `<div class="flex justify-between text-zinc-400"><span>Zuschüsse / Erstattungen</span><span class="font-mono text-emerald-300">+${eur(sum.otherAdditions)}</span></div>` : ''
-                  ].join('')}
-            </div>` : ''}
+            ${isMobile ? `<details class="group/psd">
+              <summary class="list-none [&::-webkit-details-marker]:hidden cursor-pointer select-none flex items-center gap-1.5 text-xs text-zinc-400 hover:text-zinc-200 pt-1">
+                <span class="text-zinc-500 group-open/psd:rotate-90 transition-transform inline-block">›</span>
+                <span>Details (KV/RV/AV/PV &amp; Positionen)</span>
+              </summary>
+              <div class="mt-2">${detailsHtml}</div>
+            </details>` : detailsHtml}
           </div>`; })() : ''}
 
           ${trendMonths.length > 1 ? `<div><div class="text-xs text-zinc-400 mb-2">Brutto-Netto-Verlauf (${trendMonths.length} Monate)</div>${this.payslipChart(trendMonths)}</div>` : ''}
@@ -1625,7 +1962,7 @@ export class DashboardController {
     </svg>`;
   }
 
-  equipmentTcoCard() {
+  equipmentTcoCard(isMobile = false) {
     if (!this.hasEquipmentTco || !Array.isArray(this.equipmentTco) || !this.equipmentTco.length) return '';
     const filter = this.eqTcoFilter || 'all';
     const rows = this.equipmentTco
@@ -1650,16 +1987,41 @@ export class DashboardController {
     const totalOther = rows.reduce((s, r) => s + Number(r.other_expense_cost || 0), 0);
     const totalAll = rows.reduce((s, r) => s + Number(r.total_tco || 0), 0);
 
-    const body = `
-      <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
-        <p class="text-xs text-zinc-400">Gesamtkosten (TCO) je Equipment aus allen gebuchten Aufwandskonten (4xxx). Bilanzkonten (z. B. 1010, 1410) sind ausgeschlossen.</p>
-        <div class="flex bg-zinc-950 p-0.5 rounded-lg border border-zinc-800">
-          ${segBtn('all', 'Alle')}
-          ${segBtn('owned', 'Eigentum')}
-          ${segBtn('shared_rented', 'Geteilt / Gemietet')}
+    const mobileCardsHtml = rows.length ? `
+      <div class="space-y-2.5">
+        ${rows.map(r => {
+          const run = Math.max(0, Number(r.running_auto_cost || 0));
+          const dep = Math.max(0, Number(r.depreciation_cost || 0));
+          const oth = Math.max(0, Number(r.other_expense_cost || 0));
+          const denom = Math.max(0.01, run + dep + oth);
+          return `<div data-eq-drill="${esc(r.equipment_id)}" role="button" tabindex="0" class="bg-zinc-950/80 border border-zinc-800 hover:border-zinc-700 active:bg-zinc-800/40 rounded-xl p-3 space-y-2 cursor-pointer transition-colors">
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0 flex flex-wrap items-center gap-1.5">
+                <span class="font-medium text-sm text-zinc-100 truncate">${esc(r.name)}</span>
+                <span class="text-[10px] px-1.5 py-0.5 rounded-full bg-zinc-800 border border-zinc-700 text-zinc-300 shrink-0">${esc(typeLabel(r.ownership_type))}</span>
+                ${r.is_active === false ? '<span class="text-[10px] text-zinc-500">(inaktiv)</span>' : ''}
+              </div>
+              <span class="font-mono text-sm font-semibold text-emerald-300 tabular-nums shrink-0">${eur(r.total_tco)}</span>
+            </div>
+            <div class="h-2 w-full rounded-full overflow-hidden bg-zinc-900 flex gap-px">
+              ${run > 0 ? `<div class="h-full bg-sky-400" style="width:${((run / denom) * 100).toFixed(1)}%"></div>` : ''}
+              ${dep > 0 ? `<div class="h-full bg-amber-400" style="width:${((dep / denom) * 100).toFixed(1)}%"></div>` : ''}
+              ${oth > 0 ? `<div class="h-full bg-violet-400" style="width:${((oth / denom) * 100).toFixed(1)}%"></div>` : ''}
+            </div>
+            <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-zinc-400 font-mono tabular-nums">
+              <span class="inline-flex items-center gap-1"><i class="w-2 h-2 rounded-full bg-sky-400 inline-block"></i>4410 ${eur0(r.running_auto_cost)}</span>
+              <span class="inline-flex items-center gap-1"><i class="w-2 h-2 rounded-full bg-amber-400 inline-block"></i>4800 ${eur0(r.depreciation_cost)}</span>
+              <span class="inline-flex items-center gap-1"><i class="w-2 h-2 rounded-full bg-violet-400 inline-block"></i>Sonst. ${eur0(r.other_expense_cost)}</span>
+            </div>
+          </div>`;
+        }).join('')}
+        <div class="flex items-center justify-between gap-2 pt-2 border-t border-zinc-800 text-xs font-semibold text-zinc-200 px-1">
+          <span>Summe (${rows.length})</span>
+          <span class="font-mono text-emerald-300 tabular-nums">${eur(totalAll)}</span>
         </div>
-      </div>
-      ${rows.length ? `
+      </div>` : `<p class="text-sm text-zinc-500">Keine Equipments für den gewählten Filter vorhanden.</p>`;
+
+    const desktopTableHtml = rows.length ? `
       <div class="overflow-x-auto">
         <table class="w-full text-sm border-collapse">
           <thead>
@@ -1694,7 +2056,18 @@ export class DashboardController {
           </tfoot>
         </table>
       </div>
-      <p class="text-[11px] text-zinc-500 mt-2">Tipp: Auf eine Zeile klicken, um die zugehörigen Einzelbuchungen (Datum, Text, Konto, KSt, Innenauftrag) anzuzeigen.</p>` : `<p class="text-sm text-zinc-500">Keine Equipments für den gewählten Filter vorhanden.</p>`}`;
+      <p class="text-[11px] text-zinc-500 mt-2">Tipp: Auf eine Zeile klicken, um die zugehörigen Einzelbuchungen (Datum, Text, Konto, KSt, Innenauftrag) anzuzeigen.</p>` : `<p class="text-sm text-zinc-500">Keine Equipments für den gewählten Filter vorhanden.</p>`;
+
+    const body = `
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <p class="text-xs text-zinc-400">Gesamtkosten (TCO) je Equipment aus allen gebuchten Aufwandskonten (4xxx). Bilanzkonten (z. B. 1010, 1410) sind ausgeschlossen.</p>
+        <div class="flex bg-zinc-950 p-0.5 rounded-lg border border-zinc-800">
+          ${segBtn('all', 'Alle')}
+          ${segBtn('owned', 'Eigentum')}
+          ${segBtn('shared_rented', 'Geteilt / Gemietet')}
+        </div>
+      </div>
+      ${isMobile ? mobileCardsHtml : desktopTableHtml}`;
 
     return this.collapsibleCard(
       'sec:equipment',
@@ -1737,7 +2110,7 @@ export class DashboardController {
           amount: Number(it.amount || 0)
         };
       });
-      showDrilldown({
+      showDrilldown(this.sb, {
         title,
         subtitle: `${rows.length} Aufwandsbuchung${rows.length === 1 ? '' : 'en'} · Gesamt ${eur(rows.reduce((s, r) => s + r.amount, 0))}`,
         rows: rows.map(r => ({
@@ -1747,7 +2120,7 @@ export class DashboardController {
           desc: `${r.account} · ${r.sub}`,
           amount: r.amount
         })),
-        onOpenDoc: docId => this.onNavigate('tx', null, { docId })
+        onSelectDoc: docId => this.onNavigate('tx', { docId })
       });
     } catch (e) {
       this.toast('Drill-Down fehlgeschlagen: ' + (e.message || e));
