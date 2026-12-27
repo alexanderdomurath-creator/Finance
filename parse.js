@@ -593,6 +593,7 @@
         : new Set(catList))
       : null;
     const catExclude = Boolean(f.categoryExclude);
+    const catAnySide = Boolean(f.categoryAnySide);
     const clsList = Array.isArray(f.accountClass) ? f.accountClass.map(String).filter(Boolean)
       : (String(f.accountClass || '').trim() ? [String(f.accountClass).trim()] : []);
     const clsSet = clsList.length
@@ -619,9 +620,11 @@
         if (accExclude ? matchesAcc : !matchesAcc) return false;
       }
       if (catSet) {
-        const hasCat = (doc.fin_document_items || []).some(i =>
+        const matchesCounter = (doc.fin_document_items || []).some(i =>
           i !== bankItem && (!bankItem?.id || i.id !== bankItem.id) && catSet.has(String(i.account_id || ''))
         );
+        const matchesBank = catAnySide && catSet.has(String(bankItem?.account_id || ''));
+        const hasCat = matchesCounter || matchesBank;
         if (catExclude ? hasCat : !hasCat) return false;
       }
       if (clsSet) {
@@ -1122,13 +1125,15 @@
     };
 
     const accId = String(item?.account_id || '');
+    const bankAccId = String(ctx?.bankItem?.account_id || '');
+    const catAnySide = Boolean(f.categoryAnySide);
     const catList = Array.isArray(f.category) ? f.category.map(String).filter(Boolean)
       : (String(f.category || '').trim() ? [String(f.category).trim()] : []);
     if (catList.length) {
       const catSet = f.categoryIds instanceof Set ? f.categoryIds
         : Array.isArray(f.categoryIds) ? new Set(f.categoryIds.map(String))
         : new Set(catList);
-      const matchesCat = catSet.has(accId);
+      const matchesCat = catSet.has(accId) || (catAnySide && catSet.has(bankAccId));
       if (f.categoryExclude ? matchesCat : !matchesCat) return false;
     }
 
@@ -1176,6 +1181,14 @@
     const findBank = ctx.findBankItem || ((d) => ((d?.fin_document_items || [])[0] || {}));
     const coById = ctx.coById || new Map((ctx.costObjects || []).map(c => [String(c.id), c]));
     const enrichedCtx = { ...ctx, coById };
+    const catList = Array.isArray(f.category) ? f.category.map(String).filter(Boolean)
+      : (String(f.category || '').trim() ? [String(f.category).trim()] : []);
+    const normalizeForAccount = Boolean(f.categoryAnySide) && !f.categoryExclude && catList.length > 0;
+    const catSet = normalizeForAccount
+      ? (f.categoryIds instanceof Set ? f.categoryIds
+        : Array.isArray(f.categoryIds) ? new Set(f.categoryIds.map(String))
+        : new Set(catList))
+      : null;
     const lines = [];
 
     for (const doc of docs || []) {
@@ -1185,19 +1198,37 @@
       const totalDocAmount = Math.round((Number(bankItem?.amount) || 0) * 100) / 100 || 0;
       const sourceItems = counterItems.length ? counterItems : (bankItem ? [bankItem] : []);
       const isSplit = counterItems.length > 1;
+      const lineCtx = { ...enrichedCtx, bankItem };
 
       for (let idx = 0; idx < sourceItems.length; idx++) {
         const item = sourceItems[idx];
-        if (!itemMatchesLineFilters(item, f, enrichedCtx)) continue;
+        if (!itemMatchesLineFilters(item, f, lineCtx)) continue;
         // Soll = positiv, Haben = negativ -> aus Bank-/Cashflow-Sicht Gegenposten negieren
         const rawLineAmt = counterItems.length ? -(Number(item?.amount) || 0) : (Number(item?.amount) || 0);
-        const lineAmount = Math.round(rawLineAmt * 100) / 100 || 0;
+        let lineAmount = Math.round(rawLineAmt * 100) / 100 || 0;
+        let signNormalized = false;
+        let matchedSide = null;
+        if (catSet) {
+          const bankMatches = catSet.has(String(bankItem?.account_id || ''));
+          const counterMatches = catSet.has(String(item?.account_id || ''));
+          if (bankMatches) {
+            // Gefiltertes Konto steht in Konto (bankItem): Betrag bleibt unverändert (+betrag)
+            matchedSide = 'account';
+          } else if (counterMatches) {
+            // Gefiltertes Konto steht in Gegenkonto (item): Betrag wird invertiert (-betrag)
+            lineAmount = Math.round((-lineAmount) * 100) / 100 || 0;
+            signNormalized = true;
+            matchedSide = 'counter';
+          }
+        }
         const itemKey = item?.id != null && item.id !== '' ? String(item.id) : `${item?.line_no ?? idx}`;
         lines.push({
           doc,
           bankItem,
           item,
           lineAmount,
+          signNormalized,
+          matchedSide,
           totalDocAmount,
           counterCount: counterItems.length,
           isSplit,

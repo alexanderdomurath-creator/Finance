@@ -662,5 +662,61 @@ const P = require('../parse.js');
   assert.strictEqual(grp1310.count, 2);
   assert.strictEqual(grp1310.sum, 13.50);
 
+  // Einheitlicher Sachkonten-Filter (Konto ODER Gegenkonto) inkl. Vorzeichen-Drehung
+  const ledgerDocs = [
+    ...splitDocs,
+    {
+      id: 'd-ma1',
+      doc_number: 'MA-2024-0001',
+      posting_date: '2024-06-15',
+      status: 'cleared',
+      source: 'manual',
+      fin_document_items: [
+        { id: 'ma1-a', account_id: '1310', amount: 13.50, description: 'Forderung Korrektur' },
+        { id: 'ma1-b', account_id: '3900', amount: -13.50, description: 'Sonstige Einnahmen' }
+      ]
+    }
+  ];
+  const ledgerFilter = { category: ['1310'], categoryAnySide: true };
+  // filterDocuments findet alle 3 Belege (auch MA-2024-0001 mit 1310 als Konto)
+  const matchedLedgerDocs = P.filterDocuments(ledgerDocs, ledgerFilter, findSplitBank);
+  assert.deepStrictEqual(
+    matchedLedgerDocs.map(d => d.doc_number).sort(),
+    ['BK-2024-0110', 'BK-2024-0853', 'MA-2024-0001']
+  );
+
+  // Positions-Sicht inkl. Vorzeichen-Normierung aus Sicht von 1310
+  const ledgerLines1310 = P.expandDocumentLines(matchedLedgerDocs, ledgerFilter, {
+    findBankItem: findSplitBank,
+    costObjects: costObjs,
+    isPaymentAccount: id => id === '1010'
+  });
+  assert.strictEqual(ledgerLines1310.length, 3);
+  const byDoc = new Map(ledgerLines1310.map(l => [l.doc.doc_number, l]));
+  assert.strictEqual(byDoc.get('BK-2024-0110').lineAmount, 106.50);
+  assert.strictEqual(byDoc.get('BK-2024-0110').signNormalized, true);
+  assert.strictEqual(byDoc.get('BK-2024-0110').matchedSide, 'counter');
+  assert.strictEqual(byDoc.get('BK-2024-0853').lineAmount, -120.00);
+  assert.strictEqual(byDoc.get('BK-2024-0853').signNormalized, true);
+  assert.strictEqual(byDoc.get('BK-2024-0853').matchedSide, 'counter');
+  assert.strictEqual(byDoc.get('MA-2024-0001').lineAmount, 13.50);
+  assert.strictEqual(byDoc.get('MA-2024-0001').signNormalized, false);
+  assert.strictEqual(byDoc.get('MA-2024-0001').matchedSide, 'account');
+
+  const ledgerSum1310 = P.summarizeLines(ledgerLines1310);
+  assert.deepStrictEqual(ledgerSum1310, {
+    count: 3,
+    activeCount: 3,
+    docCount: 3,
+    activeDocCount: 3,
+    inflow: 120.00,
+    outflow: -120.00,
+    sum: 0
+  });
+
+  // Exklusions-Modus mit categoryAnySide: schließt Belege/Zeilen mit 1310 auf beiden Seiten aus
+  const exclDocs = P.filterDocuments(ledgerDocs, { category: ['1310'], categoryAnySide: true, categoryExclude: true }, findSplitBank);
+  assert.strictEqual(exclDocs.length, 0);
+
   console.log('alle Tests ok');
 })().catch(e => { console.error(e); process.exit(1); });

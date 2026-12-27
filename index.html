@@ -298,6 +298,28 @@
       overflow: hidden;
       text-overflow: ellipsis;
     }
+    .journal-table thead th.journal-th-draggable {
+      cursor: grab;
+      user-select: none;
+      -webkit-user-select: none;
+      transition: opacity .12s ease, color .12s ease, box-shadow .12s ease;
+    }
+    .journal-table thead th.journal-th-draggable:hover {
+      color: var(--text-muted);
+    }
+    .journal-table thead th.journal-th-draggable:active {
+      cursor: grabbing;
+    }
+    .journal-table thead th.journal-th-dragging {
+      opacity: 0.5;
+      cursor: grabbing;
+    }
+    .journal-table thead th.journal-th-drop-before {
+      box-shadow: inset 2px 0 0 0 #2dd4bf;
+    }
+    .journal-table thead th.journal-th-drop-after {
+      box-shadow: inset -2px 0 0 0 #2dd4bf;
+    }
     .journal-table tbody tr.doc-row td {
       height: 44px;
       padding: 0 0.5rem;
@@ -799,7 +821,7 @@
     }
   </style>
   <link rel="preconnect" href="https://odaxtofsxgzptrmwmpge.supabase.co" crossorigin>
-  <link rel="stylesheet" href="styles.css?v=20261227-011">
+  <link rel="stylesheet" href="styles.css?v=20261227-012">
 </head>
 <body class="bg-zinc-950 text-zinc-200 min-h-screen">
   <div class="sticky top-0 z-40">
@@ -917,24 +939,24 @@
   </nav>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
-  <script src="parse.js?v=20261227-011"></script>
-  <script src="report.js?v=20261227-011"></script>
-  <script src="paypal.js?v=20261227-011"></script>
-  <script src="amazon.js?v=20261227-011"></script>
-  <script src="myprotein.js?v=20261227-011"></script>
-  <script src="bahn.js?v=20261227-011"></script>
-  <script src="booking.js?v=20261227-011"></script>
-  <script src="detailProviders.js?v=20261227-011"></script>
-  <script src="rules.js?v=20261227-011"></script>
-  <script src="suggest.js?v=20261227-011"></script>
-  <script src="assets.js?v=20261227-011"></script>
-  <script src="carbon.js?v=20261227-011"></script>
-  <script src="timeline.js?v=20261227-011"></script>
-  <script src="timelineCarbon.js?v=20261227-011"></script>
-  <script src="payslip.js?v=20261227-011"></script>
-  <script src="invoices.js?v=20261227-011"></script>
-  <script src="clearing.js?v=20261227-011"></script>
-  <script type="module" src="app.js?v=20261227-011"></script>
+  <script src="parse.js?v=20261227-012"></script>
+  <script src="report.js?v=20261227-012"></script>
+  <script src="paypal.js?v=20261227-012"></script>
+  <script src="amazon.js?v=20261227-012"></script>
+  <script src="myprotein.js?v=20261227-012"></script>
+  <script src="bahn.js?v=20261227-012"></script>
+  <script src="booking.js?v=20261227-012"></script>
+  <script src="detailProviders.js?v=20261227-012"></script>
+  <script src="rules.js?v=20261227-012"></script>
+  <script src="suggest.js?v=20261227-012"></script>
+  <script src="assets.js?v=20261227-012"></script>
+  <script src="carbon.js?v=20261227-012"></script>
+  <script src="timeline.js?v=20261227-012"></script>
+  <script src="timelineCarbon.js?v=20261227-012"></script>
+  <script src="payslip.js?v=20261227-012"></script>
+  <script src="invoices.js?v=20261227-012"></script>
+  <script src="clearing.js?v=20261227-012"></script>
+  <script type="module" src="app.js?v=20261227-012"></script>
   
 <!-- Split- & Kategorisierungs-Modal -->
 <div id="doc-modal" class="fixed inset-0 z-50 hidden bg-black/80 backdrop-blur-sm flex stash-modal-backdrop justify-center">

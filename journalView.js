@@ -1,15 +1,15 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { confirmDialog } from './confirmDialog.js?v=20261227-011';
-import { makePicker } from './picker.js?v=20261227-011';
-import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch, rematchDetailResult } from './journalDetailMatcher.js?v=20261227-011';
-import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261227-011';
-import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261227-011';
-import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261227-011';
-import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl, bindRowSplitDelegation } from './journalSplitModal.js?v=20261227-011';
-import { openDepositModal } from './depositModal.js?v=20261227-011';
-import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261227-011';
-import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261227-011';
-import { openManualBookingModal, buildManualPrefillFromDoc } from './manualBookingModal.js?v=20261227-011';
+import { confirmDialog } from './confirmDialog.js?v=20261227-012';
+import { makePicker } from './picker.js?v=20261227-012';
+import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch, rematchDetailResult } from './journalDetailMatcher.js?v=20261227-012';
+import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261227-012';
+import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261227-012';
+import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261227-012';
+import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl, bindRowSplitDelegation } from './journalSplitModal.js?v=20261227-012';
+import { openDepositModal } from './depositModal.js?v=20261227-012';
+import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261227-012';
+import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261227-012';
+import { openManualBookingModal, buildManualPrefillFromDoc } from './manualBookingModal.js?v=20261227-012';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v2';
@@ -402,6 +402,12 @@ export class JournalController {
         if (amountIdx >= 0) merged.splice(amountIdx, 0, ...missing);
         else merged.push(...missing);
       }
+      // `select` bleibt immer fixiert ganz links
+      const selIdx = merged.findIndex(c => c.id === 'select');
+      if (selIdx > 0) {
+        const [sel] = merged.splice(selIdx, 1);
+        merged.unshift(sel);
+      }
       return merged.length ? merged : this.getDefaultColumnConfig();
     } catch (_) {
       return this.getDefaultColumnConfig();
@@ -455,8 +461,8 @@ export class JournalController {
             ${def.locked ? '<span class="text-[10px] text-zinc-500 shrink-0" title="Gesperrte Spalte">🔒</span>' : ''}
           </label>
           <div class="flex items-center gap-0.5 shrink-0">
-            <button type="button" data-col-move="-1" data-col-idx="${idx}" ${idx === 0 ? 'disabled' : ''} title="Nach oben" aria-label="${esc(def.label)} nach oben" class="px-1 py-0.5 rounded text-[10px] text-zinc-400 hover:text-zinc-100 hover:bg-zinc-700 disabled:opacity-25 disabled:cursor-not-allowed leading-none">▲</button>
-            <button type="button" data-col-move="1" data-col-idx="${idx}" ${idx === arr.length - 1 ? 'disabled' : ''} title="Nach unten" aria-label="${esc(def.label)} nach unten" class="px-1 py-0.5 rounded text-[10px] text-zinc-400 hover:text-zinc-100 hover:bg-zinc-700 disabled:opacity-25 disabled:cursor-not-allowed leading-none">▼</button>
+            <button type="button" data-col-move="-1" data-col-idx="${idx}" ${def.id === 'select' || idx <= 1 ? 'disabled' : ''} title="Nach oben" aria-label="${esc(def.label)} nach oben" class="px-1 py-0.5 rounded text-[10px] text-zinc-400 hover:text-zinc-100 hover:bg-zinc-700 disabled:opacity-25 disabled:cursor-not-allowed leading-none">▲</button>
+            <button type="button" data-col-move="1" data-col-idx="${idx}" ${def.id === 'select' || idx === arr.length - 1 ? 'disabled' : ''} title="Nach unten" aria-label="${esc(def.label)} nach unten" class="px-1 py-0.5 rounded text-[10px] text-zinc-400 hover:text-zinc-100 hover:bg-zinc-700 disabled:opacity-25 disabled:cursor-not-allowed leading-none">▼</button>
           </div>
         </div>
       `;
@@ -501,7 +507,7 @@ export class JournalController {
         const idx = Number(btn.dataset.colIdx);
         const dir = Number(btn.dataset.colMove);
         const target = idx + dir;
-        if (target < 0 || target >= this.columnConfig.length) return;
+        if (idx === 0 || target < 1 || target >= this.columnConfig.length) return;
         const next = [...this.columnConfig];
         [next[idx], next[target]] = [next[target], next[idx]];
         this.columnConfig = next;
@@ -512,6 +518,102 @@ export class JournalController {
       e.stopPropagation();
       this.columnConfig = this.getDefaultColumnConfig();
       refresh();
+    });
+  }
+
+  reorderColumn(fromId, toId, placeAfter = false) {
+    if (!fromId || !toId || fromId === toId) return false;
+    if (fromId === 'select' || toId === 'select') return false;
+    const next = [...this.columnConfig];
+    const fromIdx = next.findIndex(c => c.id === fromId);
+    const toIdx = next.findIndex(c => c.id === toId);
+    if (fromIdx === -1 || toIdx === -1) return false;
+    const [moved] = next.splice(fromIdx, 1);
+    const targetAfterRemoval = next.findIndex(c => c.id === toId);
+    let insertIdx = placeAfter ? targetAfterRemoval + 1 : targetAfterRemoval;
+    if (next[0]?.id === 'select' && insertIdx < 1) insertIdx = 1;
+    next.splice(insertIdx, 0, moved);
+    if (next.every((c, i) => c.id === this.columnConfig[i]?.id)) return false;
+    this.columnConfig = next;
+    this.saveColumnConfig();
+    const sec = this.container?.querySelector('#column-config-section');
+    if (sec) {
+      sec.innerHTML = this.renderColumnConfigPopover();
+      this.bindColumnConfigPopover();
+    }
+    this.refreshDesktopTable();
+    return true;
+  }
+
+  bindTableHeaderDragAndDrop(thead) {
+    if (!thead) return;
+    const headers = [...thead.querySelectorAll('th[data-col-id]')];
+    let draggingColId = null;
+    let dropTargetId = null;
+    let dropPlaceAfter = false;
+
+    const clearIndicators = () => {
+      headers.forEach(h => h.classList.remove('journal-th-drop-before', 'journal-th-drop-after'));
+    };
+    const clearAll = () => {
+      clearIndicators();
+      headers.forEach(h => h.classList.remove('journal-th-dragging'));
+      draggingColId = null;
+      dropTargetId = null;
+      dropPlaceAfter = false;
+    };
+
+    headers.forEach(th => {
+      const colId = th.dataset.colId;
+      const isDraggable = colId && colId !== 'select' && th.getAttribute('draggable') === 'true';
+      if (isDraggable) {
+        th.addEventListener('dragstart', (e) => {
+          draggingColId = colId;
+          th.classList.add('journal-th-dragging');
+          if (e.dataTransfer) {
+            e.dataTransfer.effectAllowed = 'move';
+            try { e.dataTransfer.setData('text/plain', colId); } catch (_) {}
+          }
+        });
+        th.addEventListener('dragend', () => {
+          clearAll();
+        });
+      }
+
+      if (colId === 'select') return;
+
+      th.addEventListener('dragover', (e) => {
+        if (!draggingColId || draggingColId === colId) return;
+        e.preventDefault();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+        const rect = th.getBoundingClientRect();
+        const placeAfter = e.clientX >= rect.left + rect.width / 2;
+        if (dropTargetId !== colId || dropPlaceAfter !== placeAfter) {
+          clearIndicators();
+          th.classList.add(placeAfter ? 'journal-th-drop-after' : 'journal-th-drop-before');
+          dropTargetId = colId;
+          dropPlaceAfter = placeAfter;
+        }
+      });
+
+      th.addEventListener('dragleave', (e) => {
+        if (e.relatedTarget && th.contains(e.relatedTarget)) return;
+        th.classList.remove('journal-th-drop-before', 'journal-th-drop-after');
+        if (dropTargetId === colId) {
+          dropTargetId = null;
+        }
+      });
+
+      th.addEventListener('drop', (e) => {
+        e.preventDefault();
+        const fromId = draggingColId || e.dataTransfer?.getData('text/plain') || '';
+        const rect = th.getBoundingClientRect();
+        const placeAfter = e.clientX >= rect.left + rect.width / 2;
+        clearAll();
+        if (fromId && fromId !== colId) {
+          this.reorderColumn(fromId, colId, placeAfter);
+        }
+      });
     });
   }
 
@@ -527,6 +629,7 @@ export class JournalController {
     tbody.innerHTML = this.renderDesktopRowsHtml();
     tfoot.innerHTML = this.renderTableFootHtml();
     this.bindSelectAllCheckbox(thead.querySelector('#select-all-docs'));
+    this.bindTableHeaderDragAndDrop(thead);
     this.bindRowClicks();
     this.updateSelectionUi();
   }
@@ -748,7 +851,7 @@ export class JournalController {
     return {
       creditor: '', purpose: '', amount: '', minAmount: '', maxAmount: '', textQuery: '',
       dateFrom: '', dateTo: '',
-      year: [], account: [], accountExclude: false, category: [], categoryExclude: false,
+      year: [], account: [], accountExclude: false, category: [], categoryExclude: false, categoryAnySide: false,
       includeChildren: true,
       accountClass: [], costCenter: [], internalOrder: [], profitCenter: []
     };
@@ -1183,7 +1286,7 @@ export class JournalController {
   removeFilterDimension(dim) {
     if (!dim) return;
     if (dim === 'account') { this.filters.account = []; this.filters.accountExclude = false; }
-    else if (dim === 'category') { this.filters.category = []; this.filters.categoryExclude = false; }
+    else if (dim === 'category') { this.filters.category = []; this.filters.categoryExclude = false; this.filters.categoryAnySide = false; }
     else if (dim === 'costCenter') { this.filters.costCenter = []; }
     else if (dim === 'internalOrder') { this.filters.internalOrder = []; }
     else if (dim === 'profitCenter') { this.filters.profitCenter = []; }
@@ -1222,7 +1325,10 @@ export class JournalController {
         : (f.category.length <= 3
           ? f.category.map(id => `${id} ${this.getAccountName(id)}`.trim()).join(', ')
           : `${f.category.length} Gegenkonten`);
-      chips.push({ dim: 'category', label: `${f.categoryExclude ? 'Ohne Gegenkonto' : 'Gegenkonto'}: ${lbl}` });
+      const catPrefix = f.categoryExclude
+        ? (f.categoryAnySide ? 'Ohne Sachkonto' : 'Ohne Gegenkonto')
+        : (f.categoryAnySide ? 'Sachkonto' : 'Gegenkonto');
+      chips.push({ dim: 'category', label: `${catPrefix}: ${lbl}` });
     }
     if (f.costCenter.length) {
       const lbl = f.costCenter.map(id => id === 'none' ? 'Ohne Kostenstelle' : this.costObjectLabel(id)).join(', ');
@@ -2209,9 +2315,13 @@ export class JournalController {
       case 'category':
         return `<div>
           <div class="flex items-center justify-between gap-1 mb-1">
-            <span class="block text-[11px] text-zinc-400">Gegenkonto</span>
-            <button id="btn-category-exclude" type="button" title="Zwischen Einschließen und Ausschließen wechseln"
-              class="px-1.5 py-0.5 rounded border text-[10px] leading-none transition ${this.filters.categoryExclude ? 'bg-rose-950/70 border-rose-500/60 text-rose-300' : 'bg-zinc-900 border-zinc-700 text-zinc-400 hover:text-zinc-200'}">${this.filters.categoryExclude ? 'exkl.' : 'inkl.'}</button>
+            <span class="block text-[11px] text-zinc-400 truncate">${this.filters.categoryAnySide ? 'Sachkonto' : 'Gegenkonto'}</span>
+            <div class="flex items-center gap-1 shrink-0">
+              <button id="btn-category-any-side" type="button" aria-pressed="${this.filters.categoryAnySide ? 'true' : 'false'}" title="Einheitlicher Sachkonten-Filter: Konto ODER Gegenkonto filtern (inkl. Vorzeichen-Drehung aus Sicht des gefilterten Kontos)"
+                class="px-1.5 py-0.5 rounded border text-[10px] leading-none transition ${this.filters.categoryAnySide ? 'bg-emerald-950/70 border-emerald-500/60 text-emerald-300' : 'bg-zinc-900 border-zinc-700 text-zinc-400 hover:text-zinc-200'}">Konto+Gegen.</button>
+              <button id="btn-category-exclude" type="button" title="Zwischen Einschließen und Ausschließen wechseln"
+                class="px-1.5 py-0.5 rounded border text-[10px] leading-none transition ${this.filters.categoryExclude ? 'bg-rose-950/70 border-rose-500/60 text-rose-300' : 'bg-zinc-900 border-zinc-700 text-zinc-400 hover:text-zinc-200'}">${this.filters.categoryExclude ? 'exkl.' : 'inkl.'}</button>
+            </div>
           </div>
           <div id="f-category-slot"></div>
         </div>`;
@@ -2922,7 +3032,11 @@ export class JournalController {
     const labelCount = posView
       ? `${s.activeCount} ${s.activeCount === 1 ? 'Position' : 'Positionen'} (aus ${s.activeDocCount} ${s.activeDocCount === 1 ? 'Beleg' : 'Belegen'})`
       : `${s.activeCount} ${s.activeCount === 1 ? 'Beleg' : 'Belege'}`;
-    const exactHint = `Gesamtsumme (${labelCount}): Einnahmen ${this.formatSignedEur(s.inflow)} · Ausgaben ${this.formatSignedEur(s.outflow)} · Saldo ${this.formatSignedEur(s.sum)}`;
+    const ledgerViewActive = posView && Boolean(this.filters.categoryAnySide) && !this.filters.categoryExclude && Boolean(this.filters.category?.length);
+    const ledgerBadge = ledgerViewActive
+      ? '<span class="px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-950/70 border border-emerald-500/40 text-emerald-300 shrink-0" title="Vorzeichen sind aus Sicht des gefilterten Sachkontos (Konto ODER Gegenkonto) normiert">Sachkontosicht</span>'
+      : '';
+    const exactHint = `Gesamtsumme (${labelCount}${ledgerViewActive ? ', Sachkontosicht' : ''}): Einnahmen ${this.formatSignedEur(s.inflow)} · Ausgaben ${this.formatSignedEur(s.outflow)} · Saldo ${this.formatSignedEur(s.sum)}`;
     return `${grpBanner}
       <div class="sm:hidden mb-1.5 flex items-center gap-1.5">
         <div id="journal-summary-mobile" role="button" tabindex="0" title="${esc(exactHint)}"
@@ -2939,6 +3053,7 @@ export class JournalController {
       <div class="hidden sm:flex mb-2 px-3 py-1.5 rounded-lg bg-zinc-950/70 border border-zinc-800 items-center justify-between gap-x-3 text-xs whitespace-nowrap">
         <div class="flex items-center gap-2.5 min-w-0">
           <span class="text-zinc-400 font-medium shrink-0">Gesamtsumme <span class="text-zinc-500">(${esc(labelCount)})</span></span>
+          ${ledgerBadge}
           ${toggleHtml}
         </div>
         <div class="flex items-center gap-x-3 font-mono tabular-nums shrink-0">
@@ -2980,13 +3095,13 @@ export class JournalController {
       const alignCls = col.align === 'right' ? 'text-right' : (col.align === 'center' ? 'text-center' : 'text-left');
       const widthStyle = col.width && col.width !== 'auto' ? ` style="width:${col.width}"` : '';
       if (col.id === 'select') {
-        return `<th${widthStyle} class="${alignCls}">
+        return `<th data-col-id="select"${widthStyle} class="${alignCls}">
           <label class="inline-flex items-center justify-center cursor-pointer" title="Alle sichtbaren Belege auswählen">
             <input id="select-all-docs" type="checkbox" class="rounded border-zinc-600 bg-zinc-950 text-emerald-500 focus:ring-0 cursor-pointer">
           </label>
         </th>`;
       }
-      return `<th${widthStyle} class="${alignCls}${col.id === 'amount' ? ' pr-1' : ''}">${esc(col.label)}</th>`;
+      return `<th data-col-id="${esc(col.id)}" draggable="true" title="Ziehen, um Spalte zu verschieben"${widthStyle} class="journal-th-draggable ${alignCls}${col.id === 'amount' ? ' pr-1' : ''}">${esc(col.label)}</th>`;
     }).join('')}</tr>`;
   }
 
@@ -3275,7 +3390,10 @@ export class JournalController {
     if (tbody) tbody.innerHTML = this.renderDesktopRowsHtml();
     if (tfoot) tfoot.innerHTML = this.renderTableFootHtml();
     if (mobileListEl) mobileListEl.innerHTML = this.renderDocListHtml();
-    if (thead) this.bindSelectAllCheckbox(thead.querySelector('#select-all-docs'));
+    if (thead) {
+      this.bindSelectAllCheckbox(thead.querySelector('#select-all-docs'));
+      this.bindTableHeaderDragAndDrop(thead);
+    }
     this.updateMobileToggleAllLabel();
     this.bindRowClicks();
     this.updateSelectionUi();
@@ -4455,6 +4573,7 @@ export class JournalController {
     this.bindRowClicks();
     this.updateMobileToggleAllLabel();
     this.container.querySelectorAll('#select-all-docs, #select-all-docs-mobile').forEach(el => this.bindSelectAllCheckbox(el));
+    this.bindTableHeaderDragAndDrop(this.container.querySelector('#doc-table-head'));
     this.updateSelectionUi();
   }
 
@@ -4524,7 +4643,7 @@ export class JournalController {
     this.mountMultiFilter(
       this.container.querySelector('#f-category-slot'),
       'f-category', 'category', catOpts,
-      this.filters.categoryExclude ? 'Ausschließen…' : 'Alle Gegenkonten',
+      this.filters.categoryExclude ? 'Ausschließen…' : (this.filters.categoryAnySide ? 'Alle Sachkonten' : 'Alle Gegenkonten'),
       onSearchChange
     );
 
@@ -4545,6 +4664,11 @@ export class JournalController {
       this.filters.accountExclude = !this.filters.accountExclude;
       refreshFilterBar();
       if (this.filters.account.length) onSearchChange();
+    });
+    this.container.querySelector('#btn-category-any-side')?.addEventListener('click', () => {
+      this.filters.categoryAnySide = !this.filters.categoryAnySide;
+      refreshFilterBar();
+      if (this.filters.category.length) onSearchChange();
     });
     this.container.querySelector('#btn-category-exclude')?.addEventListener('click', () => {
       this.filters.categoryExclude = !this.filters.categoryExclude;
@@ -4577,7 +4701,7 @@ export class JournalController {
         if (!this.visibleFilters.has(def.key)) {
           this.filters[def.key] = MULTI_FILTER_KEYS.has(def.key) ? [] : '';
           if (def.key === 'account') this.filters.accountExclude = false;
-          if (def.key === 'category') this.filters.categoryExclude = false;
+          if (def.key === 'category') { this.filters.categoryExclude = false; this.filters.categoryAnySide = false; }
         }
       }
       refreshFilterBar();
@@ -4593,7 +4717,7 @@ export class JournalController {
           this.visibleFilters.delete(key);
           this.filters[key] = MULTI_FILTER_KEYS.has(key) ? [] : '';
           if (key === 'account') this.filters.accountExclude = false;
-          if (key === 'category') this.filters.categoryExclude = false;
+          if (key === 'category') { this.filters.categoryExclude = false; this.filters.categoryAnySide = false; }
         }
         this.saveVisibleFilters();
         refreshFilterBar();
@@ -5250,6 +5374,7 @@ export class JournalController {
     const descTitle = [
       descPurpose,
       isSplit ? splitTip : '',
+      line.signNormalized ? 'Betrag aus Sicht des gefilterten Sachkontos gedreht' : '',
       base.docNote ? `Notiz: ${base.docNote}` : ''
     ].filter(Boolean).join('\n');
 
