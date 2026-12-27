@@ -565,5 +565,102 @@ const P = require('../parse.js');
   assert.ok(P.scoreDocNumberMatch(belnrDocs[0], '1042') > 0);
   assert.strictEqual(P.scoreDocNumberMatch(belnrDocs[3], '#1042'), 0);
 
+  // --- Line-Item-Sicht (Einzelposten-Modus) & Positions-Summierung ---
+  const splitDocs = [
+    {
+      id: 'bk-0853',
+      doc_number: 'BK-2024-0853',
+      posting_date: '2024-08-20',
+      status: 'cleared',
+      fin_merchants: { name: 'Erstattung' },
+      fin_document_items: [
+        { id: 'b853-bank', line_no: 0, account_id: '1010', amount: 124.20, description: 'Erstattung – Anteilig' },
+        { id: 'b853-1310', line_no: 1, account_id: '1310', amount: -120.00, description: 'Forderung Ausgleich' },
+        { id: 'b853-sonst', line_no: 2, account_id: '3900', amount: -4.20, description: 'Sonstiges' }
+      ]
+    },
+    {
+      id: 'bk-0110',
+      doc_number: 'BK-2024-0110',
+      posting_date: '2024-08-10',
+      status: 'cleared',
+      fin_merchants: { name: 'Ticketshop' },
+      fin_document_items: [
+        { id: 'b110-bank', line_no: 0, account_id: '1010', amount: -159.75, description: 'Ticketshop – 3 Tickets' },
+        { id: 'b110-4570', line_no: 1, account_id: '4570', amount: 53.25, description: 'Eigenanteil', cost_object_id: 'cc1' },
+        { id: 'b110-1310', line_no: 2, account_id: '1310', amount: 106.50, description: 'Auslage Freunde' }
+      ]
+    }
+  ];
+  const findSplitBank = d => d.fin_document_items.find(i => i.account_id === '1010') || d.fin_document_items[0];
+  const costObjs = [{ id: 'cc1', code: 'KST-1', name: 'Freizeit', type: 'COST_CENTER' }];
+
+  assert.strictEqual(P.hasPositionLevelFilter({}), false);
+  assert.strictEqual(P.hasPositionLevelFilter({ category: [] }), false);
+  assert.strictEqual(P.hasPositionLevelFilter({ category: ['1310'] }), true);
+  assert.strictEqual(P.hasPositionLevelFilter({ costCenter: ['cc1'] }), true);
+  assert.strictEqual(P.hasPositionLevelFilter({ internalOrder: ['io1'] }), true);
+  assert.strictEqual(P.hasPositionLevelFilter({ profitCenter: ['pc1'] }), true);
+
+  // Akzeptanzkriterium: Filter Gegenkonto = 1310
+  const lines1310 = P.expandDocumentLines(splitDocs, { category: ['1310'] }, {
+    findBankItem: findSplitBank,
+    costObjects: costObjs,
+    isPaymentAccount: id => id === '1010'
+  });
+  assert.strictEqual(lines1310.length, 2);
+  assert.strictEqual(lines1310[0].doc.doc_number, 'BK-2024-0853');
+  assert.strictEqual(lines1310[0].lineAmount, 120.00);
+  assert.strictEqual(lines1310[0].totalDocAmount, 124.20);
+  assert.strictEqual(lines1310[0].isSplit, true);
+  assert.strictEqual(lines1310[1].doc.doc_number, 'BK-2024-0110');
+  assert.strictEqual(lines1310[1].lineAmount, -106.50);
+  assert.strictEqual(lines1310[1].totalDocAmount, -159.75);
+  assert.strictEqual(lines1310[1].isSplit, true);
+
+  const sum1310 = P.summarizeLines(lines1310);
+  assert.deepStrictEqual(sum1310, {
+    count: 2,
+    activeCount: 2,
+    docCount: 2,
+    activeDocCount: 2,
+    inflow: 120.00,
+    outflow: -106.50,
+    sum: 13.50
+  });
+
+  // Alle Positionen ohne Filter
+  const allLines = P.expandDocumentLines(splitDocs, {}, {
+    findBankItem: findSplitBank,
+    costObjects: costObjs,
+    isPaymentAccount: id => id === '1010'
+  });
+  assert.strictEqual(allLines.length, 4);
+  const allSum = P.summarizeLines(allLines);
+  assert.strictEqual(allSum.activeCount, 4);
+  assert.strictEqual(allSum.activeDocCount, 2);
+  assert.strictEqual(allSum.sum, -35.55);
+
+  // Filter Kostenstelle = cc1
+  const linesCc1 = P.expandDocumentLines(splitDocs, { costCenter: ['cc1'] }, {
+    findBankItem: findSplitBank,
+    costObjects: costObjs,
+    isPaymentAccount: id => id === '1010'
+  });
+  assert.strictEqual(linesCc1.length, 1);
+  assert.strictEqual(linesCc1[0].item.account_id, '4570');
+  assert.strictEqual(linesCc1[0].lineAmount, -53.25);
+
+  // Gruppierung nach Gegenkonto auf Positionsebene
+  const lineGroups = P.buildLineGroups(allLines, ['category'], {
+    findBankItem: findSplitBank,
+    getAccountName: id => id,
+    costObjects: costObjs
+  });
+  assert.strictEqual(lineGroups.length, 3);
+  const grp1310 = lineGroups.find(g => g.key === '1310');
+  assert.strictEqual(grp1310.count, 2);
+  assert.strictEqual(grp1310.sum, 13.50);
+
   console.log('alle Tests ok');
 })().catch(e => { console.error(e); process.exit(1); });

@@ -1106,11 +1106,265 @@
     };
   }
 
+  // ---------- Line-Item-Sicht (Einzelposten-Modus) ----------
+  function hasPositionLevelFilter(filters) {
+    const f = filters || {};
+    const nonEmpty = (v) => Array.isArray(v) ? v.some(Boolean) : Boolean(String(v || '').trim());
+    return nonEmpty(f.category) || nonEmpty(f.costCenter) || nonEmpty(f.internalOrder) || nonEmpty(f.profitCenter);
+  }
+
+  function itemMatchesLineFilters(item, filters, ctx) {
+    const f = filters || {};
+    const toSet = (v) => {
+      const arr = Array.isArray(v) ? v.map(String).filter(Boolean)
+        : (String(v || '').trim() ? [String(v).trim()] : []);
+      return arr.length ? new Set(arr) : null;
+    };
+
+    const accId = String(item?.account_id || '');
+    const catList = Array.isArray(f.category) ? f.category.map(String).filter(Boolean)
+      : (String(f.category || '').trim() ? [String(f.category).trim()] : []);
+    if (catList.length) {
+      const catSet = f.categoryIds instanceof Set ? f.categoryIds
+        : Array.isArray(f.categoryIds) ? new Set(f.categoryIds.map(String))
+        : new Set(catList);
+      const matchesCat = catSet.has(accId);
+      if (f.categoryExclude ? matchesCat : !matchesCat) return false;
+    }
+
+    const clsList = Array.isArray(f.accountClass) ? f.accountClass.map(String).filter(Boolean)
+      : (String(f.accountClass || '').trim() ? [String(f.accountClass).trim()] : []);
+    if (clsList.length) {
+      const clsSet = f.accountClassIds instanceof Set ? f.accountClassIds
+        : Array.isArray(f.accountClassIds) ? new Set(f.accountClassIds.map(String))
+        : null;
+      if (clsSet && !clsSet.has(accId)) return false;
+    }
+
+    const ccSet = toSet(f.costCenter);
+    const ioSet = toSet(f.internalOrder);
+    const pcSet = toSet(f.profitCenter);
+    if (ccSet || ioSet || pcSet) {
+      const coById = ctx.coById || new Map((ctx.costObjects || []).map(c => [String(c.id), c]));
+      const isPay = ctx.isPaymentAccount || (() => false);
+      const coId = item?.cost_object_id ? String(item.cost_object_id) : '';
+      const co = coId ? coById.get(coId) : null;
+      const isCounter = accId !== '4990' && !isPay(accId);
+
+      if (ccSet) {
+        const matchNone = ccSet.has('none') && isCounter && (!co || co.type === 'PROFIT_CENTER');
+        const matchDirect = Boolean(coId) && ccSet.has(coId);
+        const matchParent = co?.type === 'INTERNAL_ORDER' && Boolean(co.parent_cost_object_id) && ccSet.has(String(co.parent_cost_object_id));
+        if (!matchNone && !matchDirect && !matchParent) return false;
+      }
+      if (ioSet) {
+        const matchNone = ioSet.has('none') && isCounter && co?.type !== 'INTERNAL_ORDER';
+        const matchDirect = Boolean(coId) && ioSet.has(coId);
+        if (!matchNone && !matchDirect) return false;
+      }
+      if (pcSet) {
+        const matchNone = pcSet.has('none') && isCounter && co?.type !== 'PROFIT_CENTER';
+        const matchDirect = Boolean(coId) && pcSet.has(coId);
+        if (!matchNone && !matchDirect) return false;
+      }
+    }
+    return true;
+  }
+
+  function expandDocumentLines(docs, filters, ctx = {}) {
+    const f = filters || {};
+    const findBank = ctx.findBankItem || ((d) => ((d?.fin_document_items || [])[0] || {}));
+    const coById = ctx.coById || new Map((ctx.costObjects || []).map(c => [String(c.id), c]));
+    const enrichedCtx = { ...ctx, coById };
+    const lines = [];
+
+    for (const doc of docs || []) {
+      const bankItem = findBank(doc);
+      const items = Array.isArray(doc?.fin_document_items) ? doc.fin_document_items : [];
+      const counterItems = items.filter(i => i !== bankItem && (!bankItem?.id || i.id !== bankItem.id));
+      const totalDocAmount = Math.round((Number(bankItem?.amount) || 0) * 100) / 100 || 0;
+      const sourceItems = counterItems.length ? counterItems : (bankItem ? [bankItem] : []);
+      const isSplit = counterItems.length > 1;
+
+      for (let idx = 0; idx < sourceItems.length; idx++) {
+        const item = sourceItems[idx];
+        if (!itemMatchesLineFilters(item, f, enrichedCtx)) continue;
+        // Soll = positiv, Haben = negativ -> aus Bank-/Cashflow-Sicht Gegenposten negieren
+        const rawLineAmt = counterItems.length ? -(Number(item?.amount) || 0) : (Number(item?.amount) || 0);
+        const lineAmount = Math.round(rawLineAmt * 100) / 100 || 0;
+        const itemKey = item?.id != null && item.id !== '' ? String(item.id) : `${item?.line_no ?? idx}`;
+        lines.push({
+          doc,
+          bankItem,
+          item,
+          lineAmount,
+          totalDocAmount,
+          counterCount: counterItems.length,
+          isSplit,
+          lineKey: `${doc?.id ?? ''}:${itemKey}`
+        });
+      }
+    }
+    return lines;
+  }
+
+  function summarizeLines(lines) {
+    let count = 0;
+    let activeCount = 0;
+    let inflow = 0;
+    let outflow = 0;
+    let sum = 0;
+    const docIds = new Set();
+    const activeDocIds = new Set();
+    for (const line of lines || []) {
+      count += 1;
+      const doc = line?.doc;
+      const docId = doc?.id != null ? String(doc.id) : null;
+      if (docId) docIds.add(docId);
+      const isReversed = String(doc?.status || '').toLowerCase() === 'reversed' || Boolean(doc?.reversed_by_doc_id) || Boolean(doc?.is_reversed);
+      if (isReversed) continue;
+      activeCount += 1;
+      if (docId) activeDocIds.add(docId);
+      const amt = Number(line?.lineAmount) || 0;
+      sum += amt;
+      if (amt > 0) inflow += amt;
+      else if (amt < 0) outflow += amt;
+    }
+    return {
+      count,
+      activeCount,
+      docCount: docIds.size,
+      activeDocCount: activeDocIds.size,
+      inflow: Math.round(inflow * 100) / 100 || 0,
+      outflow: Math.round(outflow * 100) / 100 || 0,
+      sum: Math.round(sum * 100) / 100 || 0
+    };
+  }
+
+  function extractLineGroupKey(line, colKey, ctx) {
+    const item = line?.item || {};
+    const doc = line?.doc || {};
+    if (colKey === 'category') {
+      const accId = String(item.account_id || '').trim();
+      if (!accId) return { key: '__empty__', label: '(Ohne Gegenkonto)', sortValue: '', empty: true };
+      const label = ctx.getAccountName ? ctx.getAccountName(accId) : accId;
+      return { key: accId, label, sortValue: label, empty: false };
+    }
+    if (colKey === 'costCenter' || colKey === 'internalOrder' || colKey === 'profitCenter') {
+      const coById = ctx.coById || new Map((ctx.costObjects || []).map(c => [String(c.id), c]));
+      const coId = item.cost_object_id ? String(item.cost_object_id) : '';
+      const co = coId ? coById.get(coId) : null;
+      const emptyLabels = {
+        costCenter: '(Ohne Kostenstelle)',
+        internalOrder: '(Ohne Innenauftrag)',
+        profitCenter: '(Ohne Profit Center)'
+      };
+      let targetId = '';
+      if (co) {
+        if (colKey === 'costCenter') {
+          if (co.type === 'COST_CENTER') targetId = String(co.id);
+          else if (co.type === 'INTERNAL_ORDER' && co.parent_cost_object_id) targetId = String(co.parent_cost_object_id);
+        } else if (colKey === 'internalOrder' && co.type === 'INTERNAL_ORDER') {
+          targetId = String(co.id);
+        } else if (colKey === 'profitCenter' && co.type === 'PROFIT_CENTER') {
+          targetId = String(co.id);
+        }
+      }
+      if (!targetId) return { key: '__empty__', label: emptyLabels[colKey], sortValue: '', empty: true };
+      const c = coById.get(targetId);
+      const label = ctx.costObjectLabel ? ctx.costObjectLabel(targetId) : (c?.code ? `${c.code} · ${c.name}` : (c?.name || targetId));
+      return { key: targetId, label, sortValue: label, empty: false };
+    }
+    if (colKey === 'amount') {
+      const rounded = Math.round((Number(line?.lineAmount) || 0) * 100) / 100 || 0;
+      return { key: rounded.toFixed(2), label: formatGroupAmount(rounded), sortValue: rounded, empty: false };
+    }
+    return extractGroupKey(doc, colKey, ctx);
+  }
+
+  function buildLineGroups(lines, groupBy, ctx = {}) {
+    const keys = (groupBy || []).filter(k => GROUP_DEF_MAP.has(k));
+    if (!keys.length) return null;
+    const enrichedCtx = {
+      ...ctx,
+      coById: ctx.coById || new Map((ctx.costObjects || []).map(c => [String(c.id), c]))
+    };
+
+    const buildLevel = (list, level, parentPath) => {
+      const colKey = keys[level];
+      const def = GROUP_DEF_MAP.get(colKey);
+      const buckets = new Map();
+
+      for (const line of list) {
+        const entry = extractLineGroupKey(line, colKey, enrichedCtx);
+        let bucket = buckets.get(entry.key);
+        if (!bucket) {
+          bucket = {
+            key: entry.key,
+            label: entry.label,
+            sortValue: entry.sortValue,
+            empty: entry.empty,
+            colKey,
+            colLabel: def.label,
+            level,
+            path: parentPath ? `${parentPath}\x00${entry.key}` : entry.key,
+            lines: [],
+            docs: [],
+            _docIds: new Set(),
+            sum: 0,
+            inflow: 0,
+            outflow: 0,
+            activeCount: 0
+          };
+          buckets.set(entry.key, bucket);
+        }
+        bucket.lines.push(line);
+        const doc = line?.doc;
+        const docId = doc?.id != null ? String(doc.id) : '';
+        if (docId && !bucket._docIds.has(docId)) {
+          bucket._docIds.add(docId);
+          bucket.docs.push(doc);
+        }
+        const isRev = String(doc?.status || '').toLowerCase() === 'reversed' || Boolean(doc?.reversed_by_doc_id) || Boolean(doc?.is_reversed);
+        if (!isRev) {
+          const amt = Number(line?.lineAmount) || 0;
+          bucket.sum += amt;
+          if (amt > 0) bucket.inflow += amt;
+          else if (amt < 0) bucket.outflow += amt;
+          bucket.activeCount += 1;
+        }
+      }
+
+      const arr = [...buckets.values()];
+      arr.sort((a, b) => {
+        if (a.empty !== b.empty) return a.empty ? 1 : -1;
+        if (def.type === 'date') return String(b.sortValue).localeCompare(String(a.sortValue));
+        if (def.type === 'number') return b.sortValue - a.sortValue;
+        return String(a.label).localeCompare(String(b.label), 'de', { sensitivity: 'base' });
+      });
+
+      const hasNext = level + 1 < keys.length;
+      for (const node of arr) {
+        node.sum = Math.round(node.sum * 100) / 100 || 0;
+        node.inflow = Math.round(node.inflow * 100) / 100 || 0;
+        node.outflow = Math.round(node.outflow * 100) / 100 || 0;
+        node.count = node.lines.length;
+        node.docCount = node._docIds.size;
+        delete node._docIds;
+        node.children = hasNext ? buildLevel(node.lines, level + 1, node.path) : null;
+      }
+      return arr;
+    };
+
+    return buildLevel(lines || [], 0, '');
+  }
+
   const api = {
     PROFILES, parseNumber, parseDate, shiftDate, extractPurposeDate, effectiveDocDate, stripSensitive, detectProfile, parseRows, looksLikeTransfer, pairTransfers, pairDepotTransfers,
     extractCreditorAndPurpose, parseAmountFilter, matchesAmountFilter, isValidIsoDate, expandAccountIds, expandAccountIdList, isClearing4990Doc, filterDocuments, filterDocumentsByCostObjects,
     DOC_TYPE_KEYS, DOC_TYPE_BASE_CLASSES, DOC_TYPE_CONFIG, getDocNumber, getDocBadgeParts, resolveDocType, getDocBadgeClasses, normalizeDocQuery, scoreDocNumberMatch,
-    GROUP_DEFS, buildDocumentGroups, summarizeDocuments,
+    GROUP_DEFS, buildDocumentGroups, buildLineGroups, summarizeDocuments,
+    hasPositionLevelFilter, expandDocumentLines, summarizeLines,
     findDuplicateGroups, findImportDuplicates
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.FinParse = api;
