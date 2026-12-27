@@ -583,8 +583,13 @@
     const toQ = parseDate(f.dateTo) || String(f.dateTo || '').trim();
     const accList = Array.isArray(f.account) ? f.account.map(String).filter(Boolean)
       : (String(f.account || '').trim() ? [String(f.account).trim()] : []);
-    const accSet = accList.length ? new Set(accList) : null;
+    const accSet = accList.length
+      ? (f.accountIds instanceof Set ? f.accountIds
+        : Array.isArray(f.accountIds) ? new Set(f.accountIds.map(String))
+        : new Set(accList))
+      : null;
     const accExclude = Boolean(f.accountExclude);
+    const accAnySide = Boolean(f.accountAnySide);
     const catList = Array.isArray(f.category) ? f.category.map(String).filter(Boolean)
       : (String(f.category || '').trim() ? [String(f.category).trim()] : []);
     const catSet = catList.length
@@ -616,7 +621,11 @@
       if (fromQ && (!d || d < fromQ)) return false;
       if (toQ && (!d || d > toQ)) return false;
       if (accSet) {
-        const matchesAcc = accSet.has(String(bankItem?.account_id || ''));
+        const matchesBank = accSet.has(String(bankItem?.account_id || ''));
+        const matchesCounter = accAnySide && (doc.fin_document_items || []).some(i =>
+          i !== bankItem && (!bankItem?.id || i.id !== bankItem.id) && accSet.has(String(i.account_id || ''))
+        );
+        const matchesAcc = matchesBank || matchesCounter;
         if (accExclude ? matchesAcc : !matchesAcc) return false;
       }
       if (catSet) {
@@ -1126,6 +1135,15 @@
 
     const accId = String(item?.account_id || '');
     const bankAccId = String(ctx?.bankItem?.account_id || '');
+    const accList = Array.isArray(f.account) ? f.account.map(String).filter(Boolean)
+      : (String(f.account || '').trim() ? [String(f.account).trim()] : []);
+    if (accList.length && f.accountAnySide) {
+      const accSet = f.accountIds instanceof Set ? f.accountIds
+        : Array.isArray(f.accountIds) ? new Set(f.accountIds.map(String))
+        : new Set(accList);
+      const matchesAcc = accSet.has(accId) || accSet.has(bankAccId);
+      if (f.accountExclude ? matchesAcc : !matchesAcc) return false;
+    }
     const catAnySide = Boolean(f.categoryAnySide);
     const catList = Array.isArray(f.category) ? f.category.map(String).filter(Boolean)
       : (String(f.category || '').trim() ? [String(f.category).trim()] : []);
@@ -1183,12 +1201,22 @@
     const enrichedCtx = { ...ctx, coById };
     const catList = Array.isArray(f.category) ? f.category.map(String).filter(Boolean)
       : (String(f.category || '').trim() ? [String(f.category).trim()] : []);
-    const normalizeForAccount = Boolean(f.categoryAnySide) && !f.categoryExclude && catList.length > 0;
-    const catSet = normalizeForAccount
-      ? (f.categoryIds instanceof Set ? f.categoryIds
+    const accList = Array.isArray(f.account) ? f.account.map(String).filter(Boolean)
+      : (String(f.account || '').trim() ? [String(f.account).trim()] : []);
+    const normIds = new Set();
+    if (Boolean(f.categoryAnySide) && !f.categoryExclude && catList.length > 0) {
+      const s = f.categoryIds instanceof Set ? f.categoryIds
         : Array.isArray(f.categoryIds) ? new Set(f.categoryIds.map(String))
-        : new Set(catList))
-      : null;
+        : new Set(catList);
+      for (const id of s) normIds.add(id);
+    }
+    if (Boolean(f.accountAnySide) && !f.accountExclude && accList.length > 0) {
+      const s = f.accountIds instanceof Set ? f.accountIds
+        : Array.isArray(f.accountIds) ? new Set(f.accountIds.map(String))
+        : new Set(accList);
+      for (const id of s) normIds.add(id);
+    }
+    const catSet = normIds.size ? normIds : null;
     const lines = [];
 
     for (const doc of docs || []) {

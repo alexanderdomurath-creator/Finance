@@ -718,5 +718,28 @@ const P = require('../parse.js');
   const exclDocs = P.filterDocuments(ledgerDocs, { category: ['1310'], categoryAnySide: true, categoryExclude: true }, findSplitBank);
   assert.strictEqual(exclDocs.length, 0);
 
+  // Gleiches Verhalten über den Konto-Filter in der Positions-Sicht (accountAnySide: true)
+  const accLedgerFilter = { account: ['1310'], accountAnySide: true };
+  const accMatchedDocs = P.filterDocuments(ledgerDocs, accLedgerFilter, findSplitBank);
+  assert.deepStrictEqual(
+    accMatchedDocs.map(d => d.doc_number).sort(),
+    ['BK-2024-0110', 'BK-2024-0853', 'MA-2024-0001']
+  );
+  const accLedgerLines = P.expandDocumentLines(accMatchedDocs, accLedgerFilter, {
+    findBankItem: findSplitBank,
+    costObjects: costObjs,
+    isPaymentAccount: id => id === '1010'
+  });
+  assert.strictEqual(accLedgerLines.length, 3);
+  assert.deepStrictEqual(P.summarizeLines(accLedgerLines), {
+    count: 3,
+    activeCount: 3,
+    docCount: 3,
+    activeDocCount: 3,
+    inflow: 120.00,
+    outflow: -120.00,
+    sum: 0
+  });
+
   console.log('alle Tests ok');
 })().catch(e => { console.error(e); process.exit(1); });

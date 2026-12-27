@@ -1,15 +1,15 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { confirmDialog } from './confirmDialog.js?v=20261227-013';
-import { makePicker } from './picker.js?v=20261227-013';
-import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch, rematchDetailResult } from './journalDetailMatcher.js?v=20261227-013';
-import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261227-013';
-import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261227-013';
-import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261227-013';
-import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl, bindRowSplitDelegation } from './journalSplitModal.js?v=20261227-013';
-import { openDepositModal } from './depositModal.js?v=20261227-013';
-import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261227-013';
-import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261227-013';
-import { openManualBookingModal, buildManualPrefillFromDoc } from './manualBookingModal.js?v=20261227-013';
+import { confirmDialog } from './confirmDialog.js?v=20261227-014';
+import { makePicker } from './picker.js?v=20261227-014';
+import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch, rematchDetailResult } from './journalDetailMatcher.js?v=20261227-014';
+import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261227-014';
+import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261227-014';
+import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261227-014';
+import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl, bindRowSplitDelegation } from './journalSplitModal.js?v=20261227-014';
+import { openDepositModal } from './depositModal.js?v=20261227-014';
+import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261227-014';
+import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261227-014';
+import { openManualBookingModal, buildManualPrefillFromDoc } from './manualBookingModal.js?v=20261227-014';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v2';
@@ -810,7 +810,7 @@ export class JournalController {
     if (this.positionViewMode === next) return;
     this.positionViewMode = next;
     this.renderLimit = RENDER_CHUNK_SIZE;
-    this.renderRowsOnly();
+    this.applyFilters(true);
   }
 
   getLineGroupTree() {
@@ -2084,10 +2084,25 @@ export class JournalController {
     }
     const effectiveDocTypes = this.getEffectiveDocTypes();
     let docsBeforeTypeFilter = docs;
+    let expandedAccIds = null;
     let expandedCatIds = null;
     let expandedClsIds = null;
+    const accListNow = Array.isArray(this.filters.account)
+      ? this.filters.account
+      : (this.filters.account ? [this.filters.account] : []);
+    const posModeBeforeFilter = this.positionViewMode === 'positions'
+      || (this.positionViewMode === 'auto' && this.hasPositionLevelFilter());
+    const useAccountAnySide = posModeBeforeFilter && accListNow.length > 0;
     if (window.FinParse?.filterDocuments) {
-      const filters = { ...this.filters, docTypes: [] };
+      const filters = { ...this.filters, docTypes: [], accountAnySide: useAccountAnySide };
+      if (accListNow.length && useAccountAnySide && window.FinParse.expandAccountIds && this.filters.includeChildren !== false) {
+        const mergedAcc = new Set();
+        for (const id of accListNow) {
+          for (const exp of window.FinParse.expandAccountIds(id, this.accounts)) mergedAcc.add(exp);
+        }
+        filters.accountIds = mergedAcc;
+        expandedAccIds = mergedAcc;
+      }
       const catIds = Array.isArray(this.filters.category)
         ? this.filters.category
         : (this.filters.category ? [this.filters.category] : []);
@@ -2147,6 +2162,8 @@ export class JournalController {
     }
     const lineFilters = {
       ...this.filters,
+      accountAnySide: useAccountAnySide,
+      ...(expandedAccIds ? { accountIds: expandedAccIds } : {}),
       ...(expandedCatIds ? { categoryIds: expandedCatIds } : {}),
       ...(expandedClsIds ? { accountClassIds: expandedClsIds } : {})
     };
@@ -3032,7 +3049,10 @@ export class JournalController {
     const labelCount = posView
       ? `${s.activeCount} ${s.activeCount === 1 ? 'Position' : 'Positionen'} (aus ${s.activeDocCount} ${s.activeDocCount === 1 ? 'Beleg' : 'Belegen'})`
       : `${s.activeCount} ${s.activeCount === 1 ? 'Beleg' : 'Belege'}`;
-    const ledgerViewActive = posView && Boolean(this.filters.categoryAnySide) && !this.filters.categoryExclude && Boolean(this.filters.category?.length);
+    const ledgerViewActive = posView && (
+      (Boolean(this.filters.categoryAnySide) && !this.filters.categoryExclude && Boolean(this.filters.category?.length))
+      || (!this.filters.accountExclude && Boolean(this.filters.account?.length))
+    );
     const ledgerBadge = ledgerViewActive
       ? '<span class="px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-950/70 border border-emerald-500/40 text-emerald-300 shrink-0" title="Vorzeichen sind aus Sicht des gefilterten Sachkontos (Konto ODER Gegenkonto) normiert">Sachkontosicht</span>'
       : '';
@@ -4621,28 +4641,21 @@ export class JournalController {
     bindSearch('#f-date-from', 'dateFrom', 'change');
     bindSearch('#f-date-to', 'dateTo', 'change');
 
-    const usedPrimaryAccIds = new Set(
-      this.rawDocuments.map(d => String(this.findBankItem(d)?.account_id || '')).filter(Boolean)
-    );
-    const accOpts = this.accounts
-      .filter(a => this.isPaymentAccount(a.id) || String(a.id) === '1320' || usedPrimaryAccIds.has(String(a.id)))
-      .map(a => ({ value: String(a.id), label: `${a.id} ${a.name}` }));
-    this.mountMultiFilter(
-      this.container.querySelector('#f-account-slot'),
-      'f-account', 'account', accOpts,
-      this.filters.accountExclude ? 'Ausschließen…' : 'Alle Konten',
-      onSearchChange
-    );
-
     const sumIds = this.getSummaryIds();
-    const catOpts = this.accounts.map(a => ({
+    const accountPickerOpts = this.accounts.map(a => ({
       value: String(a.id),
       label: `${a.id} ${a.name}${sumIds.has(a.id) ? ' (Sammelkonto)' : ''}`,
       group: this.accountGroup(a),
     }));
     this.mountMultiFilter(
+      this.container.querySelector('#f-account-slot'),
+      'f-account', 'account', accountPickerOpts,
+      this.filters.accountExclude ? 'Ausschließen…' : 'Alle Konten',
+      onSearchChange
+    );
+    this.mountMultiFilter(
       this.container.querySelector('#f-category-slot'),
-      'f-category', 'category', catOpts,
+      'f-category', 'category', accountPickerOpts,
       this.filters.categoryExclude ? 'Ausschließen…' : (this.filters.categoryAnySide ? 'Alle Sachkonten' : 'Alle Gegenkonten'),
       onSearchChange
     );
