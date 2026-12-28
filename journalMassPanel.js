@@ -1,6 +1,6 @@
-﻿// journalMassPanel.js – Massenzuordnung im Buchungsjournal nach Händler, Quellkonto, Zeitraum und Verwendungszweck
-import { confirmDialog } from './confirmDialog.js?v=20261228-015';
-import { makePicker } from './picker.js?v=20261228-015';
+// journalMassPanel.js – Massenzuordnung im Buchungsjournal nach Händler, Quellkonto, Zeitraum und Verwendungszweck
+import { confirmDialog } from './confirmDialog.js?v=20261228-016';
+import { makePicker } from './picker.js?v=20261228-016';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -185,9 +185,15 @@ export function mountMassPanel(ctx) {
       : [];
     const accIds = new Set(acc.map(i => i.id));
     const co = (withCo && m.coId)
-      ? p.items.filter(i => isExpenseAfter(i, accIds) && (m.overwrite ? i.cost_object_id !== m.coId : !i.cost_object_id))
+      ? p.items.filter(i => isExpenseAfter(i, accIds) && (m.overwrite ? String(i.cost_object_id || '') !== String(m.coId || '') : !i.cost_object_id))
       : [];
-    return { acc, co };
+    const sameAcc = (m.overwrite && m.accountId)
+      ? p.items.filter(i => String(i.account_id) === String(m.accountId)).length
+      : 0;
+    const sameCo = (m.overwrite && withCo && m.coId)
+      ? p.items.filter(i => isExpenseAfter(i, accIds) && String(i.cost_object_id || '') === String(m.coId || '')).length
+      : 0;
+    return { acc, co, sameAcc, sameCo };
   };
   const hasSource = () => Boolean(m.merchantIds.length || m.sourceAccountIds.length || m.purposeFilter.trim().length >= 2 || m.dateFrom || m.dateTo);
   const updatePreview = () => {
@@ -209,13 +215,15 @@ export function mountMassPanel(ctx) {
       const open4990 = p.items.filter(i => String(i.account_id) === '4990').length;
       const accDocs = new Set(t.acc.map(i => i.docId)).size;
       const accSum = t.acc.reduce((a, i) => a + Number(i.amount || 0), 0);
-      parts.push(`davon ${open4990} auf 4990 → <b class="text-zinc-200">${t.acc.length} in ${accDocs} Beleg${accDocs === 1 ? '' : 'en'} auf Konto ${esc(m.accountId)} (${eur(accSum)})</b>`);
+      const sameAccHint = (m.overwrite && t.sameAcc > 0) ? ` <span class="text-zinc-500">(${t.sameAcc} bereits auf ${esc(m.accountId)})</span>` : '';
+      parts.push(`davon ${open4990} auf 4990 → <b class="text-zinc-200">${t.acc.length} in ${accDocs} Beleg${accDocs === 1 ? '' : 'en'} auf Konto ${esc(m.accountId)} (${eur(accSum)})</b>${sameAccHint}`);
     }
     if (withCo && m.coId) {
       const coded = p.items.filter(i => i.cost_object_id).length;
       const co = ctx.costObjects.find(c => c.id === m.coId);
       const coSum = t.co.reduce((a, i) => a + Number(i.amount || 0), 0);
-      parts.push(`davon ${coded} kontiert → <b class="text-zinc-200">${t.co.length} auf ${esc(co?.code || '')} (${eur(coSum)})</b>`);
+      const sameCoHint = (m.overwrite && t.sameCo > 0) ? ` <span class="text-zinc-500">(${t.sameCo} bereits identisch kontiert)</span>` : '';
+      parts.push(`davon ${coded} kontiert → <b class="text-zinc-200">${t.co.length} auf ${esc(co?.code || '')} (${eur(coSum)})</b>${sameCoHint}`);
     }
     el.innerHTML = parts.join(' · ') + '.';
     btn.disabled = !(t.acc.length || t.co.length || m.setDefault);

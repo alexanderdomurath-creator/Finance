@@ -1,6 +1,6 @@
-﻿// dashboard.js – Dashboard & Reporting für Stash (liest nur, bucht nichts). Rechenlogik: report.js (window.FinReport).
-import { showDrilldown } from './drilldown.js?v=20261228-015';
-import { openTimeLedgerModal } from './timeLedgerModal.js?v=20261228-015';
+// dashboard.js – Dashboard & Reporting für Stash (liest nur, bucht nichts). Rechenlogik: report.js (window.FinReport).
+import { showDrilldown } from './drilldown.js?v=20261228-016';
+import { openTimeLedgerModal } from './timeLedgerModal.js?v=20261228-016';
 const R = window.FinReport;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
