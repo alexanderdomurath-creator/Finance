@@ -115,3 +115,54 @@ console.log('amazon: alle Tests ok');
   assert.deepStrictEqual(m.unmatched.map(p => p.orderId), ['306-9999999-9999999']);
   console.log('amazon (Bestellnummer > 7 Tage): alle Tests ok');
 })();
+
+// Multi-Pass Teilabbuchungen pro order id (Repro: 304-5603226-8309122, leere category, identische Beträge, gemischte Preisformate)
+(() => {
+  const rows = [
+    ['order id','order url','order date','quantity','description','item url','unit price','total price','subscribe & save','ASIN','category'],
+    ['304-5603226-8309122','https://x','2023-10-03','1','Thermalright Phantom Spirit 120 CPU-Kühler','https://x','€45.90','€45.90','0','B0C4T4CCVP','Computer & Accessories›CPU Fans'],
+    ['304-5603226-8309122','https://x','2023-10-03','1','Crucial P5 Plus 1TB PCIe 4.0','https://x','€62.01','€62.01','0','B098WL46RS',''],
+    ['304-1111111-2222222','https://x','2023-10-03','1','Artikel A','https://x','10,00 €','10,00 €','0','B01',''],
+    ['304-1111111-2222222','https://x','2023-10-03','1','Artikel B','https://x','€10.00','€10.00','0','B02',''],
+  ];
+  const r = A.parseRows(rows);
+  assert.strictEqual(r.skipped, 0);
+  assert.strictEqual(r.payments.length, 2);
+  const docs = [
+    { id: 'BK-2023-0834', posting_date: '2023-10-06', amount: -45.90, text: 'AMAZON PAYMENTS EUROPE 304-5603226-8309122 AMZN Mktp DE 59JN3SPLD4IO00R7' },
+    { id: 'BK-2023-0832', posting_date: '2023-10-05', amount: -62.01, text: 'AMAZON PAYMENTS EUROPE 304-5603226-8309122 AMZN Mktp DE 3U9LBCYWBD7DFE5K' },
+    { id: 'BK-EQ-1', posting_date: '2023-10-04', amount: -10.00, text: 'AMAZON 304-1111111-2222222 REF1' },
+    { id: 'BK-EQ-2', posting_date: '2023-10-05', amount: -10.00, text: 'AMAZON 304-1111111-2222222 REF2' },
+  ];
+  const m = A.matchPayments(r.payments, docs);
+  assert.strictEqual(m.unmatched.length, 0);
+  assert.strictEqual(m.matches.length, 4);
+  const byDoc = new Map(m.matches.map(x => [x.docId, x]));
+  assert.strictEqual(byDoc.get('BK-2023-0834').payment.description, 'Thermalright Phantom Spirit 120 CPU-Kühler');
+  assert.strictEqual(byDoc.get('BK-2023-0834').payment.amount, -45.90);
+  assert.strictEqual(byDoc.get('BK-2023-0834').matchMode, 'order_id_partial');
+  assert.strictEqual(byDoc.get('BK-2023-0832').payment.description, 'Crucial P5 Plus 1TB PCIe 4.0');
+  assert.strictEqual(byDoc.get('BK-2023-0832').payment.amount, -62.01);
+  assert.notStrictEqual(byDoc.get('BK-EQ-1').payment.description, byDoc.get('BK-EQ-2').payment.description);
+  console.log('amazon (Teilabbuchungen pro order id): alle Tests ok');
+})();
+
+// Preis-Parsing mit Tausendertrennzeichen (en/de) & Zeitverzug > 7 Tage mit order id
+(() => {
+  const rows = [
+    ['order id','order url','order date','quantity','description','item url','unit price','total price','subscribe & save','ASIN','category'],
+    ['304-7777777-8888888','https://x','2023-10-01','1','Notebook','https://x','€1,024.50','€1,024.50','0','B09',''],
+    ['304-7777777-8888888','https://x','2023-10-01','1','Maus','https://x','25,50 €','25,50 €','0','B10',''],
+  ];
+  const r = A.parseRows(rows);
+  const docs = [
+    { id: 'd-nb', posting_date: '2023-10-15', amount: -1024.50, text: 'AMAZON 304-7777777-8888888' },
+  ];
+  const m = A.matchPayments(r.payments, docs);
+  assert.strictEqual(m.matches.length, 1);
+  assert.strictEqual(m.matches[0].docId, 'd-nb');
+  assert.strictEqual(m.matches[0].payment.description, 'Notebook');
+  assert.strictEqual(m.unmatched.length, 1);
+  assert.strictEqual(m.unmatched[0].amount, -25.50);
+  console.log('amazon (Teilmatch Rest + Preisformate + 14d Verzug): alle Tests ok');
+})();

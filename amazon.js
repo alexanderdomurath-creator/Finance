@@ -131,11 +131,17 @@
   }
 
   function dayDiff(a, b) {
-    return Math.round(Math.abs(Date.parse(a) - Date.parse(b)) / 86400000);
+    const ta = Date.parse(a), tb = Date.parse(b);
+    return Number.isFinite(ta) && Number.isFinite(tb) ? Math.round(Math.abs(ta - tb) / 86400000) : Infinity;
   }
 
-  // Direkter Abgleich über die Amazon-Bestellnummer im Banktext (unabhängig vom 7-Tage-Fenster,
-  // solange Vorzeichen und Betrag ±0,01 € passen).
+  function toCents(v) {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.round(n * 100) : NaN;
+  }
+
+  // Pass 1: Direkter Summen-Abgleich über die Amazon-Bestellnummer im Banktext
+  // (unabhängig vom 7-Tage-Fenster, solange Vorzeichen und Betrag ±0,01 € passen).
   function matchByOrderId(payments, docs, usedDocs) {
     const matches = [], unmatched = [];
     const docOrders = new Map(docs.map(d => [d.id, extractOrderNumber(d.text)]));
@@ -157,16 +163,94 @@
     return { matches, unmatched };
   }
 
-  // Wie paypal.matchPayments, aber mit Amazon-Besonderheiten:
-  // 1) Direkter Bestellnummer-Abgleich im Banktext (auch > 7 Tage Abstand),
-  // 2) sonst Zeitfenster 7 Tage mit „Amazon“ im Bankumsatz bevorzugt.
+  // Pass 2: Einzelpositions-/Teilabbuchungs-Abgleich über übereinstimmende order id im Banktext.
+  // Ordnet Positionen mit exakter Cent-Übereinstimmung direkt den passenden offenen Bankbuchungen zu,
+  // ohne bereits vergebene CSV-Positionen doppelt zuzuweisen.
+  function matchPartialByOrderId(payments, docs, usedDocs) {
+    const matches = [], unmatched = [];
+    const docOrders = new Map(docs.map(d => [d.id, extractOrderNumber(d.text)]));
+    for (const p of [...payments].sort((a, b) => a.date.localeCompare(b.date))) {
+      const oid = extractOrderNumber(p.orderId) || String(p.orderId || '').trim().toUpperCase();
+      const positions = Array.isArray(p.positions) ? p.positions : [];
+      if (!oid || p.unsplit || positions.length < 2) { unmatched.push(p); continue; }
+      const orderDocs = docs
+        .filter(d => !usedDocs.has(d.id) && docOrders.get(d.id) === oid)
+        .sort((a, b) => dayDiff(a.posting_date, p.date) - dayDiff(b.posting_date, p.date) ||
+          String(a.posting_date || '').localeCompare(String(b.posting_date || '')));
+      if (!orderDocs.length) { unmatched.push(p); continue; }
+
+      const usedPos = new Set();
+      let matchedAny = false;
+      for (const d of orderDocs) {
+        if (usedDocs.has(d.id)) continue;
+        const dc = toCents(d.amount);
+        if (!Number.isFinite(dc) || dc === 0) continue;
+        const candIdxs = [];
+        for (let i = 0; i < positions.length; i++) {
+          if (usedPos.has(i)) continue;
+          const pc = toCents(positions[i].amount);
+          if (Number.isFinite(pc) && pc !== 0 && Math.sign(dc) === Math.sign(pc) && Math.abs(dc - pc) === 0) {
+            candIdxs.push(i);
+          }
+        }
+        if (!candIdxs.length) continue;
+        const idx = candIdxs[0];
+        const pos = positions[idx];
+        usedPos.add(idx);
+        usedDocs.add(d.id);
+        matchedAny = true;
+        const amt = Number(pos.amount.toFixed(2));
+        const desc = pos.description || p.description || 'Amazon-Artikel';
+        const remainingSameDocs = orderDocs.filter(x => !usedDocs.has(x.id) && toCents(x.amount) === dc).length;
+        const ambiguous = candIdxs.length > 1 && candIdxs.length - 1 > remainingSameDocs;
+        matches.push({
+          payment: {
+            code: p.code || p.orderId,
+            orderId: p.orderId,
+            date: p.date,
+            name: p.name || 'Amazon',
+            type: 'Amazon-Teillieferung',
+            amount: amt,
+            description: desc,
+            positions: [{ amount: amt, description: desc }],
+            shipments: 1,
+            partial: true,
+            orderTotal: p.amount
+          },
+          docId: d.id,
+          ambiguous,
+          matchMode: 'order_id_partial'
+        });
+      }
+
+      if (!matchedAny) {
+        unmatched.push(p);
+      } else if (usedPos.size < positions.length) {
+        const rest = positions.filter((_, i) => !usedPos.has(i));
+        const restTotal = Number(rest.reduce((s, x) => s + x.amount, 0).toFixed(2));
+        unmatched.push({
+          ...p,
+          amount: restTotal,
+          description: rest.map(x => x.description).join(' · ').slice(0, 200),
+          positions: rest
+        });
+      }
+    }
+    return { matches, unmatched };
+  }
+
+  // Wie paypal.matchPayments, aber mit Amazon-Besonderheiten (Multi-Pass):
+  // 1) Direkter Summen-Match über Bestellnummer im Banktext (auch > 7 Tage Abstand),
+  // 2) Einzelpositions-/Teilabbuchungs-Match über Bestellnummer (exakte Cent-Übereinstimmung),
+  // 3) sonst Zeitfenster 7 Tage mit „Amazon“ im Bankumsatz bevorzugt.
   // Lieferungen, die einzeln keinen Bankumsatz finden, werden je Bestellung zusammengefasst und nochmals versucht
   // (Amazon bucht Teillieferungen manchmal als eine Summe ab).
   function matchPayments(payments, docs, maxDays = 7) {
     const hint = /amazon|amzn/i;
     const usedDocs = new Set();
     const byIdFirst = matchByOrderId(payments, docs, usedDocs);
-    const first = PP.matchPayments(byIdFirst.unmatched, docs.filter(d => !usedDocs.has(d.id)), maxDays, hint);
+    const partialById = matchPartialByOrderId(byIdFirst.unmatched, docs.filter(d => !usedDocs.has(d.id)), usedDocs);
+    const first = PP.matchPayments(partialById.unmatched, docs.filter(d => !usedDocs.has(d.id)), maxDays, hint);
     for (const m of first.matches) usedDocs.add(m.docId);
 
     const byOrder = new Map();
@@ -188,7 +272,7 @@
     const second = PP.matchPayments(byIdSecond.unmatched, docs.filter(d => !usedDocs.has(d.id)), maxDays, hint);
     for (const p of second.unmatched) stillUnmatched.push(...p.parts);
     return {
-      matches: [...byIdFirst.matches, ...first.matches, ...byIdSecond.matches, ...second.matches]
+      matches: [...byIdFirst.matches, ...partialById.matches, ...first.matches, ...byIdSecond.matches, ...second.matches]
         .sort((a, b) => a.payment.date.localeCompare(b.payment.date)),
       unmatched: stillUnmatched.sort((a, b) => a.date.localeCompare(b.date))
     };
