@@ -741,5 +741,37 @@ const P = require('../parse.js');
     sum: 0
   });
 
+
+  // Soll/Haben-Filter (dcSide) in Sachkontosicht
+  const debitFilter = { category: ['1310'], categoryAnySide: true, dcSide: 'debit' };
+  const debitDocs = P.filterDocuments(ledgerDocs, debitFilter, findSplitBank);
+  const debitLines = P.expandDocumentLines(debitDocs, debitFilter, {
+    findBankItem: findSplitBank, costObjects: costObjs, isPaymentAccount: id => id === '1010'
+  });
+  assert.strictEqual(debitLines.length, 2);
+  assert.strictEqual(P.summarizeLines(debitLines).sum, 120.00);
+  assert.deepStrictEqual(debitLines.map(l => l.doc.doc_number).sort(), ['BK-2024-0110', 'MA-2024-0001']);
+
+  const creditFilter = { category: ['1310'], categoryAnySide: true, dcSide: 'credit' };
+  const creditDocs = P.filterDocuments(ledgerDocs, creditFilter, findSplitBank);
+  const creditLines = P.expandDocumentLines(creditDocs, creditFilter, {
+    findBankItem: findSplitBank, costObjects: costObjs, isPaymentAccount: id => id === '1010'
+  });
+  assert.strictEqual(creditLines.length, 1);
+  assert.strictEqual(P.summarizeLines(creditLines).sum, -120.00);
+  assert.strictEqual(creditLines[0].doc.doc_number, 'BK-2024-0853');
+
+  // Gruppierung nach Soll / Haben (Soll immer vor Haben)
+  const sideLineGroups = P.buildLineGroups(accLedgerLines, ['side'], { findBankItem: findSplitBank });
+  assert.deepStrictEqual(sideLineGroups.map(g => g.label), ['Soll', 'Haben']);
+  assert.strictEqual(sideLineGroups[0].count, 2);
+  assert.strictEqual(sideLineGroups[0].sum, 120.00);
+  assert.strictEqual(sideLineGroups[1].count, 1);
+  assert.strictEqual(sideLineGroups[1].sum, -120.00);
+
+  const sideDocGroups = P.buildDocumentGroups(ledgerDocs, ['side'], { findBankItem: findSplitBank });
+  assert.deepStrictEqual(sideDocGroups.map(g => g.label), ['Soll', 'Haben']);
+  assert.strictEqual(sideDocGroups[0].count + sideDocGroups[1].count, ledgerDocs.length);
+
   console.log('alle Tests ok');
 })().catch(e => { console.error(e); process.exit(1); });

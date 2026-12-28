@@ -1,24 +1,24 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
-import { LedgerService, diag } from './ledger.js?v=20261228-003';
-import { BankImporter, BANK_PROFILES } from './importer.js?v=20261228-003';
-import { JournalController } from './journalView.js?v=20261228-003';
-import { DashboardController } from './dashboard.js?v=20261228-003';
-import { StatementsController } from './statements.js?v=20261228-003';
-import { CostObjectController } from './costObjects.js?v=20261228-003';
-import { AssetsController } from './assetsView.js?v=20261228-003';
-import { CarbonController } from './carbonView.js?v=20261228-003';
-import { ChatController } from './chatView.js?v=20261228-003';
-import { loadUserProfile, clearProfileLocalCache, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile } from './profile.js?v=20261228-003';
-import { createImportView } from './importView.js?v=20261228-003';
-import { createInvoiceView } from './invoiceView.js?v=20261228-003';
-import { createAccountsView } from './accountsView.js?v=20261228-003';
-import { DemoStorage, isDemoMode, DEMO_FLAG_KEY, DEMO_STATE_KEY } from './demoStorage.js?v=20261228-003';
-import { confirmDialog } from './confirmDialog.js?v=20261228-003';
-import { openCaptureSourceDialog } from './capture.js?v=20261228-003';
-import { openManualBookingModal } from './manualBookingModal.js?v=20261228-003';
+import { LedgerService, diag } from './ledger.js?v=20261228-004';
+import { BankImporter, BANK_PROFILES } from './importer.js?v=20261228-004';
+import { JournalController } from './journalView.js?v=20261228-004';
+import { DashboardController } from './dashboard.js?v=20261228-004';
+import { StatementsController } from './statements.js?v=20261228-004';
+import { CostObjectController } from './costObjects.js?v=20261228-004';
+import { AssetsController } from './assetsView.js?v=20261228-004';
+import { CarbonController } from './carbonView.js?v=20261228-004';
+import { ChatController } from './chatView.js?v=20261228-004';
+import { loadUserProfile, clearProfileLocalCache, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile } from './profile.js?v=20261228-004';
+import { createImportView } from './importView.js?v=20261228-004';
+import { createInvoiceView } from './invoiceView.js?v=20261228-004';
+import { createAccountsView } from './accountsView.js?v=20261228-004';
+import { DemoStorage, isDemoMode, DEMO_FLAG_KEY, DEMO_STATE_KEY } from './demoStorage.js?v=20261228-004';
+import { confirmDialog } from './confirmDialog.js?v=20261228-004';
+import { openCaptureSourceDialog } from './capture.js?v=20261228-004';
+import { openManualBookingModal } from './manualBookingModal.js?v=20261228-004';
 
-const APP_VERSION = 'v20261228-003';
-const CACHE_VER = '20261228-003';
+const APP_VERSION = 'v20261228-004';
+const CACHE_VER = '20261228-004';
 
 const SUPABASE_URL = 'https://odaxtofsxgzptrmwmpge.supabase.co';           // gleiches Projekt wie Fuel & Flow
 const SUPABASE_ANON_KEY = 'sb_publishable_g6QltrJ_o277vLibdAx8AQ_XY74jXcq'; // publishable Key, Schutz liegt in RLS
@@ -264,6 +264,7 @@ try {
 
 function navigateTo(tab, { push = true, state = {} } = {}) {
   if (!VALID_TABS.has(tab)) return;
+  if (typeof document !== 'undefined' && document.body) document.body.style.overflow = '';
   const changed = tab !== currentTab;
   currentTab = tab;
   try {
@@ -1371,7 +1372,7 @@ async function renderClosing() {
   const root = $('tab-content');
   try {
     if (!closingWizard) {
-      const { ClosingWizardController } = await import('./closingWizard.js?v=20261228-003');
+      const { ClosingWizardController } = await import('./closingWizard.js?v=20261228-004');
       closingWizard = new ClosingWizardController(sb, { toast, esc, eur });
     }
     await closingWizard.init(root);
@@ -1435,7 +1436,7 @@ async function renderTx() {
 
 
 const accountsView = createAccountsView({
-  sb, ledger, $, esc, eur, CARD, INPUT, BTN, toast, fetchAll, loadAccounts, openDocumentInJournal,
+  sb, ledger, $, esc, eur, CARD, INPUT, BTN, toast, fetchAll, loadAccounts, openDocumentInJournal, onNavigate: handleReportNavigate,
   onBalanceChanged: () => { if (typeof dashboard?.invalidate === 'function') dashboard.invalidate(); },
   get accounts() { return accounts; }
 });

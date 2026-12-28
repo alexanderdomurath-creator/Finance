@@ -1,15 +1,15 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { confirmDialog } from './confirmDialog.js?v=20261228-003';
-import { makePicker } from './picker.js?v=20261228-003';
-import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch, rematchDetailResult } from './journalDetailMatcher.js?v=20261228-003';
-import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261228-003';
-import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261228-003';
-import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261228-003';
-import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl, bindRowSplitDelegation } from './journalSplitModal.js?v=20261228-003';
-import { openDepositModal } from './depositModal.js?v=20261228-003';
-import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261228-003';
-import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261228-003';
-import { openManualBookingModal, buildManualPrefillFromDoc } from './manualBookingModal.js?v=20261228-003';
+import { confirmDialog } from './confirmDialog.js?v=20261228-004';
+import { makePicker } from './picker.js?v=20261228-004';
+import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch, rematchDetailResult } from './journalDetailMatcher.js?v=20261228-004';
+import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261228-004';
+import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261228-004';
+import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261228-004';
+import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl, bindRowSplitDelegation } from './journalSplitModal.js?v=20261228-004';
+import { openDepositModal } from './depositModal.js?v=20261228-004';
+import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261228-004';
+import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261228-004';
+import { openManualBookingModal, buildManualPrefillFromDoc } from './manualBookingModal.js?v=20261228-004';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v2';
@@ -705,7 +705,7 @@ export class JournalController {
   }
 
   setGroupMode(mode) {
-    const next = mode === 'month' ? ['month'] : [];
+    const next = mode === 'month' ? ['month'] : (mode === 'side' ? ['side'] : []);
     const changed = JSON.stringify(this.groupBy) !== JSON.stringify(next);
     if (!changed) return;
     this.groupBy = next;
@@ -719,11 +719,15 @@ export class JournalController {
   syncGroupModeButtons() {
     const isFlat = this.groupBy.length === 0;
     const isMonth = this.groupBy.length === 1 && this.groupBy[0] === 'month';
+    const isSide = this.groupBy.length === 1 && this.groupBy[0] === 'side';
     const flatBtn = this.container?.querySelector('#btn-view-mode-flat');
     const monthBtn = this.container?.querySelector('#btn-view-mode-month');
+    const sideBtn = this.container?.querySelector('#btn-view-mode-side');
     const monthMobileBtn = this.container?.querySelector('#btn-view-mode-month-mobile');
+    const sideMobileBtn = this.container?.querySelector('#btn-view-mode-side-mobile');
     const voFlatBtn = this.container?.querySelector('#vo-mode-flat');
     const voMonthBtn = this.container?.querySelector('#vo-mode-month');
+    const voSideBtn = this.container?.querySelector('#vo-mode-side');
     if (flatBtn) {
       flatBtn.className = `px-2 py-1 rounded whitespace-nowrap transition-colors ${isFlat ? 'stash-brand-grad font-semibold' : 'text-zinc-400 hover:text-zinc-200'}`;
       flatBtn.setAttribute('aria-pressed', String(isFlat));
@@ -740,9 +744,21 @@ export class JournalController {
       voMonthBtn.className = `flex-1 px-2 py-1 rounded whitespace-nowrap transition-colors ${isMonth ? 'stash-brand-grad font-semibold' : 'text-zinc-400 hover:text-zinc-200'}`;
       voMonthBtn.setAttribute('aria-pressed', String(isMonth));
     }
+    if (sideBtn) {
+      sideBtn.className = `px-2 py-1 rounded whitespace-nowrap transition-colors ${isSide ? 'stash-brand-grad font-semibold' : 'text-zinc-400 hover:text-zinc-200'}`;
+      sideBtn.setAttribute('aria-pressed', String(isSide));
+    }
+    if (voSideBtn) {
+      voSideBtn.className = `flex-1 px-2 py-1 rounded whitespace-nowrap transition-colors ${isSide ? 'stash-brand-grad font-semibold' : 'text-zinc-400 hover:text-zinc-200'}`;
+      voSideBtn.setAttribute('aria-pressed', String(isSide));
+    }
     if (monthMobileBtn) {
       monthMobileBtn.className = `sm:hidden px-2 py-1 rounded-lg border text-xs font-medium shrink-0 transition ${isMonth ? 'bg-zinc-800 border-emerald-500/60 text-emerald-300' : 'bg-zinc-800/90 hover:bg-zinc-700 border-zinc-700 text-zinc-300'}`;
       monthMobileBtn.setAttribute('aria-pressed', String(isMonth));
+    }
+    if (sideMobileBtn) {
+      sideMobileBtn.className = `sm:hidden px-2 py-1 rounded-lg border text-xs font-medium shrink-0 transition ${isSide ? 'bg-zinc-800 border-emerald-500/60 text-emerald-300' : 'bg-zinc-800/90 hover:bg-zinc-700 border-zinc-700 text-zinc-300'}`;
+      sideMobileBtn.setAttribute('aria-pressed', String(isSide));
     }
   }
 
@@ -853,6 +869,7 @@ export class JournalController {
       dateFrom: '', dateTo: '',
       year: [], account: [], accountExclude: false, category: [], categoryExclude: false, categoryAnySide: false,
       includeChildren: true,
+      dcSide: '',
       accountClass: [], costCenter: [], internalOrder: [], profitCenter: []
     };
   }
@@ -1077,11 +1094,15 @@ export class JournalController {
 
   applyExternalFilters(f = {}) {
     this.filters = this.emptyFilters();
+    this.positionViewMode = 'auto';
     this.filterSource = 'manual';
     this.aiFilterMeta = null;
     const toArr = v => Array.isArray(v) ? v.map(String).filter(Boolean) : (v ? [String(v)] : []);
     if (f.dateFrom) { this.filters.dateFrom = f.dateFrom; this.visibleFilters.add('dateFrom'); }
     if (f.dateTo) { this.filters.dateTo = f.dateTo; this.visibleFilters.add('dateTo'); }
+    if (f.categoryAnySide) this.filters.categoryAnySide = true;
+    if (f.includeChildren === false) this.filters.includeChildren = false;
+    if (f.dcSide === 'debit' || f.dcSide === 'credit') this.filters.dcSide = f.dcSide;
     for (const key of MULTI_FILTER_KEYS) {
       const arr = toArr(f[key]);
       if (arr.length) {
@@ -1297,6 +1318,7 @@ export class JournalController {
     else if (dim === 'purpose') { this.filters.purpose = ''; }
     else if (dim === 'year') { this.filters.year = []; }
     else if (dim === 'accountClass') { this.filters.accountClass = []; }
+    else if (dim === 'dcSide') { this.filters.dcSide = ''; }
     this.markManualFilterMutation();
     this.refreshFilterUi();
     this.applyFilters(true);
@@ -1320,10 +1342,19 @@ export class JournalController {
           expSummary.push(`${root} ${this.getAccountName(root)} (↳ ${children.length})`);
         }
       }
+      const formatCatWithChildren = (id) => {
+        const base = `${id} ${this.getAccountName(id)}`.trim();
+        if (f.includeChildren !== false && window.FinParse?.expandAccountIds) {
+          const exp = window.FinParse.expandAccountIds(id, this.accounts);
+          const childCount = Math.max(0, (exp?.size || 0) - 1);
+          if (childCount > 0) return `${base} (inkl. ${childCount} Unterk.)`;
+        }
+        return base;
+      };
       const lbl = expSummary.length
         ? expSummary.join(', ')
         : (f.category.length <= 3
-          ? f.category.map(id => `${id} ${this.getAccountName(id)}`.trim()).join(', ')
+          ? f.category.map(formatCatWithChildren).join(', ')
           : `${f.category.length} Gegenkonten`);
       const catPrefix = f.categoryExclude
         ? (f.categoryAnySide ? 'Ohne Sachkonto' : 'Ohne Gegenkonto')
@@ -1367,14 +1398,35 @@ export class JournalController {
     if (f.year.length) {
       chips.push({ dim: 'year', label: `Jahr: ${f.year.join(', ')}` });
     }
+    if (f.dcSide === 'debit' || f.dcSide === 'credit') {
+      chips.push({ dim: 'dcSide', label: `Seite: ${f.dcSide === 'debit' ? 'Soll' : 'Haben'}` });
+    }
     return chips;
   }
 
   renderAiFilterBanner() {
-    if (this.filterSource !== 'ai' && this.filterSource !== 'mixed') return '';
     if (!this.hasActiveSearch()) return '';
-    const isMixed = this.filterSource === 'mixed';
     const chips = this.buildActiveFilterChips();
+    if (this.filterSource !== 'ai' && this.filterSource !== 'mixed') {
+      if (!chips.length) return '';
+      return `
+        <div class="mb-2.5 px-2.5 py-2 rounded-xl bg-zinc-950/70 border border-zinc-800 flex flex-wrap items-center gap-1.5 text-xs" role="status" aria-label="Aktive Filter">
+          <span class="text-[11px] text-zinc-500 font-medium shrink-0 mr-0.5">Filter:</span>
+          <div class="flex flex-wrap items-center gap-1.5 flex-1 min-w-0">
+            ${chips.map(c => `
+              <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] bg-emerald-500/10 border border-emerald-500/30 text-emerald-200 max-w-full">
+                <span class="truncate">${esc(c.label)}</span>
+                <button type="button" data-ai-remove-dim="${esc(c.dim)}" aria-label="${esc(c.label)} entfernen" class="hover:text-white opacity-75 hover:opacity-100 leading-none shrink-0">×</button>
+              </span>
+            `).join('')}
+          </div>
+          <button type="button" id="btn-ai-filter-reset" class="px-2 py-0.5 rounded-full bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-300 hover:text-zinc-100 text-[11px] shrink-0 transition">
+            Zurücksetzen ×
+          </button>
+        </div>
+      `;
+    }
+    const isMixed = this.filterSource === 'mixed';
     const wrapCls = isMixed
       ? 'mb-3 px-3 py-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-100'
       : 'mb-3 px-3 py-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-100';
@@ -1815,7 +1867,8 @@ export class JournalController {
       this.getEffectiveDocTypes().size > 0 ||
       f.dateFrom || f.dateTo ||
       has(f.year) || has(f.account) || has(f.category) || has(f.accountClass) ||
-      has(f.costCenter) || has(f.internalOrder) || has(f.profitCenter)
+      has(f.costCenter) || has(f.internalOrder) || has(f.profitCenter) ||
+      f.dcSide === 'debit' || f.dcSide === 'credit'
     );
   }
 
@@ -2483,6 +2536,7 @@ export class JournalController {
 
     const isFlat = this.groupBy.length === 0;
     const isMonth = this.groupBy.length === 1 && this.groupBy[0] === 'month';
+    const isSide = this.groupBy.length === 1 && this.groupBy[0] === 'side';
     return `
       <div class="px-2.5 py-2 border-b border-zinc-800 flex items-center justify-between">
         <span class="text-xs font-semibold text-zinc-200">Ansicht &amp; Filter</span>
@@ -2494,6 +2548,7 @@ export class JournalController {
           <div class="flex bg-zinc-950 p-0.5 rounded-lg border border-zinc-800 text-xs" role="group" aria-label="Ansichtsmodus">
             <button id="vo-mode-flat" type="button" aria-pressed="${isFlat}" class="flex-1 px-2 py-1 rounded whitespace-nowrap transition-colors ${isFlat ? 'stash-brand-grad font-semibold' : 'text-zinc-400 hover:text-zinc-200'}">Liste</button>
             <button id="vo-mode-month" type="button" aria-pressed="${isMonth}" class="flex-1 px-2 py-1 rounded whitespace-nowrap transition-colors ${isMonth ? 'stash-brand-grad font-semibold' : 'text-zinc-400 hover:text-zinc-200'}">Nach Monat</button>
+            <button id="vo-mode-side" type="button" aria-pressed="${isSide}" class="flex-1 px-2 py-1 rounded whitespace-nowrap transition-colors ${isSide ? 'stash-brand-grad font-semibold' : 'text-zinc-400 hover:text-zinc-200'}">Soll/Haben</button>
           </div>
         </div>
         ${defs.length ? `
@@ -2562,6 +2617,10 @@ export class JournalController {
     pop.querySelector('#vo-mode-month')?.addEventListener('click', (e) => {
       e.stopPropagation();
       this.setGroupMode('month');
+    });
+    pop.querySelector('#vo-mode-side')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.setGroupMode('side');
     });
     pop.querySelector('#vo-group-select')?.addEventListener('change', (e) => {
       const key = e.target.value;
@@ -3029,6 +3088,19 @@ export class JournalController {
     `;
   }
 
+  renderDcSideFilterHtml() {
+    const cur = this.filters.dcSide === 'debit' || this.filters.dcSide === 'credit' ? this.filters.dcSide : '';
+    const activeCls = 'stash-brand-grad font-semibold';
+    const idleCls = 'text-zinc-400 hover:text-zinc-200';
+    return `
+      <div class="inline-flex items-center bg-zinc-950 p-0.5 rounded-lg border border-zinc-800 text-[11px] shrink-0" role="group" aria-label="Soll/Haben-Filter">
+        <button type="button" data-dc-side="" aria-pressed="${cur === ''}" class="dc-side-btn px-2 py-0.5 rounded whitespace-nowrap transition-colors ${cur === '' ? activeCls : idleCls}">Alle</button>
+        <button type="button" data-dc-side="debit" aria-pressed="${cur === 'debit'}" class="dc-side-btn px-2 py-0.5 rounded whitespace-nowrap transition-colors ${cur === 'debit' ? activeCls : idleCls}">Soll</button>
+        <button type="button" data-dc-side="credit" aria-pressed="${cur === 'credit'}" class="dc-side-btn px-2 py-0.5 rounded whitespace-nowrap transition-colors ${cur === 'credit' ? activeCls : idleCls}">Haben</button>
+      </div>
+    `;
+  }
+
   renderSummaryBar() {
     const grp = this.clearingGroupFilter && this.clearingIndex
       ? this.clearingIndex.groupsById.get(this.clearingGroupFilter)
@@ -3041,9 +3113,10 @@ export class JournalController {
       </div>
     ` : '';
     const toggleHtml = this.renderPositionViewToggleHtml();
+    const dcSideHtml = this.renderDcSideFilterHtml();
     const posView = this.isPositionView();
     if (posView ? !this.lineItems.length : !this.documents.length) {
-      return `${grpBanner}<div class="mb-2 flex items-center justify-end">${toggleHtml}</div>`;
+      return `${grpBanner}<div class="mb-2 flex flex-wrap items-center justify-end gap-1.5">${dcSideHtml}${toggleHtml}</div>`;
     }
     const s = posView ? this.computeLineSummary(this.lineItems) : this.computeSummary(this.documents);
     const saldoCls = s.sum >= 0 ? 'text-emerald-400' : 'text-rose-400';
@@ -3059,22 +3132,26 @@ export class JournalController {
       : '';
     const exactHint = `Gesamtsumme (${labelCount}${ledgerViewActive ? ', Sachkontosicht' : ''}): Einnahmen ${this.formatSignedEur(s.inflow)} · Ausgaben ${this.formatSignedEur(s.outflow)} · Saldo ${this.formatSignedEur(s.sum)}`;
     return `${grpBanner}
-      <div class="sm:hidden mb-1.5 flex items-center gap-1.5">
+      <div class="sm:hidden mb-1.5 flex flex-col gap-1.5">
         <div id="journal-summary-mobile" role="button" tabindex="0" title="${esc(exactHint)}"
           data-summary-hint="${esc(exactHint)}"
-          class="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-zinc-950/70 border border-zinc-800 journal-summary-compact flex items-center justify-between gap-1.5 text-[11px] font-mono tabular-nums whitespace-nowrap cursor-pointer">
+          class="w-full min-w-0 px-2.5 py-1.5 rounded-lg bg-zinc-950/70 border border-zinc-800 journal-summary-compact flex items-center justify-between gap-1.5 text-[11px] font-mono tabular-nums whitespace-nowrap cursor-pointer">
           <span class="text-zinc-400 shrink-0">∑ ${s.activeCount}${posView ? ' Pos.' : ''}</span>
           <span class="text-zinc-600 shrink-0">·</span>
           <span class="shrink-0"><span class="text-emerald-400 font-medium">${this.formatCompactEur(s.inflow)}</span> <span class="text-zinc-500">/</span> <span class="text-zinc-300 font-medium">${this.formatCompactEur(s.outflow)}</span></span>
           <span class="text-zinc-600 shrink-0">·</span>
           <span class="font-semibold shrink-0 ${saldoCls}">= ${this.formatCompactEur(s.sum)} €</span>
         </div>
-        ${toggleHtml}
+        <div class="flex items-center justify-between gap-1.5">
+          ${dcSideHtml}
+          ${toggleHtml}
+        </div>
       </div>
-      <div class="hidden sm:flex mb-2 px-3 py-1.5 rounded-lg bg-zinc-950/70 border border-zinc-800 items-center justify-between gap-x-3 text-xs whitespace-nowrap">
-        <div class="flex items-center gap-2.5 min-w-0">
+      <div class="hidden sm:flex flex-wrap mb-2 px-3 py-1.5 rounded-lg bg-zinc-950/70 border border-zinc-800 items-center justify-between gap-x-3 gap-y-1.5 text-xs whitespace-nowrap">
+        <div class="flex items-center gap-2 min-w-0">
           <span class="text-zinc-400 font-medium shrink-0">Gesamtsumme <span class="text-zinc-500">(${esc(labelCount)})</span></span>
           ${ledgerBadge}
+          ${dcSideHtml}
           ${toggleHtml}
         </div>
         <div class="flex items-center gap-x-3 font-mono tabular-nums shrink-0">
@@ -3263,17 +3340,19 @@ export class JournalController {
             class="group-header-toggle flex-1 min-w-0 text-left flex items-center justify-between gap-2">
             <div class="flex items-center gap-2 min-w-0">
               <span class="text-[10px] text-zinc-400 w-3 shrink-0">${isCollapsed ? '▶' : '▼'}</span>
-              ${node.colKey !== 'month' ? `<span class="text-[11px] text-zinc-500 shrink-0">${esc(node.colLabel)}:</span>` : ''}
-              <span class="text-xs sm:text-sm font-semibold text-zinc-100 truncate">${esc(displayLabel)}</span>
+              ${node.colKey !== 'month' && node.colKey !== 'side' ? `<span class="text-[11px] text-zinc-500 shrink-0">${esc(node.colLabel)}:</span>` : ''}
+              <span class="text-xs sm:text-sm font-semibold ${node.colKey === 'side' ? (node.key === 'debit' ? 'text-emerald-300' : 'text-rose-300') : 'text-zinc-100'} truncate">${esc(displayLabel)}</span>
               <span class="text-[11px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400 shrink-0 tabular-nums">${countText}</span>
             </div>
-            <div class="flex items-center gap-x-3 shrink-0 font-mono tabular-nums text-xs whitespace-nowrap">
+            ${node.colKey === 'side'
+              ? `<div class="flex items-center gap-x-2 shrink-0 font-mono tabular-nums text-xs whitespace-nowrap"><span class="text-zinc-400">Zwischensumme</span><span class="font-semibold ${sumColor}">${sumText}</span></div>`
+              : `<div class="flex items-center gap-x-3 shrink-0 font-mono tabular-nums text-xs whitespace-nowrap">
               <span class="text-zinc-400">Einnahmen <span class="text-emerald-400 font-medium">${inflowText}</span></span>
               <span class="text-zinc-600">·</span>
               <span class="text-zinc-400">Ausgaben <span class="text-zinc-200 font-medium">${outflowText}</span></span>
               <span class="text-zinc-600">·</span>
               <span class="text-zinc-300 font-semibold">Saldo <span class="${sumColor}">${sumText}</span></span>
-            </div>
+            </div>`}
           </button>
         </div>
       </td></tr>`;
@@ -3354,8 +3433,8 @@ export class JournalController {
             class="group-header-toggle flex-1 min-w-0 text-left flex items-center justify-between gap-2">
             <div class="flex items-center gap-2 min-w-0">
               <span class="text-[10px] text-zinc-400 w-3 shrink-0">${isCollapsed ? '▶' : '▼'}</span>
-              ${node.colKey !== 'month' ? `<span class="text-[11px] text-zinc-500 shrink-0">${esc(node.colLabel)}:</span>` : ''}
-              <span class="text-xs font-semibold text-zinc-100 truncate">${esc(displayLabel)}</span>
+              ${node.colKey !== 'month' && node.colKey !== 'side' ? `<span class="text-[11px] text-zinc-500 shrink-0">${esc(node.colLabel)}:</span>` : ''}
+              <span class="text-xs font-semibold ${node.colKey === 'side' ? (node.key === 'debit' ? 'text-emerald-300' : 'text-rose-300') : 'text-zinc-100'} truncate">${esc(displayLabel)}</span>
               <span class="text-[11px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400 shrink-0 tabular-nums">${countText}</span>
             </div>
             <div class="flex items-center gap-x-2 shrink-0 font-mono tabular-nums text-xs whitespace-nowrap">
@@ -3426,6 +3505,15 @@ export class JournalController {
     });
     this.container?.querySelector('#btn-empty-filter-reset')?.addEventListener('click', () => {
       this.applyJournalFilter({ reset: true }, 'manual');
+    });
+    this.container?.querySelectorAll('.dc-side-btn[data-dc-side]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const next = btn.dataset.dcSide === 'debit' || btn.dataset.dcSide === 'credit' ? btn.dataset.dcSide : '';
+        if (this.filters.dcSide === next) return;
+        this.filters.dcSide = next;
+        this.markManualFilterMutation();
+        this.applyFilters(true);
+      });
     });
     this.container?.querySelectorAll('.pos-view-toggle-btn[data-pos-view-mode]').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -4335,6 +4423,7 @@ export class JournalController {
                   </button>
                 </div>
                 <button id="btn-view-mode-month-mobile" type="button" aria-pressed="${this.groupBy.length === 1 && this.groupBy[0] === 'month'}" class="sm:hidden px-2 py-1 rounded-lg border text-xs font-medium shrink-0 transition ${this.groupBy.length === 1 && this.groupBy[0] === 'month' ? 'bg-zinc-800 border-emerald-500/60 text-emerald-300' : 'bg-zinc-800/90 hover:bg-zinc-700 border-zinc-700 text-zinc-300'}">Monat</button>
+                <button id="btn-view-mode-side-mobile" type="button" aria-pressed="${this.groupBy.length === 1 && this.groupBy[0] === 'side'}" class="sm:hidden px-2 py-1 rounded-lg border text-xs font-medium shrink-0 transition ${this.groupBy.length === 1 && this.groupBy[0] === 'side' ? 'bg-zinc-800 border-emerald-500/60 text-emerald-300' : 'bg-zinc-800/90 hover:bg-zinc-700 border-zinc-700 text-zinc-300'}">S/H</button>
                 <button id="btn-mobile-filters" type="button" class="sm:hidden flex items-center gap-1 px-2 py-1 rounded-lg bg-zinc-800/90 hover:bg-zinc-700 border ${activeFilterCount > 0 || this.mobileFiltersOpen ? 'border-emerald-500/60 text-emerald-300' : 'border-zinc-700 text-zinc-300'} text-xs font-medium shrink-0 transition">
                   <span>Filter${activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}</span>
                   <span class="text-[10px] text-zinc-400">${this.mobileFiltersOpen ? '▲' : '▼'}</span>
@@ -4367,6 +4456,7 @@ export class JournalController {
               <span class="px-1.5 text-[11px] text-zinc-500 hidden lg:inline">Ansicht:</span>
               <button id="btn-view-mode-flat" type="button" aria-pressed="${this.groupBy.length === 0}" class="px-2 py-1 rounded whitespace-nowrap transition-colors ${this.groupBy.length === 0 ? 'stash-brand-grad font-semibold' : 'text-zinc-400 hover:text-zinc-200'}">Liste</button>
               <button id="btn-view-mode-month" type="button" aria-pressed="${this.groupBy.length === 1 && this.groupBy[0] === 'month'}" class="px-2 py-1 rounded whitespace-nowrap transition-colors ${this.groupBy.length === 1 && this.groupBy[0] === 'month' ? 'stash-brand-grad font-semibold' : 'text-zinc-400 hover:text-zinc-200'}">Nach Monat</button>
+              <button id="btn-view-mode-side" type="button" aria-pressed="${this.groupBy.length === 1 && this.groupBy[0] === 'side'}" class="px-2 py-1 rounded whitespace-nowrap transition-colors ${this.groupBy.length === 1 && this.groupBy[0] === 'side' ? 'stash-brand-grad font-semibold' : 'text-zinc-400 hover:text-zinc-200'}">Soll/Haben</button>
             </div>
             <button data-action="import-coverage" id="btn-import-coverage" type="button" title="Import-Vollständigkeit im Import-Tab öffnen" class="journal-action-btn ml-auto px-2.5 py-1.5 rounded-lg text-xs text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/70 border border-transparent hover:border-zinc-800 transition inline-flex items-center gap-1 whitespace-nowrap"><span>Import-Vollständigkeit</span><span aria-hidden="true" class="text-[11px] opacity-75">↗</span></button>
           </div>
@@ -4448,6 +4538,13 @@ export class JournalController {
     this.container.querySelector('#btn-view-mode-month-mobile')?.addEventListener('click', () => {
       const isMonth = this.groupBy.length === 1 && this.groupBy[0] === 'month';
       this.setGroupMode(isMonth ? 'flat' : 'month');
+    });
+    this.container.querySelector('#btn-view-mode-side')?.addEventListener('click', () => {
+      this.setGroupMode('side');
+    });
+    this.container.querySelector('#btn-view-mode-side-mobile')?.addEventListener('click', () => {
+      const isSide = this.groupBy.length === 1 && this.groupBy[0] === 'side';
+      this.setGroupMode(isSide ? 'flat' : 'side');
     });
     this.container.querySelector('#btn-actions-menu')?.addEventListener('click', (e) => {
       e.stopPropagation();

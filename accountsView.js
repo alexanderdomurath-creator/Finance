@@ -1,12 +1,48 @@
 // accountsView.js – Depot- & Kontenrahmen-Tab für Stash
-import { showDrilldown } from './drilldown.js?v=20261228-003';
-import { AI_DEFAULTS, getAiConfig, aiTestConnection, renderAiHowToHtml } from './aiSuggest.js?v=20261228-003';
-import { saveTimelineSyncKeyToProfile, saveAiConfigToProfile, isProfileSyncAvailable, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile, isAvatarSyncAvailable } from './profile.js?v=20261228-003';
-import { openCaptureSourceDialog } from './capture.js?v=20261228-003';
-import { openCashCountModal } from './cashCountModal.js?v=20261228-003';
+import { AI_DEFAULTS, getAiConfig, aiTestConnection, renderAiHowToHtml } from './aiSuggest.js?v=20261228-004';
+import { saveTimelineSyncKeyToProfile, saveAiConfigToProfile, isProfileSyncAvailable, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile, isAvatarSyncAvailable } from './profile.js?v=20261228-004';
+import { openCaptureSourceDialog } from './capture.js?v=20261228-004';
+import { openCashCountModal } from './cashCountModal.js?v=20261228-004';
 
 export function createAccountsView(ctx) {
-  const { sb, ledger, $, esc, eur, CARD, INPUT, BTN, toast, fetchAll, loadAccounts, openDocumentInJournal, onBalanceChanged } = ctx;
+  const { sb, ledger, $, esc, eur, CARD, INPUT, BTN, toast, fetchAll, loadAccounts, openDocumentInJournal, onNavigate, onBalanceChanged } = ctx;
+
+  // Zeitraum-Filter für Kontenrahmen & Absprung ins Belegjournal
+  let periodState = { mode: 'all', dateFrom: '', dateTo: '' };
+  const pad2 = n => String(n).padStart(2, '0');
+  const lastDayOfMonth = (y, m1) => new Date(y, m1, 0).getDate();
+  const formatDeDate = iso => /^d{4}-d{2}-d{2}$/.test(String(iso || ''))
+    ? String(iso).split('-').reverse().join('.')
+    : String(iso || '');
+  function resolvePeriodRange(state = periodState) {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = now.getMonth() + 1;
+    switch (state.mode) {
+      case 'month':
+        return { dateFrom: `${y}-${pad2(m)}-01`, dateTo: `${y}-${pad2(m)}-${pad2(lastDayOfMonth(y, m))}`, label: 'Dieser Monat' };
+      case 'prev_month': {
+        const py = m === 1 ? y - 1 : y;
+        const pm = m === 1 ? 12 : m - 1;
+        return { dateFrom: `${py}-${pad2(pm)}-01`, dateTo: `${py}-${pad2(pm)}-${pad2(lastDayOfMonth(py, pm))}`, label: 'Letzter Monat' };
+      }
+      case 'year':
+        return { dateFrom: `${y}-01-01`, dateTo: `${y}-12-31`, label: `Jahr ${y}` };
+      case 'prev_year':
+        return { dateFrom: `${y - 1}-01-01`, dateTo: `${y - 1}-12-31`, label: `Jahr ${y - 1}` };
+      case 'custom': {
+        const df = state.dateFrom || '';
+        const dt = state.dateTo || '';
+        const lbl = df && dt ? `${formatDeDate(df)} – ${formatDeDate(dt)}`
+          : df ? `ab ${formatDeDate(df)}`
+          : dt ? `bis ${formatDeDate(dt)}`
+          : 'Gesamt';
+        return { dateFrom: df, dateTo: dt, label: lbl };
+      }
+      default:
+        return { dateFrom: '', dateTo: '', label: 'Gesamt' };
+    }
+  }
 
 // ----- Depot -----
 async function renderDepot() {
@@ -115,15 +151,19 @@ async function renderAccounts() {
   const root = $('tab-content');
   root.innerHTML = `<div class="${CARD} text-sm text-zinc-400">Lade Kontenrahmen & Salden…</div>`;
 
+  const activePeriod = resolvePeriodRange();
   const balances = new Map(); // Soll − Haben (Beträge sind vorzeichenbehaftet: + Soll, − Haben)
   const debits = new Map();
   const credits = new Map();
   try {
-    const docs = await fetchAll(() =>
-      sb.from('fin_documents')
-        .select('id, status, fin_document_items ( account_id, amount )')
-        .neq('status', 'reversed')
-    );
+    const docs = await fetchAll(() => {
+      let q = sb.from('fin_documents')
+        .select('id, status, posting_date, fin_document_items ( account_id, amount )')
+        .neq('status', 'reversed');
+      if (activePeriod.dateFrom) q = q.gte('posting_date', activePeriod.dateFrom);
+      if (activePeriod.dateTo) q = q.lte('posting_date', activePeriod.dateTo);
+      return q;
+    });
     const visibleDocs = window.FinPrivacy?.filterDocs ? window.FinPrivacy.filterDocs(docs) : docs;
     for (const d of visibleDocs) {
       for (const it of (d.fin_document_items || [])) {
@@ -213,9 +253,27 @@ async function renderAccounts() {
     </div>
 
     <div class="${CARD}">
-      <div class="flex justify-between items-center mb-3">
-        <h2 class="font-medium">Kontenrahmen (${visibleAccounts.length})</h2>
-        <span class="text-xs text-zinc-500">Aus aktiven Belegen, Oberkonten inkl. Unterkonten · Saldo in natürlicher Richtung (Aktiva/Aufwand: Soll − Haben, Passiva/Eigenkapital/Ertrag: Haben − Soll)</span>
+      <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 mb-3">
+        <div class="min-w-0">
+          <h2 class="font-medium">Kontenrahmen (${visibleAccounts.length})</h2>
+          <p class="text-xs text-zinc-500 mt-0.5">Aus aktiven Belegen (${esc(activePeriod.label)}), Oberkonten inkl. Unterkonten · Saldo in natürlicher Richtung (Aktiva/Aufwand: Soll − Haben, Passiva/Eigenkapital/Ertrag: Haben − Soll)</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 shrink-0">
+          <label for="acc-period-mode" class="text-xs text-zinc-400">Zeitraum</label>
+          <select id="acc-period-mode" class="bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-100 focus:outline-none focus:border-emerald-500">
+            <option value="all" ${periodState.mode === 'all' ? 'selected' : ''}>Gesamt</option>
+            <option value="month" ${periodState.mode === 'month' ? 'selected' : ''}>Dieser Monat</option>
+            <option value="prev_month" ${periodState.mode === 'prev_month' ? 'selected' : ''}>Letzter Monat</option>
+            <option value="year" ${periodState.mode === 'year' ? 'selected' : ''}>Dieses Jahr</option>
+            <option value="prev_year" ${periodState.mode === 'prev_year' ? 'selected' : ''}>Vorjahr</option>
+            <option value="custom" ${periodState.mode === 'custom' ? 'selected' : ''}>Von / Bis…</option>
+          </select>
+          ${periodState.mode === 'custom' ? `
+            <input id="acc-date-from" type="date" value="${esc(periodState.dateFrom)}" aria-label="Datum von" class="bg-zinc-950 border border-zinc-800 rounded-lg px-2 py-1 text-xs text-zinc-100">
+            <span class="text-xs text-zinc-500">–</span>
+            <input id="acc-date-to" type="date" value="${esc(periodState.dateTo)}" aria-label="Datum bis" class="bg-zinc-950 border border-zinc-800 rounded-lg px-2 py-1 text-xs text-zinc-100">
+          ` : ''}
+        </div>
       </div>
       <div class="overflow-auto">
         <table class="w-full text-sm">
@@ -237,7 +295,7 @@ async function renderAccounts() {
             const amtCell = v => `<td class="py-2 pr-3 text-right font-mono ${v < 0.005 ? 'text-zinc-600' : 'text-zinc-400'}">${isSal ? mask : eur(v)}</td>`;
             const active = a.is_active !== false;
             return `<tr class="border-t border-zinc-800 ${active ? '' : 'opacity-45'}">
-              <td class="py-2 pr-3 font-mono text-xs"><button data-drill-acc="${esc(a.id)}" class="text-zinc-300 underline decoration-dotted hover:text-emerald-400" title="Belege anzeigen">${esc(a.id)}</button></td>
+              <td class="py-2 pr-3 font-mono text-xs"><button data-drill-acc="${esc(a.id)}" class="text-zinc-300 underline decoration-dotted hover:text-emerald-400" title="Belege im Journal öffnen">${esc(a.id)}</button></td>
               <td class="py-2 pr-3">${esc(a.name)}${a.parent_id ? ` <span class="text-xs text-zinc-500">(↳ ${esc(a.parent_id)})</span>` : ''}${childrenOf.has(a.id) ? ` <span class="text-[10px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400">Sammelkonto</span>` : ''}${ACCOUNT_HINTS[a.id] ? `<div class="text-[11px] text-zinc-500">${esc(ACCOUNT_HINTS[a.id])}</div>` : ''}</td>
               <td class="py-2 pr-3 text-xs text-zinc-400">${esc(CLS_LABEL[window.FinReport.classify(a)] || a.account_class || '')}</td>
               ${amtCell(dr)}${amtCell(cr)}
@@ -525,18 +583,39 @@ async function renderAccounts() {
     };
   });
 
+  const periodSel = $('acc-period-mode');
+  if (periodSel) {
+    periodSel.onchange = () => {
+      const mode = periodSel.value;
+      if (mode === 'custom' && !periodState.dateFrom && !periodState.dateTo) {
+        const cur = resolvePeriodRange({ mode: 'month' });
+        periodState = { mode: 'custom', dateFrom: cur.dateFrom, dateTo: cur.dateTo };
+      } else {
+        periodState = { ...periodState, mode };
+      }
+      renderAccounts();
+    };
+  }
+  const dfEl = $('acc-date-from');
+  const dtEl = $('acc-date-to');
+  if (dfEl) dfEl.onchange = () => { periodState = { ...periodState, mode: 'custom', dateFrom: dfEl.value || '' }; renderAccounts(); };
+  if (dtEl) dtEl.onchange = () => { periodState = { ...periodState, mode: 'custom', dateTo: dtEl.value || '' }; renderAccounts(); };
+
   document.querySelectorAll('[data-drill-acc]').forEach(btn => {
     btn.onclick = () => {
       const acc = ctx.accounts.find(x => String(x.id) === btn.dataset.drillAcc);
       if (!acc) return;
-      const ids = [], stack = [acc.id], seen = new Set();
-      while (stack.length) { const id = stack.pop(); if (seen.has(id)) continue; seen.add(id); ids.push(id); stack.push(...(childrenOf.get(id) || [])); }
-      showDrilldown(sb, {
-        title: `${acc.id} – ${acc.name}`,
-        subtitle: ids.length > 1 ? `Belegpositionen inkl. ${ids.length - 1} Unterkonto/-konten · Saldo ${eur(creditNature(acc) ? -(rolled.get(acc.id) || 0) : (rolled.get(acc.id) || 0))}` : `Belegpositionen · Saldo ${eur(creditNature(acc) ? -(rolled.get(acc.id) || 0) : (rolled.get(acc.id) || 0))}`,
-        accountIds: ids, accounts: window.FinReport.accountMap(ctx.accounts), creditNature: creditNature(acc),
-        onSelectDoc: (docId) => openDocumentInJournal(docId)
-      }).catch(e => toast('Drilldown fehlgeschlagen: ' + (e.message || e)));
+      const range = resolvePeriodRange();
+      const journalFilters = {
+        category: [String(acc.id)],
+        categoryAnySide: true,
+        includeChildren: true
+      };
+      if (range.dateFrom) journalFilters.dateFrom = range.dateFrom;
+      if (range.dateTo) journalFilters.dateTo = range.dateTo;
+      if (typeof onNavigate === 'function') {
+        onNavigate('tx', { filter: 'active', journalFilters });
+      }
     };
   });
 

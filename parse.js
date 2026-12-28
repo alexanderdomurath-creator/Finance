@@ -606,7 +606,8 @@
         : Array.isArray(f.accountClassIds) ? new Set(f.accountClassIds.map(String))
         : null)
       : null;
-    if (!credQ && !purpQ && !textQ && !hasDocTypeFilter && !amtParsed && minAmt === null && maxAmt === null && !yearSet && !fromQ && !toQ && !accSet && !catSet && !clsSet) return docs;
+    const dcSide = f.dcSide === 'debit' || f.dcSide === 'credit' ? f.dcSide : '';
+    if (!credQ && !purpQ && !textQ && !hasDocTypeFilter && !amtParsed && minAmt === null && maxAmt === null && !yearSet && !fromQ && !toQ && !accSet && !catSet && !clsSet && !dcSide) return docs;
 
     return docs.filter(doc => {
       if (hasDocTypeFilter) {
@@ -641,6 +642,21 @@
           i !== bankItem && (!bankItem?.id || i.id !== bankItem.id) && clsSet.has(String(i.account_id || ''))
         );
         if (!hasCls) return false;
+      }
+      if (dcSide) {
+        const checkSide = (v) => dcSide === 'debit' ? v > 0.005 : v < -0.005;
+        let sideMatched = false;
+        if (catSet && catAnySide && !catExclude) {
+          if (catSet.has(String(bankItem?.account_id || '')) && checkSide(Number(bankItem?.amount) || 0)) sideMatched = true;
+          if (!sideMatched) {
+            sideMatched = (doc.fin_document_items || []).some(i =>
+              i !== bankItem && (!bankItem?.id || i.id !== bankItem.id) && catSet.has(String(i.account_id || '')) && checkSide(Number(i.amount) || 0)
+            );
+          }
+        } else {
+          sideMatched = checkSide(Number(bankItem?.amount) || 0);
+        }
+        if (!sideMatched) return false;
       }
       if (amtParsed && !matchesAmountFilter(doc, bankItem, amtParsed)) return false;
       if (minAmt !== null || maxAmt !== null) {
@@ -894,6 +910,7 @@
     { key: 'internalOrder', label: 'Innenauftrag', type: 'text', co: true },
     { key: 'profitCenter', label: 'Profit Center', type: 'text', co: true },
     { key: 'amount', label: 'Betrag', type: 'number' },
+    { key: 'side', label: 'Soll / Haben', type: 'side' },
     { key: 'status', label: 'Status', type: 'text' }
   ];
 
@@ -1013,6 +1030,13 @@
         return { key: rounded.toFixed(2), label, sortValue: rounded, empty: false };
       }
 
+      case 'side': {
+        const amt = Number(bankItem?.amount) || 0;
+        return amt >= 0
+          ? { key: 'debit', label: 'Soll', sortValue: '0', empty: false }
+          : { key: 'credit', label: 'Haben', sortValue: '1', empty: false };
+      }
+
       case 'status': {
         if (doc.status === 'reversed') return { key: 'reversed', label: 'Storniert', sortValue: '2', empty: false };
         const isOpen = items.some(i => String(i.account_id || '') === '4990');
@@ -1076,6 +1100,7 @@
         if (a.empty !== b.empty) return a.empty ? 1 : -1;
         if (def.type === 'date') return String(b.sortValue).localeCompare(String(a.sortValue));
         if (def.type === 'number') return b.sortValue - a.sortValue;
+        if (def.type === 'side') return String(a.sortValue).localeCompare(String(b.sortValue));
         return String(a.label).localeCompare(String(b.label), 'de', { sensitivity: 'base' });
       });
 
@@ -1249,6 +1274,8 @@
             matchedSide = 'counter';
           }
         }
+        if (f.dcSide === 'debit' && lineAmount <= 0.005) continue;
+        if (f.dcSide === 'credit' && lineAmount >= -0.005) continue;
         const itemKey = item?.id != null && item.id !== '' ? String(item.id) : `${item?.line_no ?? idx}`;
         lines.push({
           doc,
@@ -1334,6 +1361,12 @@
       const label = ctx.costObjectLabel ? ctx.costObjectLabel(targetId) : (c?.code ? `${c.code} · ${c.name}` : (c?.name || targetId));
       return { key: targetId, label, sortValue: label, empty: false };
     }
+    if (colKey === 'side') {
+      const amt = Number(line?.lineAmount) || 0;
+      return amt >= 0
+        ? { key: 'debit', label: 'Soll', sortValue: '0', empty: false }
+        : { key: 'credit', label: 'Haben', sortValue: '1', empty: false };
+    }
     if (colKey === 'amount') {
       const rounded = Math.round((Number(line?.lineAmount) || 0) * 100) / 100 || 0;
       return { key: rounded.toFixed(2), label: formatGroupAmount(rounded), sortValue: rounded, empty: false };
@@ -1399,6 +1432,7 @@
         if (a.empty !== b.empty) return a.empty ? 1 : -1;
         if (def.type === 'date') return String(b.sortValue).localeCompare(String(a.sortValue));
         if (def.type === 'number') return b.sortValue - a.sortValue;
+        if (def.type === 'side') return String(a.sortValue).localeCompare(String(b.sortValue));
         return String(a.label).localeCompare(String(b.label), 'de', { sensitivity: 'base' });
       });
 
