@@ -1,24 +1,24 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
-import { LedgerService, diag } from './ledger.js?v=20261228-011';
-import { BankImporter, BANK_PROFILES } from './importer.js?v=20261228-011';
-import { JournalController } from './journalView.js?v=20261228-011';
-import { DashboardController } from './dashboard.js?v=20261228-011';
-import { StatementsController } from './statements.js?v=20261228-011';
-import { CostObjectController } from './costObjects.js?v=20261228-011';
-import { AssetsController } from './assetsView.js?v=20261228-011';
-import { CarbonController } from './carbonView.js?v=20261228-011';
-import { ChatController } from './chatView.js?v=20261228-011';
-import { loadUserProfile, clearProfileLocalCache, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile } from './profile.js?v=20261228-011';
-import { createImportView } from './importView.js?v=20261228-011';
-import { createInvoiceView } from './invoiceView.js?v=20261228-011';
-import { createAccountsView } from './accountsView.js?v=20261228-011';
-import { DemoStorage, isDemoMode, DEMO_FLAG_KEY, DEMO_STATE_KEY } from './demoStorage.js?v=20261228-011';
-import { confirmDialog } from './confirmDialog.js?v=20261228-011';
-import { openCaptureSourceDialog } from './capture.js?v=20261228-011';
-import { openManualBookingModal } from './manualBookingModal.js?v=20261228-011';
+import { LedgerService, diag } from './ledger.js?v=20261228-012';
+import { BankImporter, BANK_PROFILES } from './importer.js?v=20261228-012';
+import { JournalController } from './journalView.js?v=20261228-012';
+import { DashboardController } from './dashboard.js?v=20261228-012';
+import { StatementsController } from './statements.js?v=20261228-012';
+import { CostObjectController } from './costObjects.js?v=20261228-012';
+import { AssetsController } from './assetsView.js?v=20261228-012';
+import { CarbonController } from './carbonView.js?v=20261228-012';
+import { ChatController } from './chatView.js?v=20261228-012';
+import { loadUserProfile, clearProfileLocalCache, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile } from './profile.js?v=20261228-012';
+import { createImportView } from './importView.js?v=20261228-012';
+import { createInvoiceView } from './invoiceView.js?v=20261228-012';
+import { createAccountsView } from './accountsView.js?v=20261228-012';
+import { DemoStorage, isDemoMode, DEMO_FLAG_KEY, DEMO_STATE_KEY } from './demoStorage.js?v=20261228-012';
+import { confirmDialog } from './confirmDialog.js?v=20261228-012';
+import { openCaptureSourceDialog } from './capture.js?v=20261228-012';
+import { openManualBookingModal } from './manualBookingModal.js?v=20261228-012';
 
-const APP_VERSION = 'v20261228-011';
-const CACHE_VER = '20261228-011';
+const APP_VERSION = 'v20261228-012';
+const CACHE_VER = '20261228-012';
 
 const SUPABASE_URL = 'https://odaxtofsxgzptrmwmpge.supabase.co';           // gleiches Projekt wie Fuel & Flow
 const SUPABASE_ANON_KEY = 'sb_publishable_g6QltrJ_o277vLibdAx8AQ_XY74jXcq'; // publishable Key, Schutz liegt in RLS
@@ -1141,7 +1141,7 @@ function renderNav() {
       <button type="button" data-tab="${it.id}" class="bottom-tab relative flex flex-col items-center justify-center gap-0.5 py-1 text-[11px] font-medium text-zinc-400 hover:text-zinc-200 transition-colors">
         <span class="relative inline-flex">
           ${iconSvg(it.icon)}
-          ${it.id === 'tx' ? '<span id="tx-open-badge" class="hidden absolute -top-1.5 -right-2.5 px-1 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[9px] leading-none font-mono tabular-nums"></span>' : ''}
+          ${it.id === 'tx' ? '<span id="tx-open-badge" class="hidden stash-nav-badge"></span>' : ''}
         </span>
         <span class="truncate max-w-full">${esc(it.label)}</span>
       </button>`;
@@ -1159,8 +1159,10 @@ function renderNav() {
     ${tabBtn('depot')}
     <button type="button" id="btn-nav-more" aria-label="Weitere Bereiche" aria-haspopup="dialog"
       class="relative flex flex-col items-center justify-center gap-0.5 py-1 text-[11px] font-medium text-zinc-400 hover:text-zinc-200 transition-colors">
-      <svg class="w-5 h-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>
-      <span>Mehr</span>
+      <span class="relative inline-flex">
+        <svg class="w-5 h-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>
+      </span>
+      <span class="truncate max-w-full">Mehr</span>
     </button>`;
 
   inner.querySelectorAll('.bottom-tab').forEach(b => {
@@ -1372,7 +1374,7 @@ async function renderClosing() {
   const root = $('tab-content');
   try {
     if (!closingWizard) {
-      const { ClosingWizardController } = await import('./closingWizard.js?v=20261228-011');
+      const { ClosingWizardController } = await import('./closingWizard.js?v=20261228-012');
       closingWizard = new ClosingWizardController(sb, { toast, esc, eur });
     }
     await closingWizard.init(root);
