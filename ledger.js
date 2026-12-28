@@ -90,6 +90,82 @@ export class LedgerService {
     this.merchantWritesFailed = false;
   }
 
+  clearFiscalPeriodsCache() {
+    this._fiscalPeriodsCache = null;
+    this._fiscalPeriodsLoadedAt = 0;
+  }
+
+  /**
+   * Lädt gespeicherte Periodensperren (fiscal_periods) mit 60-Sekunden-Cache.
+   * Fehlt die Tabelle (noch nicht migriert), wird fehlertolerant [] zurückgegeben.
+   */
+  async loadFiscalPeriods(onRetry = null, { force = false } = {}) {
+    const ttlMs = 60_000;
+    if (!force && Array.isArray(this._fiscalPeriodsCache) && (Date.now() - this._fiscalPeriodsLoadedAt) < ttlMs) {
+      return this._fiscalPeriodsCache;
+    }
+    const isMissingTable = (err) => {
+      const msg = String(err?.message || '');
+      return err?.code === '42P01' || err?.code === 'PGRST205' || /does not exist|schema cache|not find the table/i.test(msg);
+    };
+    try {
+      const { data, error } = await callWithRetry(
+        () => this.sb.from('fiscal_periods').select('period, year, status').eq('status', 'closed'),
+        { timeoutMs: 10000, retries: 1, label: 'Periodensperren prüfen', onRetry }
+      );
+      if (error) {
+        if (isMissingTable(error)) {
+          this._fiscalPeriodsCache = [];
+          this._fiscalPeriodsLoadedAt = Date.now();
+          return [];
+        }
+        throw error;
+      }
+      this._fiscalPeriodsCache = Array.isArray(data) ? data : [];
+      this._fiscalPeriodsLoadedAt = Date.now();
+      return this._fiscalPeriodsCache;
+    } catch (err) {
+      if (isMissingTable(err)) {
+        this._fiscalPeriodsCache = [];
+        this._fiscalPeriodsLoadedAt = Date.now();
+        return [];
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Prüft, ob die Buchungsperiode (YYYY-MM / YYYY) für das übergebene Datum geöffnet ist.
+   * Wirft eine Fehlermeldung, wenn Monat oder Geschäftsjahr abgeschlossen/gesperrt sind.
+   */
+  async assertPeriodOpen(postingDate, onRetry = null) {
+    const d = String(postingDate || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return;
+
+    const fiscalPeriods = await this.loadFiscalPeriods(onRetry);
+    if (!fiscalPeriods.length) return;
+
+    if (globalThis.FinClosing && typeof globalThis.FinClosing.isPeriodLocked === 'function') {
+      const lock = globalThis.FinClosing.isPeriodLocked(d, fiscalPeriods);
+      if (lock?.locked) {
+        throw new Error(lock.reason || `Periode ${lock.period || d.slice(0, 7)} ist abgeschlossen und gesperrt.`);
+      }
+      return;
+    }
+
+    const ym = d.slice(0, 7);
+    const y = d.slice(0, 4);
+    for (const fp of fiscalPeriods) {
+      if (!fp || fp.status !== 'closed') continue;
+      if (fp.period === y) {
+        throw new Error(`Geschäftsjahr ${y} ist abgeschlossen und gesperrt.`);
+      }
+      if (fp.period === ym) {
+        throw new Error(`Periode ${ym} ist abgeschlossen und gesperrt.`);
+      }
+    }
+  }
+
   async preloadCarbonContext() {
     this.carbonAvailable = false;
     if (!globalThis.FinCarbon) return;
