@@ -1,11 +1,12 @@
 ﻿// accountsView.js – Depot- & Kontenrahmen-Tab für Stash
-import { showDrilldown } from './drilldown.js?v=20261227-015';
-import { AI_DEFAULTS, getAiConfig, aiTestConnection, renderAiHowToHtml } from './aiSuggest.js?v=20261227-015';
-import { saveTimelineSyncKeyToProfile, saveAiConfigToProfile, isProfileSyncAvailable, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile, isAvatarSyncAvailable } from './profile.js?v=20261227-015';
-import { openCaptureSourceDialog } from './capture.js?v=20261227-015';
+import { showDrilldown } from './drilldown.js?v=20261228-001';
+import { AI_DEFAULTS, getAiConfig, aiTestConnection, renderAiHowToHtml } from './aiSuggest.js?v=20261228-001';
+import { saveTimelineSyncKeyToProfile, saveAiConfigToProfile, isProfileSyncAvailable, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile, isAvatarSyncAvailable } from './profile.js?v=20261228-001';
+import { openCaptureSourceDialog } from './capture.js?v=20261228-001';
+import { openCashCountModal } from './cashCountModal.js?v=20261228-001';
 
 export function createAccountsView(ctx) {
-  const { sb, $, esc, eur, CARD, INPUT, BTN, toast, fetchAll, loadAccounts, openDocumentInJournal } = ctx;
+  const { sb, ledger, $, esc, eur, CARD, INPUT, BTN, toast, fetchAll, loadAccounts, openDocumentInJournal, onBalanceChanged } = ctx;
 
 // ----- Depot -----
 async function renderDepot() {
@@ -240,6 +241,7 @@ async function renderAccounts() {
               ${amtCell(dr)}${amtCell(cr)}
               <td class="py-2 pr-3 text-right font-mono ${Math.abs(bal) < 0.005 ? 'text-zinc-500' : bal > 0 ? 'text-emerald-400' : 'text-red-400'}">${isSal ? mask : eur(bal)}</td>
               <td class="py-2 text-right whitespace-nowrap space-x-2">
+                ${String(a.id) === '1200' && ledger ? `<button data-cash-count="1200" type="button" class="text-xs px-2 py-0.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20 font-medium">Kassensturz</button>` : ''}
                 <button data-edit-acc="${esc(a.id)}" class="text-xs underline text-zinc-400 hover:text-emerald-400">bearbeiten</button>
                 <button data-toggle-acc="${esc(a.id)}" class="text-xs underline text-zinc-400 hover:text-zinc-200">
                   ${active ? 'aktiv' : 'inaktiv'}
@@ -503,6 +505,23 @@ async function renderAccounts() {
       if ($('acc-add')) $('acc-add').disabled = false;
     }
   };
+
+  document.querySelectorAll('[data-cash-count]').forEach(btn => {
+    btn.onclick = () => {
+      const bookBal = rolled.get(btn.dataset.cashCount) || 0;
+      openCashCountModal({
+        sb,
+        ledger,
+        accounts: ctx.accounts,
+        bookBalance: bookBal,
+        onNotify: toast,
+        onSaved: async () => {
+          if (typeof onBalanceChanged === 'function') onBalanceChanged();
+          await renderAccounts();
+        }
+      }).catch(e => toast('Kassensturz konnte nicht geöffnet werden: ' + (e.message || e)));
+    };
+  });
 
   document.querySelectorAll('[data-drill-acc]').forEach(btn => {
     btn.onclick = () => {
