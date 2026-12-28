@@ -1,4 +1,5 @@
 // manualBookingModal.js – Manuelle Buchung erfassen („FB50“-Dialog) & Ember-Rebook-Sync
+import { initInternalOrderPicker, closeInternalOrderPicker } from './internalOrderPicker.js?v=20261228-010';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
@@ -83,6 +84,10 @@ export function buildManualPrefillFromDoc(doc, { merchantName = '' } = {}) {
 let activeModalState = null;
 
 function closeManualBookingModal() {
+  closeInternalOrderPicker();
+  if (activeModalState?.ioPicker) {
+    activeModalState.ioPicker.destroy();
+  }
   const modal = document.getElementById('manual-booking-modal');
   if (modal) modal.classList.add('hidden');
   activeModalState = null;
@@ -193,7 +198,8 @@ export async function openManualBookingModal({
   const amountEl = modal.querySelector('#mb-amount');
   const coDetails = modal.querySelector('#mb-co-details');
   const ccEl = modal.querySelector('#mb-cc');
-  const ioEl = modal.querySelector('#mb-io');
+  const ioMount = modal.querySelector('#mb-io-picker');
+  let ioPicker = null;
   const pcEl = modal.querySelector('#mb-pc');
   const emberWrap = modal.querySelector('#mb-ember-wrap');
   const emberCheck = modal.querySelector('#mb-ember-sync');
@@ -229,7 +235,7 @@ export async function openManualBookingModal({
 
   // Hidden Ember-Referenz
   const emberRef = prefill?.emberRef || null;
-  activeModalState = { emberRef, costObjects: [], accounts: [], onSaved, notify };
+  activeModalState = { emberRef, costObjects: [], accounts: [], ioPicker: null, onSaved, notify };
 
   if (emberWrap && emberCheck) {
     if (emberRef) {
@@ -281,7 +287,25 @@ export async function openManualBookingModal({
   if (ccEl) {
     ccEl.innerHTML = `<option value="">Keine Kostenstelle</option>` + ccs.map(c => renderOptionTag(c, initCc)).join('');
   }
-  renderIoOptions(ioEl, costObjects, initCc, initIo);
+  if (ioMount) {
+    ioPicker = initInternalOrderPicker(ioMount, {
+      id: 'mb-io',
+      name: 'internal_order_id',
+      costObjects,
+      value: initIo,
+      ccId: initCc,
+      emptyLabel: 'Kein Innenauftrag',
+      defaultStatus: 'all',
+      onChange: (newIoId, selectedOrder) => {
+        if (newIoId && pcEl) pcEl.value = '';
+        if (selectedOrder?.parent_cost_object_id && ccEl) {
+          ccEl.value = String(selectedOrder.parent_cost_object_id);
+          ioPicker?.setCostCenter(ccEl.value);
+        }
+      }
+    });
+    activeModalState.ioPicker = ioPicker;
+  }
   if (pcEl) {
     pcEl.innerHTML = `<option value="">Kein Profit Center</option>` + pcs.map(c => renderOptionTag(c, initPc)).join('');
   }
@@ -291,25 +315,15 @@ export async function openManualBookingModal({
   if (ccEl) {
     ccEl.onchange = () => {
       if (ccEl.value && pcEl) pcEl.value = '';
-      const prevIo = ioEl?.value || '';
-      renderIoOptions(ioEl, costObjects, ccEl.value, prevIo);
-    };
-  }
-  if (ioEl) {
-    ioEl.onchange = () => {
-      if (ioEl.value && pcEl) pcEl.value = '';
-      const selected = costObjects.find(c => String(c.id) === String(ioEl.value));
-      if (selected?.parent_cost_object_id && ccEl) {
-        ccEl.value = String(selected.parent_cost_object_id);
-        renderIoOptions(ioEl, costObjects, ccEl.value, ioEl.value);
-      }
+      ioPicker?.setCostCenter(ccEl.value);
     };
   }
   if (pcEl) {
     pcEl.onchange = () => {
       if (pcEl.value) {
         if (ccEl) ccEl.value = '';
-        if (ioEl) renderIoOptions(ioEl, costObjects, '', '');
+        ioPicker?.setCostCenter('');
+        ioPicker?.setValue('', { silent: true });
       }
     };
   }
@@ -332,7 +346,8 @@ export async function openManualBookingModal({
       const debitAccountId = String(debitEl?.value || '').trim();
       const creditAccountId = String(creditEl?.value || '').trim();
       const amount = parseGermanAmount(amountEl?.value);
-      const costObjectId = String(ioEl?.value || ccEl?.value || pcEl?.value || '').trim() || null;
+      const ioVal = ioPicker ? ioPicker.getValue() : (modal.querySelector('#mb-io')?.value || '');
+      const costObjectId = String(ioVal || ccEl?.value || pcEl?.value || '').trim() || null;
       const syncEmber = Boolean(emberRef && emberCheck?.checked);
 
       if (!/^\d{4}-\d{2}-\d{2}$/.test(postingDate)) return showError('Bitte ein gültiges Buchungsdatum angeben.');
