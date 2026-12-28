@@ -107,10 +107,13 @@ async function loadAccountsAndCostObjects(sb) {
       .from('fin_cost_objects')
       .select('id, code, name, type, status, parent_cost_object_id')
       .order('code');
-    if (!error && Array.isArray(data)) {
-      costObjects = data.filter(c => c && c.status !== 'CLOSED');
+    if (error) {
+      console.warn('Kontierungsobjekte konnten nicht geladen werden:', error);
+    } else if (Array.isArray(data)) {
+      costObjects = data.filter(Boolean);
     }
-  } catch {
+  } catch (e) {
+    console.warn('Kontierungsobjekte konnten nicht geladen werden:', e);
     costObjects = [];
   }
   return { accounts, costObjects };
@@ -130,16 +133,43 @@ function buildAccountOptionsHtml(accounts, selectedId = '') {
   }).join('');
 }
 
+function compareCostObjects(a, b) {
+  const ca = a?.status === 'CLOSED' ? 1 : 0;
+  const cb = b?.status === 'CLOSED' ? 1 : 0;
+  if (ca !== cb) return ca - cb;
+  return String(a?.code || a?.name || '').localeCompare(String(b?.code || b?.name || ''));
+}
+
+export function formatCostObjectLabel(c) {
+  const base = c?.code ? `${c.code} · ${c.name}` : String(c?.name || '');
+  return c?.status === 'CLOSED' ? `${base} (abgeschlossen)` : base;
+}
+
+function renderOptionTag(c, selectedId) {
+  return `<option value="${esc(c.id)}" ${String(c.id) === String(selectedId) ? 'selected' : ''}>${esc(formatCostObjectLabel(c))}</option>`;
+}
+
+export function buildIoOptionsHtml(costObjects, ccId = '', selectedIoId = '') {
+  const ios = (costObjects || [])
+    .filter(c => c && c.type === 'INTERNAL_ORDER')
+    .sort(compareCostObjects);
+  const placeholder = `<option value="">Kein Innenauftrag</option>`;
+  if (!ccId) {
+    return placeholder + ios.map(c => renderOptionTag(c, selectedIoId)).join('');
+  }
+  const matched = ios.filter(c => c.parent_cost_object_id && String(c.parent_cost_object_id) === String(ccId));
+  const others = ios.filter(c => !c.parent_cost_object_id || String(c.parent_cost_object_id) !== String(ccId));
+  if (!matched.length || !others.length) {
+    return placeholder + ios.map(c => renderOptionTag(c, selectedIoId)).join('');
+  }
+  return placeholder
+    + `<optgroup label="Passend zur Kostenstelle">${matched.map(c => renderOptionTag(c, selectedIoId)).join('')}</optgroup>`
+    + `<optgroup label="Weitere Innenaufträge">${others.map(c => renderOptionTag(c, selectedIoId)).join('')}</optgroup>`;
+}
+
 function renderIoOptions(selectEl, costObjects, ccId, selectedIoId = '') {
   if (!selectEl) return;
-  const ios = costObjects
-    .filter(c => c.type === 'INTERNAL_ORDER')
-    .filter(c => !ccId || !c.parent_cost_object_id || String(c.parent_cost_object_id) === String(ccId))
-    .sort((a, b) => String(a.code || a.name).localeCompare(String(b.code || b.name)));
-  selectEl.innerHTML = `<option value="">Kein Innenauftrag</option>` + ios.map(c => {
-    const label = c.code ? `${c.code} · ${c.name}` : c.name;
-    return `<option value="${esc(c.id)}" ${String(c.id) === String(selectedIoId) ? 'selected' : ''}>${esc(label)}</option>`;
-  }).join('');
+  selectEl.innerHTML = buildIoOptionsHtml(costObjects, ccId, selectedIoId);
 }
 
 export async function openManualBookingModal({
@@ -232,8 +262,8 @@ export async function openManualBookingModal({
   if (creditEl) creditEl.innerHTML = buildAccountOptionsHtml(accounts, prefill?.creditAccountId || '');
 
   // Controlling-Dropdowns befüllen
-  const ccs = costObjects.filter(c => c.type === 'COST_CENTER');
-  const pcs = costObjects.filter(c => c.type === 'PROFIT_CENTER');
+  const ccs = costObjects.filter(c => c.type === 'COST_CENTER').sort(compareCostObjects);
+  const pcs = costObjects.filter(c => c.type === 'PROFIT_CENTER').sort(compareCostObjects);
   let initCc = '';
   let initIo = '';
   let initPc = '';
@@ -249,32 +279,37 @@ export async function openManualBookingModal({
   }
 
   if (ccEl) {
-    ccEl.innerHTML = `<option value="">Keine Kostenstelle</option>` + ccs.map(c => {
-      const label = c.code ? `${c.code} · ${c.name}` : c.name;
-      return `<option value="${esc(c.id)}" ${String(c.id) === initCc ? 'selected' : ''}>${esc(label)}</option>`;
-    }).join('');
+    ccEl.innerHTML = `<option value="">Keine Kostenstelle</option>` + ccs.map(c => renderOptionTag(c, initCc)).join('');
   }
   renderIoOptions(ioEl, costObjects, initCc, initIo);
   if (pcEl) {
-    pcEl.innerHTML = `<option value="">Kein Profit Center</option>` + pcs.map(c => {
-      const label = c.code ? `${c.code} · ${c.name}` : c.name;
-      return `<option value="${esc(c.id)}" ${String(c.id) === initPc ? 'selected' : ''}>${esc(label)}</option>`;
-    }).join('');
+    pcEl.innerHTML = `<option value="">Kein Profit Center</option>` + pcs.map(c => renderOptionTag(c, initPc)).join('');
   }
   if (coDetails) coDetails.open = Boolean(initCc || initIo || initPc);
 
-  // Auto-Filter / Auto-Fill zwischen Kostenstelle & Innenauftrag
+  // Auto-Gruppierung / Auto-Fill zwischen Kostenstelle, Innenauftrag & Profit Center
   if (ccEl) {
     ccEl.onchange = () => {
+      if (ccEl.value && pcEl) pcEl.value = '';
       const prevIo = ioEl?.value || '';
       renderIoOptions(ioEl, costObjects, ccEl.value, prevIo);
     };
   }
   if (ioEl) {
     ioEl.onchange = () => {
+      if (ioEl.value && pcEl) pcEl.value = '';
       const selected = costObjects.find(c => String(c.id) === String(ioEl.value));
       if (selected?.parent_cost_object_id && ccEl) {
         ccEl.value = String(selected.parent_cost_object_id);
+        renderIoOptions(ioEl, costObjects, ccEl.value, ioEl.value);
+      }
+    };
+  }
+  if (pcEl) {
+    pcEl.onchange = () => {
+      if (pcEl.value) {
+        if (ccEl) ccEl.value = '';
+        if (ioEl) renderIoOptions(ioEl, costObjects, '', '');
       }
     };
   }

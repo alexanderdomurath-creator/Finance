@@ -1,9 +1,9 @@
 // journalOpenItemsModal.js – Offene Postenliste (Klärung 4990, Ember 1900, Forderungen 1310, Pfand 1320)
 // Inkl. revisionssicherem Postenausgleich (clearing_id / cleared_at, SAP AUGBL/AUGDT),
 // Ein-Klick-Differenzbuchung (z. B. Trinkgeld auf 4510 – Essen) & Ausgleich-Rücknahme (FBRA).
-import { bindRowSplitDelegation } from './journalSplitModal.js?v=20261228-006';
-import { confirmDialog } from './confirmDialog.js?v=20261228-006';
-import { formatSupabaseError } from './ledger.js?v=20261228-006';
+import { bindRowSplitDelegation } from './journalSplitModal.js?v=20261228-007';
+import { confirmDialog } from './confirmDialog.js?v=20261228-007';
+import { formatSupabaseError } from './ledger.js?v=20261228-007';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
