@@ -1,6 +1,7 @@
 ﻿// costObjects.js – Stammdatenpflege für Kostenstellen & Innenaufträge (Tab „Kontierung“)
-import { confirmDialog } from './confirmDialog.js?v=20261228-013';
-import { openTimeLedgerModal } from './timeLedgerModal.js?v=20261228-013';
+import { confirmDialog } from './confirmDialog.js?v=20261228-014';
+import { openTimeLedgerModal } from './timeLedgerModal.js?v=20261228-014';
+import { openOrderMergeModal } from './orderMergeModal.js?v=20261228-014';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
 const CARD = 'bg-zinc-900 border border-zinc-800 rounded-xl p-4';
@@ -23,11 +24,13 @@ const formatPeriod = o => window.FinReport?.formatOrderPeriod
 const numOrNull = v => { const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) ? n : null; };
 
 export class CostObjectController {
-  constructor(supabase, onNotify = null) {
+  constructor(supabase, onNotify = null, onMerged = null) {
     this.sb = supabase;
     this.onNotify = onNotify || ((m) => console.log(m));
+    this.onMerged = onMerged || null;
     this.objects = [];
     this.usage = new Map();   // cost_object_id -> Anzahl Positionen
+    this.usageStats = new Map(); // cost_object_id -> { docIds: Set, posCount, total }
     this.available = true;    // false, solange die Migration fehlt
     this.editId = null;
     this.dialogOpen = false;
@@ -60,15 +63,27 @@ export class CostObjectController {
 
     // Verwendung zählen (seitenweise, damit mehr als 1000 Positionen kein Limit reißen)
     this.usage = new Map();
+    this.usageStats = new Map();
     this.usageKnown = false;
     for (let from = 0; ; from += 1000) {
       const { data: rows, error: e2 } = await this.sb
-        .from('fin_document_items').select('cost_object_id, fin_documents!inner(status)')
+        .from('fin_document_items').select('cost_object_id, document_id, amount, fin_documents!inner(status)')
         .not('cost_object_id', 'is', null)
         .neq('fin_documents.status', 'reversed')
         .order('id').range(from, from + 999);
       if (e2) break; // Spalte fehlt o. Ä.: Verwendung unbekannt, Löschen dann nicht anbieten
-      (rows || []).forEach(r => this.usage.set(r.cost_object_id, (this.usage.get(r.cost_object_id) || 0) + 1));
+      (rows || []).forEach(r => {
+        const id = r.cost_object_id;
+        this.usage.set(id, (this.usage.get(id) || 0) + 1);
+        let st = this.usageStats.get(id);
+        if (!st) {
+          st = { docIds: new Set(), posCount: 0, total: 0 };
+          this.usageStats.set(id, st);
+        }
+        if (r.document_id) st.docIds.add(r.document_id);
+        st.posCount += 1;
+        st.total += Number(r.amount || 0);
+      });
       if (!rows || rows.length < 1000) { this.usageKnown = true; return; }
     }
     this.usageKnown = false;
@@ -411,6 +426,7 @@ export class CostObjectController {
     const orderPeriod = o.type === 'INTERNAL_ORDER' ? formatPeriod(o) : '';
     const btn = 'text-xs px-2 py-1 rounded border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-zinc-200';
     const isOrder = o.type === 'INTERNAL_ORDER';
+    const canMerge = isOrder && this.objects.filter(x => x.type === 'INTERNAL_ORDER').length > 1;
     const isSelected = isOrder && this.selectedIds.has(o.id);
     const transitions = {
       PLANNED: [['ACTIVE', 'Aktivieren']],
@@ -433,6 +449,7 @@ export class CostObjectController {
         <div class="flex gap-1.5 shrink-0">
           ${transitions.map(([to, text]) => `<button class="${btn}" data-co-status="${esc(o.id)}" data-to="${to}">${text}</button>`).join('')}
           ${isOrder ? `<button class="${btn} border-indigo-500/40 text-indigo-300" data-co-time="${esc(o.id)}" title="Kalkulatorische Eigenleistung erfassen (ILV / CO)">Zeit</button>` : ''}
+          ${canMerge ? `<button class="${btn} border-amber-500/40 text-amber-300" data-co-merge="${esc(o.id)}" title="Mit anderem Innenauftrag zusammenführen (Harmonisieren)">Harmonisieren</button>` : ''}
           <button class="${btn}" data-co-edit="${esc(o.id)}">Bearbeiten</button>
           ${this.usageKnown && !used && !kids ? `<button class="${btn} text-red-300" data-co-del="${esc(o.id)}">Löschen</button>` : ''}
         </div>
@@ -481,6 +498,24 @@ export class CostObjectController {
         defaultCostCenter: parent ? parent.code : '1000',
         primaryCost: 0,
         onNotify: this.onNotify
+      });
+    });
+    root.querySelectorAll('[data-co-merge]').forEach(b => b.onclick = () => {
+      const o = this.objects.find(x => x.id === b.dataset.coMerge);
+      if (!o) return;
+      openOrderMergeModal({
+        supabase: this.sb,
+        sourceOrder: o,
+        objects: this.objects,
+        usageStats: this.usageStats,
+        onNotify: this.onNotify,
+        onSuccess: async (res) => {
+          this.selectedIds.delete(o.id);
+          if (this.lastCheckedOrderId === o.id) this.lastCheckedOrderId = null;
+          await this.load();
+          this.render();
+          if (typeof this.onMerged === 'function') await this.onMerged(res);
+        }
       });
     });
     root.querySelectorAll('[data-co-edit]').forEach(b => b.onclick = () => {
