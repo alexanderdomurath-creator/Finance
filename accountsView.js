@@ -1,9 +1,9 @@
 ﻿// accountsView.js – Depot- & Kontenrahmen-Tab für Stash
-import { showDrilldown } from './drilldown.js?v=20261228-001';
-import { AI_DEFAULTS, getAiConfig, aiTestConnection, renderAiHowToHtml } from './aiSuggest.js?v=20261228-001';
-import { saveTimelineSyncKeyToProfile, saveAiConfigToProfile, isProfileSyncAvailable, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile, isAvatarSyncAvailable } from './profile.js?v=20261228-001';
-import { openCaptureSourceDialog } from './capture.js?v=20261228-001';
-import { openCashCountModal } from './cashCountModal.js?v=20261228-001';
+import { showDrilldown } from './drilldown.js?v=20261228-002';
+import { AI_DEFAULTS, getAiConfig, aiTestConnection, renderAiHowToHtml } from './aiSuggest.js?v=20261228-002';
+import { saveTimelineSyncKeyToProfile, saveAiConfigToProfile, isProfileSyncAvailable, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile, isAvatarSyncAvailable } from './profile.js?v=20261228-002';
+import { openCaptureSourceDialog } from './capture.js?v=20261228-002';
+import { openCashCountModal } from './cashCountModal.js?v=20261228-002';
 
 export function createAccountsView(ctx) {
   const { sb, ledger, $, esc, eur, CARD, INPUT, BTN, toast, fetchAll, loadAccounts, openDocumentInJournal, onBalanceChanged } = ctx;
@@ -167,9 +167,11 @@ async function renderAccounts() {
     '1330': 'Zeitliche Abgrenzung (z. B. Hotel im Folgejahr bezahlt)'
   };
 
+  const BASE_CLASSES = ['asset', 'liability', 'equity', 'income', 'expense'];
   const existingClasses = [...new Set(visibleAccounts.map(a => a.account_class).filter(Boolean))];
-  const classList = existingClasses.length ? existingClasses : ['asset', 'liability', 'equity', 'income', 'expense'];
-  const classOpts = classList.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
+  const classList = [...new Set([...BASE_CLASSES, ...existingClasses])];
+  const classOptionLabel = c => CLS_LABEL[c] ? `${CLS_LABEL[c]} (${c})` : c;
+  const classOpts = classList.map(c => `<option value="${esc(c)}">${esc(classOptionLabel(c))}</option>`).join('');
   const parentOpts = '<option value="">(kein Oberkonto)</option>' +
     visibleAccounts.map(a => `<option value="${esc(a.id)}">${esc(a.id)} – ${esc(a.name)}</option>`).join('');
 
@@ -548,7 +550,7 @@ async function renderAccounts() {
       if (wasSame) return;
 
       const editClassOpts = classList.map(c =>
-        `<option value="${esc(c)}" ${c === acc.account_class ? 'selected' : ''}>${esc(c)}</option>`
+        `<option value="${esc(c)}" ${c === acc.account_class ? 'selected' : ''}>${esc(classOptionLabel(c))}</option>`
       ).join('');
       const editParentOpts = '<option value="">(kein Oberkonto)</option>' +
         ctx.accounts.filter(x => x.id !== acc.id).map(x =>

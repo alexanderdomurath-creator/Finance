@@ -445,4 +445,39 @@ assert.ok(nwbTot.warnings.some(w => w.code === 'real_diff'));
 assert.strictEqual(nwbTot.equityRows.length, 1);
 assert.strictEqual(nwbTot.equityRows[0].id, '2000');
 
+// Eigenkapital-Unterkonto (2010 unter 2000): Haben − Soll, getrennt von Verbindlichkeiten, vollständig außerhalb GuV / DB I–III
+const eqAccs = [
+  { id: '1010', name: 'DKB Giro', account_class: 'asset', parent_id: '1000' },
+  { id: '2000', name: 'Eigenkapital / Eröffnungsbilanz', account_class: 'equity', parent_id: null },
+  { id: '2010', name: 'Eigenkapital / Korrekturen', account_class: 'equity', parent_id: '2000' },
+  { id: '2110', name: 'DKB Visa', account_class: 'liability', parent_id: '2100' },
+  { id: '3000', name: 'Gehalt', account_class: 'income' },
+  { id: '4100', name: 'Lebensmittel', account_class: 'expense' }
+];
+assert.strictEqual(R.classify(eqAccs[1]), 'equity');
+assert.strictEqual(R.classify(eqAccs[2]), 'equity');
+assert.strictEqual(R.classify(eqAccs[3]), 'liability');
+const eqDocs = [
+  doc('2026-01-01', 'Eröffnung', [['1010', 1000], ['2000', -1000]]),
+  doc('2026-01-05', 'Kassensturz-Korrektur', [['1010', 50], ['2010', -50]]),
+  doc('2026-01-10', 'REWE', [['4100', 80], ['2110', -80]])
+];
+const eqBs = R.balanceSheet(eqDocs, eqAccs, '2026-01-31');
+assert.strictEqual(eqBs.diff, 0);
+assert.strictEqual(eqBs.equityBaseTotal, 1050); // 2000 (1000) + 2010 (50), Haben − Soll
+assert.strictEqual(eqBs.liabilitiesTotal, 80);   // 2110 nur Verbindlichkeit
+assert.deepStrictEqual(eqBs.equityRows.map(r => [r.id, r.amount]), [['2000', 1000], ['2010', 50]]);
+assert.deepStrictEqual(eqBs.liabilityRows.map(r => [r.id, r.amount]), [['2110', 80]]);
+const eqNw = R.netWorth(eqDocs, eqAccs);
+assert.strictEqual(eqNw.liabilities, -80);       // 2000 & 2010 zählen nicht als Verbindlichkeit
+assert.strictEqual(eqNw.assets, 1050);
+assert.strictEqual(eqNw.net, 970);
+const eqSum = R.summarize(eqDocs, eqAccs, { from: '2026-01-01', to: '2026-01-31' });
+assert.strictEqual(eqSum.income, 0);             // 2010 nicht in GuV
+assert.strictEqual(eqSum.expense, 80);
+assert.strictEqual(eqSum.cascade.rest, -80);
+const eqNwb = R.netWorthBreakdown(eqDocs, eqAccs, null, { includeRealAssets: false });
+assert.deepStrictEqual(eqNwb.equityRows.map(r => r.id), ['2000', '2010']);
+assert.strictEqual(eqNwb.liabilityGroups.length, 1);
+
 console.log('report: alle Tests ok');
