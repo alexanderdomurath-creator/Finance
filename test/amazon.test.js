@@ -166,3 +166,52 @@ console.log('amazon: alle Tests ok');
   assert.strictEqual(m.unmatched[0].amount, -25.50);
   console.log('amazon (Teilmatch Rest + Preisformate + 14d Verzug): alle Tests ok');
 })();
+
+// Pass 3: Versandkosten-Differenz auf 4615 (konfigurierbarer Schwellwert, Soll = Haben, Pass 1/2 vor Pass 3)
+(() => {
+  const rows = [
+    ['order id','order url','order date','quantity','description','item url','unit price','total price','subscribe & save','ASIN','category'],
+    ['304-9000001-1111111','https://x','2023-11-01','1','Buch A','https://x','€12.00','€12.00','0','B20','Books'],
+    ['304-9000002-2222222','https://x','2023-11-02','1','Lampe','https://x','€20.00','€20.00','0','B21','Home'],
+    ['304-9000002-2222222','https://x','2023-11-02','1','Glühbirne','https://x','€5.00','€5.00','0','B22','Home'],
+    ['304-9000003-3333333','https://x','2023-11-03','1','Teuer über Limit','https://x','€10.00','€10.00','0','B23',''],
+  ];
+  const r = A.parseRows(rows);
+  const docs = [
+    { id: 'd-ship-1', posting_date: '2023-11-04', amount: -15.99, text: 'AMAZON 304-9000001-1111111' },
+    { id: 'd-ship-2', posting_date: '2023-11-05', amount: -29.99, text: 'AMAZON 304-9000002-2222222' },
+    { id: 'd-over', posting_date: '2023-11-05', amount: -30.00, text: 'AMAZON 304-9000003-3333333' },
+  ];
+  const m = A.matchPayments(r.payments, docs);
+  const byDoc = new Map(m.matches.map(x => [x.docId, x]));
+  assert.strictEqual(m.matches.length, 2);
+  assert.strictEqual(m.unmatched.length, 1);
+  assert.strictEqual(m.unmatched[0].orderId, '304-9000003-3333333');
+
+  const m1 = byDoc.get('d-ship-1');
+  assert.strictEqual(m1.matchMode, 'order_id_shipping');
+  assert.strictEqual(m1.payment.shippingDiff, 3.99);
+  assert.strictEqual(m1.payment.amount, -15.99);
+  assert.strictEqual(m1.payment.positions.length, 2);
+  assert.deepStrictEqual(m1.payment.positions[1], {
+    amount: -3.99,
+    description: 'Versandkosten (Amazon-Differenz)',
+    account_id: '4615',
+    isShippingDiff: true
+  });
+  const sum1 = Math.round(m1.payment.positions.reduce((s, x) => s + x.amount * 100, 0));
+  assert.strictEqual(sum1, -1599);
+
+  const m2 = byDoc.get('d-ship-2');
+  assert.strictEqual(m2.matchMode, 'order_id_shipping');
+  assert.strictEqual(m2.payment.shippingDiff, 4.99);
+  assert.strictEqual(m2.payment.positions.length, 3);
+  const sum2 = Math.round(m2.payment.positions.reduce((s, x) => s + x.amount * 100, 0));
+  assert.strictEqual(sum2, -2999);
+
+  // Konfigurierbarer Schwellwert: bei maxShippingDiff = 20.00 matcht auch die 20-€-Differenz
+  const mCustom = A.matchPayments(r.payments, docs, 7, { maxShippingDiff: 20.00 });
+  assert.strictEqual(mCustom.matches.length, 3);
+  assert.strictEqual(mCustom.unmatched.length, 0);
+  console.log('amazon (Pass 3 Versandkosten-Differenz 4615): alle Tests ok');
+})();

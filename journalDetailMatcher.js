@@ -1,6 +1,6 @@
 // journalDetailMatcher.js – Detail-Export-Abgleich (PayPal, Amazon, Myprotein, DB, Booking.com) & Sammelbuchung
-import { decodeFileSmart } from './importer.js?v=20261228-017';
-import { makePicker } from './picker.js?v=20261228-017';
+import { decodeFileSmart } from './importer.js?v=20261228-018';
+import { makePicker } from './picker.js?v=20261228-018';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const isDev = () => typeof location !== 'undefined' && /^(localhost|127\.0\.0\.1|::1)$/.test(location.hostname);
@@ -208,6 +208,9 @@ export function renderDetailPanel(ctx) {
     const displayAmt = (p.noAmount || p.bankAmount != null) && bankAmt ? bankAmt : p.amount;
     const partialNote = (p.bankAmount != null && Math.abs(p.bankAmount - p.amount) > 0.01)
       ? ` · Teilzahlung (Gesamt: ${eur(p.amount)})` : '';
+    const shippingBadge = p.shippingDiff > 0
+      ? ` <span class="text-[10px] bg-sky-500/15 text-sky-300 border border-sky-500/30 px-1.5 py-0.5 rounded whitespace-nowrap">Match inkl. Versandkosten (+${p.shippingDiff.toFixed(2).replace('.', ',')} €)</span>`
+      : '';
     const amznUrl = p.orderId && window.FinAmazon && (r.label === 'Amazon' || window.FinAmazon.extractOrderNumber(p.orderId))
       ? window.FinAmazon.orderUrl(p.orderId) : '';
     const dbOrder = extractDbOrderForDetail(p, m.doc, bankItem);
@@ -240,7 +243,7 @@ export function renderDetailPanel(ctx) {
           <input type="checkbox" data-doc-id="${esc(docId)}" ${isReversed ? 'disabled' : ''} class="pp-select rounded bg-zinc-800 border-zinc-700 text-emerald-500 shrink-0 ${isReversed ? 'opacity-30 cursor-not-allowed' : 'cursor-pointer'}" ${checked ? 'checked' : ''} aria-label="Treffer auswählen">
         </div>
         <div class="min-w-0">
-          <div class="text-sm text-zinc-100 truncate">${titleHtml}${esc(ship)}${esc(partialNote)}${many ? ` <span class="text-xs text-zinc-400">(${p.positions.length} Positionen)</span>` : ''}${m.ambiguous ? ' <span class="text-[10px] uppercase bg-amber-500/15 text-amber-300 px-1.5 py-0.5 rounded">mehrdeutig – bitte prüfen</span>' : ''}${isReversed ? ' <span class="text-[10px] uppercase bg-red-950 text-red-400 px-1.5 py-0.5 rounded">Storniert</span>' : ''}</div>
+          <div class="text-sm text-zinc-100 truncate">${titleHtml}${esc(ship)}${esc(partialNote)}${shippingBadge}${many ? ` <span class="text-xs text-zinc-400">(${p.positions.length} Positionen)</span>` : ''}${m.ambiguous ? ' <span class="text-[10px] uppercase bg-amber-500/15 text-amber-300 px-1.5 py-0.5 rounded">mehrdeutig – bitte prüfen</span>' : ''}${isReversed ? ' <span class="text-[10px] uppercase bg-red-950 text-red-400 px-1.5 py-0.5 rounded">Storniert</span>' : ''}</div>
           <div class="text-xs text-zinc-400 truncate">${esc(p.positions.map(x => x.description).join(' · '))}</div>
           <div class="text-[11px] text-zinc-500 truncate">Bankumsatz ${esc(m.doc.posting_date)} · ${esc(m.doc.fin_merchants?.name || bankItem.description || '')}</div>
         </div>
@@ -582,12 +585,12 @@ export async function applyDetailBatch(ctx, suggestFor, { enrichOnly = false } =
     if (p.positions.length > 1 && !p.unsplit) {
       splits = p.positions.map(pos => {
         const desc = (pos.description || '').trim() || fallbackDesc;
-        const acc = enrichOnly ? '4990' : (ctx.ppBatch.accountId || suggestFor(m, desc));
+        const acc = enrichOnly ? '4990' : (pos.account_id || ctx.ppBatch.accountId || suggestFor(m, desc));
         return {
           account_id: acc,
           amount: sign * Math.abs(Number(pos.amount) || 0),
           description: desc,
-          cost_object_id: coId,
+          cost_object_id: pos.cost_object_id || coId,
           accrual_months: accrual
         };
       });

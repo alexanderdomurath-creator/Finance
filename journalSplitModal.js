@@ -1,9 +1,9 @@
 // journalSplitModal.js – Split- & Kategorisierungs-Modal inkl. KI-/Historien-Vorschläge, Bon-Positionen und Storno
-import { confirmDialog } from './confirmDialog.js?v=20261228-017';
-import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261228-017';
-import { makePicker, closePicker } from './picker.js?v=20261228-017';
-import { uploadDmsFile, openDmsPreviewModal, enqueueOfflineDms, hasPendingDmsForDoc, normalizeDmsRef } from './dms.js?v=20261228-017';
-import { openCaptureSourceDialog } from './capture.js?v=20261228-017';
+import { confirmDialog } from './confirmDialog.js?v=20261228-018';
+import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261228-018';
+import { makePicker, closePicker } from './picker.js?v=20261228-018';
+import { uploadDmsFile, openDmsPreviewModal, enqueueOfflineDms, hasPendingDmsForDoc, normalizeDmsRef } from './dms.js?v=20261228-018';
+import { openCaptureSourceDialog } from './capture.js?v=20261228-018';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const isReversedDoc = doc => Boolean(doc && (String(doc.status || '').toLowerCase() === 'reversed' || doc.reversed_by_doc_id || doc.is_reversed));
@@ -421,17 +421,20 @@ export function openModal(ctx, doc, paypalPayment = null, opts = {}) {
     let hits = 0;
     const fallbackDesc = counterItems.find(i => i.account_id === '4990')?.description || bankItem.description || '';
     paypalPayment.positions.forEach(p => {
-      const sg = window.FinRules && ctx.hasRules
+      const explicitAcc = p.account_id && ctx.accounts.some(a => a.id === String(p.account_id)) && !summaryIds.has(String(p.account_id))
+        ? String(p.account_id) : '';
+      const sg = !explicitAcc && window.FinRules && ctx.hasRules
         ? window.FinRules.suggest(`${merchantName} ${p.description || ''}`, ctx.rules)
         : null;
-      const acc = pickValidAcc(sg);
+      const acc = explicitAcc || pickValidAcc(sg);
       if (acc) hits++;
       const rowAmt = p.amount ? Math.abs(p.amount) : (paypalPayment.positions.length === 1 ? Math.abs(bankAmt) : 0);
-      appendSplitRow(ctx, acc, rowAmt, (p.description || '').trim() || fallbackDesc);
+      appendSplitRow(ctx, acc, rowAmt, (p.description || '').trim() || fallbackDesc, p.cost_object_id || '');
     });
     const isPartialBank = paypalPayment.bankAmount != null && Math.abs(paypalPayment.bankAmount - paypalPayment.amount) > 0.01;
     const ppSuffix = ` · ${ctx.ppResult?.label || 'Händler'}-Vorschlag` +
       (isPartialBank ? ` · Bankanteil ${Math.abs(bankAmt).toFixed(2).replace('.', ',')} € von ${Math.abs(paypalPayment.amount).toFixed(2).replace('.', ',')} €` : '') +
+      (paypalPayment.shippingDiff > 0 ? ` · inkl. Versandkosten (+${paypalPayment.shippingDiff.toFixed(2).replace('.', ',')} €)` : '') +
       (ctx.hasRules ? ` · Konto per Regel: ${hits}/${paypalPayment.positions.length}` : '') +
       (paypalPayment.unsplit ? ' · Beträge je Artikel bitte selbst eintragen' : '');
     ctx._modalMetaBaseSuffix = ppSuffix;

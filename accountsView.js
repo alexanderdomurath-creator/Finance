@@ -1,8 +1,8 @@
 // accountsView.js – Depot- & Kontenrahmen-Tab für Stash
-import { AI_DEFAULTS, getAiConfig, aiTestConnection, renderAiHowToHtml } from './aiSuggest.js?v=20261228-017';
-import { saveTimelineSyncKeyToProfile, saveAiConfigToProfile, isProfileSyncAvailable, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile, isAvatarSyncAvailable } from './profile.js?v=20261228-017';
-import { openCaptureSourceDialog } from './capture.js?v=20261228-017';
-import { openCashCountModal } from './cashCountModal.js?v=20261228-017';
+import { AI_DEFAULTS, getAiConfig, aiTestConnection, renderAiHowToHtml } from './aiSuggest.js?v=20261228-018';
+import { saveTimelineSyncKeyToProfile, saveAiConfigToProfile, isProfileSyncAvailable, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile, isAvatarSyncAvailable } from './profile.js?v=20261228-018';
+import { openCaptureSourceDialog } from './capture.js?v=20261228-018';
+import { openCashCountModal } from './cashCountModal.js?v=20261228-018';
 
 export function createAccountsView(ctx) {
   const { sb, ledger, $, esc, eur, CARD, INPUT, BTN, toast, fetchAll, loadAccounts, openDocumentInJournal, onNavigate, onBalanceChanged } = ctx;
@@ -126,6 +126,7 @@ const KOSTENARTEN = [
   { id: '4560', name: 'Alkohol', parent: '4500' },
   { id: '4570', name: 'Events/Tickets', parent: '4500' },
   { id: '4610', name: 'Shopping', parent: '4600' },
+  { id: '4615', name: 'Versandkosten', parent: '4600' },
   { id: '4620', name: 'Abos', parent: '4600' },
   { id: '4630', name: 'Gesundheit', parent: '4600' },
   { id: '4640', name: 'Lily & Marli', parent: '4600' },

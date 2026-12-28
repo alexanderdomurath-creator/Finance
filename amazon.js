@@ -239,18 +239,110 @@
     return { matches, unmatched };
   }
 
+  const SHIPPING_ACCOUNT_ID = '4615';
+  const SHIPPING_DESC = 'Versandkosten (Amazon-Differenz)';
+  const DEFAULT_MAX_SHIPPING_DIFF = 15.00;
+
+  // Pass 3: Versandkosten-Differenz-Abgleich über übereinstimmende order id im Banktext.
+  // Wenn |Bankbetrag| - Summe(offene CSV-Positionen der order id) zwischen > 0 und <= maxShippingDiff liegt,
+  // werden die Positionen zugeordnet und die Differenz automatisch als Split-Position auf 4615 ergänzt.
+  function matchShippingDiffByOrderId(payments, docs, usedDocs, maxShippingDiff = DEFAULT_MAX_SHIPPING_DIFF) {
+    const maxShipCents = toCents(maxShippingDiff);
+    if (!Number.isFinite(maxShipCents) || maxShipCents <= 0) return { matches: [], unmatched: payments };
+    const docOrders = new Map(docs.map(d => [d.id, extractOrderNumber(d.text)]));
+    const byOrder = new Map();
+    const passthrough = [];
+    for (const p of [...payments].sort((a, b) => a.date.localeCompare(b.date))) {
+      const oid = extractOrderNumber(p.orderId) || String(p.orderId || '').trim().toUpperCase();
+      const positions = Array.isArray(p.positions) ? p.positions : [];
+      if (!oid || p.unsplit || !positions.length || positions.some(x => !Number.isFinite(toCents(x.amount)) || toCents(x.amount) === 0)) {
+        passthrough.push(p);
+        continue;
+      }
+      if (!byOrder.has(oid)) byOrder.set(oid, []);
+      byOrder.get(oid).push(p);
+    }
+
+    const matches = [], unmatched = [...passthrough];
+    for (const [oid, list] of byOrder.entries()) {
+      const itemsCentsSigned = list.reduce((s, p) => s + p.positions.reduce((ps, pos) => ps + toCents(pos.amount), 0), 0);
+      const sign = itemsCentsSigned < 0 ? -1 : 1;
+      const itemsCentsAbs = Math.abs(itemsCentsSigned);
+      const refDate = list[list.length - 1].date;
+      const orderDocs = docs
+        .filter(d => !usedDocs.has(d.id) && docOrders.get(d.id) === oid)
+        .filter(d => {
+          const dc = toCents(d.amount);
+          if (!Number.isFinite(dc) || dc === 0 || Math.sign(dc) !== sign) return false;
+          const diffCents = Math.abs(dc) - itemsCentsAbs;
+          return diffCents > 0 && diffCents <= maxShipCents;
+        })
+        .sort((a, b) => {
+          const da = dayDiff(a.posting_date, refDate);
+          const db = dayDiff(b.posting_date, refDate);
+          if (da !== db) return da - db;
+          return (Math.abs(toCents(a.amount)) - itemsCentsAbs) - (Math.abs(toCents(b.amount)) - itemsCentsAbs);
+        });
+
+      if (!orderDocs.length) { unmatched.push(...list); continue; }
+      const best = orderDocs[0];
+      usedDocs.add(best.id);
+      const bankCentsAbs = Math.abs(toCents(best.amount));
+      const diffCents = bankCentsAbs - itemsCentsAbs;
+      const diffEur = Number((diffCents / 100).toFixed(2));
+      const basePositions = list.flatMap(p => p.positions.map(pos => ({
+        amount: Number(Number(pos.amount).toFixed(2)),
+        description: pos.description,
+        ...(pos.account_id ? { account_id: pos.account_id } : {}),
+        ...(pos.cost_object_id ? { cost_object_id: pos.cost_object_id } : {})
+      })));
+      const mainCostObjectId = (basePositions.find(pos => pos.cost_object_id) || {}).cost_object_id || '';
+      const shippingPos = {
+        amount: Number(((sign * diffCents) / 100).toFixed(2)),
+        description: SHIPPING_DESC,
+        account_id: SHIPPING_ACCOUNT_ID,
+        ...(mainCostObjectId ? { cost_object_id: mainCostObjectId } : {}),
+        isShippingDiff: true
+      };
+      const ambiguous = orderDocs.length > 1;
+      matches.push({
+        payment: {
+          code: list[0].code || list[0].orderId,
+          orderId: list[0].orderId,
+          date: refDate,
+          name: list[0].name || 'Amazon',
+          type: 'Amazon-Bestellung',
+          amount: Number(((sign * bankCentsAbs) / 100).toFixed(2)),
+          description: list.map(p => p.description).join(' · ').slice(0, 200),
+          positions: [...basePositions, shippingPos],
+          shipments: list.length,
+          shippingDiff: diffEur,
+          itemsSubtotal: Number(((sign * itemsCentsAbs) / 100).toFixed(2))
+        },
+        docId: best.id,
+        ambiguous,
+        matchMode: 'order_id_shipping'
+      });
+    }
+    return { matches, unmatched };
+  }
+
   // Wie paypal.matchPayments, aber mit Amazon-Besonderheiten (Multi-Pass):
   // 1) Direkter Summen-Match über Bestellnummer im Banktext (auch > 7 Tage Abstand),
   // 2) Einzelpositions-/Teilabbuchungs-Match über Bestellnummer (exakte Cent-Übereinstimmung),
-  // 3) sonst Zeitfenster 7 Tage mit „Amazon“ im Bankumsatz bevorzugt.
+  // 3) Versandkosten-Differenz-Match über Bestellnummer (0 < diff <= maxShippingDiff -> Split auf 4615),
+  // 4) sonst Zeitfenster 7 Tage mit „Amazon“ im Bankumsatz bevorzugt.
   // Lieferungen, die einzeln keinen Bankumsatz finden, werden je Bestellung zusammengefasst und nochmals versucht
   // (Amazon bucht Teillieferungen manchmal als eine Summe ab).
-  function matchPayments(payments, docs, maxDays = 7) {
+  function matchPayments(payments, docs, maxDays = 7, opts = {}) {
     const hint = /amazon|amzn/i;
+    const maxShippingDiff = (opts && Number.isFinite(Number(opts.maxShippingDiff)))
+      ? Number(opts.maxShippingDiff) : DEFAULT_MAX_SHIPPING_DIFF;
     const usedDocs = new Set();
     const byIdFirst = matchByOrderId(payments, docs, usedDocs);
     const partialById = matchPartialByOrderId(byIdFirst.unmatched, docs.filter(d => !usedDocs.has(d.id)), usedDocs);
-    const first = PP.matchPayments(partialById.unmatched, docs.filter(d => !usedDocs.has(d.id)), maxDays, hint);
+    const shippingById = matchShippingDiffByOrderId(partialById.unmatched, docs.filter(d => !usedDocs.has(d.id)), usedDocs, maxShippingDiff);
+    const first = PP.matchPayments(shippingById.unmatched, docs.filter(d => !usedDocs.has(d.id)), maxDays, hint);
     for (const m of first.matches) usedDocs.add(m.docId);
 
     const byOrder = new Map();
@@ -272,7 +364,7 @@
     const second = PP.matchPayments(byIdSecond.unmatched, docs.filter(d => !usedDocs.has(d.id)), maxDays, hint);
     for (const p of second.unmatched) stillUnmatched.push(...p.parts);
     return {
-      matches: [...byIdFirst.matches, ...partialById.matches, ...first.matches, ...byIdSecond.matches, ...second.matches]
+      matches: [...byIdFirst.matches, ...partialById.matches, ...shippingById.matches, ...first.matches, ...byIdSecond.matches, ...second.matches]
         .sort((a, b) => a.payment.date.localeCompare(b.payment.date)),
       unmatched: stillUnmatched.sort((a, b) => a.date.localeCompare(b.date))
     };
