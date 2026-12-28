@@ -1,7 +1,7 @@
 // depositModal.js – Modal zur KI-gestützten Pfanderfassung per Foto (Soll 1320 / Haben 2000)
-import { callWithRetry } from './ledger.js?v=20261228-008';
-import { getAiConfig, AI_DEFAULTS } from './aiSuggest.js?v=20261228-008';
-import { triggerCaptureInput, validateCaptureFile } from './capture.js?v=20261228-008';
+import { callWithRetry } from './ledger.js?v=20261228-009';
+import { getAiConfig, AI_DEFAULTS } from './aiSuggest.js?v=20261228-009';
+import { triggerCaptureInput, validateCaptureFile } from './capture.js?v=20261228-009';
 import {
   DEPOSIT_DEBIT_ACCOUNT,
   DEPOSIT_CONTRA_ACCOUNT,
@@ -9,7 +9,7 @@ import {
   resizeImageFile,
   analyzeDepositImage,
   buildDepositDocumentPayload
-} from './deposit.js?v=20261228-008';
+} from './deposit.js?v=20261228-009';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });

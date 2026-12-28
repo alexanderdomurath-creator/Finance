@@ -876,7 +876,7 @@
     }
   </style>
   <link rel="preconnect" href="https://odaxtofsxgzptrmwmpge.supabase.co" crossorigin>
-  <link rel="stylesheet" href="styles.css?v=20261228-008">
+  <link rel="stylesheet" href="styles.css?v=20261228-009">
 </head>
 <body class="bg-zinc-950 text-zinc-200 min-h-screen">
   <div class="sticky top-0 z-40">
@@ -994,26 +994,27 @@
   </nav>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
-  <script src="parse.js?v=20261228-008"></script>
-  <script src="report.js?v=20261228-008"></script>
-  <script src="closing.js?v=20261228-008"></script>
-  <script src="timeLedger.js?v=20261228-008"></script>
-  <script src="paypal.js?v=20261228-008"></script>
-  <script src="amazon.js?v=20261228-008"></script>
-  <script src="myprotein.js?v=20261228-008"></script>
-  <script src="bahn.js?v=20261228-008"></script>
-  <script src="booking.js?v=20261228-008"></script>
-  <script src="detailProviders.js?v=20261228-008"></script>
-  <script src="rules.js?v=20261228-008"></script>
-  <script src="suggest.js?v=20261228-008"></script>
-  <script src="assets.js?v=20261228-008"></script>
-  <script src="carbon.js?v=20261228-008"></script>
-  <script src="timeline.js?v=20261228-008"></script>
-  <script src="timelineCarbon.js?v=20261228-008"></script>
-  <script src="payslip.js?v=20261228-008"></script>
-  <script src="invoices.js?v=20261228-008"></script>
-  <script src="clearing.js?v=20261228-008"></script>
-  <script type="module" src="app.js?v=20261228-008"></script>
+  <script src="parse.js?v=20261228-009"></script>
+  <script src="report.js?v=20261228-009"></script>
+  <script src="closing.js?v=20261228-009"></script>
+  <script src="timeLedger.js?v=20261228-009"></script>
+  <script src="paypal.js?v=20261228-009"></script>
+  <script src="amazon.js?v=20261228-009"></script>
+  <script src="myprotein.js?v=20261228-009"></script>
+  <script src="bahn.js?v=20261228-009"></script>
+  <script src="booking.js?v=20261228-009"></script>
+  <script src="detailProviders.js?v=20261228-009"></script>
+  <script src="rules.js?v=20261228-009"></script>
+  <script src="suggest.js?v=20261228-009"></script>
+  <script src="assets.js?v=20261228-009"></script>
+  <script src="carbon.js?v=20261228-009"></script>
+  <script src="timeline.js?v=20261228-009"></script>
+  <script src="timelineCarbon.js?v=20261228-009"></script>
+  <script src="payslip.js?v=20261228-009"></script>
+  <script src="invoices.js?v=20261228-009"></script>
+  <script src="clearing.js?v=20261228-009"></script>
+  <script src="documentLinks.js?v=20261228-009"></script>
+  <script type="module" src="app.js?v=20261228-009"></script>
   
 <!-- Split- & Kategorisierungs-Modal -->
 <div id="doc-modal" class="fixed inset-0 z-50 hidden bg-black/80 backdrop-blur-sm flex stash-modal-backdrop justify-center">
@@ -1038,6 +1039,7 @@
             </svg>
           </button>
         </div>
+        <p id="modal-audit-meta" class="hidden text-[10px] text-zinc-500 mt-0.5 tabular-nums"></p>
         <div id="modal-date-editor" class="hidden mt-2 p-2.5 rounded-lg bg-zinc-950/90 border border-zinc-700/80 flex flex-wrap items-end gap-2">
           <label class="flex flex-col gap-1 text-[11px] text-zinc-400">
             <span>Belegdatum</span>
@@ -1090,6 +1092,37 @@
         <div id="modal-dms-actions" class="flex items-center gap-1.5"></div>
       </div>
       <div id="modal-dms-info" class="text-xs text-zinc-500 bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2"></div>
+    </div>
+
+    <!-- Verknüpfte Belege (Referenz / AUGBL-analog) -->
+    <div id="modal-links-wrap" class="mb-4">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+        <span class="text-xs font-medium uppercase tracking-wider text-zinc-400">Verknüpfte Belege (Referenz)</span>
+        <div class="flex flex-wrap items-center gap-1.5">
+          <button type="button" id="btn-find-doc-origin" title="Automatisch nach Gegenbetrag oder 2er-Differenz im selben Konto suchen" class="hidden text-xs bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 px-2.5 py-1 rounded-md border border-amber-500/40 whitespace-nowrap shrink-0 transition">
+            Ursprung suchen
+          </button>
+          <button type="button" id="btn-add-doc-link" title="Anderen Beleg suchen und verknüpfen" class="text-xs bg-zinc-800 hover:bg-zinc-700 text-emerald-400 px-2.5 py-1 rounded-md border border-zinc-700 whitespace-nowrap shrink-0 transition">
+            + Beleg verknüpfen
+          </button>
+        </div>
+      </div>
+      <div id="modal-links-list" class="text-xs text-zinc-500 bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2">
+        Keine verknüpften Belege.
+      </div>
+      <div id="modal-links-origin" class="hidden mt-2 rounded-lg border border-amber-500/30 bg-amber-950/15 p-2.5 space-y-2 text-xs"></div>
+      <div id="modal-links-picker" class="hidden mt-2 rounded-lg border border-zinc-700 bg-zinc-950 p-2.5 space-y-2 text-xs">
+        <div class="flex items-center gap-2">
+          <input type="search" id="modal-links-search" placeholder="Suche nach BELNR, Geschäftspartner, Text, Betrag oder Datum…" class="flex-1 min-w-0 bg-zinc-900 border border-zinc-700 rounded-md px-2.5 py-1.5 text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-emerald-500">
+          <select id="modal-links-type" title="Art der Verknüpfung" class="bg-zinc-900 border border-zinc-700 rounded-md px-2 py-1.5 text-xs text-zinc-200 focus:outline-none focus:border-emerald-500 shrink-0">
+            <option value="clearing">Ausgleich</option>
+            <option value="reference" selected>Referenz</option>
+            <option value="adjustment">Korrektur</option>
+          </select>
+          <button type="button" id="btn-close-link-picker" title="Suche schließen" class="px-2 py-1.5 rounded-md bg-zinc-800 hover:bg-zinc-700 text-zinc-400 border border-zinc-700 shrink-0">✕</button>
+        </div>
+        <div id="modal-links-results" class="max-h-52 overflow-y-auto space-y-1"></div>
+      </div>
     </div>
 
     <!-- Split-Positionen -->

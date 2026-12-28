@@ -1,9 +1,9 @@
 // journalSplitModal.js – Split- & Kategorisierungs-Modal inkl. KI-/Historien-Vorschläge, Bon-Positionen und Storno
-import { confirmDialog } from './confirmDialog.js?v=20261228-008';
-import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261228-008';
-import { makePicker, closePicker } from './picker.js?v=20261228-008';
-import { uploadDmsFile, openDmsPreviewModal, enqueueOfflineDms, hasPendingDmsForDoc, normalizeDmsRef } from './dms.js?v=20261228-008';
-import { openCaptureSourceDialog } from './capture.js?v=20261228-008';
+import { confirmDialog } from './confirmDialog.js?v=20261228-009';
+import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261228-009';
+import { makePicker, closePicker } from './picker.js?v=20261228-009';
+import { uploadDmsFile, openDmsPreviewModal, enqueueOfflineDms, hasPendingDmsForDoc, normalizeDmsRef } from './dms.js?v=20261228-009';
+import { openCaptureSourceDialog } from './capture.js?v=20261228-009';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const isReversedDoc = doc => Boolean(doc && (String(doc.status || '').toLowerCase() === 'reversed' || doc.reversed_by_doc_id || doc.is_reversed));
@@ -496,7 +496,19 @@ export function openModal(ctx, doc, paypalPayment = null, opts = {}) {
   if (modalCard) modalCard.scrollTop = 0;
   updateModalNav(ctx, doc);
   loadReceiptLines(ctx, doc);
+  const auditEl = document.getElementById('modal-audit-meta');
+  if (auditEl) {
+    const auditText = window.FinDocLinks?.formatAuditMeta ? window.FinDocLinks.formatAuditMeta(doc) : '';
+    if (auditText) {
+      auditEl.textContent = auditText;
+      auditEl.classList.remove('hidden');
+    } else {
+      auditEl.textContent = '';
+      auditEl.classList.add('hidden');
+    }
+  }
   loadModalCounterparts(ctx, doc);
+  loadModalLinks(ctx, doc);
   showModalSuggestion(ctx, doc, paypalPayment ? [] : counterItems);
 }
 
@@ -1288,6 +1300,7 @@ export function triggerReturn(ctx) {
 }
 
 export function bindModalEvents(ctx) {
+  bindModalLinkEvents(ctx);
   document.getElementById('btn-modal-return')?.addEventListener('click', () => {
     triggerReturn(ctx);
   });
@@ -1816,6 +1829,27 @@ export async function saveModalSplits(ctx, goNext = false) {
   const triggerBtn = goNext ? nextBtn : saveBtn;
   if (!triggerBtn || triggerBtn.disabled || !ctx.activeDoc || isReversedDoc(ctx.activeDoc)) return;
 
+  if (window.FinDocLinks?.needsContextSoftWarning) {
+    const splitAccRows = [...document.querySelectorAll('#split-rows .split-account')].map(el => ({ account_id: el.value }));
+    const noteVal = document.getElementById('modal-doc-notes')?.value.trim() || '';
+    const hasLinks = Array.isArray(ctx._activeDocLinks) && ctx._activeDocLinks.length > 0;
+    const sw = window.FinDocLinks.needsContextSoftWarning({
+      source: ctx.activeDoc.source,
+      splits: splitAccRows,
+      notes: noteVal,
+      hasLinks
+    });
+    if (sw.warn) {
+      const ok = await confirmDialog({
+        title: 'Ohne Kontext buchen?',
+        message: sw.reason,
+        confirmLabel: 'Trotzdem buchen'
+      });
+      if (!ok) return;
+      if (!ctx.activeDoc || isReversedDoc(ctx.activeDoc)) return;
+    }
+  }
+
   const actionToken = (ctx._modalActionToken || 0) + 1;
   ctx._modalActionToken = actionToken;
   const activeDocId = String(ctx.activeDoc.id);
@@ -2021,4 +2055,433 @@ export function renderModalDms(ctx, doc) {
   }
   actionsEl.innerHTML = `<button type="button" id="btn-dms-attach" title="Originalbeleg anhängen (Kamera, Galerie oder PDF)" class="text-xs bg-zinc-800 hover:bg-zinc-700 text-emerald-400 px-2.5 py-1 rounded-md border border-zinc-700 whitespace-nowrap shrink-0">📎 Anhängen</button>`;
   actionsEl.querySelector('#btn-dms-attach')?.addEventListener('click', () => { void openDmsCaptureForModal(ctx, doc); });
+}
+
+// =====================================================================
+// Beleg-Verknüpfungen (document_links), Ursprungssuche & Differenzfinder
+// =====================================================================
+
+function formatEurSigned(n) {
+  const v = Number(n) || 0;
+  return `${v >= 0 ? '+' : ''}${v.toFixed(2).replace('.', ',')} €`;
+}
+
+function getAllDocsPool(ctx) {
+  const map = new Map();
+  for (const d of (ctx?.rawDocuments || [])) {
+    if (d?.id) map.set(String(d.id), d);
+  }
+  for (const d of (ctx?.documents || [])) {
+    if (d?.id && !map.has(String(d.id))) map.set(String(d.id), d);
+  }
+  return [...map.values()];
+}
+
+async function fetchDocByIdForLink(ctx, docId) {
+  const id = String(docId || '');
+  if (!id) return null;
+  const cached = getAllDocsPool(ctx).find(d => String(d.id) === id);
+  if (cached) return cached;
+  if (!ctx?.sb) return null;
+  try {
+    const coCol = ctx.hasCoColumn && ctx.coAvailable ? ', cost_object_id, accrual_months' : '';
+    const clrCol = ctx.hasClearingIdColumn !== false ? ', clearing_id, cleared_at' : '';
+    const updCol = ctx.hasUpdatedAtColumn !== false ? ', updated_at' : '';
+    const docNumCol = ctx.hasDocNumberColumn !== false ? ', doc_number' : '';
+    const { data } = await ctx.sb
+      .from('fin_documents')
+      .select(`id, created_at${updCol}, doc_date, posting_date, total_amount, status, reversed_by_doc_id, source, ember_receipt_id, merchant_id${docNumCol}, fin_merchants(id, name), fin_document_items(id, line_no, account_id, amount, description${coCol}${clrCol})`)
+      .eq('id', id)
+      .single();
+    return data || null;
+  } catch {
+    return null;
+  }
+}
+
+async function openLinkedDocument(ctx, targetDocId) {
+  const targetDoc = await fetchDocByIdForLink(ctx, targetDocId);
+  if (!targetDoc) {
+    ctx.onNotify('Verknüpfter Beleg konnte nicht geladen werden.');
+    return;
+  }
+  openModal(ctx, targetDoc, null, { preserveQueue: true });
+}
+
+function updateOriginButtonVisibility(ctx, doc, links) {
+  const originBtn = document.getElementById('btn-find-doc-origin');
+  if (!originBtn) return;
+  const hasLinks = Array.isArray(links) && links.length > 0;
+  const show = window.FinDocLinks?.shouldSuggestOriginSearch
+    ? window.FinDocLinks.shouldSuggestOriginSearch(doc, hasLinks)
+    : false;
+  originBtn.classList.toggle('hidden', !show);
+}
+
+function renderModalLinks(ctx, doc, links, { missingTable = false } = {}) {
+  const listEl = document.getElementById('modal-links-list');
+  const originBtn = document.getElementById('btn-find-doc-origin');
+  const addBtn = document.getElementById('btn-add-doc-link');
+  if (!listEl) return;
+
+  if (missingTable) {
+    if (originBtn) originBtn.classList.add('hidden');
+    if (addBtn) addBtn.disabled = true;
+    listEl.innerHTML = '<span class="text-zinc-500">Hinweis: Tabelle <span class="font-mono">document_links</span> noch nicht angelegt (Migration <span class="font-mono">supabase/migrations/20261228_document_links.sql</span>).</span>';
+    return;
+  }
+  if (addBtn) addBtn.disabled = false;
+
+  const list = Array.isArray(links) ? links : [];
+  updateOriginButtonVisibility(ctx, doc, list);
+
+  if (!list.length) {
+    listEl.innerHTML = '<span class="text-zinc-500">Keine verknüpften Belege.</span>';
+    return;
+  }
+
+  const allDocs = getAllDocsPool(ctx);
+  const byId = new Map(allDocs.map(d => [String(d.id), d]));
+  const helpers = window.FinDocLinks;
+
+  const chips = list.map(link => {
+    const otherId = String(link.other_doc_id || (String(link.source_doc_id) === String(doc?.id) ? link.target_doc_id : link.source_doc_id));
+    const otherDoc = link.other_doc || byId.get(otherId) || null;
+    const belnr = otherDoc ? helpers.getDocNumber(otherDoc) : otherId.slice(0, 8).toUpperCase();
+    const dateDe = otherDoc ? helpers.formatDateDe(helpers.getDocDate(otherDoc)) : '';
+    const summary = otherDoc ? helpers.getDocSummaryText(otherDoc) : 'Beleg laden…';
+    const amt = otherDoc ? formatEurSigned(helpers.getDocDisplayAmount(otherDoc)) : '';
+    const typeLbl = helpers.linkTypeLabel(link.link_type);
+    const typeCls = link.link_type === 'clearing'
+      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+      : link.link_type === 'adjustment'
+        ? 'bg-amber-500/15 text-amber-300 border-amber-500/35'
+        : 'bg-sky-500/15 text-sky-300 border-sky-500/35';
+
+    return `
+      <div class="flex items-center justify-between gap-2 rounded-md border border-zinc-800 bg-zinc-900/70 px-2.5 py-1.5 min-w-0">
+        <button type="button" data-open-linked-doc="${esc(otherId)}" class="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-left min-w-0 flex-1 hover:text-white transition" title="Verknüpften Beleg öffnen">
+          <span class="px-1.5 py-0.5 rounded border text-[10px] font-medium shrink-0 ${typeCls}">${esc(typeLbl)}</span>
+          <span class="font-mono text-[11px] text-emerald-300 shrink-0">${esc(belnr)}</span>
+          ${dateDe ? `<span class="text-[11px] text-zinc-400 shrink-0">${esc(dateDe)}</span>` : ''}
+          <span class="text-zinc-200 truncate max-w-[180px] sm:max-w-[260px]">${esc(summary)}</span>
+          ${amt ? `<span class="font-mono text-[11px] text-zinc-300 shrink-0">${esc(amt)}</span>` : ''}
+        </button>
+        <button type="button" data-unlink-id="${esc(link.id)}" title="Verknüpfung lösen" aria-label="Verknüpfung lösen" class="text-zinc-500 hover:text-rose-300 px-1.5 py-0.5 rounded hover:bg-zinc-800 transition shrink-0">×</button>
+      </div>
+    `;
+  }).join('');
+
+  listEl.innerHTML = `<div class="space-y-1.5">${chips}</div>`;
+
+  listEl.querySelectorAll('[data-open-linked-doc]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      void openLinkedDocument(ctx, btn.dataset.openLinkedDoc);
+    });
+  });
+
+  listEl.querySelectorAll('[data-unlink-id]').forEach(btn => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const linkId = btn.dataset.unlinkId;
+      if (!linkId) return;
+      btn.disabled = true;
+      try {
+        await ctx.ledger.deleteDocumentLink(linkId);
+        ctx._activeDocLinks = (ctx._activeDocLinks || []).filter(l => String(l.id) !== String(linkId));
+        renderModalLinks(ctx, ctx.activeDoc, ctx._activeDocLinks);
+        ctx.onNotify('Beleg-Verknüpfung gelöst.');
+      } catch (err) {
+        btn.disabled = false;
+        ctx.onNotify('Verknüpfung lösen fehlgeschlagen: ' + (err?.message || err));
+      }
+    });
+  });
+}
+
+export async function loadModalLinks(ctx, doc) {
+  ctx._activeDocLinks = [];
+  const listEl = document.getElementById('modal-links-list');
+  const pickerEl = document.getElementById('modal-links-picker');
+  const originEl = document.getElementById('modal-links-origin');
+  const searchEl = document.getElementById('modal-links-search');
+  if (pickerEl) pickerEl.classList.add('hidden');
+  if (originEl) { originEl.classList.add('hidden'); originEl.innerHTML = ''; }
+  if (searchEl) searchEl.value = '';
+  if (!listEl || !doc?.id) return;
+
+  if (ctx.hasDocLinksTable === false) {
+    renderModalLinks(ctx, doc, [], { missingTable: true });
+    return;
+  }
+
+  const token = ctx._modalActionToken;
+  listEl.textContent = 'Verknüpfungen werden geladen…';
+  try {
+    const links = await ctx.ledger.listDocumentLinks(doc.id);
+    if (ctx._modalActionToken !== token || String(ctx.activeDoc?.id) !== String(doc.id)) return;
+    if (links === null) {
+      ctx.hasDocLinksTable = false;
+      renderModalLinks(ctx, doc, [], { missingTable: true });
+      return;
+    }
+
+    const poolIds = new Set(getAllDocsPool(ctx).map(d => String(d.id)));
+    const enriched = await Promise.all(links.map(async (link) => {
+      if (poolIds.has(String(link.other_doc_id))) return link;
+      const other = await fetchDocByIdForLink(ctx, link.other_doc_id);
+      return other ? { ...link, other_doc: other } : link;
+    }));
+    if (ctx._modalActionToken !== token || String(ctx.activeDoc?.id) !== String(doc.id)) return;
+    ctx._activeDocLinks = enriched;
+    renderModalLinks(ctx, doc, enriched);
+  } catch (err) {
+    if (ctx._modalActionToken !== token) return;
+    listEl.innerHTML = `<span class="text-rose-400">Fehler beim Laden der Verknüpfungen: ${esc(err?.message || err)}</span>`;
+  }
+}
+
+async function createLinkFromModal(ctx, doc, targetDocIds, { linkType = 'reference', note = null } = {}) {
+  const ids = (Array.isArray(targetDocIds) ? targetDocIds : [targetDocIds])
+    .map(String)
+    .filter(id => id && id !== String(doc?.id));
+  if (!doc?.id || !ids.length) return;
+
+  let added = 0;
+  let dupes = 0;
+  for (const tid of ids) {
+    const res = await ctx.ledger.createDocumentLink(doc.id, tid, { linkType, note });
+    if (res?.missingTable) {
+      ctx.hasDocLinksTable = false;
+      renderModalLinks(ctx, doc, [], { missingTable: true });
+      ctx.onNotify('Tabelle document_links fehlt (Migration supabase/migrations/20261228_document_links.sql).');
+      return;
+    }
+    if (res?.duplicate) { dupes++; continue; }
+    if (res?.link) added++;
+  }
+
+  await loadModalLinks(ctx, doc);
+  if (added > 0) {
+    ctx.onNotify(added === 1 ? 'Beleg verknüpft.' : `${added} Belege verknüpft.`);
+  } else if (dupes > 0) {
+    ctx.onNotify('Beleg ist bereits verknüpft.');
+  }
+}
+
+function renderLinkPickerResults(ctx, doc) {
+  const resultsEl = document.getElementById('modal-links-results');
+  const searchEl = document.getElementById('modal-links-search');
+  const typeEl = document.getElementById('modal-links-type');
+  if (!resultsEl || !doc || !window.FinDocLinks) return;
+
+  const excludeIds = new Set([String(doc.id)]);
+  for (const l of (ctx._activeDocLinks || [])) {
+    if (l?.other_doc_id) excludeIds.add(String(l.other_doc_id));
+  }
+
+  const hits = window.FinDocLinks.searchLinkCandidates(searchEl?.value || '', getAllDocsPool(ctx), {
+    excludeIds,
+    limit: 20
+  });
+
+  if (!hits.length) {
+    resultsEl.innerHTML = '<div class="text-zinc-500 px-2 py-1.5">Keine passenden Belege gefunden.</div>';
+    return;
+  }
+
+  const helpers = window.FinDocLinks;
+  resultsEl.innerHTML = hits.map(cand => {
+    const belnr = helpers.getDocNumber(cand);
+    const dateDe = helpers.formatDateDe(helpers.getDocDate(cand));
+    const summary = helpers.getDocSummaryText(cand);
+    const amt = formatEurSigned(helpers.getDocDisplayAmount(cand));
+    return `
+      <div class="flex items-center justify-between gap-2 rounded-md border border-zinc-800 hover:border-zinc-700 bg-zinc-900/60 px-2.5 py-1.5 min-w-0">
+        <div class="min-w-0 flex-1 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+          <span class="font-mono text-[11px] text-zinc-300 shrink-0">${esc(belnr)}</span>
+          ${dateDe ? `<span class="text-[11px] text-zinc-500 shrink-0">${esc(dateDe)}</span>` : ''}
+          <span class="text-zinc-200 truncate max-w-[180px] sm:max-w-[240px]">${esc(summary)}</span>
+          <span class="font-mono text-[11px] text-zinc-300 shrink-0">${esc(amt)}</span>
+        </div>
+        <button type="button" data-pick-link-id="${esc(cand.id)}" class="px-2 py-0.5 rounded bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 text-[11px] font-medium shrink-0 transition">
+          Verknüpfen
+        </button>
+      </div>
+    `;
+  }).join('');
+
+  resultsEl.querySelectorAll('[data-pick-link-id]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const targetId = btn.dataset.pickLinkId;
+      if (!targetId) return;
+      btn.disabled = true;
+      try {
+        await createLinkFromModal(ctx, doc, targetId, { linkType: typeEl?.value || 'reference' });
+      } catch (err) {
+        btn.disabled = false;
+        ctx.onNotify('Verknüpfen fehlgeschlagen: ' + (err?.message || err));
+      }
+    });
+  });
+}
+
+function runOriginSearch(ctx, doc) {
+  const originEl = document.getElementById('modal-links-origin');
+  const pickerEl = document.getElementById('modal-links-picker');
+  if (!originEl || !doc || !window.FinDocLinks) return;
+  if (pickerEl) pickerEl.classList.add('hidden');
+
+  const excludeIds = new Set([String(doc.id)]);
+  for (const l of (ctx._activeDocLinks || [])) {
+    if (l?.other_doc_id) excludeIds.add(String(l.other_doc_id));
+  }
+
+  const res = window.FinDocLinks.findOriginCandidates(doc, getAllDocsPool(ctx), {
+    excludeIds,
+    dayWindow: 90,
+    tolerance: 0.01,
+    maxExact: 10,
+    maxPairs: 10
+  });
+
+  const helpers = window.FinDocLinks;
+  const sections = [];
+
+  if (!res.accountId) {
+    sections.push('<div class="text-amber-200/90">Kein Verrechnungskonto (z. B. 1310, 1320, 1300, 1900) in diesem Beleg gefunden. Nutze „+ Beleg verknüpfen“ für die manuelle Suche.</div>');
+  } else {
+    sections.push(`
+      <div class="flex items-center justify-between gap-2 text-amber-300">
+        <span class="font-medium">Ursprungssuche · Konto ${esc(res.accountId)} · Zielbetrag ${esc(formatEurSigned(res.targetAmount))}</span>
+        <button type="button" id="btn-close-origin-panel" class="text-zinc-400 hover:text-zinc-200 px-1">✕</button>
+      </div>
+    `);
+
+    if (res.exact.length) {
+      sections.push('<div class="text-[11px] uppercase tracking-wider text-zinc-400 pt-1">Exakter Gegenbetrag</div>');
+      sections.push(res.exact.map(item => {
+        const d = item.doc;
+        return `
+          <div class="flex items-center justify-between gap-2 rounded-md border border-emerald-500/25 bg-zinc-950/80 px-2.5 py-1.5 min-w-0">
+            <button type="button" data-origin-open="${esc(d.id)}" class="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-left min-w-0 flex-1 hover:text-white transition">
+              <span class="font-mono text-[11px] text-emerald-300 shrink-0">${esc(helpers.getDocNumber(d))}</span>
+              <span class="text-[11px] text-zinc-400 shrink-0">${esc(helpers.formatDateDe(item.date))}</span>
+              <span class="text-zinc-200 truncate max-w-[180px] sm:max-w-[240px]">${esc(helpers.getDocSummaryText(d))}</span>
+              <span class="font-mono text-[11px] text-emerald-300 shrink-0">${esc(formatEurSigned(item.amount))}</span>
+            </button>
+            <button type="button" data-origin-link="${esc(d.id)}" class="px-2 py-0.5 rounded bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 text-[11px] font-medium shrink-0 transition">
+              Verknüpfen
+            </button>
+          </div>
+        `;
+      }).join(''));
+    }
+
+    if (res.pairs.length) {
+      sections.push('<div class="text-[11px] uppercase tracking-wider text-zinc-400 pt-1">2er-Kombination (Paar-Differenz)</div>');
+      sections.push(res.pairs.map((p, idx) => {
+        const [d1, d2] = p.docs;
+        const [a1, a2] = p.amounts;
+        return `
+          <div class="flex items-center justify-between gap-2 rounded-md border border-amber-500/25 bg-zinc-950/80 px-2.5 py-1.5 min-w-0">
+            <div class="min-w-0 flex-1 space-y-0.5">
+              <div class="flex flex-wrap items-center gap-x-1.5 text-[11px]">
+                <button type="button" data-origin-open="${esc(d1.id)}" class="font-mono text-amber-300 hover:underline">${esc(helpers.getDocNumber(d1))}</button>
+                <span class="text-zinc-400">${esc(helpers.formatDateDe(helpers.getDocDate(d1)))}</span>
+                <span class="text-zinc-200 truncate max-w-[140px]">${esc(helpers.getDocSummaryText(d1))}</span>
+                <span class="font-mono text-zinc-200">${esc(formatEurSigned(a1))}</span>
+              </div>
+              <div class="flex flex-wrap items-center gap-x-1.5 text-[11px]">
+                <button type="button" data-origin-open="${esc(d2.id)}" class="font-mono text-amber-300 hover:underline">${esc(helpers.getDocNumber(d2))}</button>
+                <span class="text-zinc-400">${esc(helpers.formatDateDe(helpers.getDocDate(d2)))}</span>
+                <span class="text-zinc-200 truncate max-w-[140px]">${esc(helpers.getDocSummaryText(d2))}</span>
+                <span class="font-mono text-zinc-200">${esc(formatEurSigned(a2))}</span>
+              </div>
+              <div class="text-[10px] text-amber-200/80 font-mono">Summe: ${esc(formatEurSigned(p.sum))}</div>
+            </div>
+            <button type="button" data-origin-link-pair="${idx}" class="px-2 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/40 text-[11px] font-medium shrink-0 transition">
+              Verknüpfen
+            </button>
+          </div>
+        `;
+      }).join(''));
+    }
+
+    if (!res.exact.length && !res.pairs.length) {
+      sections.push('<div class="text-zinc-400">Keine exakten Gegenbeträge oder 2er-Differenzen im selben Jahr / ±90 Tagen gefunden.</div>');
+    }
+  }
+
+  originEl.innerHTML = sections.join('');
+  originEl.classList.remove('hidden');
+
+  originEl.querySelector('#btn-close-origin-panel')?.addEventListener('click', () => {
+    originEl.classList.add('hidden');
+  });
+
+  originEl.querySelectorAll('[data-origin-open]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      void openLinkedDocument(ctx, btn.dataset.originOpen);
+    });
+  });
+
+  originEl.querySelectorAll('[data-origin-link]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const targetId = btn.dataset.originLink;
+      btn.disabled = true;
+      try {
+        await createLinkFromModal(ctx, doc, targetId, { linkType: 'clearing', note: 'Ursprungssuche (exakter Gegenbetrag)' });
+      } catch (err) {
+        btn.disabled = false;
+        ctx.onNotify('Verknüpfen fehlgeschlagen: ' + (err?.message || err));
+      }
+    });
+  });
+
+  originEl.querySelectorAll('[data-origin-link-pair]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const pair = res.pairs[Number(btn.dataset.originLinkPair)];
+      if (!pair) return;
+      btn.disabled = true;
+      try {
+        await createLinkFromModal(ctx, doc, pair.docs.map(d => d.id), {
+          linkType: 'clearing',
+          note: `Ursprungssuche (Paar-Differenz ${formatEurSigned(pair.sum)})`
+        });
+      } catch (err) {
+        btn.disabled = false;
+        ctx.onNotify('Verknüpfen fehlgeschlagen: ' + (err?.message || err));
+      }
+    });
+  });
+}
+
+function bindModalLinkEvents(ctx) {
+  document.getElementById('btn-add-doc-link')?.addEventListener('click', () => {
+    if (!ctx.activeDoc) return;
+    const pickerEl = document.getElementById('modal-links-picker');
+    const originEl = document.getElementById('modal-links-origin');
+    if (!pickerEl) return;
+    if (originEl) originEl.classList.add('hidden');
+    const opening = pickerEl.classList.contains('hidden');
+    pickerEl.classList.toggle('hidden', !opening);
+    if (opening) {
+      renderLinkPickerResults(ctx, ctx.activeDoc);
+      document.getElementById('modal-links-search')?.focus();
+    }
+  });
+
+  document.getElementById('btn-close-link-picker')?.addEventListener('click', () => {
+    document.getElementById('modal-links-picker')?.classList.add('hidden');
+  });
+
+  document.getElementById('modal-links-search')?.addEventListener('input', () => {
+    if (ctx.activeDoc) renderLinkPickerResults(ctx, ctx.activeDoc);
+  });
+
+  document.getElementById('btn-find-doc-origin')?.addEventListener('click', () => {
+    if (!ctx.activeDoc) return;
+    runOriginSearch(ctx, ctx.activeDoc);
+  });
 }

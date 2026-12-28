@@ -437,6 +437,84 @@ export class LedgerService {
     return true;
   }
 
+  async listDocumentLinks(docId) {
+    if (!docId) return [];
+    const id = String(docId);
+    const { data, error } = await callWithRetry(
+      () => this.sb
+        .from('document_links')
+        .select('id, source_doc_id, target_doc_id, link_type, note, created_at')
+        .or(`source_doc_id.eq.${id},target_doc_id.eq.${id}`)
+        .order('created_at', { ascending: false }),
+      { timeoutMs: 12000, retries: 1, label: 'Beleg-Verknüpfungen laden' }
+    );
+    if (error) {
+      if (/document_links/i.test(error.message || '') && /(does not exist|schema cache|42P01|PGRST205)/i.test(`${error.message || ''} ${error.code || ''}`)) {
+        return null;
+      }
+      throw error;
+    }
+    return (data || []).map(row => {
+      const isSource = String(row.source_doc_id) === id;
+      return {
+        ...row,
+        direction: isSource ? 'out' : 'in',
+        other_doc_id: String(isSource ? row.target_doc_id : row.source_doc_id)
+      };
+    });
+  }
+
+  async createDocumentLink(sourceDocId, targetDocId, { linkType = 'reference', note = null } = {}) {
+    const src = String(sourceDocId || '').trim();
+    const tgt = String(targetDocId || '').trim();
+    if (!src || !tgt) throw new Error('Quell- und Zielbeleg sind erforderlich.');
+    if (src === tgt) throw new Error('Ein Beleg kann nicht mit sich selbst verknüpft werden.');
+    const allowed = new Set(['clearing', 'reference', 'adjustment']);
+    const normalizedType = allowed.has(String(linkType || '').toLowerCase())
+      ? String(linkType).toLowerCase()
+      : 'reference';
+    const cleanNote = typeof note === 'string' && note.trim() ? note.trim() : null;
+    const { data, error } = await callWithRetry(
+      () => this.sb
+        .from('document_links')
+        .insert({
+          source_doc_id: src,
+          target_doc_id: tgt,
+          link_type: normalizedType,
+          note: cleanNote
+        })
+        .select('id, source_doc_id, target_doc_id, link_type, note, created_at')
+        .single(),
+      { timeoutMs: 12000, retries: 1, label: 'Beleg verknüpfen' }
+    );
+    if (error) {
+      const msg = `${error.message || ''} ${error.code || ''}`;
+      if (/document_links/i.test(error.message || '') && /(does not exist|schema cache|42P01|PGRST205)/i.test(msg)) {
+        return { missingTable: true, link: null };
+      }
+      if (/duplicate|unique|23505/i.test(msg)) {
+        return { duplicate: true, link: null };
+      }
+      throw error;
+    }
+    return { link: data, duplicate: false, missingTable: false };
+  }
+
+  async deleteDocumentLink(linkId) {
+    if (!linkId) return false;
+    const { error } = await callWithRetry(
+      () => this.sb.from('document_links').delete().eq('id', linkId),
+      { timeoutMs: 12000, retries: 1, label: 'Beleg-Verknüpfung lösen' }
+    );
+    if (error) {
+      if (/document_links/i.test(error.message || '') && /(does not exist|schema cache|42P01|PGRST205)/i.test(`${error.message || ''} ${error.code || ''}`)) {
+        return false;
+      }
+      throw error;
+    }
+    return true;
+  }
+
   async updateDocumentStatus(docId, status) {
     if (!docId) throw new Error('Beleg-ID fehlt.');
     if (status !== 'open' && status !== 'cleared') {
