@@ -1,16 +1,20 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { confirmDialog } from './confirmDialog.js?v=20261228-004';
-import { makePicker } from './picker.js?v=20261228-004';
-import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch, rematchDetailResult } from './journalDetailMatcher.js?v=20261228-004';
-import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261228-004';
-import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261228-004';
-import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261228-004';
-import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl, bindRowSplitDelegation } from './journalSplitModal.js?v=20261228-004';
-import { openDepositModal } from './depositModal.js?v=20261228-004';
-import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261228-004';
-import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261228-004';
-import { openManualBookingModal, buildManualPrefillFromDoc } from './manualBookingModal.js?v=20261228-004';
+import { confirmDialog } from './confirmDialog.js?v=20261228-005';
+import { makePicker } from './picker.js?v=20261228-005';
+import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch, rematchDetailResult } from './journalDetailMatcher.js?v=20261228-005';
+import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261228-005';
+import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261228-005';
+import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261228-005';
+import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl, bindRowSplitDelegation } from './journalSplitModal.js?v=20261228-005';
+import { openDepositModal } from './depositModal.js?v=20261228-005';
+import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261228-005';
+import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261228-005';
+import { openManualBookingModal, buildManualPrefillFromDoc } from './manualBookingModal.js?v=20261228-005';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+export function isExpenseAccount(accountNumber) {
+  return String(accountNumber || '').trim().startsWith('4');
+}
 
 const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v2';
 const COLUMN_STORAGE_KEY = 'stash_journal_columns_v1';
@@ -3075,6 +3079,36 @@ export class JournalController {
     return { count: 0, activeCount: 0, docCount: 0, activeDocCount: 0, inflow: 0, outflow: 0, sum: 0 };
   }
 
+  isLedgerViewActive() {
+    return this.isPositionView() && (
+      (Boolean(this.filters.categoryAnySide) && !this.filters.categoryExclude && Boolean(this.filters.category?.length))
+      || (!this.filters.accountExclude && Boolean(this.filters.account?.length))
+    );
+  }
+
+  isExpenseLedgerView() {
+    if (!this.isLedgerViewActive()) return false;
+    const ids = [];
+    if (Boolean(this.filters.categoryAnySide) && !this.filters.categoryExclude && this.filters.category?.length) {
+      ids.push(...this.filters.category);
+    }
+    if (!this.filters.accountExclude && this.filters.account?.length) {
+      ids.push(...this.filters.account);
+    }
+    return ids.length > 0 && ids.every((id) => isExpenseAccount(id));
+  }
+
+  toDisplaySummary(s, invert = this.isExpenseLedgerView()) {
+    if (!invert || !s) return s;
+    const normZero = (v) => (Math.round((Number(v) || 0) * 100) / 100) || 0;
+    return {
+      ...s,
+      inflow: normZero(-s.outflow),
+      outflow: normZero(-s.inflow),
+      sum: normZero(-s.sum)
+    };
+  }
+
   renderPositionViewToggleHtml() {
     const posActive = this.isPositionView();
     const isAuto = this.positionViewMode === 'auto' && this.hasPositionLevelFilter();
@@ -3118,19 +3152,21 @@ export class JournalController {
     if (posView ? !this.lineItems.length : !this.documents.length) {
       return `${grpBanner}<div class="mb-2 flex flex-wrap items-center justify-end gap-1.5">${dcSideHtml}${toggleHtml}</div>`;
     }
-    const s = posView ? this.computeLineSummary(this.lineItems) : this.computeSummary(this.documents);
+    const ledgerViewActive = this.isLedgerViewActive();
+    const invertExpense = this.isExpenseLedgerView();
+    const inflowLabel = invertExpense ? 'Erstattungen' : 'Einnahmen';
+    const s = this.toDisplaySummary(posView ? this.computeLineSummary(this.lineItems) : this.computeSummary(this.documents), invertExpense);
     const saldoCls = s.sum >= 0 ? 'text-emerald-400' : 'text-rose-400';
     const labelCount = posView
       ? `${s.activeCount} ${s.activeCount === 1 ? 'Position' : 'Positionen'} (aus ${s.activeDocCount} ${s.activeDocCount === 1 ? 'Beleg' : 'Belegen'})`
       : `${s.activeCount} ${s.activeCount === 1 ? 'Beleg' : 'Belege'}`;
-    const ledgerViewActive = posView && (
-      (Boolean(this.filters.categoryAnySide) && !this.filters.categoryExclude && Boolean(this.filters.category?.length))
-      || (!this.filters.accountExclude && Boolean(this.filters.account?.length))
-    );
+    const ledgerTitle = invertExpense
+      ? 'Aufwandskonto (4xxx): Cashflow-Darstellung invertiert (Soll = negativ/Ausgaben, Haben = positiv/Erstattungen)'
+      : 'Vorzeichen sind aus Sicht des gefilterten Sachkontos (Konto ODER Gegenkonto) normiert';
     const ledgerBadge = ledgerViewActive
-      ? '<span class="px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-950/70 border border-emerald-500/40 text-emerald-300 shrink-0" title="Vorzeichen sind aus Sicht des gefilterten Sachkontos (Konto ODER Gegenkonto) normiert">Sachkontosicht</span>'
+      ? `<span class="px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-950/70 border border-emerald-500/40 text-emerald-300 shrink-0" title="${ledgerTitle}">Sachkontosicht</span>`
       : '';
-    const exactHint = `Gesamtsumme (${labelCount}${ledgerViewActive ? ', Sachkontosicht' : ''}): Einnahmen ${this.formatSignedEur(s.inflow)} · Ausgaben ${this.formatSignedEur(s.outflow)} · Saldo ${this.formatSignedEur(s.sum)}`;
+    const exactHint = `Gesamtsumme (${labelCount}${ledgerViewActive ? ', Sachkontosicht' : ''}): ${inflowLabel} ${this.formatSignedEur(s.inflow)} · Ausgaben ${this.formatSignedEur(s.outflow)} · Saldo ${this.formatSignedEur(s.sum)}`;
     return `${grpBanner}
       <div class="sm:hidden mb-1.5 flex flex-col gap-1.5">
         <div id="journal-summary-mobile" role="button" tabindex="0" title="${esc(exactHint)}"
@@ -3155,7 +3191,7 @@ export class JournalController {
           ${toggleHtml}
         </div>
         <div class="flex items-center gap-x-3 font-mono tabular-nums shrink-0">
-          <span class="text-zinc-400">Einnahmen <span class="text-emerald-400 font-medium">${this.formatSignedEur(s.inflow)}</span></span>
+          <span class="text-zinc-400">${inflowLabel} <span class="text-emerald-400 font-medium">${this.formatSignedEur(s.inflow)}</span></span>
           <span class="text-zinc-600">·</span>
           <span class="text-zinc-400">Ausgaben <span class="text-zinc-200 font-medium">${this.formatSignedEur(s.outflow)}</span></span>
           <span class="text-zinc-600">·</span>
@@ -3167,7 +3203,7 @@ export class JournalController {
 
   renderGrandTotalRow() {
     const posView = this.isPositionView();
-    const s = posView ? this.computeLineSummary(this.lineItems) : this.computeSummary(this.documents);
+    const s = this.toDisplaySummary(posView ? this.computeLineSummary(this.lineItems) : this.computeSummary(this.documents));
     const saldoCls = s.sum >= 0 ? 'text-emerald-400' : 'text-rose-400';
     const splitInfo = s.inflow > 0 && s.outflow < 0
       ? `<span class="hidden sm:inline text-[11px] font-normal text-zinc-400 font-mono tabular-nums">${this.formatSignedEur(s.inflow)} / ${this.formatSignedEur(s.outflow)}</span>`
@@ -3207,7 +3243,7 @@ export class JournalController {
     const posView = this.isPositionView();
     if (posView ? !this.lineItems.length : !this.documents.length) return '';
     const cols = this.getVisibleColumns();
-    const s = posView ? this.computeLineSummary(this.lineItems) : this.computeSummary(this.documents);
+    const s = this.toDisplaySummary(posView ? this.computeLineSummary(this.lineItems) : this.computeSummary(this.documents));
     const saldoCls = s.sum >= 0 ? 'text-emerald-400' : 'text-rose-400';
     const splitInfo = s.inflow > 0 && s.outflow < 0
       ? `<span class="text-[11px] font-normal text-zinc-400 font-mono tabular-nums">${this.formatSignedEur(s.inflow)} / ${this.formatSignedEur(s.outflow)}</span>`
@@ -3314,11 +3350,14 @@ export class JournalController {
       const selectableIds = (node.docs || []).filter(d => d.status !== 'reversed').map(d => String(d.id));
       this._renderedGroupDocIds.set(node.path, selectableIds);
       const allSel = selectableIds.length > 0 && selectableIds.every(id => this.selectedDocIds.has(id));
+      const invertExpense = this.isExpenseLedgerView();
+      const inflowLabel = invertExpense ? 'Erstattungen' : 'Einnahmen';
+      const dispNode = this.toDisplaySummary(node, invertExpense);
       const maskNode = hideSal && nodeHasSalary(node);
-      const sumText = maskNode ? mask : this.formatSignedEur(node.sum);
-      const inflowText = maskNode ? mask : this.formatSignedEur(node.inflow);
-      const outflowText = this.formatSignedEur(node.outflow);
-      const sumColor = node.sum >= 0 ? 'text-emerald-400' : 'text-rose-400';
+      const sumText = maskNode ? mask : this.formatSignedEur(dispNode.sum);
+      const inflowText = maskNode ? mask : this.formatSignedEur(dispNode.inflow);
+      const outflowText = this.formatSignedEur(dispNode.outflow);
+      const sumColor = dispNode.sum >= 0 ? 'text-emerald-400' : 'text-rose-400';
       const displayLabel = node.colKey === 'month' && !node.empty
         ? this.formatMonthGroupLabel(node.label)
         : node.label;
@@ -3347,7 +3386,7 @@ export class JournalController {
             ${node.colKey === 'side'
               ? `<div class="flex items-center gap-x-2 shrink-0 font-mono tabular-nums text-xs whitespace-nowrap"><span class="text-zinc-400">Zwischensumme</span><span class="font-semibold ${sumColor}">${sumText}</span></div>`
               : `<div class="flex items-center gap-x-3 shrink-0 font-mono tabular-nums text-xs whitespace-nowrap">
-              <span class="text-zinc-400">Einnahmen <span class="text-emerald-400 font-medium">${inflowText}</span></span>
+              <span class="text-zinc-400">${inflowLabel} <span class="text-emerald-400 font-medium">${inflowText}</span></span>
               <span class="text-zinc-600">·</span>
               <span class="text-zinc-400">Ausgaben <span class="text-zinc-200 font-medium">${outflowText}</span></span>
               <span class="text-zinc-600">·</span>
@@ -3409,9 +3448,10 @@ export class JournalController {
       const indentPx = node.level * 16;
       const selectableIds = (node.docs || []).filter(d => d.status !== 'reversed').map(d => String(d.id));
       const allSel = selectableIds.length > 0 && selectableIds.every(id => this.selectedDocIds.has(id));
+      const dispNode = this.toDisplaySummary(node);
       const maskNode = hideSal && nodeHasSalary(node);
-      const sumText = maskNode ? mask : this.formatSignedEur(node.sum);
-      const sumColor = node.sum >= 0 ? 'text-emerald-400' : 'text-rose-400';
+      const sumText = maskNode ? mask : this.formatSignedEur(dispNode.sum);
+      const sumColor = dispNode.sum >= 0 ? 'text-emerald-400' : 'text-rose-400';
       const displayLabel = node.colKey === 'month' && !node.empty
         ? this.formatMonthGroupLabel(node.label)
         : node.label;
@@ -5437,7 +5477,9 @@ export class JournalController {
     const base = this.buildRowEntry(line.doc);
     const { doc, item, lineAmount, totalDocAmount, isSplit } = line;
     const { isReversed, isStDoc, isOrigReversed, isSalary, mask } = base;
-    const roundedLineAmt = Math.round((Number(lineAmount) || 0) * 100) / 100 || 0;
+    const invertExpense = this.isExpenseLedgerView();
+    const rawRoundedLineAmt = Math.round((Number(lineAmount) || 0) * 100) / 100 || 0;
+    const roundedLineAmt = invertExpense ? (-rawRoundedLineAmt || 0) : rawRoundedLineAmt;
     const amountColor = isOrigReversed
       ? 'text-zinc-500 line-through opacity-60'
       : isStDoc
@@ -5485,7 +5527,7 @@ export class JournalController {
     const descTitle = [
       descPurpose,
       isSplit ? splitTip : '',
-      line.signNormalized ? 'Betrag aus Sicht des gefilterten Sachkontos gedreht' : '',
+      invertExpense ? 'Aufwandskonto (4xxx): Cashflow-Darstellung invertiert (Soll = negativ, Haben = positiv)' : (line.signNormalized ? 'Betrag aus Sicht des gefilterten Sachkontos gedreht' : ''),
       base.docNote ? `Notiz: ${base.docNote}` : ''
     ].filter(Boolean).join('\n');
 
