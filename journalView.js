@@ -1,15 +1,15 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { confirmDialog } from './confirmDialog.js?v=20261228-007';
-import { makePicker } from './picker.js?v=20261228-007';
-import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch, rematchDetailResult } from './journalDetailMatcher.js?v=20261228-007';
-import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261228-007';
-import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261228-007';
-import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261228-007';
-import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl, bindRowSplitDelegation } from './journalSplitModal.js?v=20261228-007';
-import { openDepositModal } from './depositModal.js?v=20261228-007';
-import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261228-007';
-import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261228-007';
-import { openManualBookingModal, buildManualPrefillFromDoc } from './manualBookingModal.js?v=20261228-007';
+import { confirmDialog } from './confirmDialog.js?v=20261228-008';
+import { makePicker } from './picker.js?v=20261228-008';
+import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch, rematchDetailResult } from './journalDetailMatcher.js?v=20261228-008';
+import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261228-008';
+import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261228-008';
+import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261228-008';
+import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl, bindRowSplitDelegation } from './journalSplitModal.js?v=20261228-008';
+import { openDepositModal } from './depositModal.js?v=20261228-008';
+import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261228-008';
+import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261228-008';
+import { openManualBookingModal, buildManualPrefillFromDoc } from './manualBookingModal.js?v=20261228-008';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 export function isExpenseAccount(accountNumber) {
@@ -35,7 +35,7 @@ const FILTER_DEFS = [
   { key: 'purpose', label: 'Verwendungszweck' },
   { key: 'amount', label: 'Betrag' },
   { key: 'account', label: 'Konto' },
-  { key: 'category', label: 'Gegenkonto' },
+  { key: 'category', label: 'Sachkonto' },
   { key: 'accountClass', label: 'Kontoart' },
   { key: 'costCenter', label: 'Kostenstelle' },
   { key: 'internalOrder', label: 'Innenauftrag' },
@@ -902,7 +902,7 @@ export class JournalController {
     return {
       creditor: '', purpose: '', amount: '', minAmount: '', maxAmount: '', textQuery: '',
       dateFrom: '', dateTo: '',
-      year: [], account: [], accountExclude: false, category: [], categoryExclude: false, categoryAnySide: false,
+      year: [], account: [], accountExclude: false, category: [], categoryExclude: false, categoryAnySide: true,
       includeChildren: true,
       dcSide: '',
       accountClass: [], costCenter: [], internalOrder: [], profitCenter: []
@@ -1135,7 +1135,7 @@ export class JournalController {
     const toArr = v => Array.isArray(v) ? v.map(String).filter(Boolean) : (v ? [String(v)] : []);
     if (f.dateFrom) { this.filters.dateFrom = f.dateFrom; this.visibleFilters.add('dateFrom'); }
     if (f.dateTo) { this.filters.dateTo = f.dateTo; this.visibleFilters.add('dateTo'); }
-    if (f.categoryAnySide) this.filters.categoryAnySide = true;
+    if (typeof f.categoryAnySide === 'boolean') this.filters.categoryAnySide = f.categoryAnySide;
     if (f.includeChildren === false) this.filters.includeChildren = false;
     if (f.dcSide === 'debit' || f.dcSide === 'credit') this.filters.dcSide = f.dcSide;
     for (const key of MULTI_FILTER_KEYS) {
@@ -1342,7 +1342,7 @@ export class JournalController {
   removeFilterDimension(dim) {
     if (!dim) return;
     if (dim === 'account') { this.filters.account = []; this.filters.accountExclude = false; }
-    else if (dim === 'category') { this.filters.category = []; this.filters.categoryExclude = false; this.filters.categoryAnySide = false; }
+    else if (dim === 'category') { this.filters.category = []; this.filters.categoryExclude = false; this.filters.categoryAnySide = true; }
     else if (dim === 'costCenter') { this.filters.costCenter = []; }
     else if (dim === 'internalOrder') { this.filters.internalOrder = []; }
     else if (dim === 'profitCenter') { this.filters.profitCenter = []; }
@@ -1390,7 +1390,7 @@ export class JournalController {
         ? expSummary.join(', ')
         : (f.category.length <= 3
           ? f.category.map(formatCatWithChildren).join(', ')
-          : `${f.category.length} Gegenkonten`);
+          : `${f.category.length} ${f.categoryAnySide ? 'Sachkonten' : 'Gegenkonten'}`);
       const catPrefix = f.categoryExclude
         ? (f.categoryAnySide ? 'Ohne Sachkonto' : 'Ohne Gegenkonto')
         : (f.categoryAnySide ? 'Sachkonto' : 'Gegenkonto');
@@ -2593,7 +2593,7 @@ export class JournalController {
     if (key === 'account') this.filters.accountExclude = false;
     if (key === 'category') {
       this.filters.categoryExclude = false;
-      this.filters.categoryAnySide = false;
+      this.filters.categoryAnySide = true;
     }
     this.markManualFilterMutation();
     const bar = this.container?.querySelector('#journal-filter-bar');
@@ -5025,7 +5025,7 @@ export class JournalController {
         if (!this.visibleFilters.has(def.key)) {
           this.filters[def.key] = MULTI_FILTER_KEYS.has(def.key) ? [] : '';
           if (def.key === 'account') this.filters.accountExclude = false;
-          if (def.key === 'category') { this.filters.categoryExclude = false; this.filters.categoryAnySide = false; }
+          if (def.key === 'category') { this.filters.categoryExclude = false; this.filters.categoryAnySide = true; }
         }
       }
       refreshFilterBar();
@@ -5041,7 +5041,7 @@ export class JournalController {
           this.visibleFilters.delete(key);
           this.filters[key] = MULTI_FILTER_KEYS.has(key) ? [] : '';
           if (key === 'account') this.filters.accountExclude = false;
-          if (key === 'category') { this.filters.categoryExclude = false; this.filters.categoryAnySide = false; }
+          if (key === 'category') { this.filters.categoryExclude = false; this.filters.categoryAnySide = true; }
         }
         this.saveVisibleFilters();
         refreshFilterBar();
