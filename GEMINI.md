@@ -31,6 +31,7 @@
 ## Hosting, Git & Prüfung
 - **GitHub-Repository:** `alexanderdomurath-creator/Finance`, Branch `main`
 - **Deployment:** GitHub Pages (automatisches Deployment von `main`)
+- **Commit & Push nach jeder Anforderung:** Nach jeder vollständig umgesetzten und geprüften Anforderung direkt committen und auf `main` pushen (ohne auf eine gesonderte Aufforderung zu warten).
 - **Versionsangabe nach Commit & Push:** Nach jedem abgeschlossenen Commit und Push in der Abschlussantwort **immer die aktuellste Versionsnummer** (`APP_VERSION`, z. B. `v20261213-007`) explizit nennen, damit sie direkt mit der Anzeige im Header verglichen werden kann.
 - **Pflicht-Check vor jedem Commit:**
   ```powershell
