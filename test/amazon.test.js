@@ -215,3 +215,45 @@ console.log('amazon: alle Tests ok');
   assert.strictEqual(mCustom.unmatched.length, 0);
   console.log('amazon (Pass 3 Versandkosten-Differenz 4615): alle Tests ok');
 })();
+
+// Pass 3 Fall B: Rabatt / Promotion (Bankbetrag < CSV-Summe, anteilig auf Cent-Basis, Rundungsrest auf größte Position)
+(() => {
+  const rows = [
+    ['order id','order url','order date','quantity','description','item url','unit price','total price','subscribe & save','ASIN','category'],
+    ['304-3446574-0239540','https://x','2023-08-17','1','Alvinlite Bewurzelungspulver','https://x','€9.49','€9.49','0','B09BZH6NPL',''],
+    ['304-8888888-1111111','https://x','2023-08-18','1','Artikel Groß','https://x','€30.00','€30.00','0','B30','Home'],
+    ['304-8888888-1111111','https://x','2023-08-18','1','Artikel Klein','https://x','€10.00','€10.00','0','B31','Home'],
+    ['304-7777777-0000000','https://x','2023-08-19','1','Zu große Differenz','https://x','€10.00','€10.00','0','B32','Home'],
+  ];
+  const r = A.parseRows(rows);
+  const docs = [
+    { id: 'd-disc-1', posting_date: '2023-08-19', amount: -9.30, text: 'AMAZON 304-3446574-0239540' },
+    { id: 'd-disc-2', posting_date: '2023-08-20', amount: -36.00, text: 'AMAZON 304-8888888-1111111' },
+    { id: 'd-disc-bad', posting_date: '2023-08-20', amount: -2.00, text: 'AMAZON 304-7777777-0000000' },
+  ];
+  const m = A.matchPayments(r.payments, docs);
+  const byDoc = new Map(m.matches.map(x => [x.docId, x]));
+  assert.strictEqual(m.matches.length, 2);
+  assert.strictEqual(m.unmatched.length, 1);
+  assert.strictEqual(m.unmatched[0].orderId, '304-7777777-0000000');
+
+  const m1 = byDoc.get('d-disc-1');
+  assert.strictEqual(m1.matchMode, 'order_id_discount');
+  assert.strictEqual(m1.payment.discountDiff, 0.19);
+  assert.strictEqual(m1.payment.amount, -9.30);
+  assert.strictEqual(m1.payment.positions.length, 1);
+  assert.strictEqual(m1.payment.positions[0].amount, -9.30);
+  assert.ok(m1.payment.positions[0].description.includes('(inkl. -0,19 € Rabatt/Promotion)'));
+
+  const m2 = byDoc.get('d-disc-2');
+  assert.strictEqual(m2.matchMode, 'order_id_discount');
+  assert.strictEqual(m2.payment.discountDiff, 4.00);
+  assert.strictEqual(m2.payment.positions.length, 2);
+  assert.strictEqual(m2.payment.positions[0].amount, -27.00);
+  assert.strictEqual(m2.payment.positions[1].amount, -9.00);
+  assert.ok(m2.payment.positions[0].description.includes('(inkl. -3,00 € Rabatt/Promotion)'));
+  assert.ok(m2.payment.positions[1].description.includes('(inkl. -1,00 € Rabatt/Promotion)'));
+  const sum2 = Math.round(m2.payment.positions.reduce((s, x) => s + x.amount * 100, 0));
+  assert.strictEqual(sum2, -3600);
+  console.log('amazon (Pass 3 Rabatt/Promotion): alle Tests ok');
+})();

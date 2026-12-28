@@ -1,6 +1,6 @@
 // journalDetailMatcher.js – Detail-Export-Abgleich (PayPal, Amazon, Myprotein, DB, Booking.com) & Sammelbuchung
-import { decodeFileSmart } from './importer.js?v=20261228-018';
-import { makePicker } from './picker.js?v=20261228-018';
+import { decodeFileSmart } from './importer.js?v=20261228-019';
+import { makePicker } from './picker.js?v=20261228-019';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const isDev = () => typeof location !== 'undefined' && /^(localhost|127\.0\.0\.1|::1)$/.test(location.hostname);
@@ -210,7 +210,9 @@ export function renderDetailPanel(ctx) {
       ? ` · Teilzahlung (Gesamt: ${eur(p.amount)})` : '';
     const shippingBadge = p.shippingDiff > 0
       ? ` <span class="text-[10px] bg-sky-500/15 text-sky-300 border border-sky-500/30 px-1.5 py-0.5 rounded whitespace-nowrap">Match inkl. Versandkosten (+${p.shippingDiff.toFixed(2).replace('.', ',')} €)</span>`
-      : '';
+      : (p.discountDiff > 0
+        ? ` <span class="text-[10px] bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 px-1.5 py-0.5 rounded whitespace-nowrap">Match inkl. Rabatt (-${p.discountDiff.toFixed(2).replace('.', ',')} €)</span>`
+        : '');
     const amznUrl = p.orderId && window.FinAmazon && (r.label === 'Amazon' || window.FinAmazon.extractOrderNumber(p.orderId))
       ? window.FinAmazon.orderUrl(p.orderId) : '';
     const dbOrder = extractDbOrderForDetail(p, m.doc, bankItem);

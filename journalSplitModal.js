@@ -1,9 +1,9 @@
 // journalSplitModal.js – Split- & Kategorisierungs-Modal inkl. KI-/Historien-Vorschläge, Bon-Positionen und Storno
-import { confirmDialog } from './confirmDialog.js?v=20261228-018';
-import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261228-018';
-import { makePicker, closePicker } from './picker.js?v=20261228-018';
-import { uploadDmsFile, openDmsPreviewModal, enqueueOfflineDms, hasPendingDmsForDoc, normalizeDmsRef } from './dms.js?v=20261228-018';
-import { openCaptureSourceDialog } from './capture.js?v=20261228-018';
+import { confirmDialog } from './confirmDialog.js?v=20261228-019';
+import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261228-019';
+import { makePicker, closePicker } from './picker.js?v=20261228-019';
+import { uploadDmsFile, openDmsPreviewModal, enqueueOfflineDms, hasPendingDmsForDoc, normalizeDmsRef } from './dms.js?v=20261228-019';
+import { openCaptureSourceDialog } from './capture.js?v=20261228-019';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const isReversedDoc = doc => Boolean(doc && (String(doc.status || '').toLowerCase() === 'reversed' || doc.reversed_by_doc_id || doc.is_reversed));
@@ -435,6 +435,7 @@ export function openModal(ctx, doc, paypalPayment = null, opts = {}) {
     const ppSuffix = ` · ${ctx.ppResult?.label || 'Händler'}-Vorschlag` +
       (isPartialBank ? ` · Bankanteil ${Math.abs(bankAmt).toFixed(2).replace('.', ',')} € von ${Math.abs(paypalPayment.amount).toFixed(2).replace('.', ',')} €` : '') +
       (paypalPayment.shippingDiff > 0 ? ` · inkl. Versandkosten (+${paypalPayment.shippingDiff.toFixed(2).replace('.', ',')} €)` : '') +
+      (paypalPayment.discountDiff > 0 ? ` · inkl. Rabatt (-${paypalPayment.discountDiff.toFixed(2).replace('.', ',')} €)` : '') +
       (ctx.hasRules ? ` · Konto per Regel: ${hits}/${paypalPayment.positions.length}` : '') +
       (paypalPayment.unsplit ? ' · Beträge je Artikel bitte selbst eintragen' : '');
     ctx._modalMetaBaseSuffix = ppSuffix;
