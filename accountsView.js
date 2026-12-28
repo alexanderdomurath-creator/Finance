@@ -1,9 +1,9 @@
-﻿// accountsView.js – Depot- & Kontenrahmen-Tab für Stash
-import { showDrilldown } from './drilldown.js?v=20261228-002';
-import { AI_DEFAULTS, getAiConfig, aiTestConnection, renderAiHowToHtml } from './aiSuggest.js?v=20261228-002';
-import { saveTimelineSyncKeyToProfile, saveAiConfigToProfile, isProfileSyncAvailable, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile, isAvatarSyncAvailable } from './profile.js?v=20261228-002';
-import { openCaptureSourceDialog } from './capture.js?v=20261228-002';
-import { openCashCountModal } from './cashCountModal.js?v=20261228-002';
+// accountsView.js – Depot- & Kontenrahmen-Tab für Stash
+import { showDrilldown } from './drilldown.js?v=20261228-003';
+import { AI_DEFAULTS, getAiConfig, aiTestConnection, renderAiHowToHtml } from './aiSuggest.js?v=20261228-003';
+import { saveTimelineSyncKeyToProfile, saveAiConfigToProfile, isProfileSyncAvailable, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile, isAvatarSyncAvailable } from './profile.js?v=20261228-003';
+import { openCaptureSourceDialog } from './capture.js?v=20261228-003';
+import { openCashCountModal } from './cashCountModal.js?v=20261228-003';
 
 export function createAccountsView(ctx) {
   const { sb, ledger, $, esc, eur, CARD, INPUT, BTN, toast, fetchAll, loadAccounts, openDocumentInJournal, onBalanceChanged } = ctx;

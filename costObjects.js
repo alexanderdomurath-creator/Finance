@@ -1,5 +1,6 @@
-﻿// costObjects.js – Stammdatenpflege für Kostenstellen & Innenaufträge (Tab „Kontierung“)
-import { confirmDialog } from './confirmDialog.js?v=20261228-002';
+// costObjects.js – Stammdatenpflege für Kostenstellen & Innenaufträge (Tab „Kontierung“)
+import { confirmDialog } from './confirmDialog.js?v=20261228-003';
+import { openTimeLedgerModal } from './timeLedgerModal.js?v=20261228-003';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
 const CARD = 'bg-zinc-900 border border-zinc-800 rounded-xl p-4';
@@ -453,6 +454,7 @@ export class CostObjectController {
         </div>
         <div class="flex gap-1.5 shrink-0">
           ${transitions.map(([to, text]) => `<button class="${btn}" data-co-status="${esc(o.id)}" data-to="${to}">${text}</button>`).join('')}
+          ${o.type === 'INTERNAL_ORDER' ? `<button class="${btn} border-indigo-500/40 text-indigo-300" data-co-time="${esc(o.id)}" title="Kalkulatorische Eigenleistung erfassen (ILV / CO)">Zeit</button>` : ''}
           <button class="${btn}" data-co-edit="${esc(o.id)}">Bearbeiten</button>
           ${this.usageKnown && !used && !kids ? `<button class="${btn} text-red-300" data-co-del="${esc(o.id)}">Löschen</button>` : ''}
         </div>
@@ -460,6 +462,19 @@ export class CostObjectController {
   }
 
   bindRowActions(root = this.container) {
+    root.querySelectorAll('[data-co-time]').forEach(b => b.onclick = () => {
+      const o = this.objects.find(x => x.id === b.dataset.coTime);
+      if (!o) return;
+      const parent = o.parent_cost_object_id ? this.objects.find(x => x.id === o.parent_cost_object_id) : null;
+      openTimeLedgerModal({
+        supabase: this.sb,
+        internalOrder: o.code,
+        orderName: o.name,
+        defaultCostCenter: parent ? parent.code : '1000',
+        primaryCost: 0,
+        onNotify: this.onNotify
+      });
+    });
     root.querySelectorAll('[data-co-edit]').forEach(b => b.onclick = () => {
       this.editId = b.dataset.coEdit;
       this.dialogOpen = true;

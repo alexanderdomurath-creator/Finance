@@ -1,5 +1,6 @@
-﻿// dashboard.js – Dashboard & Reporting für Stash (liest nur, bucht nichts). Rechenlogik: report.js (window.FinReport).
-import { showDrilldown } from './drilldown.js?v=20261228-002';
+// dashboard.js – Dashboard & Reporting für Stash (liest nur, bucht nichts). Rechenlogik: report.js (window.FinReport).
+import { showDrilldown } from './drilldown.js?v=20261228-003';
+import { openTimeLedgerModal } from './timeLedgerModal.js?v=20261228-003';
 const R = window.FinReport;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
@@ -42,6 +43,9 @@ export class DashboardController {
     try { this.openDbBlocks = new Set(JSON.parse(localStorage.getItem('stash_dash_open_db_v1') || '[]')); }
     catch { this.openDbBlocks = new Set(); }
     this.hasCo = true; // false, solange die CO-Migration fehlt
+    this.timeEntries = [];
+    this.hasTimeLedger = false;
+    this.timeProfileFilter = 'ALL';
     this.coFilter = { q: '', type: 'all', status: 'all', budget: 'all', sort: 'code' };
     this.coFiltersExpanded = false;
     try {
@@ -119,13 +123,14 @@ export class DashboardController {
     this.el.innerHTML = `<div class="${CARD} text-sm text-zinc-400">Lade Hauptbuch…</div>`;
     this.hasCo = true;
     const hideSal = !!window.FinPrivacy?.isSalaryHidden();
-    const [coRes, assetRes, eqTcoRes, psRes, docs] = await Promise.all([
+    const [coRes, assetRes, eqTcoRes, psRes, tlRes, docs] = await Promise.all([
       this.sb.from('fin_cost_objects').select('*').order('code'),
       this.sb.from('fin_assets').select('*'),
       this.sb.from('v_equipment_tco').select('*').order('total_tco', { ascending: false }),
       hideSal
         ? Promise.resolve({ data: [], error: null })
         : this.sb.from('fin_payslips').select('*').order('period', { ascending: false }),
+      this.sb.from('time_ledger').select('*').order('booking_date', { ascending: false }),
       this.loadDocs(true)
     ]);
     this.costObjects = coRes.error ? [] : (coRes.data || []);
@@ -134,6 +139,8 @@ export class DashboardController {
     this.hasEquipmentTco = !eqTcoRes.error;
     this.equipmentTco = eqTcoRes.error ? [] : (eqTcoRes.data || []);
     this.payslips = psRes.error ? [] : (psRes.data || []);
+    this.hasTimeLedger = !tlRes.error;
+    this.timeEntries = tlRes.error ? [] : (tlRes.data || []);
     this._payslipsSkippedWhileHidden = hideSal;
     this.docs = docs;
     this.loadedAt = new Date();
@@ -404,6 +411,7 @@ export class DashboardController {
     this.el.querySelector('#dash-add-asset')?.addEventListener('click', () => this.onNavigate('assets'));
     this.el.querySelectorAll('[data-nav]').forEach(b => b.onclick = () => { this.anchor = R.shiftAnchor(this.kind, this.anchor, Number(b.dataset.nav)); this.render(); });
     this.el.querySelectorAll('[data-drill-co]').forEach(b => b.onclick = e => { e.preventDefault(); e.stopPropagation(); this.drillCo(b.dataset.drillCo, b.dataset.drillMode); });
+    this.el.querySelectorAll('[data-tl-open]').forEach(b => b.onclick = e => { e.preventDefault(); e.stopPropagation(); this.openTimeLedgerFor(b.dataset.tlOpen); });
     this.el.querySelectorAll('[data-drill-acc]').forEach(b => b.onclick = e => {
       e.preventDefault();
       e.stopPropagation();
@@ -1264,6 +1272,11 @@ export class DashboardController {
           <option value="no_budget" ${f.budget === 'no_budget' ? 'selected' : ''}>Ohne Budget</option>
           <option value="booked" ${f.budget === 'booked' ? 'selected' : ''}>Mit Ist &gt; 0</option>
         </select>
+        <select id="co-filter-time-profile" aria-label="ILV-Tarifprofil" class="${selCls}" title="Filter für kalkulatorische Eigenleistung (time_ledger)">
+          <option value="ALL" ${this.timeProfileFilter === 'ALL' ? 'selected' : ''}>ILV: Alle Tarife</option>
+          <option value="OPPORTUNITY" ${this.timeProfileFilter === 'OPPORTUNITY' ? 'selected' : ''}>ILV: Opportunität</option>
+          <option value="MARKET_HELPER" ${this.timeProfileFilter === 'MARKET_HELPER' ? 'selected' : ''}>ILV: Helfer-Tarif</option>
+        </select>
         <select id="co-filter-sort" aria-label="Sortierung" class="${selCls}">
           <option value="code" ${f.sort === 'code' ? 'selected' : ''}>Sortierung: Code</option>
           <option value="ist_desc" ${f.sort === 'ist_desc' ? 'selected' : ''}>Betrag ↓ (höchster)</option>
@@ -1502,6 +1515,39 @@ export class DashboardController {
       const diffTxt = r.diff == null
         ? '<span class="text-zinc-500">Kein Budget</span>'
         : `<span class="${over ? 'text-red-400 font-medium' : 'text-emerald-400'}">${over ? 'Überschreitung ' + eur(-r.diff) : 'Rest ' + eur(r.diff)}</span>`;
+      const TL = window.FinTimeLedger;
+      const ilvSummary = isIO && TL ? TL.summarizeByOrder(this.timeEntries, r.code, { rateProfile: this.timeProfileFilter }) : null;
+      const ilvBlock = isIO && ilvSummary ? (() => {
+        const totalCost = r.ist + ilvSummary.totalImputed;
+        const profNote = this.timeProfileFilter === 'OPPORTUNITY' ? 'Opportunität'
+          : this.timeProfileFilter === 'MARKET_HELPER' ? 'Helfer-Tarif' : 'Alle Tarife';
+        const actRows = ilvSummary.byActivity.length
+          ? `<div class="mt-1.5 pt-1.5 border-t border-indigo-500/20 space-y-1">${ilvSummary.byActivity.map(a =>
+              `<div class="flex items-center justify-between gap-2 text-[11px]"><span class="text-zinc-400 truncate">${esc(a.activity_type)} · ${a.hours.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} h</span><span class="font-mono text-indigo-300 shrink-0">${eur(a.total)}</span></div>`
+            ).join('')}</div>`
+          : '';
+        return `<div class="p-2.5 rounded-lg bg-indigo-950/20 border border-indigo-500/25 space-y-1.5">
+          <div class="flex items-center justify-between gap-2 text-[10px] uppercase tracking-wider text-indigo-300/90">
+            <span>Total Cost (FI + ILV/CO · ${esc(profNote)})</span>
+            <span class="font-mono text-zinc-400 normal-case tracking-normal">${ilvSummary.hours.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} h</span>
+          </div>
+          <div class="grid grid-cols-3 gap-1.5 text-[11px]">
+            <div>
+              <div class="text-zinc-500">Primär (FI)</div>
+              <div class="font-mono text-zinc-200">${eur(r.ist)}</div>
+            </div>
+            <div>
+              <div class="text-indigo-300/80">Eigenl. (CO)</div>
+              <div class="font-mono text-indigo-200">${eur(ilvSummary.totalImputed)}</div>
+            </div>
+            <div class="text-right">
+              <div class="text-zinc-400">Gesamt</div>
+              <div class="font-mono font-semibold text-white">${eur(totalCost)}</div>
+            </div>
+          </div>
+          ${actRows}
+        </div>`;
+      })() : '';
       const det1 = isIO ? ioAccountChart(r) : breakdown(r);
       const det2 = isIO ? '' : trendChart(r);
       return `<div class="bg-zinc-950/80 border ${over ? 'border-red-900/60' : 'border-zinc-800'} hover:border-zinc-700 transition-colors rounded-xl p-3.5 flex flex-col gap-2.5">
@@ -1526,8 +1572,12 @@ export class DashboardController {
         ${r.budget != null ? `<div class="h-2 bg-zinc-900 rounded-full overflow-hidden"><div class="h-full ${barCol} rounded-full transition-all" style="width:${w.toFixed(1)}%"></div></div>` : ''}
         <div class="flex items-center justify-between gap-2 text-[11px]">
           <span class="truncate">${diffTxt}${r.ratio != null ? ` <span class="text-zinc-500">· ${pct(r.ratio)}</span>` : ''}</span>
-          <button type="button" data-drill-co="${esc(r.id)}" data-drill-mode="${isIO ? 'io' : 'cc'}" class="px-2 py-0.5 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 transition-colors shrink-0">Belege</button>
+          <div class="flex items-center gap-1.5 shrink-0">
+            ${isIO ? `<button type="button" data-tl-open="${esc(r.id)}" class="px-2 py-0.5 rounded bg-indigo-950/60 hover:bg-indigo-900/60 border border-indigo-500/40 text-indigo-200 transition-colors">Eigenleistung</button>` : ''}
+            <button type="button" data-drill-co="${esc(r.id)}" data-drill-mode="${isIO ? 'io' : 'cc'}" class="px-2 py-0.5 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 transition-colors">Belege</button>
+          </div>
         </div>
+        ${ilvBlock}
         ${(det1 || det2) ? `<div class="space-y-1.5 pt-1 border-t border-zinc-800/70">${det1}${det2}</div>` : ''}
       </div>`;
     };
@@ -1584,6 +1634,25 @@ export class DashboardController {
       ${group(ios, 'Innenaufträge', 'Gesamt-Ist vs. Gesamtbudget', 'co:io')}`;
   }
 
+  openTimeLedgerFor(coId) {
+    const co = this.costObjects.find(c => c.id === coId);
+    if (!co) return;
+    const parent = co.parent_cost_object_id ? this.costObjects.find(c => c.id === co.parent_cost_object_id) : null;
+    const row = this._coCtx?.rep?.rows?.find(r => r.id === coId);
+    openTimeLedgerModal({
+      supabase: this.sb,
+      internalOrder: co.code,
+      orderName: co.name,
+      defaultCostCenter: parent ? parent.code : '1000',
+      primaryCost: row ? row.ist : 0,
+      onChanged: async () => {
+        const { data, error } = await this.sb.from('time_ledger').select('*').order('booking_date', { ascending: false });
+        if (!error) { this.hasTimeLedger = true; this.timeEntries = data || []; }
+        if (this.el?.isConnected && this.docs) this.render();
+      }
+    });
+  }
+
   bindCoFilters() {
     const qEl = this.el.querySelector('#co-filter-q');
     const typeEl = this.el.querySelector('#co-filter-type');
@@ -1599,6 +1668,7 @@ export class DashboardController {
       resultsEl.innerHTML = this.renderCoResults();
       metaEl.innerHTML = this.renderCoMeta();
       resultsEl.querySelectorAll('[data-drill-co]').forEach(b => b.onclick = e => { e.preventDefault(); e.stopPropagation(); this.drillCo(b.dataset.drillCo, b.dataset.drillMode); });
+      resultsEl.querySelectorAll('[data-tl-open]').forEach(b => b.onclick = e => { e.preventDefault(); e.stopPropagation(); this.openTimeLedgerFor(b.dataset.tlOpen); });
       resultsEl.querySelectorAll('details[data-sec-key]').forEach(d => {
         d.addEventListener('toggle', () => this.toggleSection(d.dataset.secKey, d.open));
       });
@@ -1629,6 +1699,7 @@ export class DashboardController {
     statusEl?.addEventListener('change', () => { this.coFilter.status = statusEl.value; refresh(); });
     budgetEl?.addEventListener('change', () => { this.coFilter.budget = budgetEl.value; refresh(); });
     sortEl?.addEventListener('change', () => { this.coFilter.sort = sortEl.value; refresh(); });
+    this.el.querySelector('#co-filter-time-profile')?.addEventListener('change', (ev) => { this.timeProfileFilter = ev.target.value; refresh(); });
     viewBtns.forEach(btn => btn.addEventListener('click', () => {
       this.coCompact = btn.dataset.coView === 'compact';
       this._coCompactManual = true;

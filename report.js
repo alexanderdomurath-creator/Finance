@@ -1132,8 +1132,90 @@
     };
   }
 
+  /**
+   * Kombinierte Total-Cost-Auswertung für einen Innenauftrag (FI-Primärkosten + kalkulatorische Eigenleistung aus time_ledger).
+   * Strikt getrennt: Primärkosten stammen ausschließlich aus fin_document_items (Aufwand, Soll positiv, ohne Stornos).
+   * Kalkulatorische Eigenleistungen berühren weder GuV, Bilanz noch Cash-Flow.
+   * Bestehende Innenaufträge ohne time_ledger-Einträge liefern 0,00 € Eigenleistung.
+   */
+  function internalOrderTotalCost(docs, accounts, costObject, timeEntries, opts = {}) {
+    const map = accounts instanceof Map ? accounts : accountMap(accounts);
+    const objId = typeof costObject === 'string' ? null : (costObject?.id || null);
+    const orderCode = typeof costObject === 'string' ? costObject : String(costObject?.code || '');
+    let primaryCost = 0;
+    const byAccountMap = new Map();
+    let fiCount = 0;
+
+    if (objId) {
+      for (const d of live(docs)) {
+        for (const it of d.fin_document_items || []) {
+          if (it.cost_object_id !== objId) continue;
+          if (accInfo(map, it.account_id).cls !== 'expense') continue;
+          const amt = Number(it.amount) || 0;
+          primaryCost += amt;
+          fiCount += 1;
+          const cur = byAccountMap.get(it.account_id) || { id: it.account_id, name: accInfo(map, it.account_id).name, amount: 0 };
+          cur.amount = r2(cur.amount + amt);
+          byAccountMap.set(it.account_id, cur);
+        }
+      }
+    }
+    primaryCost = r2(primaryCost);
+
+    const TL = root.FinTimeLedger || (typeof require === 'function' ? (() => { try { return require('./timeLedger.js'); } catch { return null; } })() : null);
+    let imputed;
+    if (TL && typeof TL.summarizeByOrder === 'function') {
+      imputed = TL.summarizeByOrder(timeEntries || [], orderCode, opts);
+    } else {
+      const target = String(orderCode || '').trim().toUpperCase();
+      const profileFilter = opts.rateProfile && opts.rateProfile !== 'ALL' ? String(opts.rateProfile).toUpperCase() : null;
+      const byActivityMap = new Map();
+      const byProfile = { OPPORTUNITY: { hours: 0, total: 0, count: 0 }, MARKET_HELPER: { hours: 0, total: 0, count: 0 } };
+      const matched = [];
+      let hours = 0, totalImputed = 0;
+      for (const e of timeEntries || []) {
+        if (!e || (target && String(e.internal_order || '').trim().toUpperCase() !== target)) continue;
+        const prof = String(e.rate_profile || '').toUpperCase();
+        const hrs = Number(e.hours) || 0;
+        const tot = e.total_imputed != null && Number.isFinite(Number(e.total_imputed)) ? r2(Number(e.total_imputed)) : r2(hrs * (Number(e.hourly_rate) || 0));
+        if (byProfile[prof]) { byProfile[prof].hours = r2(byProfile[prof].hours + hrs); byProfile[prof].total = r2(byProfile[prof].total + tot); byProfile[prof].count += 1; }
+        if (profileFilter && prof !== profileFilter) continue;
+        matched.push(e);
+        hours = r2(hours + hrs);
+        totalImputed = r2(totalImputed + tot);
+        const act = String(e.activity_type || 'SONSTIGES').trim().toUpperCase();
+        const cur = byActivityMap.get(act) || { activity_type: act, label: act, hours: 0, total: 0, count: 0 };
+        cur.hours = r2(cur.hours + hrs);
+        cur.total = r2(cur.total + tot);
+        cur.count += 1;
+        byActivityMap.set(act, cur);
+      }
+      imputed = {
+        internalOrder: orderCode,
+        rateProfile: profileFilter || 'ALL',
+        hours,
+        totalImputed,
+        count: matched.length,
+        byActivity: [...byActivityMap.values()].sort((a, b) => b.total - a.total),
+        byProfile,
+        entries: matched
+      };
+    }
+
+    return {
+      orderId: objId,
+      internalOrder: orderCode,
+      rateProfile: imputed.rateProfile,
+      primaryCost,
+      primaryCount: fiCount,
+      primaryByAccount: [...byAccountMap.values()].sort((a, b) => b.amount - a.amount),
+      imputed,
+      totalCost: r2(primaryCost + imputed.totalImputed)
+    };
+  }
+
   const api = {
-    spreadAmount, costObjectReport, costElementReport, importCoverage,
+    spreadAmount, costObjectReport, costElementReport, internalOrderTotalCost, importCoverage,
     formatOrderPeriod, orderDateDistance, sortInternalOrdersByProximity, buildInternalOrderOptions, suggestNearbyInternalOrders, suggestRecentInternalOrders,
     orderPeriodYM, filterOrdersForBulkClose, buildBulkCloseSuggestions,
     CLEARING_ACCOUNT, EMBER_ACCOUNT, DB_NAMES, dbLevel, classify, accountMap, summaryAccountIds, periodRange, previousRange, shiftAnchor, addMonths, monthRange, monthLabel, monthShort,
