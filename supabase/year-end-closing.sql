@@ -3,20 +3,23 @@
 
 -- 1. Bebuchbares Ergebnisvortragskonto 2010 unter Sammelkonto 2000 sicherstellen
 --    (2000 bleibt als Sammelkonto unbebuchbar; SV-Buchungen laufen ausschließlich auf 2010)
-INSERT INTO public.fin_accounts (id, name, account_class, parent_id, is_active)
-VALUES ('2000', 'Eigenkapital / Eröffnungsbilanz', 'equity', NULL, true)
-ON CONFLICT (id) DO NOTHING;
-
-INSERT INTO public.fin_accounts (id, name, account_class, parent_id, is_active)
-VALUES ('2010', 'Ergebnisvortrag', 'equity', '2000', true)
-ON CONFLICT (id) DO NOTHING;
-
--- Falls Abgrenzungskonten noch fehlen, ebenfalls idempotent anlegen
-INSERT INTO public.fin_accounts (id, name, account_class, parent_id, is_active)
-VALUES
-  ('1330', 'Aktive Rechnungsabgrenzung (ARAP)', 'asset', '1300', true),
-  ('2120', 'Sonstige Verbindlichkeiten', 'liability', '2100', true)
-ON CONFLICT (id) DO NOTHING;
+--    Im Supabase SQL-Editor ist auth.uid() NULL -> user_id aus bestehenden fin_accounts übernehmen.
+DO $$
+DECLARE
+  v_user_id uuid;
+BEGIN
+  FOR v_user_id IN
+    SELECT DISTINCT user_id FROM public.fin_accounts WHERE user_id IS NOT NULL
+  LOOP
+    INSERT INTO public.fin_accounts (id, user_id, name, account_class, parent_id, is_active)
+    VALUES
+      ('2000', v_user_id, 'Eigenkapital / Eröffnungsbilanz', 'equity', NULL, true),
+      ('2010', v_user_id, 'Ergebnisvortrag', 'equity', '2000', true),
+      ('1330', v_user_id, 'Aktive Rechnungsabgrenzung (ARAP)', 'asset', '1300', true),
+      ('2120', v_user_id, 'Sonstige Verbindlichkeiten', 'liability', '2100', true)
+    ON CONFLICT (id) DO NOTHING;
+  END LOOP;
+END $$;
 
 -- 2. Tabelle für Periodensperren (analog SAP OB52)
 CREATE TABLE IF NOT EXISTS public.fiscal_periods (
