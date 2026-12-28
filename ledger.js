@@ -79,6 +79,8 @@ export class LedgerService {
     this._reclassifyingIds = new Set();
     this._recentlyReclassified = new Map();
     this._postingInvoiceKeys = new Set();
+    this._fiscalPeriodsCache = null;
+    this._fiscalPeriodsLoadedAt = 0;
   }
 
   clearMerchantCache() {
@@ -1520,6 +1522,7 @@ export class LedgerService {
     if (!(amt > 0)) throw new Error('Rechnungsbetrag muss größer als 0 sein.');
     if (!glAccountId) throw new Error('Bitte ein bebuchbares Sachkonto auswählen.');
     if (!invoiceDate) throw new Error('Bitte ein Rechnungsdatum angeben.');
+    await this.assertPeriodOpen(invoiceDate, onRetry);
     if (globalThis.FinInvoices && globalThis.FinInvoices.FALLBACK_SUMMARY_ACCOUNTS?.has(String(glAccountId))) {
       throw new Error(`Konto ${glAccountId} ist ein Sammelkonto und darf nicht direkt bebucht werden.`);
     }
@@ -1829,6 +1832,7 @@ export class LedgerService {
     if (!debitAcc || !creditAcc) throw new Error('Bitte Konto (Soll) und Gegenkonto (Haben) auswählen.');
     if (debitAcc === creditAcc) throw new Error('Konto (Soll) und Gegenkonto (Haben) dürfen nicht identisch sein.');
     if (!Number.isFinite(amt) || amt <= 0) throw new Error('Der Betrag muss größer als 0,00 € sein.');
+    await this.assertPeriodOpen(pDate, onRetry);
 
     const merchant = await this.upsertMerchant(cp, onRetry);
     const hasEmberRef = Boolean(emberRef && (emberRef.origDocId || emberRef.emberReceiptId || emberRef.purchaseId || emberRef.rawHash || emberRef.documentKey));

@@ -1,4 +1,4 @@
-// closingSteps/stepFinalize.js – Schritt 5: Abschluss & Snapshot (period_closings)
+// closingSteps/stepFinalize.js – Abschluss & Snapshot (period_closings) + Periodensperre (fiscal_periods)
 
 export const stepFinalize = {
   id: 'finalize',
@@ -6,6 +6,11 @@ export const stepFinalize = {
   subtitle: 'Kennzahlen-Snapshot speichern & Periode abschließen',
 
   evaluate(ctx) {
+    if (ctx.mode === 'annual') {
+      if (ctx.annual?.yearLocked) return { status: 'ok', badge: 'Gesperrt 🔒' };
+      if (ctx.preview.closing?.status === 'closed') return { status: 'ok', badge: '12 abgesch.' };
+      return { status: 'warn', badge: 'Offen' };
+    }
     const closing = ctx.preview.closing;
     if (closing?.status === 'closed') {
       return { status: 'ok', badge: 'Abgeschlossen' };
@@ -15,29 +20,81 @@ export const stepFinalize = {
 
   render(container, ctx) {
     const { esc, eur } = ctx;
+    const isAnnual = ctx.mode === 'annual';
+    const year = ctx.year;
     const k = ctx.preview.kpis || {};
     const closing = ctx.preview.closing;
     const isClosed = closing?.status === 'closed';
     const has4990 = (k.open_4990_count || 0) > 0;
+    const yearLocked = Boolean(ctx.annual?.yearLocked);
+    const hasFiscalTable = ctx.annual?.fiscalTableAvailable !== false;
+    const svDoc = ctx.annual?.existingSvDoc;
 
     container.innerHTML = `
       <div class="space-y-4">
         <div>
-          <h3 class="text-base font-semibold text-white">5. Abschluss &amp; Kennzahlen-Snapshot (${esc(ctx.period)})</h3>
-          <p class="text-xs text-zinc-400">Idempotenter Monatsabschluss in <code class="text-zinc-300">period_closings</code>. Bereits abgeschlossene Monate können bei Bedarf aktualisiert oder wieder geöffnet werden.</p>
+          <h3 class="text-base font-semibold text-white">
+            ${isAnnual ? `Geschäftsjahr ${esc(year)} final abschließen &amp; sperren` : `Abschluss &amp; Kennzahlen-Snapshot (${esc(ctx.period)})`}
+          </h3>
+          <p class="text-xs text-zinc-400">
+            ${isAnnual
+              ? `Speichert den Monatsabschluss für ${esc(ctx.period)} und sperrt auf Wunsch das gesamte Geschäftsjahr ${esc(year)} über <code class="text-zinc-300">fiscal_periods</code> gegen nachträgliche Buchungen.`
+              : `Friert die Kennzahlen für ${esc(ctx.period)} in <code class="text-zinc-300">period_closings</code> ein.`}
+          </p>
         </div>
 
-        <div class="grid grid-cols-2 sm:grid-cols-5 gap-3">
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
           ${kpiCard('Einnahmen', eur(k.income || 0), 'text-emerald-400')}
           ${kpiCard('Ausgaben', eur(k.expenses || 0), 'text-zinc-100')}
-          ${kpiCard('Sparquote', `${Number(k.savings_rate_pct || 0).toFixed(1)} %`, (k.savings || 0) >= 0 ? 'text-emerald-400' : 'text-amber-400')}
-          ${kpiCard('Vorräte (1400)', eur(k.inventory_1400_value || 0), 'text-zinc-100')}
-          ${kpiCard('CO₂-Summe', `${Number(k.co2_total_kg || 0).toFixed(1)} kg`, 'text-zinc-100')}
+          ${kpiCard('Netto / Ergebnis', eur(k.net || 0), (k.net || 0) >= 0 ? 'text-emerald-400' : 'text-red-400')}
+          ${kpiCard('Sparquote', `${Number(k.savings_rate_pct || 0).toFixed(1)} %`, 'text-white')}
         </div>
 
         ${has4990 ? `
-          <div class="bg-amber-950/30 border border-amber-700/40 rounded-lg p-3 text-xs text-amber-300">
-            Hinweis: Auf Konto <code class="font-mono">4990</code> sind noch ${k.open_4990_count} Position(en) offen. Du kannst trotzdem abschließen, empfohlen ist aber vorher Schritt 2 zu nullen.
+          <div class="bg-amber-950/40 border border-amber-700/50 rounded-lg p-3 text-xs text-amber-200">
+            Hinweis: Auf Konto <code class="font-mono">4990</code> sind in ${esc(ctx.period)} noch ${k.open_4990_count} Positionen offen. Der Abschluss ist möglich, sollte aber idealerweise erst nach Klärung erfolgen.
+          </div>
+        ` : ''}
+
+        ${isAnnual ? `
+          <div class="bg-indigo-950/30 border border-indigo-800/50 rounded-xl p-4 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div class="text-sm font-semibold text-white">Periodensperre Geschäftsjahr ${esc(year)} (analog SAP OB52)</div>
+                <div class="text-xs text-zinc-400 mt-0.5">
+                  ${yearLocked
+                    ? `Das Geschäftsjahr <code class="font-mono text-indigo-300">${esc(year)}</code> ist final abgeschlossen und gesperrt. Neue Buchungen, Importe und Edits werden blockiert.`
+                    : `Blockiert nach Aktivierung versehentliche neue Buchungen, CSV-Importe und Reklassifizierungen im Jahr ${esc(year)}.`}
+                </div>
+              </div>
+              <span class="px-2.5 py-1 rounded-lg text-xs font-medium ${yearLocked ? 'bg-indigo-900/70 text-indigo-200 border border-indigo-600/60' : 'bg-zinc-900 text-zinc-400 border border-zinc-700'}">
+                ${yearLocked ? '🔒 Gesperrt' : 'Offen'}
+              </span>
+            </div>
+
+            ${!hasFiscalTable ? `
+              <div class="bg-amber-950/40 border border-amber-700/50 rounded-lg p-2.5 text-xs text-amber-300">
+                Tabelle <code class="font-mono">fiscal_periods</code> existiert noch nicht in Supabase. Bitte zuerst <code class="font-mono">supabase/year-end-closing.sql</code> im SQL-Editor ausführen.
+              </div>
+            ` : `
+              <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <label class="flex items-center gap-2 text-xs text-zinc-200 cursor-pointer">
+                  <input type="checkbox" id="chk-year-freeze" ${yearLocked ? 'checked' : ''} class="rounded bg-zinc-800 border-zinc-700 text-indigo-500">
+                  <span><strong>Geschäftsjahr ${esc(year)} final abschließen &amp; sperren</strong></span>
+                </label>
+                <div class="flex gap-2">
+                  ${yearLocked ? `
+                    <button type="button" id="btn-reopen-year" class="px-3 py-1.5 text-xs rounded-lg border border-zinc-700 hover:bg-zinc-800 text-zinc-200">
+                      Jahr wieder öffnen
+                    </button>
+                  ` : `
+                    <button type="button" id="btn-lock-year" class="px-4 py-2 text-xs font-semibold rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white transition">
+                      Jahr ${esc(year)} sperren
+                    </button>
+                  `}
+                </div>
+              </div>
+            `}
           </div>
         ` : ''}
 
@@ -96,6 +153,61 @@ export const stepFinalize = {
         await ctx.refresh();
       } catch (err) {
         ctx.toast('Fehler: ' + (err.message || err));
+        btn.disabled = false;
+      }
+    });
+
+    container.querySelector('#btn-lock-year')?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      const shouldFreeze = container.querySelector('#chk-year-freeze')?.checked;
+      if (!shouldFreeze) {
+        ctx.toast(`Bitte zuerst „Geschäftsjahr ${year} final abschließen & sperren“ anhaken.`);
+        return;
+      }
+      btn.disabled = true;
+      try {
+        const notes = container.querySelector('#closing-notes')?.value.trim() || null;
+        const { error } = await ctx.sb
+          .from('fiscal_periods')
+          .upsert({
+            period: String(year),
+            year: Number(year),
+            status: 'closed',
+            closed_at: new Date().toISOString(),
+            closing_belnr: svDoc ? `SV-${year}-001` : null,
+            closing_doc_id: svDoc?.id || null,
+            notes,
+            updated_at: new Date().toISOString()
+          }, { onConflict: 'user_id,period' });
+        if (error) throw error;
+        ctx.ledger?.invalidatePeriodCache?.();
+        ctx.toast(`Geschäftsjahr ${year} ist jetzt final abgeschlossen und gesperrt.`);
+        await ctx.refresh();
+      } catch (err) {
+        ctx.toast('Jahressperre fehlgeschlagen: ' + (err.message || err));
+        btn.disabled = false;
+      }
+    });
+
+    container.querySelector('#btn-reopen-year')?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      try {
+        const { error } = await ctx.sb
+          .from('fiscal_periods')
+          .upsert({
+            period: String(year),
+            year: Number(year),
+            status: 'open',
+            closed_at: null,
+            updated_at: new Date().toISOString()
+          }, { onConflict: 'user_id,period' });
+        if (error) throw error;
+        ctx.ledger?.invalidatePeriodCache?.();
+        ctx.toast(`Geschäftsjahr ${year} wurde wieder geöffnet.`);
+        await ctx.refresh();
+      } catch (err) {
+        ctx.toast('Wiederöffnen fehlgeschlagen: ' + (err.message || err));
         btn.disabled = false;
       }
     });

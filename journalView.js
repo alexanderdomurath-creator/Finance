@@ -1,15 +1,15 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { confirmDialog } from './confirmDialog.js?v=20261228-005';
-import { makePicker } from './picker.js?v=20261228-005';
-import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch, rematchDetailResult } from './journalDetailMatcher.js?v=20261228-005';
-import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261228-005';
-import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261228-005';
-import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261228-005';
-import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl, bindRowSplitDelegation } from './journalSplitModal.js?v=20261228-005';
-import { openDepositModal } from './depositModal.js?v=20261228-005';
-import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261228-005';
-import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261228-005';
-import { openManualBookingModal, buildManualPrefillFromDoc } from './manualBookingModal.js?v=20261228-005';
+import { confirmDialog } from './confirmDialog.js?v=20261228-006';
+import { makePicker } from './picker.js?v=20261228-006';
+import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch, rematchDetailResult } from './journalDetailMatcher.js?v=20261228-006';
+import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261228-006';
+import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261228-006';
+import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261228-006';
+import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl, bindRowSplitDelegation } from './journalSplitModal.js?v=20261228-006';
+import { openDepositModal } from './depositModal.js?v=20261228-006';
+import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261228-006';
+import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261228-006';
+import { openManualBookingModal, buildManualPrefillFromDoc } from './manualBookingModal.js?v=20261228-006';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 export function isExpenseAccount(accountNumber) {
@@ -17,6 +17,7 @@ export function isExpenseAccount(accountNumber) {
 }
 
 const FILTER_STORAGE_KEY = 'stash_journal_visible_filters_v2';
+const FILTERS_OPEN_STORAGE_KEY = 'stash_journal_filters_open';
 const COLUMN_STORAGE_KEY = 'stash_journal_columns_v1';
 const DOC_TYPES_STORAGE_KEY = 'stash_journal_doc_types';
 const LOAD_LIMIT_STORAGE_KEY = 'stash_journal_load_limit_v1';
@@ -189,7 +190,7 @@ export class JournalController {
     this.visibleFilters = this.loadVisibleFilters();
     this.columnConfig = this.loadColumnConfig();
     this.filterConfigOpen = false;
-    this.mobileFiltersOpen = false;
+    this.filtersOpen = this.loadFiltersOpen();
     this.actionsMenuOpen = false;
     this.expandedMobileDocs = new Set();
     this.groupBy = this.loadGroupBy();
@@ -373,6 +374,36 @@ export class JournalController {
         localStorage.setItem(FILTER_STORAGE_KEY, JSON.stringify([...this.visibleFilters]));
       }
     } catch (_) {}
+  }
+
+  loadFiltersOpen() {
+    try {
+      const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(FILTERS_OPEN_STORAGE_KEY) : null;
+      return raw === '1' || raw === 'true';
+    } catch (_) {}
+    return false;
+  }
+
+  saveFiltersOpen() {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(FILTERS_OPEN_STORAGE_KEY, this.filtersOpen ? '1' : '0');
+      }
+    } catch (_) {}
+  }
+
+  toggleFiltersPanel() {
+    this.filtersOpen = !this.filtersOpen;
+    if (!this.filtersOpen && this.filterConfigOpen) {
+      this.closeFilterConfigPopover();
+    }
+    this.saveFiltersOpen();
+    const bar = this.container?.querySelector('#journal-filter-bar');
+    if (bar) {
+      const card = bar.firstElementChild;
+      if (card) card.classList.toggle('hidden', !this.filtersOpen);
+    }
+    this.updateFilterToggleAndChipsUi();
   }
 
   getDefaultColumnConfig() {
@@ -2441,26 +2472,185 @@ export class JournalController {
   }
 
   activeFilterCount() {
-    return this.availableFilterDefs()
-      .filter(f => {
-        const v = this.filters[f.key];
-        return Array.isArray(v) ? v.length > 0 : !!v;
-      })
-      .length;
+    return this.getActiveFilterChips().length;
+  }
+
+  formatFilterDateDe(iso) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || '').trim());
+    return m ? `${m[3]}.${m[2]}.${m[1]}` : String(iso || '').trim();
+  }
+
+  getActiveFilterChips() {
+    const chips = [];
+    const f = this.filters;
+    const fmtAccountLabel = (id) => {
+      const acc = this.accounts.find(a => String(a.id) === String(id));
+      return acc ? `${acc.id} ${acc.name}` : String(id);
+    };
+    const fmtClassLabel = (val) => {
+      const opt = this.getAccountClassOptions().find(o => o.value === val);
+      return opt ? opt.label : String(val);
+    };
+    const fmtCoLabel = (val, emptyLabel) => {
+      if (String(val) === 'none') return emptyLabel;
+      const co = this.costObjects.find(c => String(c.id) === String(val));
+      return co ? (co.code ? `${co.code} – ${co.name}` : co.name) : String(val);
+    };
+    const joinValues = (arr, mapper) => {
+      const labels = arr.map(mapper).filter(Boolean);
+      if (labels.length <= 2) return labels.join(', ');
+      return `${labels.slice(0, 2).join(', ')} +${labels.length - 2}`;
+    };
+
+    for (const def of this.availableFilterDefs()) {
+      const key = def.key;
+      const raw = f[key];
+      if (key === 'creditor') {
+        const v = String(raw || '').trim();
+        if (v) chips.push({ key, label: 'Geschäftspartner', value: v });
+      } else if (key === 'purpose') {
+        const v = String(raw || '').trim();
+        if (v) chips.push({ key, label: 'Verwendungszweck', value: v });
+      } else if (key === 'amount') {
+        const v = String(raw || '').trim();
+        const hasMin = f.minAmount !== '' && f.minAmount != null;
+        const hasMax = f.maxAmount !== '' && f.maxAmount != null;
+        if (v) {
+          chips.push({ key, label: 'Betrag', value: v });
+        } else if (hasMin || hasMax) {
+          const rangeText = hasMin && hasMax ? `${f.minAmount} – ${f.maxAmount}` : (hasMin ? `≥ ${f.minAmount}` : `≤ ${f.maxAmount}`);
+          chips.push({ key, label: 'Betrag', value: rangeText });
+        }
+      } else if (key === 'account') {
+        const arr = Array.isArray(raw) ? raw.filter(Boolean) : (raw ? [raw] : []);
+        if (arr.length) {
+          const suffix = f.accountExclude ? ' (exkl.)' : '';
+          chips.push({ key, label: 'Konto', value: joinValues(arr, fmtAccountLabel) + suffix });
+        }
+      } else if (key === 'category') {
+        const arr = Array.isArray(raw) ? raw.filter(Boolean) : (raw ? [raw] : []);
+        if (arr.length) {
+          const mods = [];
+          if (f.categoryAnySide) mods.push('inkl. Gegenk.');
+          if (f.categoryExclude) mods.push('exkl.');
+          const suffix = mods.length ? ` (${mods.join(', ')})` : '';
+          const label = f.categoryAnySide ? 'Sachkonto' : 'Gegenkonto';
+          chips.push({ key, label, value: joinValues(arr, fmtAccountLabel) + suffix });
+        }
+      } else if (key === 'accountClass') {
+        const arr = Array.isArray(raw) ? raw.filter(Boolean) : (raw ? [raw] : []);
+        if (arr.length) chips.push({ key, label: 'Kontoart', value: joinValues(arr, fmtClassLabel) });
+      } else if (key === 'costCenter') {
+        const arr = Array.isArray(raw) ? raw.filter(Boolean) : (raw ? [raw] : []);
+        if (arr.length) chips.push({ key, label: 'Kostenstelle', value: joinValues(arr, v => fmtCoLabel(v, 'Ohne Kostenstelle')) });
+      } else if (key === 'internalOrder') {
+        const arr = Array.isArray(raw) ? raw.filter(Boolean) : (raw ? [raw] : []);
+        if (arr.length) chips.push({ key, label: 'Innenauftrag', value: joinValues(arr, v => fmtCoLabel(v, 'Ohne Innenauftrag')) });
+      } else if (key === 'profitCenter') {
+        const arr = Array.isArray(raw) ? raw.filter(Boolean) : (raw ? [raw] : []);
+        if (arr.length) chips.push({ key, label: 'Profit Center', value: joinValues(arr, v => fmtCoLabel(v, 'Ohne Profit Center')) });
+      } else if (key === 'year') {
+        const arr = Array.isArray(raw) ? raw.filter(Boolean) : (raw ? [raw] : []);
+        if (arr.length) chips.push({ key, label: 'Jahr', value: arr.join(', ') });
+      } else if (key === 'dateFrom') {
+        if (raw) chips.push({ key, label: 'Von', value: this.formatFilterDateDe(raw) });
+      } else if (key === 'dateTo') {
+        if (raw) chips.push({ key, label: 'Bis', value: this.formatFilterDateDe(raw) });
+      }
+    }
+    return chips;
+  }
+
+  renderActiveFilterChips() {
+    if (this.filtersOpen) return '';
+    const chips = this.getActiveFilterChips();
+    if (!chips.length) return '';
+    return `
+      <div class="journal-filter-chips mb-2 sm:mb-2.5" role="list" aria-label="Aktive Detailfilter">
+        ${chips.map(c => `
+          <span role="listitem" class="journal-filter-chip text-zinc-200">
+            <span class="text-zinc-400 shrink-0">${esc(c.label)}:</span>
+            <span class="journal-filter-chip-val"><strong class="font-medium text-emerald-300">${esc(c.value)}</strong></span>
+            <button type="button" data-clear-filter="${esc(c.key)}" aria-label="Filter ${esc(c.label)} entfernen" title="${esc(c.label)} entfernen" class="journal-filter-chip-remove">×</button>
+          </span>
+        `).join('')}
+        <button type="button" id="btn-chips-reset-all" class="text-[11px] text-zinc-400 hover:text-emerald-300 px-1.5 py-0.5 transition whitespace-nowrap">Alle zurücksetzen</button>
+      </div>
+    `;
+  }
+
+  clearSingleFilter(key) {
+    if (!key) return;
+    if (MULTI_FILTER_KEYS.has(key)) {
+      this.filters[key] = [];
+    } else {
+      this.filters[key] = '';
+    }
+    if (key === 'amount') {
+      this.filters.minAmount = '';
+      this.filters.maxAmount = '';
+    }
+    if (key === 'account') this.filters.accountExclude = false;
+    if (key === 'category') {
+      this.filters.categoryExclude = false;
+      this.filters.categoryAnySide = false;
+    }
+    this.markManualFilterMutation();
+    const bar = this.container?.querySelector('#journal-filter-bar');
+    if (bar) {
+      bar.innerHTML = this.renderFilterBar();
+      this.bindFilterBar();
+    }
+    this.applyFilters(true);
+  }
+
+  bindActiveFilterChips() {
+    const el = this.container?.querySelector('#journal-active-filter-chips');
+    if (!el) return;
+    el.querySelectorAll('[data-clear-filter]').forEach(btn => {
+      btn.addEventListener('click', () => this.clearSingleFilter(btn.dataset.clearFilter));
+    });
+    el.querySelector('#btn-chips-reset-all')?.addEventListener('click', () => {
+      this.applyJournalFilter({ reset: true }, 'manual');
+    });
+  }
+
+  updateFilterToggleAndChipsUi() {
+    const activeCount = this.activeFilterCount();
+    const toggleBtn = this.container?.querySelector('#btn-filters-toggle');
+    if (toggleBtn) {
+      toggleBtn.setAttribute('aria-expanded', String(this.filtersOpen));
+      const labelEl = toggleBtn.querySelector('.filters-toggle-label');
+      if (labelEl) labelEl.textContent = activeCount > 0 ? `Filter (${activeCount})` : 'Filter';
+      const arrowEl = toggleBtn.querySelector('.filters-toggle-arrow');
+      if (arrowEl) arrowEl.textContent = this.filtersOpen ? '▴' : '▾';
+      const isHighlighted = activeCount > 0 || this.filtersOpen;
+      toggleBtn.classList.toggle('border-emerald-500/60', isHighlighted);
+      toggleBtn.classList.toggle('text-emerald-300', isHighlighted);
+      toggleBtn.classList.toggle('bg-zinc-800', this.filtersOpen);
+      toggleBtn.classList.toggle('border-zinc-700', !isHighlighted);
+      toggleBtn.classList.toggle('text-zinc-300', !isHighlighted);
+      toggleBtn.classList.toggle('bg-zinc-950', !this.filtersOpen);
+    }
+    const chipsWrap = this.container?.querySelector('#journal-active-filter-chips');
+    if (chipsWrap) {
+      chipsWrap.innerHTML = this.renderActiveFilterChips();
+      this.bindActiveFilterChips();
+    }
   }
 
   renderFilterBar() {
     const defs = this.availableFilterDefs();
     const activeDefs = defs.filter(f => this.visibleFilters.has(f.key));
     return `
-      <div class="${this.mobileFiltersOpen ? 'block' : 'hidden sm:block'} mb-3 sm:mb-4 p-2.5 sm:p-3 bg-zinc-950/70 border border-zinc-800 rounded-lg">
+      <div class="${this.filtersOpen ? 'block' : 'hidden'} mb-3 sm:mb-4 p-2.5 sm:p-3 bg-zinc-950/70 border border-zinc-800 rounded-lg">
         ${this.hasActiveSearch() ? `
         <div class="flex sm:hidden items-center justify-end mb-2 pb-1.5 border-b border-zinc-800/80">
           <button id="btn-filter-reset-mobile" type="button" title="Filter zurücksetzen" class="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs text-zinc-300">Filter zurücksetzen</button>
         </div>` : ''}
         <div id="filter-fields-wrap" class="flex flex-wrap items-end gap-2">
           ${activeDefs.length
-            ? `<div class="flex-1 min-w-0 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 items-end">${activeDefs.map(f => this.renderFilterField(f.key)).join('')}</div>`
+            ? `<div class="flex-1 min-w-0 journal-filter-grid">${activeDefs.map(f => this.renderFilterField(f.key)).join('')}</div>`
             : '<div class="flex-1 text-xs text-zinc-500 py-1">Keine Filter eingeblendet – über das Zahnrad aktivieren.</div>'}
           <div id="filter-config-wrap" class="relative flex items-center gap-1.5 shrink-0 ml-auto">
             <button id="btn-filter-reset" type="button" title="Filter zurücksetzen" class="${this.hasActiveSearch() ? '' : 'hidden '}hidden sm:inline-flex px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs text-zinc-300 shrink-0">✕</button>
@@ -3512,16 +3702,7 @@ export class JournalController {
     if (resetBtn) resetBtn.classList.toggle('hidden', !hasSearch);
     const resetMobileBtn = this.container?.querySelector('#btn-filter-reset-mobile');
     if (resetMobileBtn) resetMobileBtn.classList.toggle('hidden', !hasSearch);
-    const mobileFilterBtn = this.container?.querySelector('#btn-mobile-filters');
-    if (mobileFilterBtn) {
-      const activeCount = this.activeFilterCount();
-      const span = mobileFilterBtn.querySelector('span');
-      if (span) span.textContent = `Filter${activeCount > 0 ? ` (${activeCount})` : ''}`;
-      mobileFilterBtn.classList.toggle('border-emerald-500/60', activeCount > 0);
-      mobileFilterBtn.classList.toggle('text-emerald-300', activeCount > 0);
-      mobileFilterBtn.classList.toggle('border-zinc-700', activeCount === 0);
-      mobileFilterBtn.classList.toggle('text-zinc-300', activeCount === 0);
-    }
+    this.updateFilterToggleAndChipsUi();
     const thead = this.container?.querySelector('#doc-table-head');
     const tbody = this.container?.querySelector('#doc-list');
     const tfoot = this.container?.querySelector('#doc-table-foot');
@@ -4411,7 +4592,6 @@ export class JournalController {
   }
 
   renderList() {
-    const activeFilterCount = this.activeFilterCount();
     const clearingUi = this.formatClearingButtonLabels();
     const unassignedCount = clearingUi.unassignedCount;
 
@@ -4464,10 +4644,6 @@ export class JournalController {
                 </div>
                 <button id="btn-view-mode-month-mobile" type="button" aria-pressed="${this.groupBy.length === 1 && this.groupBy[0] === 'month'}" class="sm:hidden px-2 py-1 rounded-lg border text-xs font-medium shrink-0 transition ${this.groupBy.length === 1 && this.groupBy[0] === 'month' ? 'bg-zinc-800 border-emerald-500/60 text-emerald-300' : 'bg-zinc-800/90 hover:bg-zinc-700 border-zinc-700 text-zinc-300'}">Monat</button>
                 <button id="btn-view-mode-side-mobile" type="button" aria-pressed="${this.groupBy.length === 1 && this.groupBy[0] === 'side'}" class="sm:hidden px-2 py-1 rounded-lg border text-xs font-medium shrink-0 transition ${this.groupBy.length === 1 && this.groupBy[0] === 'side' ? 'bg-zinc-800 border-emerald-500/60 text-emerald-300' : 'bg-zinc-800/90 hover:bg-zinc-700 border-zinc-700 text-zinc-300'}">S/H</button>
-                <button id="btn-mobile-filters" type="button" class="sm:hidden flex items-center gap-1 px-2 py-1 rounded-lg bg-zinc-800/90 hover:bg-zinc-700 border ${activeFilterCount > 0 || this.mobileFiltersOpen ? 'border-emerald-500/60 text-emerald-300' : 'border-zinc-700 text-zinc-300'} text-xs font-medium shrink-0 transition">
-                  <span>Filter${activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}</span>
-                  <span class="text-[10px] text-zinc-400">${this.mobileFiltersOpen ? '▲' : '▼'}</span>
-                </button>
               </div>
             </div>
             <div class="hidden sm:flex items-center gap-2 shrink-0">
@@ -4505,6 +4681,7 @@ export class JournalController {
         <div id="journal-doc-quickbar" class="mb-2 sm:mb-2.5 flex flex-col sm:flex-row sm:items-center gap-2">
           ${this.renderDocQuickBar()}
         </div>
+        <div id="journal-active-filter-chips">${this.renderActiveFilterChips()}</div>
         <div id="journal-filter-bar">${this.renderFilterBar()}</div>
         <div id="ai-filter-banner">${this.renderAiFilterBanner()}</div>
         <div id="journal-group-bar" class="hidden sm:block">${this.renderGroupBar()}</div>
@@ -4717,12 +4894,8 @@ export class JournalController {
     }));
     if (this.mass.open) this.mountMassPanel();
 
-    this.container.querySelector('#btn-mobile-filters')?.addEventListener('click', () => {
-      this.mobileFiltersOpen = !this.mobileFiltersOpen;
-      this.renderList();
-    });
-
     this.bindDocQuickBar();
+    this.bindActiveFilterChips();
     this.bindFilterBar();
     this.updateAiFilterBanner();
     this.bindGroupBar();
@@ -5153,14 +5326,24 @@ export class JournalController {
 
   renderDocQuickBar() {
     const q = String(this.filters.textQuery || '');
+    const activeCount = this.activeFilterCount();
+    const isHighlighted = activeCount > 0 || this.filtersOpen;
     return `
-      <div class="doc-search-wrap w-full sm:w-64 lg:w-72 shrink-0">
-        <input id="f-doc-search" type="search" value="${esc(q)}" placeholder="Suche (z. B. #1042, ST) — /"
-          autocomplete="off" spellcheck="false" aria-label="Belegnummer, Belegart oder Text suchen"
-          class="w-full bg-zinc-950 border border-zinc-800 rounded-lg pl-2.5 pr-12 py-1.5 text-xs text-zinc-100 placeholder-zinc-500">
-        <button id="f-doc-search-clear" type="button" aria-label="Suche leeren" title="Suche leeren (Esc)"
-          class="${q ? '' : 'hidden '}absolute right-7 sm:right-8 top-1/2 -translate-y-1/2 text-xs text-zinc-400 hover:text-zinc-100 px-1 leading-none">✕</button>
-        <kbd class="doc-search-kbd hidden sm:inline-flex" aria-hidden="true">/</kbd>
+      <div class="journal-search-group">
+        <div class="doc-search-wrap">
+          <input id="f-doc-search" type="search" value="${esc(q)}" placeholder="Suche (z. B. #1042, ST) — /"
+            autocomplete="off" spellcheck="false" aria-label="Belegnummer, Belegart oder Text suchen"
+            class="w-full bg-zinc-950 border border-zinc-800 rounded-lg pl-2.5 pr-12 py-1.5 text-xs text-zinc-100 placeholder-zinc-500">
+          <button id="f-doc-search-clear" type="button" aria-label="Suche leeren" title="Suche leeren (Esc)"
+            class="${q ? '' : 'hidden '}absolute right-7 sm:right-8 top-1/2 -translate-y-1/2 text-xs text-zinc-400 hover:text-zinc-100 px-1 leading-none">✕</button>
+          <kbd class="doc-search-kbd hidden sm:inline-flex" aria-hidden="true">/</kbd>
+        </div>
+        <button id="btn-filters-toggle" type="button" aria-expanded="${this.filtersOpen ? 'true' : 'false'}" aria-controls="journal-filter-bar"
+          title="Detailfilter ein- oder ausklappen"
+          class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-medium whitespace-nowrap shrink-0 transition ${this.filtersOpen ? 'bg-zinc-800 ' : 'bg-zinc-950 hover:bg-zinc-800 '}${isHighlighted ? 'border-emerald-500/60 text-emerald-300' : 'border-zinc-700 text-zinc-300'}">
+          <span class="filters-toggle-label">Filter${activeCount > 0 ? ` (${activeCount})` : ''}</span>
+          <span class="filters-toggle-arrow text-[10px] leading-none text-zinc-400" aria-hidden="true">${this.filtersOpen ? '▴' : '▾'}</span>
+        </button>
       </div>
       <div id="doc-type-chip-bar" class="doc-type-chip-bar flex-1 min-w-0" role="group" aria-label="Belegarten filtern">
         ${this.renderDocTypeChipsHtml()}
@@ -5208,6 +5391,7 @@ export class JournalController {
     const searchEl = this.container?.querySelector('#f-doc-search');
     const clearBtn = this.container?.querySelector('#f-doc-search-clear');
     const chipBar = this.container?.querySelector('#doc-type-chip-bar');
+    this.container?.querySelector('#btn-filters-toggle')?.addEventListener('click', () => this.toggleFiltersPanel());
 
     if (searchEl) {
       searchEl.addEventListener('input', (e) => {

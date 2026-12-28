@@ -35,7 +35,7 @@ export const stepOpenDocs = {
           </label>
         </div>
 
-        ${renderSection('Offene Kassenbons aus Amber/Ember (Konto 1900)', emberDocs, 'ember', esc, eur)}
+        ${renderSection('Offene Kassenbons aus ember (Konto 1900)', emberDocs, 'ember', esc, eur)}
         ${renderSection('Offene Bank-Positionen im Abschlussmonat', bankDocs, 'bank', esc, eur)}
       </div>
     `;

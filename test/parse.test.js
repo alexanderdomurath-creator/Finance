@@ -497,7 +497,7 @@ const P = require('../parse.js');
   );
 
   // --- Belegnummern (BELNR), DOC_TYPE_CONFIG, Multi-Select & priorisierte Suche ---
-  assert.deepStrictEqual(P.DOC_TYPE_KEYS, ['BK', 'RE', 'ST', 'MA', 'AB', 'UM']);
+  assert.deepStrictEqual(P.DOC_TYPE_KEYS, ['BK', 'RE', 'ST', 'MA', 'AB', 'UM', 'SV']);
   assert.strictEqual(P.resolveDocType('BK-1042'), 'BK');
   assert.strictEqual(P.resolveDocType('RE-2026-0042'), 'RE');
   assert.strictEqual(P.resolveDocType('ST-99'), 'ST');

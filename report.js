@@ -14,7 +14,7 @@
   /** Kontoart aus account_class, sonst aus der ersten Ziffer (1 Aktiva, 2 Passiva, 3 Ertrag, 4+ Aufwand). */
   function classify(acc) {
     // Eigenkapital / Eröffnungsbilanz (2000) ist Gegenbuchung der Anfangsbestände, kein Fremdkapital: nie ins Nettovermögen einrechnen
-    if (String(acc?.id) === '2000' || /eigenkapital|eröffnungsbilanz/i.test(String(acc?.name || ''))) return 'equity';
+    if (String(acc?.id) === '2000' || String(acc?.id) === '2010' || /eigenkapital|eröffnungsbilanz|ergebnisvortrag/i.test(String(acc?.name || ''))) return 'equity';
     const c = String(acc?.account_class || '').toLowerCase();
     if (/income|revenue|ertrag|erlös/.test(c)) return 'income';
     if (/expense|aufwand/.test(c)) return 'expense';
@@ -122,7 +122,9 @@
   }
 
   // ---------- Auswertung ----------
+  const isClosingEntry = d => Boolean(d && (d.source === 'year_end_closing' || String(d.doc_type || '').toUpperCase() === 'SV' || String(d.raw_hash || '').startsWith('sv:')));
   const live = docs => (docs || []).filter(d => d && d.status !== 'reversed' && !d.reversed_by_doc_id);
+  const operative = docs => live(docs).filter(d => !isClosingEntry(d));
   const inRange = (d, range) => d.posting_date >= range.from && d.posting_date <= range.to;
 
   /**
@@ -135,7 +137,7 @@
     const cat = new Map(), inc = new Map(), mer = new Map();
     const db = { 0: 0, 1: 0, 2: 0, 3: 0 };
     let count = 0;
-    for (const d of live(docs)) {
+    for (const d of operative(docs)) {
       if (!inRange(d, range)) continue;
       count++;
       const merchant = d.fin_merchants?.name || '(ohne Händler)';
@@ -177,7 +179,7 @@
   function monthlySeries(docs, accounts, fromMonth, toMonth) {
     const map = accounts instanceof Map ? accounts : accountMap(accounts);
     const rows = new Map(monthRange(fromMonth, toMonth).map(m => [m, { month: m, income: 0, expense: 0 }]));
-    for (const d of live(docs)) {
+    for (const d of operative(docs)) {
       const row = rows.get(monthKey(d.posting_date));
       if (!row) continue;
       for (const it of d.fin_document_items || []) {
@@ -520,7 +522,7 @@
     const map = accounts instanceof Map ? accounts : accountMap(accounts);
     const months = monthRange(range.fromMonth, range.toMonth);
     const rows = new Map();
-    for (const d of live(docs)) {
+    for (const d of operative(docs)) {
       if (!inRange(d, range)) continue;
       const m = monthKey(d.posting_date);
       for (const it of d.fin_document_items || []) {
@@ -607,7 +609,7 @@
     const inPeriod = new Set(months);
     const byObj = new Map((objects || []).map(o => [o.id, { total: 0, period: 0, byMonth: {}, all: {}, byAcc: {}, count: 0 }]));
     let uncoded = 0;
-    for (const d of live(docs)) {
+    for (const d of operative(docs)) {
       for (const it of d.fin_document_items || []) {
         if (accInfo(map, it.account_id).cls !== 'expense') continue;
         const parts = spreadAmount(it.amount, it.accrual_months);
@@ -932,7 +934,7 @@
     const objMap = new Map((objects || []).map(o => [o.id, o]));
     const inPeriod = new Set(monthRange(range.fromMonth, range.toMonth));
     const byAcc = new Map();
-    for (const d of live(docs)) {
+    for (const d of operative(docs)) {
       const start = monthKey(d.posting_date);
       for (const it of d.fin_document_items || []) {
         const info = accInfo(map, it.account_id);
@@ -984,7 +986,7 @@
     const map = accounts instanceof Map ? accounts : accountMap(accounts);
     const sums = new Map();
     let unclear = 0;
-    for (const d of live(docs)) {
+    for (const d of operative(docs)) {
       if (range && !inRange(d, range)) continue;
       for (const it of d.fin_document_items || []) {
         const a = accInfo(map, it.account_id);
@@ -1219,7 +1221,7 @@
     formatOrderPeriod, orderDateDistance, sortInternalOrdersByProximity, buildInternalOrderOptions, suggestNearbyInternalOrders, suggestRecentInternalOrders,
     orderPeriodYM, filterOrdersForBulkClose, buildBulkCloseSuggestions,
     CLEARING_ACCOUNT, EMBER_ACCOUNT, DB_NAMES, dbLevel, classify, accountMap, summaryAccountIds, periodRange, previousRange, shiftAnchor, addMonths, monthRange, monthLabel, monthShort,
-    summarize, monthlySeries, balances, netWorth, netWorthBreakdown, openClearing, monthMatrix, incomeStatement, balanceSheet, toCsv, monthMatrixCsv, documentsCsv
+    isClosingEntry, summarize, monthlySeries, balances, netWorth, netWorthBreakdown, openClearing, monthMatrix, incomeStatement, balanceSheet, toCsv, monthMatrixCsv, documentsCsv
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.FinReport = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -408,7 +408,7 @@
   }
 
   // ---------- Belegarten & Belegnummern (BELNR) ----------
-  const DOC_TYPE_KEYS = ['BK', 'RE', 'ST', 'MA', 'AB', 'UM'];
+  const DOC_TYPE_KEYS = ['BK', 'RE', 'ST', 'MA', 'AB', 'UM', 'SV'];
   const DOC_TYPE_BASE_CLASSES = 'border rounded px-1.5 py-0.5 transition-colors';
   const DOC_TYPE_CONFIG = {
     BK: {
@@ -446,6 +446,12 @@
       label: 'UM',
       title: 'Umbuchung / Verrechnung (1320)',
       classes: 'bg-violet-50 text-violet-700 border-violet-200 hover:bg-violet-100 dark:bg-violet-950/50 dark:text-violet-300 dark:border-violet-800'
+    },
+    SV: {
+      key: 'SV',
+      label: 'SV',
+      title: 'Saldovortrag / Jahresabschluss',
+      classes: 'bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100 dark:bg-indigo-950/50 dark:text-indigo-300 dark:border-indigo-800'
     },
     DEFAULT: {
       key: 'DEFAULT',
@@ -509,6 +515,7 @@
 
     const status = String(doc.status || '').toLowerCase();
     const source = String(doc.source || '').toLowerCase();
+    if (source === 'year_end_closing' || String(doc.raw_hash || '').startsWith('sv:')) return 'SV';
     if (status === 'reversed' || doc.reversed_by_doc_id || doc.reversal_of_key || source === 'reversal') return 'ST';
     if (source === 'manual_clearing_diff' || source === 'transfer' || source === 'clearing') return 'UM';
     if (source === 'asset' || source === 'depreciation' || source === 'fin_assets' || source === 'afa') return 'AB';
