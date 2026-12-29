@@ -777,8 +777,8 @@ export class DemoStorage {
     if (!orig) {
       return { data: null, error: { message: `Beleg ${p.p_doc_id} nicht gefunden.` } };
     }
-    if (orig.status === 'reversed' || orig.reversed_by_doc_id) {
-      return { data: null, error: { message: `Beleg ${p.p_doc_id} wurde bereits storniert.` } };
+    if (orig.status === 'reversed' || orig.reversed_by_doc_id || String(orig.doc_type || '').toUpperCase() === 'ST' || orig.reversal_of_key || String(orig.source || '').toLowerCase() === 'reversal') {
+      return { data: null, error: { code: 'P0001', message: `Beleg ${p.p_doc_id} wurde bereits storniert oder ist ein Stornobeleg.` } };
     }
 
     const revId = makeUuid();
@@ -791,8 +791,10 @@ export class DemoStorage {
       merchant_id: orig.merchant_id,
       total_amount: orig.total_amount,
       status: 'reversed',
-      source: orig.source,
+      doc_type: 'ST',
+      source: 'reversal',
       raw_hash: null,
+      dms_ref: null,
       ember_receipt_id: orig.ember_receipt_id,
       notes: null,
       reversed_by_doc_id: null,
@@ -873,8 +875,8 @@ export class DemoStorage {
     if (!orig) {
       return { data: null, error: { message: `Beleg ${p.p_orig_doc_id} nicht gefunden.` } };
     }
-    if (orig.status === 'reversed' || orig.reversed_by_doc_id) {
-      return { data: null, error: { message: `Beleg ${p.p_orig_doc_id} wurde bereits storniert.` } };
+    if (orig.status === 'reversed' || orig.reversed_by_doc_id || String(orig.doc_type || '').toUpperCase() === 'ST' || orig.reversal_of_key || String(orig.source || '').toLowerCase() === 'reversal') {
+      return { data: null, error: { code: 'P0001', message: `Beleg ${p.p_orig_doc_id} wurde bereits storniert oder ist ein Stornobeleg.` } };
     }
     const items = Array.isArray(p.p_items) ? p.p_items : [];
     if (items.length < 2) {
@@ -898,6 +900,7 @@ export class DemoStorage {
       merchant_id: orig.merchant_id,
       total_amount: Math.round(Math.abs(Number(p.p_bank_amount || 0)) * 100) / 100,
       status: 'cleared',
+      doc_type: (orig.doc_type && String(orig.doc_type).toUpperCase() !== 'ST') ? String(orig.doc_type).toUpperCase() : null,
       source: orig.source,
       raw_hash: `reclass:${orig.id}`,
       ember_receipt_id: orig.ember_receipt_id,

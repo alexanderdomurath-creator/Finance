@@ -427,9 +427,32 @@ export class LedgerService {
   /**
    * Einzelnen Beleg stornieren (unveränderbar, Status -> reversed)
    */
+  _isNonReversibleDoc({ status, reversedBy, docType, reversalOfKey, source } = {}) {
+    const normStatus = String(status || '').trim().toLowerCase();
+    const normType = String(docType || '').trim().toUpperCase();
+    const normSource = String(source || '').trim().toLowerCase();
+    return normStatus === 'reversed'
+      || Boolean(reversedBy)
+      || normType === 'ST'
+      || Boolean(reversalOfKey)
+      || normSource === 'reversal';
+  }
+
   async reverseDocument(docId, options = {}) {
     if (!docId) throw new Error('Beleg-ID fehlt.');
     const docKey = String(docId);
+    if (this._isNonReversibleDoc({
+      status: options.localStatus,
+      reversedBy: options.localReversedBy,
+      docType: options.localDocType ?? options.docType,
+      reversalOfKey: options.reversalOfKey,
+      source: options.source
+    })) {
+      const err = new Error('Stornobelege (ST) oder bereits stornierte Belege können nicht erneut storniert werden.');
+      err.code = 'P0001';
+      err.alreadyReversed = true;
+      throw err;
+    }
     const parallelRequest = this._reclassifyingIds.has(docKey);
     if (parallelRequest) {
       throw new Error('Beleg wird bereits umgebucht.');
@@ -660,6 +683,18 @@ export class LedgerService {
   async reclassifyOrSplitDocument(origDocId, bankAccountId, bankAmount, newSplits, options = {}) {
     if (!origDocId) throw new Error('Beleg-ID fehlt.');
     const docKey = String(origDocId);
+    if (this._isNonReversibleDoc({
+      status: options.localStatus,
+      reversedBy: options.localReversedBy,
+      docType: options.localDocType ?? options.docType,
+      reversalOfKey: options.reversalOfKey,
+      source: options.source
+    })) {
+      const err = new Error('Stornobelege (ST) oder bereits stornierte Belege können nicht umgebucht werden.');
+      err.code = 'P0001';
+      err.alreadyReversed = true;
+      throw err;
+    }
     const recent = this._recentlyReclassified.get(docKey);
     if (recent && (Date.now() - recent.ts) < 60000) {
       diag.add(`reclassifyOrSplitDocument(${docKey}): Doppel-Aufruf abgefangen -> bereits umgebucht auf ${recent.newDocId}`);
@@ -859,13 +894,19 @@ export class LedgerService {
     const { data: origDoc, error: origErr } = await callWithRetry(
       () => this.sb
         .from('fin_documents')
-        .select('status, doc_date, posting_date, merchant_id, source, ember_receipt_id')
+        .select('status, reversed_by_doc_id, doc_type, reversal_of_key, doc_date, posting_date, merchant_id, source, ember_receipt_id, dms_ref')
         .eq('id', origDocId)
         .single(),
       { timeoutMs: 12000, retries: 1, label: 'Ursprungsbeleg lesen' }
     );
     if (origErr) throw origErr;
-    if (origDoc.status === 'reversed' || origDoc.reversed_by_doc_id) {
+    if (this._isNonReversibleDoc({
+      status: origDoc.status,
+      reversedBy: origDoc.reversed_by_doc_id,
+      docType: origDoc.doc_type,
+      reversalOfKey: origDoc.reversal_of_key,
+      source: origDoc.source
+    })) {
       this._logConflict({
         voucherId: String(origDocId),
         action: 'umbuchen',
@@ -1223,7 +1264,7 @@ export class LedgerService {
       const nextStatus = a.alloc >= a.openAmount - 0.005 ? 'cleared' : 'partially_cleared';
       try {
         const { error: stErr } = await callWithRetry(
-          () => this.sb.from('fin_documents').update({ status: nextStatus }).eq('id', a.id),
+          () => this.sb.from('fin_documents').update({ status: nextStatus }).eq('id', a.id).neq('status', 'reversed').is('reversed_by_doc_id', null),
           { timeoutMs: 12000, retries: 1, label: 'Ember-Bon Status setzen', onRetry }
         );
         if (stErr && nextStatus === 'partially_cleared' && /check constraint|partially_cleared/i.test(String(stErr.message || ''))) {
@@ -1600,7 +1641,7 @@ export class LedgerService {
           continue;
         }
         if (docRow.status === 'cleared') {
-          await this.sb.from('fin_documents').update({ status: 'open' }).eq('id', docId);
+          await this.sb.from('fin_documents').update({ status: 'open' }).eq('id', docId).neq('status', 'reversed').is('reversed_by_doc_id', null);
         }
       } catch { /* non-fatal */ }
     }
