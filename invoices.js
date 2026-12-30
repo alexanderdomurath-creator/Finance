@@ -7,7 +7,7 @@
 
   // Bekannte Sammelkonten (nur Fallback, falls keine vollständige Kontenliste übergeben wird)
   const FALLBACK_SUMMARY_ACCOUNTS = new Set([
-    '1000', '1100', '1300', '1400',
+    '1000', '1100', '1300', '1400', '1500',
     '2000', '2100',
     '4300', '4400', '4500', '4600', '4700'
   ]);
@@ -756,6 +756,90 @@
     return { ok: true, code: cleanCode, name: cleanName, parentCostCenter: parentCc };
   }
 
+
+  /**
+   * Berechnet Summen- und Differenzstatus für die Live-Anzeige von Kontierungssplits.
+   */
+  function calcInvoiceSplitStatus(totalAmount, splits = []) {
+    const total = Number.isFinite(Number(totalAmount)) && Number(totalAmount) > 0 ? r2(Number(totalAmount)) : 0;
+    const list = Array.isArray(splits) ? splits : [];
+    let sumCents = 0;
+    for (const line of list) {
+      const raw = line?.amount;
+      if (raw === null || raw === undefined || raw === '') continue;
+      const n = Number(String(raw).replace(',', '.'));
+      if (Number.isFinite(n) && n > 0) sumCents += Math.round(n * 100);
+    }
+    const sum = r2(sumCents / 100);
+    const totalCents = Math.round(total * 100);
+    const diff = r2((totalCents - sumCents) / 100);
+    const balanced = total > 0 && Math.abs(totalCents - sumCents) === 0;
+    return { total, sum, diff, balanced };
+  }
+
+  /**
+   * Validiert alle Kontierungspositionen (Soll-Splits) einer Eingangsrechnung.
+   * Jede Zeile benötigt ein gültiges, bebuchbares Sachkonto und einen Betrag > 0.
+   * Die Summe muss exakt (auf 2 Nachkommastellen) dem Gesamtbetrag entsprechen.
+   */
+  function validateInvoiceSplits({ totalAmount, splits = [], accounts = [] } = {}) {
+    const status = calcInvoiceSplitStatus(totalAmount, splits);
+    const errors = [];
+    const list = Array.isArray(splits) ? splits : [];
+    const normalizedSplits = [];
+
+    if (!(status.total > 0)) {
+      errors.push('Bitte einen gültigen Gesamtbetrag > 0 angeben.');
+    }
+    if (list.length === 0) {
+      errors.push('Mindestens eine Kontierungsposition ist erforderlich.');
+    }
+
+    list.forEach((line, idx) => {
+      const nr = idx + 1;
+      const glAccountId = String(line?.glAccountId ?? line?.account_id ?? '').trim();
+      const rawAmt = line?.amount;
+      const amtNum = (rawAmt === null || rawAmt === undefined || rawAmt === '')
+        ? NaN
+        : Number(String(rawAmt).replace(',', '.'));
+      const amt = Number.isFinite(amtNum) ? r2(amtNum) : NaN;
+
+      if (!glAccountId) {
+        errors.push(`Zeile ${nr}: Bitte ein bebuchbares Sachkonto wählen.`);
+      } else if (!isBookableInvoiceGlAccount(glAccountId, accounts)) {
+        errors.push(`Zeile ${nr}: Konto ${glAccountId} ist nicht direkt bebuchbar (z. B. Sammelkonto oder 4990).`);
+      }
+      if (!Number.isFinite(amt) || !(amt > 0)) {
+        errors.push(`Zeile ${nr}: Betrag muss größer als 0 sein.`);
+      }
+
+      normalizedSplits.push({
+        glAccountId,
+        amount: Number.isFinite(amt) && amt > 0 ? amt : 0,
+        costCenterCode: String(line?.costCenterCode ?? '').trim(),
+        internalOrderCode: String(line?.internalOrderCode ?? '').trim(),
+        costObjectId: line?.costObjectId || null,
+        accrualMonths: Math.max(1, Math.trunc(Number(line?.accrualMonths || 1))),
+        description: String(line?.description ?? line?.note ?? '').trim()
+      });
+    });
+
+    if (status.total > 0 && list.length > 0 && !status.balanced) {
+      const fmt = (v) => v.toFixed(2).replace('.', ',') + ' €';
+      errors.push(
+        status.diff > 0
+          ? `Summe der Positionen (${fmt(status.sum)}) liegt ${fmt(status.diff)} unter dem Rechnungsbetrag (${fmt(status.total)}).`
+          : `Summe der Positionen (${fmt(status.sum)}) überschreitet den Rechnungsbetrag (${fmt(status.total)}) um ${fmt(Math.abs(status.diff))}.`
+      );
+    }
+
+    return {
+      ok: errors.length === 0,
+      ...status,
+      errors,
+      normalizedSplits
+    };
+  }
   const api = {
     INVOICE_GEMINI_SCHEMA,
     FALLBACK_SUMMARY_ACCOUNTS,
@@ -779,7 +863,9 @@
     matchCsvRowsToInvoices,
     findDuplicateInvoiceGroups,
     nextInternalOrderNumber,
-    validateNewInternalOrder
+    validateNewInternalOrder,
+    calcInvoiceSplitStatus,
+    validateInvoiceSplits
   };
 
   if (typeof module !== 'undefined' && module.exports) {

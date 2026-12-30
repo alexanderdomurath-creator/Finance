@@ -1703,10 +1703,11 @@ export class LedgerService {
     totalAmount,
     currency = 'EUR',
     taxAmount = null,
-    glAccountId,
+    glAccountId = null,
     payableAccountId = '2120',
     costObjectId = null,
     accrualMonths = 1,
+    splits = null,
     lineItems = [],
     confidence = null,
     notes = null,
@@ -1715,19 +1716,48 @@ export class LedgerService {
   }) {
     const amt = Math.round(Math.abs(Number(totalAmount || 0)) * 100) / 100;
     if (!(amt > 0)) throw new Error('Rechnungsbetrag muss größer als 0 sein.');
-    if (!glAccountId) throw new Error('Bitte ein bebuchbares Sachkonto auswählen.');
     if (!invoiceDate) throw new Error('Bitte ein Rechnungsdatum angeben.');
-    await this.assertPeriodOpen(invoiceDate, onRetry);
-    if (globalThis.FinInvoices && globalThis.FinInvoices.FALLBACK_SUMMARY_ACCOUNTS?.has(String(glAccountId))) {
-      throw new Error(`Konto ${glAccountId} ist ein Sammelkonto und darf nicht direkt bebucht werden.`);
+
+    const rawSplits = Array.isArray(splits) && splits.length > 0
+      ? splits
+      : [{ glAccountId, amount: amt, costObjectId, accrualMonths, description: '' }];
+
+    const normalizedSplits = [];
+    let splitSumCents = 0;
+    for (let i = 0; i < rawSplits.length; i++) {
+      const sp = rawSplits[i] || {};
+      const accId = String(sp.glAccountId ?? sp.account_id ?? '').trim();
+      const spAmt = Math.round(Number(sp.amount || 0) * 100) / 100;
+      if (!accId) throw new Error(`Zeile ${i + 1}: Bitte ein bebuchbares Sachkonto auswählen.`);
+      if (globalThis.FinInvoices && globalThis.FinInvoices.FALLBACK_SUMMARY_ACCOUNTS?.has(accId)) {
+        throw new Error(`Zeile ${i + 1}: Konto ${accId} ist ein Sammelkonto und darf nicht direkt bebucht werden.`);
+      }
+      if (!(spAmt > 0)) throw new Error(`Zeile ${i + 1}: Betrag muss größer als 0 sein.`);
+      splitSumCents += Math.round(spAmt * 100);
+      normalizedSplits.push({
+        glAccountId: accId,
+        amount: spAmt,
+        costObjectId: sp.costObjectId ?? sp.cost_object_id ?? null,
+        accrualMonths: Math.max(1, Math.trunc(Number(sp.accrualMonths ?? sp.accrual_months ?? 1))),
+        description: String(sp.description ?? sp.note ?? '').trim()
+      });
     }
+    const totalCents = Math.round(amt * 100);
+    if (Math.abs(totalCents - splitSumCents) !== 0) {
+      const diff = ((totalCents - splitSumCents) / 100).toFixed(2).replace('.', ',');
+      throw new Error(`Kontierungssplit ist nicht ausgeglichen (Differenz: ${diff} €).`);
+    }
+
+    const primaryGlAccountId = normalizedSplits[0].glAccountId;
+    const primaryCostObjectId = normalizedSplits[0].costObjectId || null;
+    await this.assertPeriodOpen(invoiceDate, onRetry);
 
     const inFlightKey = [
       String(vendorName || '').trim().toLowerCase(),
       String(invoiceNumber || '').trim().toLowerCase(),
       String(invoiceDate || ''),
       amt.toFixed(2),
-      String(glAccountId)
+      normalizedSplits.map((sp) => `${sp.glAccountId}:${sp.amount.toFixed(2)}`).join(',')
     ].join('|');
     if (!this._postingInvoiceKeys) this._postingInvoiceKeys = new Set();
     if (this._postingInvoiceKeys.has(inFlightKey)) {
@@ -1744,11 +1774,11 @@ export class LedgerService {
         amount: -amt,
         description: `Verbindlichkeit: ${descBase}`
       },
-      {
-        account_id: String(glAccountId),
-        amount: amt,
-        description: descBase
-      }
+      ...normalizedSplits.map((sp) => ({
+        account_id: sp.glAccountId,
+        amount: sp.amount,
+        description: sp.description ? `${descBase} – ${sp.description}` : descBase
+      }))
     ];
 
     const { data: docId, error } = await callWithRetry(
@@ -1771,12 +1801,29 @@ export class LedgerService {
       await this.updateDocumentNotes(docId, notes);
     }
 
-    if (costObjectId || (accrualMonths || 1) > 1) {
-      await this.applyCostObjects(docId, [{ cost_object_id: costObjectId || null, accrual_months: accrualMonths || 1 }]);
+    const coSpecs = normalizedSplits.map((sp) => ({
+      cost_object_id: sp.costObjectId || null,
+      accrual_months: sp.accrualMonths || 1
+    }));
+    if (coSpecs.some((c) => c.cost_object_id || c.accrual_months > 1)) {
+      await this.applyCostObjects(docId, coSpecs);
     }
     if (dmsRef) {
       await this.updateDocumentDmsRef(docId, dmsRef);
     }
+
+    const invLineItems = (Array.isArray(lineItems) && lineItems.length > 0)
+      ? lineItems
+      : (normalizedSplits.length > 1
+          ? normalizedSplits.map((sp) => ({
+              description: sp.description || `Konto ${sp.glAccountId}`,
+              quantity: 1,
+              unit_price: sp.amount,
+              total_price: sp.amount,
+              gl_account_id: sp.glAccountId,
+              cost_object_id: sp.costObjectId || null
+            }))
+          : []);
 
     const invPayload = {
       document_id: docId,
@@ -1792,9 +1839,9 @@ export class LedgerService {
       tax_amount: taxAmount != null ? Math.round(Number(taxAmount) * 100) / 100 : null,
       clearing_status: 'open',
       payable_account_id: String(payableAccountId || '2120'),
-      gl_account_id: String(glAccountId),
-      cost_object_id: costObjectId || null,
-      line_items: Array.isArray(lineItems) ? lineItems : [],
+      gl_account_id: primaryGlAccountId,
+      cost_object_id: primaryCostObjectId,
+      line_items: invLineItems,
       confidence: confidence != null ? Number(confidence) : null,
       notes: notes || null,
       dms_ref: dmsRef || null

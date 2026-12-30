@@ -471,6 +471,100 @@ assert.strictEqual(mInflow.tier, 'none');
   assert.strictEqual(opStats2.clearedInvoices, 0);
   assert.strictEqual(opStats2.autoCategorized, 1, 'Ohne offenen Posten greift die Auto-Regel');
 
+  // === Kontierungssplit (FB60-Logik): Live-Differenz & Validierung ===
+  {
+    const splitAccounts = [
+      { id: '1300', name: 'Forderungen', is_active: true },
+      { id: '1310', name: 'Forderungen / Auslagen', parent_id: '1300', is_active: true },
+      { id: '1320', name: 'Pfandguthaben', parent_id: '1300', is_active: true },
+      { id: '1500', name: 'Sammelkonto Bestand', is_active: true, is_summary: true },
+      { id: '4100', name: 'Lebensmittel', is_active: true },
+      { id: '4500', name: 'Freizeit', is_active: true },
+      { id: '4560', name: 'Alkohol', parent_id: '4500', is_active: true },
+      { id: '4990', name: 'Klärungskonto', is_active: true }
+    ];
+
+    const okMulti = FinInvoices.validateInvoiceSplits({
+      totalAmount: 100.00,
+      accounts: splitAccounts,
+      splits: [
+        { glAccountId: '4100', amount: 42.50, description: 'Lebensmittel' },
+        { glAccountId: '4560', amount: 14.02, description: 'Alkohol' },
+        { glAccountId: '1320', amount: 3.48, description: 'Pfand' },
+        { glAccountId: '1310', amount: 40.00, description: 'Auslage' }
+      ]
+    });
+    assert.strictEqual(okMulti.ok, true);
+    assert.strictEqual(okMulti.balanced, true);
+    assert.strictEqual(okMulti.sum, 100);
+    assert.strictEqual(okMulti.diff, 0);
+    assert.strictEqual(okMulti.normalizedSplits.length, 4);
+
+    // Float-Präzision: 0.1 + 0.2 === 0.3
+    const okFloat = FinInvoices.validateInvoiceSplits({
+      totalAmount: 0.30,
+      accounts: splitAccounts,
+      splits: [
+        { glAccountId: '4100', amount: 0.10 },
+        { glAccountId: '4560', amount: 0.20 }
+      ]
+    });
+    assert.strictEqual(okFloat.ok, true);
+    assert.strictEqual(okFloat.balanced, true);
+    assert.strictEqual(okFloat.diff, 0);
+
+    // Offen > 0
+    const openDiff = FinInvoices.validateInvoiceSplits({
+      totalAmount: 100.00,
+      accounts: splitAccounts,
+      splits: [{ glAccountId: '4100', amount: 56.52 }]
+    });
+    assert.strictEqual(openDiff.ok, false);
+    assert.strictEqual(openDiff.balanced, false);
+    assert.strictEqual(openDiff.diff, 43.48);
+
+    // Überzogen < 0
+    const overDiff = FinInvoices.validateInvoiceSplits({
+      totalAmount: 50.00,
+      accounts: splitAccounts,
+      splits: [
+        { glAccountId: '4100', amount: 30.00 },
+        { glAccountId: '4560', amount: 25.00 }
+      ]
+    });
+    assert.strictEqual(overDiff.ok, false);
+    assert.strictEqual(overDiff.diff, -5);
+
+    // Sammelkonto, 4990 und Betrag <= 0 ablehnen
+    const badSummary = FinInvoices.validateInvoiceSplits({
+      totalAmount: 10.00,
+      accounts: splitAccounts,
+      splits: [{ glAccountId: '1300', amount: 10.00 }]
+    });
+    assert.strictEqual(badSummary.ok, false);
+    const bad1500 = FinInvoices.validateInvoiceSplits({
+      totalAmount: 10.00,
+      accounts: splitAccounts,
+      splits: [{ glAccountId: '1500', amount: 10.00 }]
+    });
+    assert.strictEqual(bad1500.ok, false);
+    const bad4990 = FinInvoices.validateInvoiceSplits({
+      totalAmount: 10.00,
+      accounts: splitAccounts,
+      splits: [{ glAccountId: '4990', amount: 10.00 }]
+    });
+    assert.strictEqual(bad4990.ok, false);
+    const badAmt = FinInvoices.validateInvoiceSplits({
+      totalAmount: 10.00,
+      accounts: splitAccounts,
+      splits: [{ glAccountId: '4100', amount: 0 }]
+    });
+    assert.strictEqual(badAmt.ok, false);
+
+    // Fallback-Sammelkonten enthalten 1500
+    assert.strictEqual(FinInvoices.FALLBACK_SUMMARY_ACCOUNTS.has('1500'), true);
+  }
+
   console.log('invoices.test.js OK');
 })().catch((e) => {
   console.error(e);
