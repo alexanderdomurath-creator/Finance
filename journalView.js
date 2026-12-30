@@ -1,15 +1,15 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { confirmDialog } from './confirmDialog.js?v=20261230-014';
-import { makePicker } from './picker.js?v=20261230-014';
-import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch, rematchDetailResult } from './journalDetailMatcher.js?v=20261230-014';
-import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261230-014';
-import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261230-014';
-import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261230-014';
-import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl, bindRowSplitDelegation } from './journalSplitModal.js?v=20261230-014';
-import { openDepositModal } from './depositModal.js?v=20261230-014';
-import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261230-014';
-import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261230-014';
-import { openManualBookingModal, buildManualPrefillFromDoc } from './manualBookingModal.js?v=20261230-014';
+import { confirmDialog } from './confirmDialog.js?v=20261230-015';
+import { makePicker } from './picker.js?v=20261230-015';
+import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch, rematchDetailResult } from './journalDetailMatcher.js?v=20261230-015';
+import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261230-015';
+import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261230-015';
+import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261230-015';
+import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl, bindRowSplitDelegation } from './journalSplitModal.js?v=20261230-015';
+import { openDepositModal } from './depositModal.js?v=20261230-015';
+import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261230-015';
+import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261230-015';
+import { openManualBookingModal, buildManualPrefillFromDoc } from './manualBookingModal.js?v=20261230-015';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 export function isExpenseAccount(accountNumber) {
@@ -271,6 +271,8 @@ export class JournalController {
     if (typeof document === 'undefined') return;
     if (this._onKeydown) return;
     this._onKeydown = (e) => {
+      const rawKey = typeof e?.key === 'string' ? e.key : '';
+      if (!rawKey) return;
       const modal = document.getElementById('doc-modal');
       const modalOpen = modal && !modal.classList.contains('hidden');
       const mobileSheet = document.getElementById('journal-mobile-sheet');
@@ -309,7 +311,7 @@ export class JournalController {
           }
         }
       }
-      if (!anyOverlayOpen && e.key.toLowerCase() === 'r' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (!anyOverlayOpen && rawKey.toLowerCase() === 'r' && !e.ctrlKey && !e.metaKey && !e.altKey) {
         const el = document.activeElement;
         const tag = el?.tagName;
         if (tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT' && !el?.isContentEditable) {
@@ -347,7 +349,7 @@ export class JournalController {
           }
         }
       }
-      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z') {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && rawKey.toLowerCase() === 'z') {
         const tag = document.activeElement?.tagName;
         if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || document.activeElement?.isContentEditable) return;
         if (anyOverlayOpen || !this.undoStack.length || this._undoing) return;
