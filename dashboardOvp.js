@@ -319,29 +319,47 @@ export function renderOvpCard(cardId, ctx) {
       const r = 40, cx = 50, cy = 50, circ = 2 * Math.PI * r;
       const strokeW = 11;
       const uid = `co2-${isMobile ? 'm' : 'd'}`;
-      let offset = 0;
-      const gapLen = secRows.length > 1 ? 1.8 : 0;
-      const makeArcs = (withTitles) => secTotal > 0 ? secRows.map(s => {
-        const rawLen = (s.kg / secTotal) * circ;
-        const len = Math.max(rawLen > 0.8 ? 1.2 : 0, rawLen > 3 ? rawLen - gapLen : rawLen);
-        const titleEl = withTitles ? `<title>${esc(s.label)}: ${esc(fmtCo2(s.kg))}</title>` : '';
-        const svg = `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="url(#${uid}-${s.id})" stroke-width="${strokeW}" stroke-linecap="butt" stroke-dasharray="${len.toFixed(2)} ${circ.toFixed(2)}" stroke-dashoffset="${(-offset).toFixed(2)}" transform="rotate(-90 ${cx} ${cy})">${titleEl}</circle>`;
-        offset += rawLen;
-        return svg;
-      }).join('') : '';
-      const glowArcs = makeArcs(false);
-      offset = 0;
-      const sharpArcs = secTotal > 0 ? makeArcs(true) : `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#1E2633" stroke-width="${strokeW}"/>`;
+      const gapLen = secRows.length > 1 ? 1.2 : 0;
+      const visualRows = (() => {
+        if (!secTotal || secRows.length <= 1) return secRows.map(s => ({ ...s, visualRatio: secTotal > 0 ? 1 : 0 }));
+        const minVisualRatio = Math.min(0.032, 0.4 / secRows.length);
+        const ratios = secRows.map(s => s.kg / secTotal);
+        let deficit = 0;
+        const boosted = ratios.map(rat => {
+          if (rat < minVisualRatio) { deficit += (minVisualRatio - rat); return minVisualRatio; }
+          return rat;
+        });
+        if (deficit > 0) {
+          const donorIdx = boosted.reduce((best, val, i) => (val > boosted[best] ? i : best), 0);
+          boosted[donorIdx] = Math.max(minVisualRatio, boosted[donorIdx] - deficit);
+        }
+        return secRows.map((s, i) => ({ ...s, visualRatio: boosted[i] }));
+      })();
+      const makeArcs = (withTitles, width) => {
+        if (secTotal <= 0) return '';
+        let offset = 0;
+        return visualRows.map(s => {
+          const rawLen = s.visualRatio * circ;
+          const len = Math.max(0, rawLen - gapLen);
+          const titleEl = withTitles ? `<title>${esc(s.label)}: ${esc(fmtCo2(s.kg))}</title>` : '';
+          const svg = `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="url(#${uid}-${s.id})" stroke-width="${width}" stroke-linecap="butt" stroke-dasharray="${len.toFixed(2)} ${circ.toFixed(2)}" stroke-dashoffset="${(-offset).toFixed(2)}" transform="rotate(-90 ${cx} ${cy})">${titleEl}</circle>`;
+          offset += rawLen;
+          return svg;
+        }).join('');
+      };
+      const glowArcs = makeArcs(false, strokeW + 4);
+      const sharpArcs = secTotal > 0 ? makeArcs(true, strokeW) : `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#1E2633" stroke-width="${strokeW}"/>`;
       const bodyHtml = !hasCarbon
         ? '<p class="text-xs ovp-txt-dim py-2">CO₂e-Tabelle nicht verfügbar.</p>'
         : secTotal <= 0
           ? `<div class="flex items-center justify-between py-2 text-xs ovp-txt-dim"><span>Keine CO₂e-Buchungen in dieser Periode.</span></div>`
           : `<div class="flex items-center gap-3.5">
-              <div class="ovp-hero-donut-box relative">
+              <div class="ovp-hero-donut-box relative p-1" style="overflow:visible">
                 <svg viewBox="0 0 100 100" overflow="visible" class="w-full h-full" aria-hidden="true">
                   ${buildDonutDefs(uid, secRows)}
+                  <circle cx="${cx}" cy="${cy}" r="${r - strokeW / 2}" fill="url(#${uid}-center-glow)"/>
                   <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#1E2633" stroke-width="${strokeW}"/>
-                  <g filter="url(#${uid}-neon)" opacity="0.38">${glowArcs}</g>
+                  <g filter="url(#${uid}-neon)" opacity="0.75">${glowArcs}</g>
                   <g>${sharpArcs}</g>
                 </svg>
                 <div class="absolute inset-0 flex flex-col items-center justify-center pointer-events-none px-3 text-center">

@@ -62,8 +62,18 @@ export function buildDonutDefs(uid, sectors = CO2_SECTORS) {
     `<linearGradient id="${uid}-${s.id}" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${s.color}"/><stop offset="100%" stop-color="${s.colorEnd || s.color}"/></linearGradient>`
   ).join('');
   return `<defs>${grads}
-    <filter id="${uid}-neon" x="-40%" y="-40%" width="180%" height="180%">
-      <feGaussianBlur stdDeviation="4" result="blur"/>
+    <radialGradient id="${uid}-center-glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="rgba(45,212,191,0.10)"/>
+      <stop offset="65%" stop-color="rgba(45,212,191,0.03)"/>
+      <stop offset="100%" stop-color="rgba(45,212,191,0)"/>
+    </radialGradient>
+    <filter id="${uid}-neon" x="-70%" y="-70%" width="240%" height="240%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="8" result="blurOuter"/>
+      <feGaussianBlur in="SourceGraphic" stdDeviation="3" result="blurInner"/>
+      <feMerge>
+        <feMergeNode in="blurOuter"/>
+        <feMergeNode in="blurInner"/>
+      </feMerge>
     </filter>
   </defs>`;
 }
