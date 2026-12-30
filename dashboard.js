@@ -1,8 +1,8 @@
 // dashboard.js – Dashboard & Reporting für Stash (liest nur, bucht nichts). Rechenlogik: report.js (window.FinReport).
-import { showDrilldown } from './drilldown.js?v=20261230-005';
-import { openTimeLedgerModal } from './timeLedgerModal.js?v=20261230-005';
-import { renderOvpCard, renderOvpEmptyState, bindOvpDragAndDrop, openManageCardsModal } from './dashboardOvp.js?v=20261230-005';
-import { renderSubpageHeader, renderWealthDrilldown, renderDbDrilldown, renderMonthlyDrilldown, renderCostObjectDrilldown } from './dashboardDrilldowns.js?v=20261230-005';
+import { showDrilldown } from './drilldown.js?v=20261230-006';
+import { openTimeLedgerModal } from './timeLedgerModal.js?v=20261230-006';
+import { renderOvpCard, renderOvpEmptyState, bindOvpDragAndDrop, openManageCardsModal } from './dashboardOvp.js?v=20261230-006';
+import { renderSubpageHeader, renderWealthDrilldown, renderDbDrilldown, renderMonthlyDrilldown, renderCostObjectDrilldown } from './dashboardDrilldowns.js?v=20261230-006';
 const R = window.FinReport;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
@@ -143,7 +143,7 @@ export class DashboardController {
         ? Promise.resolve({ data: [], error: null })
         : this.sb.from('fin_payslips').select('*').order('period', { ascending: false }),
       this.sb.from('time_ledger').select('*').order('booking_date', { ascending: false }),
-      this.sb.from('carbon_ledger').select('booking_date, sector, co2e_kg, is_offset').order('booking_date', { ascending: false }).limit(2000),
+      this.sb.from('carbon_ledger').select('booking_date, sector, co2e_kg, is_offset_or_feedin').order('booking_date', { ascending: false }).limit(2000),
       this.loadDocs(true)
     ]);
     this.costObjects = coRes.error ? [] : (coRes.data || []);
@@ -784,7 +784,7 @@ export class DashboardController {
       if (range?.from && dt < range.from) continue;
       if (range?.to && dt > range.to) continue;
       const kg = Number(e.co2e_kg) || 0;
-      if (e.is_offset) { total += kg; count++; continue; }
+      if (e.is_offset_or_feedin || kg < 0) { total += kg; count++; continue; }
       const sec = bySector[e.sector] != null ? e.sector : 'consumption';
       bySector[sec] += kg;
       total += kg;
