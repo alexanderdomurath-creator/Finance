@@ -1,13 +1,13 @@
 // closingWizard.js – Modularer Monats- & Jahresabschluss-Wizard für Stash
-import { LedgerService } from './ledger.js?v=20261230-022';
-import { stepOpenDocs } from './closingSteps/stepOpenDocs.js?v=20261230-022';
-import { stepClear4990 } from './closingSteps/stepClear4990.js?v=20261230-022';
-import { stepInventory1400 } from './closingSteps/stepInventory1400.js?v=20261230-022';
-import { stepAfa } from './closingSteps/stepAfa.js?v=20261230-022';
-import { stepPeriodChecks } from './closingSteps/stepPeriodChecks.js?v=20261230-022';
-import { stepAccruals } from './closingSteps/stepAccruals.js?v=20261230-022';
-import { stepYearEndCarryforward } from './closingSteps/stepYearEndCarryforward.js?v=20261230-022';
-import { stepFinalize } from './closingSteps/stepFinalize.js?v=20261230-022';
+import { LedgerService } from './ledger.js?v=20261230-023';
+import { stepOpenDocs } from './closingSteps/stepOpenDocs.js?v=20261230-023';
+import { stepClear4990 } from './closingSteps/stepClear4990.js?v=20261230-023';
+import { stepInventory1400 } from './closingSteps/stepInventory1400.js?v=20261230-023';
+import { stepAfa } from './closingSteps/stepAfa.js?v=20261230-023';
+import { stepPeriodChecks } from './closingSteps/stepPeriodChecks.js?v=20261230-023';
+import { stepAccruals } from './closingSteps/stepAccruals.js?v=20261230-023';
+import { stepYearEndCarryforward } from './closingSteps/stepYearEndCarryforward.js?v=20261230-023';
+import { stepFinalize } from './closingSteps/stepFinalize.js?v=20261230-023';
 
 export const MONTHLY_STEPS = [
   stepOpenDocs,
@@ -88,18 +88,37 @@ export class ClosingWizardController {
     this.history = histRes.data || [];
   }
 
+  async loadAnnualDocs(year, withDocType = true) {
+    const out = [];
+    const pageSize = 1000;
+    const docTypeCol = withDocType ? ', doc_type' : '';
+    for (let from = 0; ; from += pageSize) {
+      const { data, error } = await this.sb
+        .from('fin_documents')
+        .select(`id, posting_date, total_amount, status, source${docTypeCol}, raw_hash, notes, reversed_by_doc_id, fin_merchants(name), fin_document_items(id, account_id, amount, description)`)
+        .lte('posting_date', `${year}-12-31`)
+        .neq('status', 'reversed')
+        .is('reversed_by_doc_id', null)
+        .order('posting_date', { ascending: true })
+        .order('id', { ascending: true })
+        .range(from, from + pageSize - 1);
+      if (error && withDocType && /doc_type/.test(String(error.message || ''))) {
+        return this.loadAnnualDocs(year, false);
+      }
+      if (error) throw error;
+      const rows = data || [];
+      out.push(...rows);
+      if (rows.length < pageSize) return out;
+    }
+  }
+
   async loadAnnualData() {
     const year = this.getYear();
     const svHash = `sv:${year}`;
     const fc = globalThis.FinClosing;
 
-    const [docsRes, svRes, fpRes] = await Promise.all([
-      this.sb
-        .from('fin_documents')
-        .select('id, posting_date, total_amount, status, source, raw_hash, notes, reversed_by_doc_id, fin_merchants(name), fin_document_items(id, account_id, amount, description)')
-        .lte('posting_date', `${year}-12-31`)
-        .neq('status', 'reversed')
-        .order('posting_date', { ascending: true }),
+    const [docs, svRes, fpRes] = await Promise.all([
+      this.loadAnnualDocs(year),
       this.sb
         .from('fin_documents')
         .select('id, posting_date, total_amount, status, raw_hash')
@@ -116,7 +135,6 @@ export class ClosingWizardController {
     const fiscalRows = fiscalTableAvailable ? (fpRes.data || []) : [];
     const yearLocked = fiscalRows.some(r => r.period === year && r.status === 'closed');
 
-    const docs = docsRes.error ? [] : (docsRes.data || []);
     const carryforwardAccount = fc ? fc.resolveCarryforwardAccount(this.accounts) : null;
     const pnl = fc ? fc.computeAnnualPnL(docs, this.accounts, year) : { incomeTotal: 0, expenseTotal: 0, netResult: 0, incomeRows: [], expenseRows: [] };
     const arap = fc ? fc.computeOpenArapItems(docs, year) : { year, totalBalance: 0, items: [] };
