@@ -17,34 +17,32 @@ const fmtCo2 = kg => Math.abs(Number(kg || 0)) >= 1000
   ? `${(Number(kg) / 1000).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} t`
   : `${Number(kg || 0).toLocaleString('de-DE', { maximumFractionDigits: 0 })} kg`;
 
-function wrapOvpCard({ id, title, badge = '', badgeHtml = '', headerExtra = '', bodyHtml, footerHtml = '', openTarget = '', editMode = false, isMobile = false, alertStyle = false, heroStyle = false, extraCls = '' }) {
+function wrapOvpCard({ id, title, badge = '', badgeHtml = '', headerExtra = '', bodyHtml, footerHtml = '', openTarget = '', editMode = false, isMobile = false, alertStyle = false, extraCls = '' }) {
   const surfaceCls = editMode
     ? 'ovp-surface-edit'
     : alertStyle
       ? 'ovp-surface-alert'
-      : heroStyle
-        ? 'ovp-surface-hero'
-        : 'ovp-surface';
+      : 'ovp-surface';
 
   const handleVisibleCls = editMode
-    ? 'opacity-100 text-[#2DD4BF] hover:text-teal-200'
-    : (isMobile ? 'hidden' : 'opacity-0 group-hover/ovp:opacity-100 text-[var(--text-dim)] hover:text-[var(--text)]');
+    ? 'opacity-100 ovp-c-pos'
+    : (isMobile ? 'hidden' : 'opacity-0 group-hover/ovp:opacity-100 ovp-txt-dim hover:text-zinc-200');
 
   const hideBtn = editMode
-    ? `<button type="button" data-ovp-hide="${esc(id)}" data-lp-stop title="Karte ausblenden" aria-label="Karte ausblenden" class="w-5 h-5 inline-flex items-center justify-center rounded bg-[var(--surface-subtle)] hover:bg-[var(--card-hover)] border border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text)] text-xs shrink-0">×</button>`
+    ? `<button type="button" data-ovp-hide="${esc(id)}" data-lp-stop title="Karte ausblenden" aria-label="Karte ausblenden" class="ovp-topbar-btn is-icon" style="width:20px;height:20px;font-size:12px">×</button>`
     : '';
 
-  const dragHandle = `<button type="button" data-ovp-handle="${esc(id)}" data-lp-stop title="Zum Umsortieren ziehen" aria-label="Zum Umsortieren ziehen" style="touch-action:none" class="${handleVisibleCls} w-4 h-5 inline-flex items-center justify-center rounded hover:bg-[var(--card-hover)] cursor-grab active:cursor-grabbing text-[11px] leading-none transition-opacity shrink-0">⋮⋮</button>`;
+  const dragHandle = `<button type="button" data-ovp-handle="${esc(id)}" data-lp-stop title="Zum Umsortieren ziehen" aria-label="Zum Umsortieren ziehen" style="touch-action:none" class="${handleVisibleCls} w-4 h-5 inline-flex items-center justify-center rounded cursor-grab text-[11px] leading-none transition-opacity shrink-0">⋮⋮</button>`;
 
   const navAttr = (!editMode && openTarget) ? `role="button" tabindex="0" data-ovp-open="${esc(openTarget)}"` : '';
   const cursorCls = (!editMode && openTarget) ? 'cursor-pointer' : '';
-  const renderedBadge = badgeHtml || (badge ? `<span class="text-[10px] font-mono text-[var(--text-muted)] bg-[var(--surface-subtle)] border border-[var(--border)] rounded-md px-1.5 py-0.5 whitespace-nowrap">${esc(badge)}</span>` : '');
+  const renderedBadge = badgeHtml || (badge ? `<span class="ovp-badge">${esc(badge)}</span>` : '');
 
-  return `<article data-ovp-card="${esc(id)}" ${navAttr} class="ovp-card ${surfaceCls} ${extraCls} group/ovp rounded-[14px] transition-colors select-none ${cursorCls} focus:outline-none focus:ring-2 focus:ring-teal-400/40">
-    <div class="flex items-center justify-between gap-1.5 mb-2.5 min-h-[22px]">
+  return `<article data-ovp-card="${esc(id)}" ${navAttr} class="ovp-card ${surfaceCls} ${extraCls} group/ovp transition-colors select-none ${cursorCls} focus:outline-none">
+    <div class="flex items-center justify-between gap-1.5 mb-2.5" style="min-height:22px">
       <div class="flex items-center gap-1 min-w-0">
         ${dragHandle}
-        <h3 class="text-[11px] uppercase tracking-[0.06em] font-semibold ${alertStyle ? 'text-[#F59E0B]' : 'text-[var(--text-muted)]'} truncate">${esc(title)}</h3>
+        <h3 class="ovp-card-title ${alertStyle ? 'ovp-card-title-alert' : ''}">${esc(title)}</h3>
       </div>
       <div class="flex items-center gap-1.5 shrink-0">
         ${headerExtra}
@@ -52,8 +50,8 @@ function wrapOvpCard({ id, title, badge = '', badgeHtml = '', headerExtra = '', 
         ${hideBtn}
       </div>
     </div>
-    <div class="min-w-0 flex-1 flex flex-col">${bodyHtml}</div>
-    ${footerHtml ? `<div class="pt-2.5 mt-3 border-t border-[var(--border)]">${footerHtml}</div>` : ''}
+    <div class="ovp-card-body">${bodyHtml}</div>
+    ${footerHtml ? `<div class="ovp-card-footer">${footerHtml}</div>` : ''}
   </article>`;
 }
 
@@ -70,16 +68,16 @@ export function renderOvpCard(cardId, ctx) {
         ? ((delta / Math.abs(nwPrev)) * 100)
         : null;
       const deltaHtml = delta == null
-        ? '<span class="text-[11px] text-[var(--text-dim)]">kein Vormonat</span>'
+        ? '<span class="text-[11px] ovp-txt-dim">kein Vormonat</span>'
         : Math.abs(delta) < 0.005
-          ? '<span class="text-[11px] text-[var(--text-muted)]">± 0 €</span>'
-          : `<span class="inline-flex items-center gap-1 text-[11px] font-medium font-mono tabular-nums ${delta > 0 ? 'text-[#2DD4BF]' : 'text-[#F87171]'}">${delta > 0 ? '↗ +' : '↘ −'}${esc(eur0(Math.abs(delta)))}</span> <span class="text-[11px] text-[var(--text-muted)]">vs. VM${pctDelta != null ? ` (${pctDelta >= 0 ? '+' : ''}${pctDelta.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%)` : ''}</span>`;
+          ? '<span class="text-[11px] ovp-txt-muted">± 0 €</span>'
+          : `<span class="inline-flex items-center gap-1 text-[11px] font-medium font-mono tabular-nums ${delta > 0 ? 'ovp-c-pos' : 'ovp-c-neg'}">${delta > 0 ? '↗ +' : '↘ −'}${esc(eur0(Math.abs(delta)))}</span> <span class="text-[11px] ovp-txt-muted">vs. VM${pctDelta != null ? ` (${pctDelta >= 0 ? '+' : ''}${pctDelta.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%)` : ''}</span>`;
       const inc = safeNum(cur?.income), exp = safeNum(cur?.expense), net = safeNum(cur?.net);
       const netSign = net > 0 ? '+' : (net < 0 ? '−' : '');
       const savingsRate = inc > 0 ? net / inc : null;
-      const toggle = hasRealAssets ? `<div class="inline-flex bg-[var(--surface-subtle)] p-0.5 rounded-md border border-[var(--border)] text-[10px]" data-lp-stop>
-        <button type="button" data-nw-mode="liquid" class="px-1.5 py-0.5 rounded ${!showTotalNw ? 'bg-[#2DD4BF] text-[#0B0F14] font-semibold' : 'text-[var(--text-muted)] hover:text-[var(--text)]'}">Liq.</button>
-        <button type="button" data-nw-mode="total" class="px-1.5 py-0.5 rounded ${showTotalNw ? 'bg-[#2DD4BF] text-[#0B0F14] font-semibold' : 'text-[var(--text-muted)] hover:text-[var(--text)]'}">Ges.</button>
+      const toggle = hasRealAssets ? `<div class="ovp-seg-group" data-lp-stop>
+        <button type="button" data-nw-mode="liquid" class="ovp-seg-btn-xs ${!showTotalNw ? 'is-active' : ''}">Liq.</button>
+        <button type="button" data-nw-mode="total" class="ovp-seg-btn-xs ${showTotalNw ? 'is-active' : ''}">Ges.</button>
       </div>` : '';
       const b = nwBuckets || { liquid1000: 0, depot1100: 0, assets1500: 0, debt2100: 0 };
       const structItems = [
@@ -89,25 +87,25 @@ export function renderOvpCard(cardId, ctx) {
         ...(b.debt2100 > 0 ? [{ label: 'Sch.', val: b.debt2100, color: '#818CF8' }] : [])
       ].filter(x => x.val > 0.005);
       const structSum = structItems.reduce((s, x) => s + x.val, 0) || 1;
-      const structBarHtml = structItems.length ? `<div class="mt-4">
-        <div class="ovp-bar-track-lg flex gap-0.5">${structItems.map(x => `<div style="width:${((x.val / structSum) * 100).toFixed(1)}%;background-color:${x.color}" title="${esc(x.label)}: ${esc(eur0(x.val))}" class="h-full first:rounded-l-full last:rounded-r-full"></div>`).join('')}</div>
-        <div class="mt-2.5 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-[var(--text-muted)] font-mono tabular-nums">
-          ${structItems.map(x => `<span class="inline-flex items-center gap-1.5"><i class="w-1.5 h-1.5 rounded-full inline-block shrink-0" style="background-color:${x.color}"></i>${esc(x.label)}</span>`).join('')}
+      const structBarHtml = structItems.length ? `<div>
+        <div class="ovp-bar-track-lg flex" style="gap:2px">${structItems.map(x => `<div style="width:${((x.val / structSum) * 100).toFixed(1)}%;background-color:${x.color}" title="${esc(x.label)}: ${esc(eur0(x.val))}" class="h-full first:rounded-l-full last:rounded-r-full"></div>`).join('')}</div>
+        <div class="ovp-nw-legend">
+          ${structItems.map(x => `<span class="ovp-nw-legend-item"><i class="ovp-dot" style="background-color:${x.color}"></i>${esc(x.label)}</span>`).join('')}
         </div>
       </div>` : '';
       return wrapOvpCard({
-        id: cardId, title: nwLabel, headerExtra: toggle, openTarget: 'wealth', editMode, isMobile, heroStyle: true, extraCls,
-        bodyHtml: `<div class="flex flex-col justify-between flex-1">
+        id: cardId, title: nwLabel, headerExtra: toggle, openTarget: 'wealth', editMode, isMobile, extraCls,
+        bodyHtml: `<div class="flex flex-col gap-3">
           <div>
-            <div class="text-[28px] leading-tight font-semibold tracking-tight font-mono tabular-nums ${val >= 0 ? 'text-[var(--text)]' : 'text-[#F87171]'}">${esc(eur(val))}</div>
+            <div class="ovp-nw-amount font-mono ${val < 0 ? 'is-neg' : ''}">${esc(eur(val))}</div>
             <div class="mt-1.5 flex flex-wrap items-center gap-1.5">${deltaHtml}</div>
           </div>
           ${structBarHtml}
         </div>`,
         footerHtml: `<div class="space-y-1.5 text-[11px]">
-          <div class="flex justify-between gap-2"><span class="text-[var(--text-muted)]">Einnahmen</span><span class="font-mono tabular-nums text-[var(--text)]">${esc(eur0(inc))}</span></div>
-          <div class="flex justify-between gap-2"><span class="text-[var(--text-muted)]">Ausgaben</span><span class="font-mono tabular-nums text-[var(--text)]">${esc(eur0(exp))}</span></div>
-          <div class="pt-1.5 mt-1 border-t border-[var(--border)] flex justify-between gap-2 font-semibold"><span class="text-[var(--text-muted)]">Netto-Saldo${savingsRate != null ? ` <span class="font-normal">(${esc(pct0(savingsRate))})</span>` : ''}</span><span class="font-mono tabular-nums ${net >= 0 ? 'text-[#2DD4BF]' : 'text-[#F87171]'}">${netSign}${esc(eur0(Math.abs(net)))}</span></div>
+          <div class="flex justify-between gap-2"><span class="ovp-txt-muted">Einnahmen</span><span class="font-mono tabular-nums ovp-txt">${esc(eur0(inc))}</span></div>
+          <div class="flex justify-between gap-2"><span class="ovp-txt-muted">Ausgaben</span><span class="font-mono tabular-nums ovp-txt">${esc(eur0(exp))}</span></div>
+          <div class="pt-1.5 mt-1 border-t border-zinc-800 flex justify-between gap-2 font-semibold"><span class="ovp-txt-muted">Netto-Saldo${savingsRate != null ? ` <span class="font-normal">(${esc(pct0(savingsRate))})</span>` : ''}</span><span class="font-mono tabular-nums ${net >= 0 ? 'ovp-c-pos' : 'ovp-c-neg'}">${netSign}${esc(eur0(Math.abs(net)))}</span></div>
         </div>`
       });
     }
@@ -130,17 +128,17 @@ export function renderOvpCard(cardId, ctx) {
         const avgTip = r.avg != null ? `6M-Ø: ${eur0(r.avg)}` : '';
         return `<div class="space-y-1" title="${esc(avgTip)}">
           <div class="ovp-db-grid">
-            <span class="text-[var(--text)] truncate">${esc(r.label)}</span>
-            <span class="font-mono tabular-nums text-right ${r.val < -0.005 ? 'text-[#F87171]' : 'text-[var(--text)]'}">${esc(eur0(r.val))}</span>
-            <span class="font-mono tabular-nums text-right text-[var(--text-muted)] w-9">${r.base ? (inc > 0 ? '100%' : '–') : pct0(share)}</span>
+            <span class="ovp-txt truncate">${esc(r.label)}</span>
+            <span class="font-mono tabular-nums text-right ${r.val < -0.005 ? 'ovp-c-neg' : 'ovp-txt'}">${esc(eur0(r.val))}</span>
+            <span class="font-mono tabular-nums text-right ovp-txt-muted">${r.base ? (inc > 0 ? '100%' : '–') : pct0(share)}</span>
           </div>
           <div class="ovp-bar-track">
             <div class="h-full rounded-full" style="width:${w.toFixed(1)}%;background-color:${r.color}"></div>
             ${markerLeft != null ? `<span class="ovp-bar-marker" style="left:${markerLeft.toFixed(1)}%" title="${esc(avgTip)}"></span>` : ''}
           </div>
           ${avgDiff != null ? `<div class="flex items-center justify-between gap-2 text-[10px] font-mono tabular-nums leading-tight">
-            <span class="text-[#94A3B8]">Ø6M: ${esc(eur0(r.avg))}</span>
-            <span class="${avgDiff >= 0 ? 'text-[#2DD4BF]' : 'text-[#F87171]'}">${avgDiff >= 0 ? '+' : '−'}${esc(eur0(Math.abs(avgDiff)))}</span>
+            <span class="ovp-txt-muted">Ø6M: ${esc(eur0(r.avg))}</span>
+            <span class="${avgDiff >= 0 ? 'ovp-c-pos' : 'ovp-c-neg'}">${avgDiff >= 0 ? '+' : '−'}${esc(eur0(Math.abs(avgDiff)))}</span>
           </div>` : ''}
         </div>`;
       }).join('')}</div>`;
@@ -155,9 +153,9 @@ export function renderOvpCard(cardId, ctx) {
       const avgExp = activeExp.length ? activeExp.reduce((s, r) => s + safeNum(r.expense), 0) / activeExp.length : 0;
       const hasData = recent.some(s => Math.abs(safeNum(s.income)) >= 0.005 || Math.abs(safeNum(s.expense)) >= 0.005);
 
-      let chartHtml = '<div class="ovp-hero-chart-box items-center justify-center text-xs text-[var(--text-dim)]">Keine Monatsdaten</div>';
+      let chartHtml = '<div class="ovp-hero-chart-box flex items-center justify-center text-xs ovp-txt-dim">Keine Monatsdaten</div>';
       if (hasData && current) {
-        const W = 280, H = 152, pt = 14, pb = 22;
+        const W = 320, H = 178, pt = 10, pb = 22;
         const slotW = W / recent.length;
         const y = v => pt + (H - pt - pb) * (1 - Math.max(0, v) / maxVal);
         const minNet = Math.min(0, ...recent.map(s => safeNum(s.net)));
@@ -171,14 +169,14 @@ export function renderOvpCard(cardId, ctx) {
           <defs>
             <linearGradient id="${uid}-inc" x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stop-color="#2DD4BF" stop-opacity="0.98"/>
-              <stop offset="100%" stop-color="#0D9488" stop-opacity="0.52"/>
+              <stop offset="100%" stop-color="#0D9488" stop-opacity="0.48"/>
             </linearGradient>
             <linearGradient id="${uid}-exp" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stop-color="#64748B" stop-opacity="0.88"/>
-              <stop offset="100%" stop-color="#1E2633" stop-opacity="0.65"/>
+              <stop offset="0%" stop-color="#64748B" stop-opacity="0.9"/>
+              <stop offset="100%" stop-color="#1E2633" stop-opacity="0.6"/>
             </linearGradient>
             <filter id="${uid}-glow" x="-20%" y="-20%" width="140%" height="140%">
-              <feGaussianBlur stdDeviation="2.4" result="blur"/>
+              <feGaussianBlur stdDeviation="2.5" result="blur"/>
               <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
             </filter>
           </defs>
@@ -187,41 +185,32 @@ export function renderOvpCard(cardId, ctx) {
           ${recent.map((s, idx) => {
             const isCur = idx === recent.length - 1;
             const cx = idx * slotW + slotW / 2;
-            const bw = recent.length <= 4 ? (isCur ? 16 : 12) : (isCur ? 12 : 9);
-            const incH = Math.max(s.income > 0 ? 3 : 0, H - pb - y(s.income));
-            const expH = Math.max(s.expense > 0 ? 3 : 0, H - pb - y(s.expense));
-            return `<g opacity="${isCur ? 1 : 0.72}">
+            const bw = recent.length <= 4 ? (isCur ? 22 : 18) : (isCur ? 18 : 15);
+            const incH = Math.max(s.income > 0 ? 4 : 0, H - pb - y(s.income));
+            const expH = Math.max(s.expense > 0 ? 4 : 0, H - pb - y(s.expense));
+            return `<g opacity="${isCur ? 1 : 0.78}">
               <rect x="${(cx - bw - 1.5).toFixed(1)}" y="${(H - pb - incH).toFixed(1)}" width="${bw}" height="${incH.toFixed(1)}" rx="3" fill="url(#${uid}-inc)"/>
               <rect x="${(cx + 1.5).toFixed(1)}" y="${(H - pb - expH).toFixed(1)}" width="${bw}" height="${expH.toFixed(1)}" rx="3" fill="url(#${uid}-exp)"/>
-              <text x="${cx.toFixed(1)}" y="${H - 5}" text-anchor="middle" font-size="10" font-weight="${isCur ? '600' : '400'}" fill="${isCur ? '#F1F5F9' : '#94A3B8'}">${esc(monthShort(s.month))}</text>
+              <text x="${cx.toFixed(1)}" y="${H - 5}" text-anchor="middle" font-size="11" font-weight="${isCur ? '600' : '400'}" fill="${isCur ? '#F1F5F9' : '#94A3B8'}">${esc(monthShort(s.month))}</text>
             </g>`;
           }).join('')}
-          <polyline fill="none" stroke="#38BDF8" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" points="${netPts}" filter="url(#${uid}-glow)"/>
+          <polyline fill="none" stroke="#38BDF8" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" points="${netPts}" filter="url(#${uid}-glow)"/>
           ${recent.map((s, idx) => {
             const cx = idx * slotW + slotW / 2;
             const ny = yNet(safeNum(s.net));
             const isCur = idx === recent.length - 1;
-            return `<circle cx="${cx.toFixed(1)}" cy="${ny.toFixed(1)}" r="${isCur ? '3.5' : '2.25'}" fill="${safeNum(s.net) >= 0 ? '#38BDF8' : '#F87171'}" stroke="#0B0F14" stroke-width="1.2"/>`;
+            return `<circle cx="${cx.toFixed(1)}" cy="${ny.toFixed(1)}" r="${isCur ? '3.8' : '2.5'}" fill="${safeNum(s.net) >= 0 ? '#38BDF8' : '#F87171'}" stroke="#0B0F14" stroke-width="1.2"/>`;
           }).join('')}
         </svg></div>`;
       }
       const net = safeNum(current?.net);
       return wrapOvpCard({
         id: cardId, title: 'Einnahmen & Ausgaben', badge: isMobile ? '4M' : '6M · Ø', openTarget: 'monthly', editMode, isMobile, extraCls,
-        bodyHtml: `<div class="flex-1 flex items-center">${chartHtml}</div>`,
-        footerHtml: `<div class="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums whitespace-nowrap overflow-hidden">
-          <span class="flex flex-col min-w-0">
-            <span class="inline-flex items-center gap-1 text-[10px] font-sans text-[var(--text-muted)]"><i class="w-2 h-2 rounded-sm bg-[#2DD4BF] inline-block shrink-0"></i>Einnahmen</span>
-            <span class="text-[var(--text)] font-semibold">${esc(eur0(current?.income))}</span>
-          </span>
-          <span class="flex flex-col min-w-0">
-            <span class="inline-flex items-center gap-1 text-[10px] font-sans text-[var(--text-muted)]"><i class="w-2 h-2 rounded-sm bg-[#475569] inline-block shrink-0"></i>Ausgaben</span>
-            <span class="text-[var(--text)] font-semibold">${esc(eur0(current?.expense))}</span>
-          </span>
-          <span class="flex flex-col items-end min-w-0">
-            <span class="inline-flex items-center gap-1 text-[10px] font-sans text-[var(--text-muted)]"><i class="w-2 h-0.5 rounded bg-[#38BDF8] inline-block shrink-0"></i>Saldo</span>
-            <span class="font-semibold ${net >= 0 ? 'text-[#2DD4BF]' : 'text-[#F87171]'}">${net > 0 ? '+' : ''}${esc(eur0(net))}</span>
-          </span>
+        bodyHtml: chartHtml,
+        footerHtml: `<div class="ovp-flow-legend">
+          <span class="ovp-flow-legend-item"><i class="ovp-dot" style="background-color:#2DD4BF"></i>Einnahmen <strong class="font-mono ovp-txt">${esc(eur0(current?.income))}</strong></span>
+          <span class="ovp-flow-legend-item"><i class="ovp-dot" style="background-color:#475569"></i>Ausgaben <strong class="font-mono ovp-txt">${esc(eur0(current?.expense))}</strong></span>
+          <span class="ovp-flow-legend-item"><i class="ovp-swatch-line" style="background-color:#38BDF8"></i>Saldo <strong class="font-mono ${net >= 0 ? 'ovp-c-pos' : 'ovp-c-neg'}">${net > 0 ? '+' : ''}${esc(eur0(net))}</strong></span>
         </div>`
       });
     }
@@ -234,26 +223,28 @@ export function renderOvpCard(cardId, ctx) {
       const topList = (topClearingItems || []).slice(0, isMobile ? 2 : 3);
       const topHtml = topList.length ? `<div class="mt-3 space-y-1.5" data-lp-stop>
         ${topList.map(it => `<button type="button" ${it.docId ? `data-dd-open-doc="${esc(it.docId)}"` : 'data-lp-clearing'} class="ovp-clearing-item">
-          <span class="truncate min-w-0 flex items-center gap-1.5">${it.date ? `<span class="font-mono text-[#94A3B8] shrink-0">${esc(it.date)}</span>` : ''}<span class="truncate">${esc(it.label)}</span></span>
-          <span class="font-mono font-semibold tabular-nums shrink-0 text-[#F87171]">${esc(eur0(-Math.abs(it.amount)))}</span>
+          <span class="truncate min-w-0 flex items-center gap-1.5">${it.date ? `<span class="font-mono ovp-txt-muted shrink-0">${esc(it.date)}</span>` : ''}<span class="truncate ovp-txt">${esc(it.label)}</span></span>
+          <span class="font-mono font-semibold tabular-nums shrink-0 ovp-c-neg">${esc(eur0(-Math.abs(it.amount)))}</span>
         </button>`).join('')}
       </div>` : '';
 
       return wrapOvpCard({
         id: cardId, title: 'Klärungsposten',
-        badgeHtml: isAlert ? `<span class="ovp-badge-open">${totalOpen} offen</span>` : '<span class="text-[10px] font-mono text-[#2DD4BF] bg-[#2DD4BF]/10 border border-[#2DD4BF]/30 rounded-full px-2 py-0.5">OK</span>',
+        badgeHtml: isAlert ? `<span class="ovp-badge-open">${totalOpen} offen</span>` : '<span class="ovp-badge-ok">OK</span>',
         openTarget: 'clearing', editMode, isMobile, alertStyle: isAlert, extraCls,
         bodyHtml: isAlert
           ? `<div class="flex items-baseline justify-between gap-2">
-               <div class="text-2xl font-mono font-semibold text-[#F59E0B] tabular-nums leading-none">${totalOpen}</div>
-               <div class="text-[11px] text-[#94A3B8] text-right font-mono tabular-nums leading-snug">
+               <div class="text-2xl font-mono font-semibold ovp-c-warn tabular-nums leading-none">${totalOpen}</div>
+               <div class="text-[11px] ovp-txt-muted text-right font-mono tabular-nums leading-snug">
                  ${c4990 ? `<div>4990: ${c4990}× (${esc(eur0(s4990))})</div>` : ''}
                  ${c1900 ? `<div>1900: ${c1900}× (${esc(eur0(s1900))})</div>` : ''}
                </div>
              </div>
              ${topHtml}`
-          : `<div class="flex items-center gap-2 py-2 text-xs text-[var(--text-muted)]"><span class="w-2 h-2 rounded-full bg-[#2DD4BF]"></span>Alles geklärt (4990 &amp; 1900 = 0)</div>`,
-        footerHtml: `<span class="inline-flex items-center gap-1 text-[11px] font-medium ${isAlert ? 'text-[#F59E0B]' : 'text-[var(--text-muted)]'}">${isAlert ? 'Jetzt klären →' : 'Zum Journal →'}</span>`
+          : `<div class="flex items-center gap-2 py-2 text-xs ovp-txt-muted"><span class="ovp-dot" style="background-color:#2DD4BF"></span>Alles geklärt (4990 &amp; 1900 = 0)</div>`,
+        footerHtml: isAlert
+          ? `<span class="ovp-clearing-cta">Jetzt klären →</span>`
+          : `<span class="text-[11px] font-medium ovp-txt-muted">Zum Journal →</span>`
       });
     }
 
@@ -268,14 +259,14 @@ export function renderOvpCard(cardId, ctx) {
           : (b.displayVal - a.displayVal))
         .slice(0, isIO ? 5 : limit);
       const maxVal = Math.max(1, ...filtered.map(r => r.displayVal));
-      const toggle = `<div class="inline-flex bg-[var(--surface-subtle)] p-0.5 rounded-md border border-[var(--border)] text-[10px]" data-lp-stop>
-        <button type="button" data-lp-co-mode="io" class="px-1.5 py-0.5 rounded ${isIO ? 'bg-[#2DD4BF] text-[#0B0F14] font-semibold' : 'text-[var(--text-muted)] hover:text-[var(--text)]'}">IA</button>
-        <button type="button" data-lp-co-mode="cc" class="px-1.5 py-0.5 rounded ${!isIO ? 'bg-[#2DD4BF] text-[#0B0F14] font-semibold' : 'text-[var(--text-muted)] hover:text-[var(--text)]'}">KSt</button>
+      const toggle = `<div class="ovp-seg-group" data-lp-stop>
+        <button type="button" data-lp-co-mode="io" class="ovp-seg-btn-xs ${isIO ? 'is-active' : ''}">IA</button>
+        <button type="button" data-lp-co-mode="cc" class="ovp-seg-btn-xs ${!isIO ? 'is-active' : ''}">KSt</button>
       </div>`;
       const bodyHtml = !hasCo
-        ? '<p class="text-xs text-[var(--text-dim)] py-2">CO-Modul nicht aktiv.</p>'
+        ? '<p class="text-xs ovp-txt-dim py-2">CO-Modul nicht aktiv.</p>'
         : !filtered.length
-          ? `<p class="text-xs text-[var(--text-dim)] py-2">Keine bebuchten ${isIO ? 'Aufträge' : 'Kostenstellen'}.</p>`
+          ? `<p class="text-xs ovp-txt-dim py-2">Keine bebuchten ${isIO ? 'Aufträge' : 'Kostenstellen'}.</p>`
           : `<div class="space-y-3">${filtered.map((r, idx) => {
               const segSum = r.segs.reduce((s, x) => s + x.amount, 0) || r.displayVal || 1;
               const barW = Math.min(100, Math.max(4, (r.displayVal / maxVal) * 100));
@@ -286,16 +277,17 @@ export function renderOvpCard(cardId, ctx) {
               const topSeg = r.segs[0];
               const hasBudget = r.budget != null && safeNum(r.budget) > 0;
               const budRatio = hasBudget ? safeNum(r.ist) / safeNum(r.budget) : null;
+              const budCls = budRatio > 1 ? 'is-over' : budRatio > 0.8 ? 'is-warn' : 'is-ok';
               const budBadge = hasBudget
-                ? `<span class="text-[10px] font-mono px-1.5 py-0.5 rounded-full ${budRatio > 1 ? 'bg-[#F87171]/15 text-[#F87171] border border-[#F87171]/30' : budRatio > 0.8 ? 'bg-[#F59E0B]/15 text-[#F59E0B] border border-[#F59E0B]/30' : 'bg-[#38BDF8]/15 text-[#38BDF8] border border-[#38BDF8]/30'}" title="Budget: ${esc(eur0(r.budget))}">${esc(pct0(budRatio))} B</span>`
+                ? `<span class="ovp-bud-pill ${budCls}" title="Budget: ${esc(eur0(r.budget))}">${esc(pct0(budRatio))} B</span>`
                 : '';
-              return `<button type="button" data-lp-co-id="${esc(r.id)}" data-lp-stop class="w-full text-left hover:bg-[var(--card-hover)]/60 rounded-lg px-1.5 -mx-1.5 py-1 transition-colors">
+              return `<button type="button" data-lp-co-id="${esc(r.id)}" data-lp-stop class="w-full text-left hover:bg-zinc-800/40 rounded-lg px-1.5 -mx-1.5 py-1 transition-colors">
                 <div class="flex justify-between items-center gap-2 text-[12px] mb-1">
-                  <span class="text-[var(--text)] truncate flex items-center gap-1.5 min-w-0"><span class="truncate">${esc(r.name)}</span>${budBadge}</span>
-                  <span class="font-mono text-[var(--text)] tabular-nums shrink-0">${esc(eur0(r.displayVal))}</span>
+                  <span class="ovp-txt truncate flex items-center gap-1.5 min-w-0"><span class="truncate">${esc(r.name)}</span>${budBadge}</span>
+                  <span class="font-mono ovp-txt tabular-nums shrink-0">${esc(eur0(r.displayVal))}</span>
                 </div>
                 <div class="ovp-bar-track-lg"><div class="h-full flex" style="width:${barW.toFixed(1)}%">${segs}</div></div>
-                ${(topSeg || r.count) ? `<div class="flex items-center justify-between text-[11px] text-[#94A3B8] mt-1"><span class="truncate">${esc(topSeg?.label || '')}${topSeg ? ` ${esc(pct0(topSeg.amount / segSum))}` : ''}</span><span class="font-mono shrink-0">${r.count ? `${r.count}×` : ''}</span></div>` : ''}
+                ${(topSeg || r.count) ? `<div class="flex items-center justify-between text-[11px] ovp-txt-muted mt-1"><span class="truncate">${esc(topSeg?.label || '')}${topSeg ? ` ${esc(pct0(topSeg.amount / segSum))}` : ''}</span><span class="font-mono shrink-0">${r.count ? `${r.count}×` : ''}</span></div>` : ''}
               </button>`;
             }).join('')}</div>`;
       return wrapOvpCard({
@@ -309,13 +301,13 @@ export function renderOvpCard(cardId, ctx) {
       const totalExp = Math.max(1, safeNum(cur?.expense));
       const catPalette = ['#38BDF8', '#818CF8', '#A78BFA', '#2DD4BF', '#475569'];
       const bodyHtml = !items.length
-        ? '<p class="text-xs text-[var(--text-dim)] py-2">Keine Ausgaben im Zeitraum.</p>'
+        ? '<p class="text-xs ovp-txt-dim py-2">Keine Ausgaben im Zeitraum.</p>'
         : `<div class="space-y-2.5">${items.map((c, idx) => {
             const share = Math.max(0, safeNum(c.amount)) / totalExp;
             return `<div class="space-y-1">
               <div class="flex justify-between gap-2 text-[11px]">
-                <span class="text-[var(--text)] truncate">${esc(c.name)}</span>
-                <span class="font-mono tabular-nums text-[var(--text)] shrink-0">${esc(eur0(c.amount))} <span class="text-[#94A3B8] ml-1">${esc(pct0(share))}</span></span>
+                <span class="ovp-txt truncate">${esc(c.name)}</span>
+                <span class="font-mono tabular-nums ovp-txt shrink-0">${esc(eur0(c.amount))} <span class="ovp-txt-muted ml-1">${esc(pct0(share))}</span></span>
               </div>
               <div class="ovp-bar-track"><div class="h-full rounded-full" style="width:${Math.min(100, Math.max(3, share * 100)).toFixed(1)}%;background-color:${catPalette[idx % catPalette.length]}"></div></div>
             </div>`;
@@ -343,10 +335,10 @@ export function renderOvpCard(cardId, ctx) {
         return svg;
       }).join('') : `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#1E2633" stroke-width="10"/>`;
       const bodyHtml = !hasCarbon
-        ? '<p class="text-xs text-[var(--text-dim)] py-2">CO₂e-Tabelle nicht verfügbar.</p>'
+        ? '<p class="text-xs ovp-txt-dim py-2">CO₂e-Tabelle nicht verfügbar.</p>'
         : secTotal <= 0
-          ? `<div class="flex items-center justify-between py-2 text-xs text-[var(--text-dim)]"><span>Keine CO₂e-Buchungen in dieser Periode.</span></div>`
-          : `<div class="flex items-center gap-3.5">
+          ? `<div class="flex items-center justify-between py-2 text-xs ovp-txt-dim"><span>Keine CO₂e-Buchungen in dieser Periode.</span></div>`
+          : `<div class="flex items-center gap-3">
               <div class="ovp-hero-donut-box relative">
                 <svg viewBox="0 0 100 100" class="w-full h-full" aria-hidden="true">
                   <defs>${defs}
@@ -359,15 +351,15 @@ export function renderOvpCard(cardId, ctx) {
                   <g filter="url(#${uid}-glow)">${arcs}</g>
                 </svg>
                 <div class="absolute inset-0 flex flex-col items-center justify-center pointer-events-none px-2 text-center">
-                  <span class="text-[13px] font-mono font-semibold text-[var(--text)] leading-tight whitespace-nowrap">${esc(fmtCo2(cSum.total))}</span>
-                  <span class="text-[10px] text-[#94A3B8] mt-0.5 leading-none">CO₂e</span>
+                  <span class="text-[12px] font-mono font-semibold ovp-txt leading-tight whitespace-nowrap">${esc(fmtCo2(cSum.total))}</span>
+                  <span class="text-[10px] ovp-txt-muted mt-0.5 leading-none">CO₂e</span>
                 </div>
               </div>
               <div class="flex-1 min-w-0 space-y-2">
                 ${secRows.slice(0, isMobile ? 3 : 4).map(s => `<div class="space-y-0.5">
                   <div class="flex items-center justify-between gap-1.5 text-[11px]">
-                    <span class="flex items-center gap-1.5 min-w-0 text-[var(--text)]"><i class="w-2 h-2 rounded-full shrink-0" style="background-color:${s.color}"></i><span class="truncate">${esc(s.label)}</span></span>
-                    <span class="font-mono tabular-nums text-[var(--text)] shrink-0">${esc(fmtCo2(s.kg))}</span>
+                    <span class="flex items-center gap-1.5 min-w-0 ovp-txt"><i class="ovp-dot" style="background-color:${s.color}"></i><span class="truncate">${esc(s.label)}</span></span>
+                    <span class="font-mono tabular-nums ovp-txt shrink-0">${esc(fmtCo2(s.kg))}</span>
                   </div>
                   <div class="ovp-bar-track"><div class="h-full rounded-full" style="width:${Math.min(100, Math.max(4, (s.kg / secTotal) * 100)).toFixed(1)}%;background-color:${s.color}"></div></div>
                 </div>`).join('')}
@@ -381,35 +373,28 @@ export function renderOvpCard(cardId, ctx) {
 
     case 'top-merchants': {
       const items = (cur?.byMerchant || []).slice(0, limit);
-      const maxM = Math.max(1, ...items.map(m => safeNum(m.amount)));
       const bodyHtml = !items.length
-        ? '<p class="text-xs text-[var(--text-dim)] py-2">Keine Händlerbuchungen.</p>'
-        : `<div class="space-y-2">${items.map(m => {
-            const w = Math.min(100, Math.max(4, (safeNum(m.amount) / maxM) * 100));
-            return `<div class="space-y-1">
-              <div class="flex items-center justify-between gap-2 text-[11px]">
-                <span class="text-[var(--text)] truncate">${esc(m.name)} <span class="text-[#94A3B8]">(${m.count}×)</span></span>
-                <span class="font-mono tabular-nums text-[var(--text)] shrink-0">${esc(eur0(m.amount))}</span>
-              </div>
-              <div class="ovp-bar-track"><div class="h-full rounded-full" style="width:${w.toFixed(1)}%;background-color:#2DD4BF;opacity:0.8"></div></div>
-            </div>`;
-          }).join('')}</div>`;
+        ? '<p class="text-xs ovp-txt-dim py-2">Keine Händlerbuchungen.</p>'
+        : `<div>${items.map(m => `<div class="ovp-merchant-row">
+            <span class="ovp-txt truncate min-w-0">${esc(m.name)} <span class="ovp-txt-muted font-mono">(${m.count}×)</span></span>
+            <span class="font-mono tabular-nums ovp-txt shrink-0">${esc(eur0(m.amount))}</span>
+          </div>`).join('')}</div>`;
       return wrapOvpCard({ id: cardId, title: 'Top-Händler', badge: `Top ${items.length}`, openTarget: 'more:merchants', editMode, isMobile, extraCls, bodyHtml });
     }
 
     case 'income': {
       const items = (cur?.incomeByCategory || []).filter(c => !(hideSal && window.FinPrivacy?.isSalaryAccount(c.id, c.name))).slice(0, limit);
       const bodyHtml = !items.length
-        ? '<p class="text-xs text-[var(--text-dim)] py-2">Keine sichtbaren Einnahmen.</p>'
-        : `<div class="divide-y divide-[var(--border)]">${items.map(c => `<div class="flex items-center justify-between gap-2 py-1.5 text-[11px]">
-            <span class="text-[var(--text)] truncate"><span class="font-mono text-[#94A3B8] mr-1">${esc(c.id)}</span>${esc(c.name)}</span>
-            <span class="font-mono tabular-nums text-[#2DD4BF] shrink-0">${esc(eur0(c.amount))}</span>
+        ? '<p class="text-xs ovp-txt-dim py-2">Keine sichtbaren Einnahmen.</p>'
+        : `<div>${items.map(c => `<div class="ovp-merchant-row">
+            <span class="ovp-txt truncate min-w-0"><span class="font-mono ovp-txt-muted mr-1.5">${esc(c.id)}</span>${esc(c.name)}</span>
+            <span class="font-mono tabular-nums ovp-c-pos shrink-0">${esc(eur0(c.amount))}</span>
           </div>`).join('')}</div>`;
       return wrapOvpCard({
         id: cardId, title: 'Einnahmen (3xxx)', badge: esc(eur0(cur?.income)), openTarget: 'more:income', editMode, isMobile, extraCls, bodyHtml,
         footerHtml: `<div class="flex items-center justify-between text-[11px] font-semibold">
-          <span class="text-[var(--text-muted)]">Total</span>
-          <span class="font-mono tabular-nums text-[var(--text)]">${esc(eur0(cur?.income))}</span>
+          <span class="ovp-txt-muted">Total</span>
+          <span class="font-mono tabular-nums ovp-txt">${esc(eur0(cur?.income))}</span>
         </div>`
       });
     }
@@ -418,10 +403,10 @@ export function renderOvpCard(cardId, ctx) {
       const rows = (hasEquipmentTco && Array.isArray(equipmentTco) ? equipmentTco : [])
         .slice().sort((a, b) => safeNum(b.total_tco) - safeNum(a.total_tco)).slice(0, limit);
       const bodyHtml = !rows.length
-        ? '<p class="text-xs text-[var(--text-dim)] py-2">Keine Equipment-Daten erfasst.</p>'
-        : `<div class="divide-y divide-[var(--border)]">${rows.map(r => `<div class="flex items-center justify-between gap-2 py-1.5 text-[11px]">
-            <span class="text-[var(--text)] truncate">${esc(r.name)}</span>
-            <span class="font-mono tabular-nums text-[#38BDF8] shrink-0">${esc(eur0(r.total_tco))}</span>
+        ? '<p class="text-xs ovp-txt-dim py-2">Keine Equipment-Daten erfasst.</p>'
+        : `<div>${rows.map(r => `<div class="ovp-merchant-row">
+            <span class="ovp-txt truncate min-w-0">${esc(r.name)}</span>
+            <span class="font-mono tabular-nums ovp-c-sky shrink-0">${esc(eur0(r.total_tco))}</span>
           </div>`).join('')}</div>`;
       return wrapOvpCard({ id: cardId, title: 'Equipment / TCO', badge: rows.length ? `${rows.length}` : '', openTarget: 'more:equipment', editMode, isMobile, extraCls, bodyHtml });
     }
@@ -436,15 +421,15 @@ export function renderOvpCard(cardId, ctx) {
       accRows.sort((a, b) => a.id.localeCompare(b.id));
       const shown = accRows.slice(0, isMobile ? 4 : 6);
       const bodyHtml = !shown.length
-        ? '<p class="text-xs text-[var(--text-dim)] py-2">Keine liquiden Salden.</p>'
+        ? '<p class="text-xs ovp-txt-dim py-2">Keine liquiden Salden.</p>'
         : `<div class="space-y-1.5">${shown.map(a => {
             const isNeg = a.amount < -0.005;
             const isDepot = a.id.startsWith('11') && a.amount > 0;
             const valHtml = isNeg
               ? `<span class="ovp-pill-neg font-mono">${esc(eur0(a.amount))}</span>`
-              : `<span class="font-mono tabular-nums font-medium shrink-0 ${isDepot ? 'text-[#2DD4BF]' : 'text-[var(--text)]'}">${esc(eur0(a.amount))}</span>`;
+              : `<span class="font-mono tabular-nums font-medium shrink-0 ${isDepot ? 'ovp-c-pos' : 'ovp-txt'}">${esc(eur0(a.amount))}</span>`;
             return `<div class="ovp-acc-row">
-              <span class="text-[var(--text)] truncate min-w-0"><span class="font-mono text-[#94A3B8] mr-1.5">${esc(a.id)}</span>${esc(a.name)}</span>
+              <span class="ovp-txt truncate min-w-0"><span class="font-mono ovp-txt-muted mr-1.5">${esc(a.id)}</span>${esc(a.name)}</span>
               ${valHtml}
             </div>`;
           }).join('')}</div>`;
@@ -453,9 +438,9 @@ export function renderOvpCard(cardId, ctx) {
 
     case 'actions-export': {
       const bodyHtml = `<div class="space-y-2" data-lp-stop>
-        <button type="button" data-ovp-action="csv-matrix" class="ovp-action-btn"><span>Monatsbericht CSV</span><span class="text-[#94A3B8]">↓</span></button>
-        <button type="button" data-ovp-action="csv-docs" class="ovp-action-btn"><span>Belegliste CSV</span><span class="text-[#94A3B8]">↓</span></button>
-        <button type="button" data-ovp-action="reload" class="ovp-action-btn text-[var(--text-muted)]"><span>Daten neu laden</span><span class="text-[#94A3B8]">↻</span></button>
+        <button type="button" data-ovp-action="csv-matrix" class="ovp-action-btn"><span>Monatsbericht CSV</span><span class="ovp-txt-muted">↓</span></button>
+        <button type="button" data-ovp-action="csv-docs" class="ovp-action-btn"><span>Belegliste CSV</span><span class="ovp-txt-muted">↓</span></button>
+        <button type="button" data-ovp-action="reload" class="ovp-action-btn ovp-txt-muted"><span>Daten neu laden</span><span class="ovp-txt-muted">↻</span></button>
       </div>`;
       return wrapOvpCard({
         id: cardId, title: 'Export & Aktionen', badge: `${docsCount || 0} Bel.`,
@@ -470,12 +455,12 @@ export function renderOvpCard(cardId, ctx) {
 
 /** Empty-State, falls der Nutzer alle Karten ausgeblendet hat. */
 export function renderOvpEmptyState() {
-  return `<div class="ovp-surface rounded-2xl p-8 text-center space-y-3 border-dashed">
-    <div class="text-base font-medium text-[var(--text)]">Alle Karten sind ausgeblendet</div>
-    <p class="text-xs text-[var(--text-muted)]">Blende einzelne Karten wieder ein oder stelle das Standard-Layout für diese Ansicht wieder her.</p>
+  return `<div class="ovp-surface p-8 text-center space-y-3" style="border-style:dashed">
+    <div class="text-base font-medium ovp-txt">Alle Karten sind ausgeblendet</div>
+    <p class="text-xs ovp-txt-muted">Blende einzelne Karten wieder ein oder stelle das Standard-Layout für diese Ansicht wieder her.</p>
     <div class="flex flex-wrap justify-center gap-2">
-      <button type="button" data-ovp-manage class="px-3.5 py-2 rounded-xl bg-[var(--surface-subtle)] hover:bg-[var(--card-hover)] border border-[var(--border)] text-xs font-medium text-[var(--text)]">Karten verwalten</button>
-      <button type="button" data-ovp-reset class="px-3.5 py-2 rounded-xl stash-brand-grad text-xs font-semibold">Standard wiederherstellen</button>
+      <button type="button" data-ovp-manage class="ovp-topbar-btn">Karten verwalten</button>
+      <button type="button" data-ovp-reset class="ovp-seg-btn is-active" style="padding:0.45rem 0.9rem">Standard wiederherstellen</button>
     </div>
   </div>`;
 }
@@ -559,29 +544,29 @@ export function openManageCardsModal({ profile, cards, config, onToggle, onReset
   const cardMap = new Map((cards || []).map(c => [c.id, c]));
   const ordered = (config?.order || []).map(id => cardMap.get(id)).filter(Boolean);
 
-  overlay.innerHTML = `<div class="bg-[var(--card)] border border-[var(--border)] rounded-t-2xl sm:rounded-2xl w-full sm:max-w-md shadow-2xl max-h-[85vh] flex flex-col text-[var(--text)]">
-    <div class="flex items-center justify-between gap-2 px-4 py-3 border-b border-[var(--border)]">
+  overlay.innerHTML = `<div class="ovp-surface w-full sm:max-w-md shadow-2xl max-h-[85vh] flex flex-col ovp-txt" style="border-radius:1rem">
+    <div class="flex items-center justify-between gap-2 px-4 py-3 border-b border-zinc-800">
       <div>
         <h3 class="text-sm font-semibold">Karten verwalten</h3>
-        <p class="text-[11px] text-[var(--text-muted)]">Profil: ${profile === 'mobile' ? 'Mobile (1-spaltig)' : 'Desktop (5-Spalten-Grid)'}</p>
+        <p class="text-[11px] ovp-txt-muted">Profil: ${profile === 'mobile' ? 'Mobile (1-spaltig)' : 'Desktop (5-Spalten-Grid)'}</p>
       </div>
-      <button type="button" data-ovp-m-close class="w-8 h-8 rounded-lg hover:bg-[var(--card-hover)] text-[var(--text-muted)] hover:text-[var(--text)] text-lg leading-none" aria-label="Schließen">×</button>
+      <button type="button" data-ovp-m-close class="ovp-topbar-btn is-icon" aria-label="Schließen">×</button>
     </div>
-    <div class="p-3 overflow-y-auto divide-y divide-[var(--border)]">
+    <div class="p-3 overflow-y-auto divide-y divide-zinc-800/70">
       ${ordered.map(c => {
         const checked = !hiddenSet.has(c.id);
-        return `<label class="flex items-center justify-between gap-3 py-2.5 px-1.5 cursor-pointer hover:bg-[var(--card-hover)] rounded-lg min-h-[44px]">
+        return `<label class="flex items-center justify-between gap-3 py-2.5 px-1.5 cursor-pointer hover:bg-zinc-800/40 rounded-lg" style="min-height:44px">
           <div class="min-w-0">
-            <div class="text-sm font-medium text-[var(--text)] truncate">${esc(c.title)}</div>
-            <div class="text-[11px] text-[var(--text-muted)] truncate">${esc(c.desc)}</div>
+            <div class="text-sm font-medium ovp-txt truncate">${esc(c.title)}</div>
+            <div class="text-[11px] ovp-txt-muted truncate">${esc(c.desc)}</div>
           </div>
-          <input type="checkbox" data-ovp-m-toggle="${esc(c.id)}" ${checked ? 'checked' : ''} class="w-4 h-4 accent-[#2DD4BF] shrink-0"/>
+          <input type="checkbox" data-ovp-m-toggle="${esc(c.id)}" ${checked ? 'checked' : ''} style="accent-color:#2DD4BF;width:16px;height:16px" class="shrink-0"/>
         </label>`;
       }).join('')}
     </div>
-    <div class="flex items-center justify-between gap-2 px-4 py-3 border-t border-[var(--border)] bg-[var(--surface-subtle)]">
-      <button type="button" data-ovp-m-reset class="text-xs text-[#F59E0B] hover:text-amber-300 underline">Standard wiederherstellen</button>
-      <button type="button" data-ovp-m-close class="px-3.5 py-1.5 rounded-xl stash-brand-grad text-xs font-semibold">Fertig</button>
+    <div class="flex items-center justify-between gap-2 px-4 py-3 border-t border-zinc-800">
+      <button type="button" data-ovp-m-reset class="text-xs ovp-c-warn underline">Standard wiederherstellen</button>
+      <button type="button" data-ovp-m-close class="ovp-seg-btn is-active" style="padding:0.4rem 0.9rem">Fertig</button>
     </div>
   </div>`;
 

@@ -4,7 +4,7 @@
 // für alle Bilderfassungs- und Beleg-Upload-Stellen der App.
 // =====================================================================
 
-import { computeFileHash } from './dms.js?v=20261230-024';
+import { computeFileHash } from './dms.js?v=20261230-025';
 
 export const DEFAULT_MAX_BYTES = 20 * 1024 * 1024; // 20 MB
 
