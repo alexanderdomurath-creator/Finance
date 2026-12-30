@@ -1,24 +1,24 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
-import { LedgerService, diag } from './ledger.js?v=20261230-021';
-import { BankImporter, BANK_PROFILES } from './importer.js?v=20261230-021';
-import { JournalController } from './journalView.js?v=20261230-021';
-import { DashboardController } from './dashboard.js?v=20261230-021';
-import { StatementsController } from './statements.js?v=20261230-021';
-import { CostObjectController } from './costObjects.js?v=20261230-021';
-import { AssetsController } from './assetsView.js?v=20261230-021';
-import { CarbonController } from './carbonView.js?v=20261230-021';
-import { ChatController } from './chatView.js?v=20261230-021';
-import { loadUserProfile, clearProfileLocalCache, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile } from './profile.js?v=20261230-021';
-import { createImportView } from './importView.js?v=20261230-021';
-import { createInvoiceView } from './invoiceView.js?v=20261230-021';
-import { createAccountsView } from './accountsView.js?v=20261230-021';
-import { DemoStorage, isDemoMode, DEMO_FLAG_KEY, DEMO_STATE_KEY } from './demoStorage.js?v=20261230-021';
-import { confirmDialog } from './confirmDialog.js?v=20261230-021';
-import { openCaptureSourceDialog } from './capture.js?v=20261230-021';
-import { openManualBookingModal } from './manualBookingModal.js?v=20261230-021';
+import { LedgerService, diag } from './ledger.js?v=20261230-022';
+import { BankImporter, BANK_PROFILES } from './importer.js?v=20261230-022';
+import { JournalController } from './journalView.js?v=20261230-022';
+import { DashboardController } from './dashboard.js?v=20261230-022';
+import { StatementsController } from './statements.js?v=20261230-022';
+import { CostObjectController } from './costObjects.js?v=20261230-022';
+import { AssetsController } from './assetsView.js?v=20261230-022';
+import { CarbonController } from './carbonView.js?v=20261230-022';
+import { ChatController } from './chatView.js?v=20261230-022';
+import { loadUserProfile, clearProfileLocalCache, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile } from './profile.js?v=20261230-022';
+import { createImportView } from './importView.js?v=20261230-022';
+import { createInvoiceView } from './invoiceView.js?v=20261230-022';
+import { createAccountsView } from './accountsView.js?v=20261230-022';
+import { DemoStorage, isDemoMode, DEMO_FLAG_KEY, DEMO_STATE_KEY } from './demoStorage.js?v=20261230-022';
+import { confirmDialog } from './confirmDialog.js?v=20261230-022';
+import { openCaptureSourceDialog } from './capture.js?v=20261230-022';
+import { openManualBookingModal } from './manualBookingModal.js?v=20261230-022';
 
-const APP_VERSION = 'v20261230-021';
-const CACHE_VER = '20261230-021';
+const APP_VERSION = 'v20261230-022';
+const CACHE_VER = '20261230-022';
 
 const SUPABASE_URL = 'https://odaxtofsxgzptrmwmpge.supabase.co';           // gleiches Projekt wie Fuel & Flow
 const SUPABASE_ANON_KEY = 'sb_publishable_g6QltrJ_o277vLibdAx8AQ_XY74jXcq'; // publishable Key, Schutz liegt in RLS
@@ -1403,7 +1403,7 @@ async function renderClosing() {
   const root = $('tab-content');
   try {
     if (!closingWizard) {
-      const { ClosingWizardController } = await import('./closingWizard.js?v=20261230-021');
+      const { ClosingWizardController } = await import('./closingWizard.js?v=20261230-022');
       closingWizard = new ClosingWizardController(sb, { toast, esc, eur });
     }
     await closingWizard.init(root);

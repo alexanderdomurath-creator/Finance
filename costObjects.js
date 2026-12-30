@@ -1,7 +1,7 @@
 // costObjects.js – Stammdatenpflege für Kostenstellen & Innenaufträge (Tab „Kontierung“)
-import { confirmDialog } from './confirmDialog.js?v=20261230-021';
-import { openTimeLedgerModal } from './timeLedgerModal.js?v=20261230-021';
-import { openOrderMergeModal } from './orderMergeModal.js?v=20261230-021';
+import { confirmDialog } from './confirmDialog.js?v=20261230-022';
+import { openTimeLedgerModal } from './timeLedgerModal.js?v=20261230-022';
+import { openOrderMergeModal } from './orderMergeModal.js?v=20261230-022';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
 const CARD = 'bg-zinc-900 border border-zinc-800 rounded-xl p-4';
