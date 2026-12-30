@@ -295,16 +295,17 @@
       entryCount++;
       const kg = Number(e.co2e_kg || 0);
       const isOffset = Boolean(e.is_offset_or_feedin) || kg < 0;
+      const signedKg = isOffset ? -Math.abs(kg) : kg;
       const statusKey = e.status === 'estimated' ? 'estimated' : 'verified';
       const isEst = statusKey === 'estimated';
 
-      netKg += kg;
+      netKg += signedKg;
       if (isOffset) offsetKg += Math.abs(kg);
       else grossKg += kg;
       if (isEst) estimatedCount++;
 
       const st = byStatus[statusKey];
-      st.netKg += kg;
+      st.netKg += signedKg;
       if (isOffset) st.offsetKg += Math.abs(kg);
       else st.grossKg += kg;
       st.count++;
@@ -314,7 +315,7 @@
         bySource[srcKey] = { source: srcKey, label: sourceLabel(srcKey), grossKg: 0, offsetKg: 0, netKg: 0, count: 0, verifiedCount: 0, estimatedCount: 0 };
       }
       const src = bySource[srcKey];
-      src.netKg += kg;
+      src.netKg += signedKg;
       if (isOffset) src.offsetKg += Math.abs(kg);
       else src.grossKg += kg;
       src.count++;
@@ -323,7 +324,7 @@
 
       const sec = bySector[e.sector];
       if (sec) {
-        sec.netKg += kg;
+        sec.netKg += signedKg;
         if (!isOffset) sec.grossKg += kg;
         sec.count++;
         if (isEst) sec.estimatedCount++;
@@ -347,7 +348,7 @@
       }
       const act = byActMap.get(actKey);
       act.quantity += Number(e.quantity || 0);
-      act.netKg += kg;
+      act.netKg += signedKg;
       if (!isOffset) act.grossKg += kg;
       act.count++;
       if (isEst) act.estimatedCount++;
@@ -372,13 +373,13 @@
         });
       }
       const row = byObjMap.get(key);
-      row.netKg += kg;
+      row.netKg += signedKg;
       if (!isOffset) row.grossKg += kg;
       if (isEst) {
-        row.estimatedKg += kg;
+        row.estimatedKg += signedKg;
         row.estimatedCount++;
       } else {
-        row.verifiedKg += kg;
+        row.verifiedKg += signedKg;
         row.verifiedCount++;
       }
       row.count++;
@@ -617,11 +618,12 @@
       if (!row) continue;
       const kg = Number(e.co2e_kg || 0);
       const isOffset = Boolean(e.is_offset_or_feedin) || kg < 0;
-      row.netKg += kg;
+      const signedKg = isOffset ? -Math.abs(kg) : kg;
+      row.netKg += signedKg;
       if (isOffset) row.offsetKg += Math.abs(kg);
       else row.grossKg += kg;
-      if (e.status === 'estimated') row.estimatedKg += kg;
-      else row.verifiedKg += kg;
+      if (e.status === 'estimated') row.estimatedKg += signedKg;
+      else row.verifiedKg += signedKg;
       if (!isOffset && row.bySector[e.sector] != null) row.bySector[e.sector] += kg;
       row.count++;
     }

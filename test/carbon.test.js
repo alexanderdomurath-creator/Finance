@@ -377,4 +377,26 @@ assert.strictEqual(finMap.has('w_rev'), false);
   assert.strictEqual(relAll.pctOfTarget, 100);
 }
 
+// ---------- Positive co2e_kg mit is_offset_or_feedin = true ----------
+{
+  const posOffsetEntries = [
+    { booking_date: '2026-07-01', sector: 'nutrition', cost_object_id: 'co1', activity_type: 'food_veg', quantity: 2, unit: 'kg', co2e_kg: 100, is_offset_or_feedin: false, status: 'verified', source_system: 'amber_inventory' },
+    { booking_date: '2026-07-02', sector: 'nutrition', cost_object_id: 'co1', activity_type: 'food_veg', quantity: 1, unit: 'kg', co2e_kg: 9.21, is_offset_or_feedin: true, status: 'verified', source_system: 'amber_inventory' },
+    { booking_date: '2026-07-03', sector: 'housing', cost_object_id: 'co1', activity_type: 'pv_feedin', quantity: 1, unit: 'kg', co2e_kg: -5, is_offset_or_feedin: true, status: 'verified', source_system: 'manual_travel' }
+  ];
+  const offSum = C.summarizeCarbon(posOffsetEntries, { costObjects: cos, periodStart: '2026-07-01', periodEnd: '2026-07-31' });
+  assert.strictEqual(offSum.grossKg, 100);
+  assert.strictEqual(offSum.offsetKg, 14.21);
+  assert.strictEqual(offSum.netKg, 85.79);
+  assert.ok(offSum.netKg <= offSum.grossKg);
+  assert.strictEqual(offSum.bySector.nutrition.netKg, 90.79);
+  assert.strictEqual(offSum.bySource.amber_inventory.netKg, 90.79);
+
+  const offSeries = C.monthlyCarbonSeries(posOffsetEntries, '2026-07', '2026-07');
+  assert.strictEqual(offSeries[0].grossKg, 100);
+  assert.strictEqual(offSeries[0].offsetKg, 14.21);
+  assert.strictEqual(offSeries[0].netKg, 85.79);
+  assert.strictEqual(offSeries[0].verifiedKg, 85.79);
+}
+
 console.log('carbon.test.js: alle Tests bestanden');

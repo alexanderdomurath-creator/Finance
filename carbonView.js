@@ -1,8 +1,8 @@
 // carbonView.js – Tab „CO₂e“: CO₂-Cockpit (Sektor, Kostenträger, Status, Quelle, Verlauf), Rechner & Ledger
-import { confirmDialog } from './confirmDialog.js?v=20261230-007';
-import { makePicker, closePicker } from './picker.js?v=20261230-007';
-import { carbonCardMixins, SOURCE_BADGES } from './carbonCards.js?v=20261230-007';
-import { CarbonTimelineModal } from './carbonTimelineModal.js?v=20261230-007';
+import { confirmDialog } from './confirmDialog.js?v=20261230-008';
+import { makePicker, closePicker } from './picker.js?v=20261230-008';
+import { carbonCardMixins, SOURCE_BADGES } from './carbonCards.js?v=20261230-008';
+import { CarbonTimelineModal } from './carbonTimelineModal.js?v=20261230-008';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const numFmt = (n, d = 1) => Number(n || 0).toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -69,6 +69,7 @@ export class CarbonController {
     this.kind = 'year';
     this.anchor = nowMonth();
     this.chartMode = 'sector'; // 'sector' | 'status'
+    this.excludeFlights = false;
     this.filterStatus = 'all'; // 'all' | 'verified' | 'estimated'
     this.filterSector = 'all'; // 'all' | 'mobility' | 'housing' | 'nutrition' | 'consumption'
     this.filterSource = 'all'; // 'all' | 'amber_inventory' | 'finance_import' | 'manual_travel' | 'reconciliation'
@@ -267,11 +268,19 @@ export class CarbonController {
       : range.kind === 'last12' ? range.fromMonth
       : range.kind === 'year' ? range.fromMonth
       : R.addMonths(range.toMonth, -11);
-    const series = C.monthlyCarbonSeries(filteredEntries, seriesFrom, range.toMonth);
+
+    const isFlight = e => /^flight_/i.test(String(e.activity_type || ''));
+    const flightCount = filteredEntries.filter(isFlight).length;
+    const chartEntries = this.excludeFlights ? filteredEntries.filter(e => !isFlight(e)) : filteredEntries;
+    const series = C.monthlyCarbonSeries(chartEntries, seriesFrom, range.toMonth);
+    const chartSum = this.excludeFlights
+      ? C.summarizeCarbon(chartEntries, { costObjects: this.costObjects, periodStart: range.from, periodEnd: range.to })
+      : sum;
 
     const verifiedCount = sum.byStatus.verified.count;
     const verifiedPct = sum.entryCount > 0 ? Math.round((verifiedCount / sum.entryCount) * 100) : 100;
     const rel = C.calcTargetRelation(sum.netKg, range);
+    const chartRel = this.excludeFlights ? C.calcTargetRelation(chartSum.netKg, range) : rel;
     const deRefTons = rel.periodDeAvgKg / 1000;
     const targetRefTons = rel.periodTargetKg / 1000;
     const monthlyBudgetKg = Math.round((C.TARGET_15C_TONS * 1000) / 12);
@@ -287,15 +296,15 @@ export class CarbonController {
       .join('');
 
     this.container.innerHTML = `
-      <div class="space-y-4">
-        <div class="flex flex-wrap items-center justify-between gap-3">
+      <div class="space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2.5">
           <div class="flex items-center gap-2">
-            ${canNav ? `<button data-c-nav="-1" class="px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-800 hover:bg-zinc-800" aria-label="Zurück">‹</button>` : ''}
-            <h2 class="text-base font-medium text-zinc-100 min-w-[8rem] text-center">${esc(range.label)}</h2>
-            ${canNav ? `<button data-c-nav="1" ${atEnd ? 'disabled' : ''} class="px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 disabled:opacity-30" aria-label="Weiter">›</button>` : ''}
+            ${canNav ? `<button data-c-nav="-1" class="px-2.5 py-1 rounded-lg bg-zinc-900 border border-zinc-800 hover:bg-zinc-800" aria-label="Zurück">‹</button>` : ''}
+            <h2 class="text-base font-medium text-zinc-100 min-w-[7.5rem] text-center">${esc(range.label)}</h2>
+            ${canNav ? `<button data-c-nav="1" ${atEnd ? 'disabled' : ''} class="px-2.5 py-1 rounded-lg bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 disabled:opacity-30" aria-label="Weiter">›</button>` : ''}
           </div>
           <div class="flex flex-wrap items-center gap-2">
-            <div class="flex bg-zinc-950 p-1 rounded-lg border border-zinc-800 text-xs">
+            <div class="flex bg-zinc-950 p-0.5 rounded-lg border border-zinc-800 text-xs">
               ${KINDS.map(([k, l]) => `<button data-c-kind="${k}" class="px-2.5 py-1 rounded ${this.kind === k ? SEG_ON : SEG_OFF}">${l}</button>`).join('')}
             </div>
           </div>
@@ -304,37 +313,38 @@ export class CarbonController {
         ${this.hasActiveFilters() ? this.renderActiveFilterBar(coById) : ''}
 
         ${periodEstCount > 0 && this.filterStatus !== 'estimated' ? `
-          <button id="c-jump-est" class="w-full text-left bg-amber-500/10 border border-amber-500/30 text-amber-300 rounded-xl px-4 py-2.5 text-xs hover:bg-amber-500/15 flex items-center justify-between gap-2">
+          <button id="c-jump-est" class="w-full text-left bg-amber-500/10 border border-amber-500/30 text-amber-300 rounded-xl px-3.5 py-2 text-xs hover:bg-amber-500/15 flex items-center justify-between gap-2">
             <span><b>${periodEstCount} geschätzte Buchung${periodEstCount === 1 ? '' : 'en'}</b> (${esc(range.label)}) – Abschläge oder Mietwagen können mit Zählerstand/km abgeglichen werden.</span>
             <span class="underline shrink-0">Nur Schätzungen →</span>
           </button>` : ''}
 
+        <!-- 1. KPI-Band (kompakt, p-3) -->
         <div class="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
           <div class="${TILE}">
             <div class="flex items-center justify-between gap-1.5">
               <div class="text-[11px] uppercase tracking-wider text-zinc-500 truncate">Brutto · ${esc(range.label)}</div>
               ${this.renderKpiInfo('gross', 'Brutto-Emissionen', `<p>Summe aller positiven CO₂e-Buchungen im gewählten Zeitraum (ohne Kompensationen und Einspeisungen).</p><p>Das Ziel (<span class="font-mono text-zinc-200">${numFmt(C.TARGET_15C_TONS, 1)} t/Jahr</span>) wird anteilig auf Monat oder Quartal skaliert.</p>`)}
             </div>
-            <div class="text-lg font-mono font-semibold text-white mt-0.5">${fmtCo2(sum.grossKg)}</div>
-            <div class="text-[11px] text-zinc-500">${sum.entryCount} Buchung${sum.entryCount === 1 ? '' : 'en'} · Ziel ${numFmt(targetRefTons, 2)} t</div>
+            <div class="text-lg font-mono font-semibold text-white mt-0.5 leading-tight">${fmtCo2(sum.grossKg)}</div>
+            <div class="text-[11px] text-zinc-500 mt-0.5">${sum.entryCount} Buch. · Ziel ${numFmt(targetRefTons, 2)} t</div>
           </div>
           <div class="${TILE}">
             <div class="flex items-center justify-between gap-1.5">
               <div class="text-[11px] uppercase tracking-wider text-zinc-500 truncate">Netto · ${esc(range.label)}</div>
               ${this.renderKpiInfo('net', 'Netto-Emissionen', `<p>Brutto-Emissionen abzüglich Offsets und Einspeisungen (<span class="font-mono text-zinc-200">is_offset_or_feedin</span> bzw. negative Werte).</p><p>Der Balken zeigt den Anteil am deutschen Pro-Kopf-Durchschnitt (<span class="font-mono text-zinc-200">${numFmt(C.DE_AVG_TONS, 1)} t/Jahr</span>); grün bedeutet im 1,5°-Zielbereich.</p>`, 'right')}
             </div>
-            <div class="text-lg font-mono font-semibold ${sum.netTons <= targetRefTons ? 'text-emerald-400' : 'text-amber-300'} mt-0.5">${fmtCo2(sum.netKg)}</div>
+            <div class="text-lg font-mono font-semibold ${sum.netTons <= targetRefTons ? 'text-emerald-400' : 'text-amber-300'} mt-0.5 leading-tight">${fmtCo2(sum.netKg)}</div>
             <div class="w-full bg-zinc-800 h-1.5 rounded-full mt-1.5 overflow-hidden">
               <div class="h-full ${sum.netTons <= targetRefTons ? 'bg-emerald-500' : 'bg-amber-400'}" style="width:${pctDe}%"></div>
             </div>
-            <div class="text-[11px] text-zinc-500 mt-1">${pctDe}% des DE-Schnitts${sum.offsetKg > 0 ? ` (−${numFmt(sum.offsetKg, 0)} kg Offset)` : ''}</div>
+            <div class="text-[11px] text-zinc-500 mt-1">${pctDe}% DE-Schnitt${sum.offsetKg > 0 ? ` (−${numFmt(sum.offsetKg, 1)} kg)` : ''}</div>
           </div>
           <div class="${TILE}">
             <div class="flex items-center justify-between gap-1.5">
               <div class="text-[11px] uppercase tracking-wider text-zinc-500 truncate">Datenqualität</div>
               ${this.renderKpiInfo('quality', 'Datenqualität (verified vs. estimated)', `<p><span class="text-emerald-300">verified</span>: Exakte Messwerte wie Tankbelege, Zählerstände oder Flugdistanzen.</p><p><span class="text-amber-300">estimated</span>: Schätzwerte wie Energieabschläge, Mietwagen-Schätzungen oder Abfall-Richtwerte. Schätzungen können im Journal abgeglichen werden.</p>`)}
             </div>
-            <div class="text-lg font-mono font-semibold ${sum.estimatedCount ? 'text-amber-300' : 'text-emerald-400'} mt-0.5">${verifiedPct} % verifiziert</div>
+            <div class="text-lg font-mono font-semibold ${sum.estimatedCount ? 'text-amber-300' : 'text-emerald-400'} mt-0.5 leading-tight">${verifiedPct} % verifiziert</div>
             <div class="w-full bg-zinc-800 h-1.5 rounded-full mt-1.5 overflow-hidden flex">
               <div class="bg-emerald-500 h-full" style="width:${verifiedPct}%"></div>
               <div class="bg-amber-500 h-full" style="width:${100 - verifiedPct}%"></div>
@@ -346,161 +356,140 @@ export class CarbonController {
               <div class="text-[11px] uppercase tracking-wider text-zinc-500 truncate">Intensität</div>
               ${this.renderKpiInfo('intensity', 'CO₂e-Intensität', `<p>Setzt deine Brutto-Emissionen ins Verhältnis zu deinen Finanzbuchungen im selben Zeitraum:</p><p><span class="font-mono text-zinc-200">kg/€</span> = Brutto-CO₂e geteilt durch Aufwandsbuchungen (Konten 4xxx–9xxx).</p><p><span class="font-mono text-zinc-200">kg / 1.000 € Eink.</span> = Brutto-CO₂e je 1.000 € Ertrag (Konten 3xxx).</p>`, 'right')}
             </div>
-            <div class="text-lg font-mono font-semibold text-white mt-0.5">${sum.kgPerEur != null ? `${numFmt(sum.kgPerEur, 2)} kg/€` : '–'}</div>
-            <div class="text-[11px] text-zinc-500">${sum.kgPer1000Income != null ? `${numFmt(sum.kgPer1000Income, 1)} kg / 1.000 € Eink.` : 'Noch keine Einkünfte'}</div>
+            <div class="text-lg font-mono font-semibold text-white mt-0.5 leading-tight">${sum.kgPerEur != null ? `${numFmt(sum.kgPerEur, 2)} kg/€` : '–'}</div>
+            <div class="text-[11px] text-zinc-500 mt-0.5">${sum.kgPer1000Income != null ? `${numFmt(sum.kgPer1000Income, 1)} kg / 1.000 € Eink.` : 'Noch keine Einkünfte'}</div>
           </div>
         </div>
 
-        <div class="${TILE} space-y-2.5">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="flex items-center gap-1.5">
-              <div class="text-[11px] uppercase tracking-wider text-zinc-500">
-                Durchschnitt vs. 1,5°-Ziel pro Person · ${esc(range.label)}
-              </div>
-              ${this.renderKpiInfo('target_avg', 'Durchschnitt vs. 1,5°-Ziel', `<p>Normiert deinen Netto-Ausstoß auf Tage (bei Monatsansicht) bzw. Monate und vergleicht ihn direkt mit dem 1,5°-Pro-Kopf-Budget (<span class="font-mono text-zinc-200">${numFmt(C.TARGET_15C_TONS, 1)} t/Jahr</span>).</p><p>Zeigt zudem die Jahreshochrechnung auf Basis des aktuellen Zeitraums.</p>`)}
-            </div>
-            <span class="px-2 py-0.5 rounded-full text-[11px] font-medium border ${
-              rel.onTrack
-                ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
-                : rel.pctOfTarget <= 150
-                  ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
-                  : 'bg-rose-500/15 text-rose-300 border-rose-500/30'
-            }">
-              ${rel.onTrack ? 'Im 1,5°-Ziel' : `${numFmt(rel.pctOfTarget, 0)} % vom Ziel`}
-            </span>
-          </div>
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div>
-              <div class="text-[11px] text-zinc-400">${esc(rel.avgLabel)} (Ist)</div>
-              <div class="text-lg font-mono font-semibold ${rel.onTrack ? 'text-emerald-400' : 'text-amber-300'}">
-                ${fmtCo2(rel.avgKg)}/${esc(rel.unitLabel)}
-              </div>
-              <div class="text-[11px] text-zinc-500">
-                ${rel.isDailyPrimary
-                  ? `${rel.days} Tage · Monat ${fmtCo2(sum.netKg)}`
-                  : `${rel.months} Mon. · Ø ${fmtCo2(rel.avgDailyKg)}/Tag`}
-              </div>
-            </div>
-            <div>
-              <div class="text-[11px] text-zinc-400">1,5°-Ziel pro Person</div>
-              <div class="text-lg font-mono font-semibold text-zinc-100">
-                ${fmtCo2(rel.targetKg)}/${esc(rel.unitLabel)}
-              </div>
-              <div class="text-[11px] text-zinc-500">
-                ${numFmt(rel.annualTargetTons, 1)} t/Jahr · Periodenziel ${fmtCo2(rel.periodTargetKg)}
-              </div>
-            </div>
-            <div>
-              <div class="text-[11px] text-zinc-400">Relation zum Ziel</div>
-              <div class="text-lg font-mono font-semibold ${rel.onTrack ? 'text-emerald-400' : rel.pctOfTarget <= 150 ? 'text-amber-300' : 'text-rose-400'}">
-                ${numFmt(rel.pctOfTarget, 1)} % <span class="text-xs font-normal text-zinc-400">(${numFmt(rel.ratio, 2)}×)</span>
-              </div>
-              <div class="text-[11px] text-zinc-500">
-                ${rel.deltaKg <= 0
-                  ? `${fmtCo2(Math.abs(rel.deltaKg))}/${esc(rel.unitLabel)} unter Ziel`
-                  : `+${fmtCo2(rel.deltaKg)}/${esc(rel.unitLabel)} über Ziel`}
-                · Hochr. ${numFmt(rel.annualizedTons, 2)} t/J
-              </div>
-            </div>
-          </div>
-          <div class="space-y-1">
-            <div class="relative w-full bg-zinc-800 h-2 rounded-full overflow-hidden">
-              <div class="h-full transition-all ${rel.onTrack ? 'bg-emerald-500' : rel.pctOfTarget <= 150 ? 'bg-amber-400' : 'bg-rose-500'}" style="width:${Math.max(0, Math.min(100, rel.pctOfTarget))}%"></div>
-            </div>
-            <div class="flex justify-between text-[10px] text-zinc-500 font-mono">
-              <span>0 %</span>
-              <span>100 % = ${fmtCo2(rel.targetKg)}/${esc(rel.unitLabel)} (1,5°-Ziel)</span>
-            </div>
-          </div>
-        </div>
-
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          <div role="button" tabindex="0" data-c-pick-scope="waste" class="${TILE} cursor-pointer transition-colors ${this.filterScope === 'waste' ? 'ring-1 ring-emerald-500/60 bg-zinc-900' : 'hover:border-zinc-700'}">
-            <div class="flex items-center justify-between gap-2">
-              <div class="flex items-center gap-1.5">
-                <div class="text-[11px] uppercase tracking-wider text-zinc-500">Entsorgung (Scope 3.5)</div>
-                ${this.renderKpiInfo('waste', 'Entsorgung (Scope 3.5)', `<p>Alle Abfall- und Entsorgungsbuchungen aus Amber (<span class="font-mono text-zinc-200">waste_scope_3_5</span> bzw. <span class="font-mono text-zinc-200">waste_*</span>).</p><p>Richtwerte je kg: Restmüll <span class="font-mono">0,35</span>, Biomüll/Verderb <span class="font-mono">0,15</span>, Wertstoff <span class="font-mono">0,03</span>, Sperrmüll <span class="font-mono">0,50 kg CO₂e</span>. Klick auf Karte oder Fraktion filtert das Journal.</p>`)}
-              </div>
-              <span class="text-[10px] px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-zinc-400">${sum.waste.wasteCount} Buchung${sum.waste.wasteCount === 1 ? '' : 'en'}</span>
-            </div>
-            <div class="flex items-baseline gap-2.5 mt-0.5">
-              <span class="text-lg font-mono font-semibold text-white">${fmtCo2(sum.waste.wasteCo2eKg)}</span>
-              <span class="text-xs font-mono text-zinc-400">${numFmt(sum.waste.wasteMassKg, 1)} kg Abfall</span>
-            </div>
-            <div class="flex flex-wrap gap-1.5 mt-2">
-              ${Object.values(sum.waste.byFraction).filter(f => f.count > 0 || this.filterFraction === f.fraction).map(f => `
-                <button type="button" data-c-pick-fraction="${esc(f.fraction)}" class="px-1.5 py-0.5 rounded text-[10px] border transition ${this.filterFraction === f.fraction ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' : 'bg-zinc-900 text-zinc-300 border-zinc-800 hover:border-zinc-600'}">
-                  ${esc(f.label)}: ${numFmt(f.massKg, 1)} kg (${numFmt(f.co2eKg, 1)} kg CO₂e)
-                </button>
-              `).join('') || '<span class="text-[11px] text-zinc-500">Keine Entsorgungsbuchungen im Zeitraum</span>'}
-            </div>
-          </div>
-          <div role="button" tabindex="0" data-c-pick-scope="avoidable_loss" class="${TILE} cursor-pointer transition-colors ${this.filterScope === 'avoidable_loss' ? 'ring-1 ring-amber-500/60 bg-zinc-900' : 'hover:border-zinc-700'}">
-            <div class="flex items-center justify-between gap-2">
-              <div class="flex items-center gap-1.5">
-                <div class="text-[11px] uppercase tracking-wider text-zinc-500">Vermeidbare Verluste (Kto 4900)</div>
-                ${this.renderKpiInfo('avoidable_loss', 'Vermeidbare Verluste (Kto 4900)', `<p>Verdorbene Lebensmittel und Inventurdifferenzen (Bewegungsart <span class="font-mono text-zinc-200">551</span> / <span class="font-mono text-zinc-200">organic</span> / <span class="font-mono text-zinc-200">4900</span>).</p><p>Der €-Wert stammt direkt aus den Soll-Buchungen auf Konto <span class="font-mono text-zinc-200">4900</span>; das CO₂e kombiniert Entsorgungs-CO₂e und ursprüngliches Einkaufs-CO₂e aus der Notiz.</p>`)}
-              </div>
-              <span class="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/10 border border-amber-500/30 text-amber-300">${sum.waste.avoidableLoss.finDocCount} Beleg${sum.waste.avoidableLoss.finDocCount === 1 ? '' : 'e'}</span>
-            </div>
-            <div class="flex items-baseline gap-2.5 mt-0.5">
-              <span class="text-lg font-mono font-semibold text-amber-300">${eur(sum.waste.avoidableLoss.eur)}</span>
-              <span class="text-xs font-mono text-zinc-200">${fmtCo2(sum.waste.avoidableLoss.totalCo2eKg)} CO₂e</span>
-            </div>
-            <div class="text-[11px] text-zinc-500 mt-1">
-              ${numFmt(sum.waste.avoidableLoss.disposalCo2eKg, 1)} kg Entsorgung + ${numFmt(sum.waste.avoidableLoss.purchaseCo2eKg, 1)} kg Einkauf · ${numFmt(sum.waste.avoidableLoss.massKg, 1)} kg (${sum.waste.avoidableLoss.count} Buch.)
-            </div>
-          </div>
-        </div>
-
-        ${this.collapsibleCard(
-          'sec:c-chart',
-          '<h3 class="font-medium text-zinc-100">CO₂e-Verlauf je Monat</h3>',
-          this.renderChart(series, range, rel),
-          {
-            rightHtml: `<div class="flex flex-wrap items-center gap-3 text-xs" onclick="event.stopPropagation()">
-              <div class="flex bg-zinc-950 p-0.5 rounded-lg border border-zinc-800">
-                <button type="button" data-c-chartmode="sector" class="px-2 py-0.5 rounded ${this.chartMode === 'sector' ? SEG_ON : SEG_OFF}">Sektoren</button>
-                <button type="button" data-c-chartmode="status" class="px-2 py-0.5 rounded ${this.chartMode === 'status' ? SEG_ON : SEG_OFF}">Status</button>
-              </div>
-              ${this.renderChartLegend()}
-              <div id="c-budget-info-wrap" class="sm:relative flex items-center">
-                <button type="button" id="c-budget-info-btn" aria-label="Info zur 1,5°-Ziel-Linie" aria-expanded="${this.budgetInfoOpen ? 'true' : 'false'}" title="Was bedeutet die 1,5°-Markierung?" class="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-zinc-700 bg-zinc-950 hover:bg-zinc-800 text-emerald-400 hover:text-emerald-300 transition-colors">
-                  <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <circle cx="12" cy="12" r="10"/>
-                    <line x1="12" y1="16" x2="12" y2="12"/>
-                    <line x1="12" y1="8" x2="12.01" y2="8"/>
-                  </svg>
-                  <span>1,5°-Ziel</span>
-                </button>
-                <div id="c-budget-info-popover" role="dialog" aria-label="Erläuterung 1,5°-Ziel" class="${this.budgetInfoOpen ? '' : 'hidden '}absolute left-0 right-0 sm:left-auto sm:right-0 top-full mt-2 sm:w-80 z-40 bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl p-3.5 text-xs text-zinc-300 space-y-2 cursor-default select-text">
-                  <div class="flex items-center justify-between gap-2">
-                    <span class="font-medium text-zinc-100">Was bedeutet das 1,5°-Ziel?</span>
-                    <button type="button" id="c-budget-info-close" aria-label="Schließen" class="text-zinc-400 hover:text-white leading-none px-1">✕</button>
+        <!-- 2. Analytics-Zentrum (8/4 Multi-Column auf Desktop) -->
+        <div class="grid grid-cols-1 xl:grid-cols-12 gap-3 items-start">
+          <div class="xl:col-span-8 min-w-0">
+            ${this.collapsibleCard(
+              'sec:c-chart',
+              `<h3 class="text-sm font-medium text-zinc-100">CO₂e-Verlauf je Monat${this.excludeFlights ? ' <span class="text-[11px] font-normal text-sky-300">· ohne Flüge</span>' : ''}</h3>`,
+              this.renderChart(series, range, chartRel),
+              {
+                cardClass: 'bg-zinc-900 border border-zinc-800 rounded-xl p-3.5',
+                rightHtml: `<div class="flex flex-wrap items-center gap-2 text-[11px]" onclick="event.stopPropagation()">
+                  ${flightCount > 0 || this.excludeFlights ? `
+                    <button type="button" id="c-toggle-noflights" title="Flugbuchungen im Diagramm ausblenden, um Alltags-Emissionen zu sehen" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border transition-colors ${this.excludeFlights ? 'bg-sky-500/20 text-sky-300 border-sky-500/50 font-medium' : 'bg-zinc-950 text-zinc-400 border-zinc-800 hover:text-zinc-200 hover:border-zinc-700'}">
+                      Ohne Flüge${flightCount > 0 ? ` <span class="opacity-70">(${flightCount})</span>` : ''}
+                    </button>` : ''}
+                  <div class="flex bg-zinc-950 p-0.5 rounded-lg border border-zinc-800">
+                    <button type="button" data-c-chartmode="sector" class="px-2 py-0.5 rounded ${this.chartMode === 'sector' ? SEG_ON : SEG_OFF}">Sektoren</button>
+                    <button type="button" data-c-chartmode="status" class="px-2 py-0.5 rounded ${this.chartMode === 'status' ? SEG_ON : SEG_OFF}">Status</button>
                   </div>
-                  <p class="text-zinc-400 leading-relaxed">
-                    Die gestrichelte grüne Linie markiert das persönliche Monatsbudget von <span class="font-mono text-emerald-400">~${monthlyBudgetKg} kg CO₂e/Monat</span> (<span class="font-mono text-zinc-200">${numFmt(C.TARGET_15C_TONS, 1)} t/Jahr</span>).
-                  </p>
-                  <ul class="space-y-1 text-zinc-400 list-disc pl-4 leading-relaxed">
-                    <li><span class="text-zinc-200">Richtwert:</span> Entspricht dem global verträglichen Pro-Kopf-Budget pro Jahr, um die Erderwärmung auf 1,5 °C zu begrenzen.</li>
-                    <li><span class="text-zinc-200">Einordnung:</span> Balken unter der Linie liegen im Zielbereich; der deutsche Durchschnitt liegt zum Vergleich bei <span class="font-mono text-zinc-200">${numFmt(C.DE_AVG_TONS, 1)} t/Jahr</span> (~${deMonthlyKg} kg/Monat).</li>
-                    <li><span class="text-zinc-200">Einzelmonate:</span> Spitzen (z. B. Flüge oder Heizung) sind normal – entscheidend ist der Jahresschnitt.</li>
-                  </ul>
+                  ${this.renderChartLegend(chartSum)}
+                  <div id="c-budget-info-wrap" class="sm:relative flex items-center">
+                    <button type="button" id="c-budget-info-btn" aria-label="Info zur 1,5°-Ziel-Linie" aria-expanded="${this.budgetInfoOpen ? 'true' : 'false'}" title="Was bedeutet die 1,5°-Markierung?" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-zinc-700 bg-zinc-950 hover:bg-zinc-800 text-emerald-400 hover:text-emerald-300 transition-colors">
+                      <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <circle cx="12" cy="12" r="10"/>
+                        <line x1="12" y1="16" x2="12" y2="12"/>
+                        <line x1="12" y1="8" x2="12.01" y2="8"/>
+                      </svg>
+                      <span>1,5°-Ziel</span>
+                    </button>
+                    <div id="c-budget-info-popover" role="dialog" aria-label="Erläuterung 1,5°-Ziel" class="${this.budgetInfoOpen ? '' : 'hidden '}absolute left-0 right-0 sm:left-auto sm:right-0 top-full mt-2 sm:w-80 z-40 bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl p-3.5 text-xs text-zinc-300 space-y-2 cursor-default select-text">
+                      <div class="flex items-center justify-between gap-2">
+                        <span class="font-medium text-zinc-100">Was bedeutet das 1,5°-Ziel?</span>
+                        <button type="button" id="c-budget-info-close" aria-label="Schließen" class="text-zinc-400 hover:text-white leading-none px-1">✕</button>
+                      </div>
+                      <p class="text-zinc-400 leading-relaxed">
+                        Die gestrichelte grüne Linie markiert das persönliche Monatsbudget von <span class="font-mono text-emerald-400">~${monthlyBudgetKg} kg CO₂e/Monat</span> (<span class="font-mono text-zinc-200">${numFmt(C.TARGET_15C_TONS, 1)} t/Jahr</span>).
+                      </p>
+                      <ul class="space-y-1 text-zinc-400 list-disc pl-4 leading-relaxed">
+                        <li><span class="text-zinc-200">Richtwert:</span> Entspricht dem global verträglichen Pro-Kopf-Budget pro Jahr, um die Erderwärmung auf 1,5 °C zu begrenzen.</li>
+                        <li><span class="text-zinc-200">Einordnung:</span> Balken unter der Linie liegen im Zielbereich; der deutsche Durchschnitt liegt zum Vergleich bei <span class="font-mono text-zinc-200">${numFmt(C.DE_AVG_TONS, 1)} t/Jahr</span> (~${deMonthlyKg} kg/Monat).</li>
+                        <li><span class="text-zinc-200">Einzelmonate:</span> Spitzen (z. B. Flüge oder Heizung) sind normal – entscheidend ist der Jahresschnitt.</li>
+                      </ul>
+                    </div>
+                  </div>
+                </div>`
+              }
+            )}
+          </div>
+
+          <div class="xl:col-span-4 space-y-2.5 min-w-0">
+            <div class="bg-zinc-900 border border-zinc-800 rounded-xl p-3 space-y-2">
+              <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-1.5 min-w-0">
+                  <div class="text-[11px] uppercase tracking-wider text-zinc-400 truncate">1,5°-Ziel pro Person</div>
+                  ${this.renderKpiInfo('target_avg', 'Durchschnitt vs. 1,5°-Ziel', `<p>Normiert deinen Netto-Ausstoß auf Tage (bei Monatsansicht) bzw. Monate und vergleicht ihn direkt mit dem 1,5°-Pro-Kopf-Budget (<span class="font-mono text-zinc-200">${numFmt(C.TARGET_15C_TONS, 1)} t/Jahr</span>).</p><p>Zeigt zudem die Jahreshochrechnung auf Basis des aktuellen Zeitraums.</p>`, 'right')}
+                </div>
+                <span class="px-2 py-0.5 rounded-full text-[10px] font-medium border shrink-0 ${
+                  rel.onTrack
+                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                    : rel.pctOfTarget <= 150
+                      ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                      : 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+                }">
+                  ${rel.onTrack ? 'Im Ziel' : `${numFmt(rel.pctOfTarget, 0)} %`}
+                </span>
+              </div>
+              <div class="grid grid-cols-3 gap-2 pt-0.5">
+                <div class="min-w-0">
+                  <div class="text-[10px] text-zinc-500 truncate">${esc(rel.avgLabel)}</div>
+                  <div class="text-sm font-mono font-semibold ${rel.onTrack ? 'text-emerald-400' : 'text-amber-300'} leading-tight mt-0.5">${fmtCo2(rel.avgKg)}</div>
+                  <div class="text-[10px] text-zinc-500 truncate">/${esc(rel.unitLabel)}</div>
+                </div>
+                <div class="min-w-0">
+                  <div class="text-[10px] text-zinc-500 truncate">Zielwert</div>
+                  <div class="text-sm font-mono font-semibold text-zinc-100 leading-tight mt-0.5">${fmtCo2(rel.targetKg)}</div>
+                  <div class="text-[10px] text-zinc-500 truncate">${numFmt(rel.annualTargetTons, 1)} t/J</div>
+                </div>
+                <div class="min-w-0">
+                  <div class="text-[10px] text-zinc-500 truncate">Hochrechn.</div>
+                  <div class="text-sm font-mono font-semibold ${rel.onTrack ? 'text-emerald-400' : rel.pctOfTarget <= 150 ? 'text-amber-300' : 'text-rose-400'} leading-tight mt-0.5">${numFmt(rel.annualizedTons, 2)} t</div>
+                  <div class="text-[10px] text-zinc-500 truncate">${numFmt(rel.ratio, 2)}× Ziel</div>
                 </div>
               </div>
-            </div>`
-          }
-        )}
+              <div class="space-y-1 pt-0.5">
+                <div class="relative w-full bg-zinc-800 h-1.5 rounded-full overflow-hidden">
+                  <div class="h-full transition-all ${rel.onTrack ? 'bg-emerald-500' : rel.pctOfTarget <= 150 ? 'bg-amber-400' : 'bg-rose-500'}" style="width:${Math.max(0, Math.min(100, rel.pctOfTarget))}%"></div>
+                </div>
+                <div class="flex justify-between text-[10px] text-zinc-500 font-mono">
+                  <span>${rel.deltaKg <= 0 ? `${fmtCo2(Math.abs(rel.deltaKg))} darunter` : `+${fmtCo2(rel.deltaKg)} darüber`}</span>
+                  <span>${rel.isDailyPrimary ? `${rel.days} T.` : `${rel.months} Mon.`}</span>
+                </div>
+              </div>
+            </div>
 
-        <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
-          <div class="space-y-4">
-            ${this.collapsibleCard('sec:c-sector', `<h3 class="font-medium text-zinc-100">Nach Sektor (${esc(range.label)})</h3>`, this.renderSectorCard(sum))}
-            ${this.collapsibleCard('sec:c-source', `<h3 class="font-medium text-zinc-100">Nach Datenquelle &amp; Status</h3>`, this.renderSourceCard(sum))}
+            <div class="grid grid-cols-2 gap-2">
+              <div role="button" tabindex="0" data-c-pick-scope="waste" class="bg-zinc-900 border border-zinc-800 rounded-xl p-2.5 cursor-pointer transition-colors ${this.filterScope === 'waste' ? 'ring-1 ring-emerald-500/60 bg-zinc-800/60' : 'hover:border-zinc-700'}">
+                <div class="flex items-center justify-between gap-1">
+                  <div class="text-[10px] uppercase tracking-wider text-zinc-500 truncate">Entsorgung 3.5</div>
+                  ${this.renderKpiInfo('waste', 'Entsorgung (Scope 3.5)', `<p>Alle Abfall- und Entsorgungsbuchungen aus Amber (<span class="font-mono text-zinc-200">waste_scope_3_5</span> bzw. <span class="font-mono text-zinc-200">waste_*</span>).</p><p>Richtwerte je kg: Restmüll <span class="font-mono">0,35</span>, Biomüll/Verderb <span class="font-mono">0,15</span>, Wertstoff <span class="font-mono">0,03</span>, Sperrmüll <span class="font-mono">0,50 kg CO₂e</span>. Klick filtert das Journal.</p>`, 'right')}
+                </div>
+                <div class="text-sm font-mono font-semibold text-white mt-0.5 leading-tight">${fmtCo2(sum.waste.wasteCo2eKg)}</div>
+                <div class="text-[10px] text-zinc-500 mt-0.5 truncate">${numFmt(sum.waste.wasteMassKg, 1)} kg · ${sum.waste.wasteCount} Buch.</div>
+                ${Object.values(sum.waste.byFraction).filter(f => f.count > 0 || this.filterFraction === f.fraction).length ? `
+                  <div class="flex flex-wrap gap-1 mt-1.5">
+                    ${Object.values(sum.waste.byFraction).filter(f => f.count > 0 || this.filterFraction === f.fraction).map(f => `
+                      <button type="button" data-c-pick-fraction="${esc(f.fraction)}" class="px-1.5 py-0.5 rounded text-[9px] leading-none border transition ${this.filterFraction === f.fraction ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' : 'bg-zinc-950 text-zinc-400 border-zinc-800 hover:border-zinc-600'}">
+                        ${esc(f.label)} ${numFmt(f.massKg, 1)} kg
+                      </button>
+                    `).join('')}
+                  </div>` : ''}
+              </div>
+              <div role="button" tabindex="0" data-c-pick-scope="avoidable_loss" class="bg-zinc-900 border border-zinc-800 rounded-xl p-2.5 cursor-pointer transition-colors ${this.filterScope === 'avoidable_loss' ? 'ring-1 ring-amber-500/60 bg-zinc-800/60' : 'hover:border-zinc-700'}">
+                <div class="flex items-center justify-between gap-1">
+                  <div class="text-[10px] uppercase tracking-wider text-zinc-500 truncate">Verluste (4900)</div>
+                  ${this.renderKpiInfo('avoidable_loss', 'Vermeidbare Verluste (Kto 4900)', `<p>Verdorbene Lebensmittel und Inventurdifferenzen (Bewegungsart <span class="font-mono text-zinc-200">551</span> / <span class="font-mono text-zinc-200">organic</span> / <span class="font-mono text-zinc-200">4900</span>).</p><p>Der €-Wert stammt direkt aus den Soll-Buchungen auf Konto <span class="font-mono text-zinc-200">4900</span>; das CO₂e kombiniert Entsorgungs-CO₂e und ursprüngliches Einkaufs-CO₂e aus der Notiz.</p>`, 'right')}
+                </div>
+                <div class="text-sm font-mono font-semibold text-amber-300 mt-0.5 leading-tight">${eur(sum.waste.avoidableLoss.eur)}</div>
+                <div class="text-[10px] text-zinc-400 mt-0.5 truncate">${fmtCo2(sum.waste.avoidableLoss.totalCo2eKg)} CO₂e</div>
+                <div class="text-[10px] text-zinc-500 truncate">${sum.waste.avoidableLoss.finDocCount} Beleg${sum.waste.avoidableLoss.finDocCount === 1 ? '' : 'e'} · ${numFmt(sum.waste.avoidableLoss.massKg, 1)} kg</div>
+              </div>
+            </div>
           </div>
-          <div class="space-y-4">
-            ${this.collapsibleCard('sec:c-co', `<h3 class="font-medium text-zinc-100">Nach Kostenträger (CO-PA)</h3>`, this.renderCostObjectCard(sum))}
-            ${this.collapsibleCard('sec:c-act', `<h3 class="font-medium text-zinc-100">Top-Aktivitäten</h3>`, this.renderActivityCard(sum))}
-          </div>
+        </div>
+
+        <!-- 3. Cross-Filter Breakdown-Grid (4 nebeneinander auf Desktop) -->
+        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3 items-start">
+          ${this.collapsibleCard('sec:c-sector', `<h3 class="text-xs font-semibold uppercase tracking-wider text-zinc-300">Nach Sektor</h3>`, this.renderSectorCard(sum), { cardClass: 'bg-zinc-900 border border-zinc-800 rounded-xl p-3' })}
+          ${this.collapsibleCard('sec:c-source', `<h3 class="text-xs font-semibold uppercase tracking-wider text-zinc-300">Datenquelle &amp; Status</h3>`, this.renderSourceCard(sum), { cardClass: 'bg-zinc-900 border border-zinc-800 rounded-xl p-3' })}
+          ${this.collapsibleCard('sec:c-co', `<h3 class="text-xs font-semibold uppercase tracking-wider text-zinc-300">Kostenträger (CO-PA)</h3>`, this.renderCostObjectCard(sum), { cardClass: 'bg-zinc-900 border border-zinc-800 rounded-xl p-3' })}
+          ${this.collapsibleCard('sec:c-act', `<h3 class="text-xs font-semibold uppercase tracking-wider text-zinc-300">Top-Aktivitäten</h3>`, this.renderActivityCard(sum), { cardClass: 'bg-zinc-900 border border-zinc-800 rounded-xl p-3' })}
         </div>
 
         ${this.collapsibleCard(
@@ -1144,6 +1133,12 @@ export class CarbonController {
     });
     this.container.querySelectorAll('[data-c-chartmode]').forEach(b => {
       b.onclick = () => { this.chartMode = b.dataset.cChartmode; this.render(); };
+    });
+    this.container.querySelector('#c-toggle-noflights')?.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.excludeFlights = !this.excludeFlights;
+      this.render();
     });
 
     const budgetInfoBtn = this.container.querySelector('#c-budget-info-btn');
