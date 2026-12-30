@@ -82,10 +82,40 @@ assert.strictEqual(R.classifyCostCluster('4510').id, 'food');
 assert.strictEqual(R.classifyCostCluster('4520').id, 'leisure');
 assert.strictEqual(R.classifyCostCluster('4610').id, 'shopping');
 
-// 2. Ember-Klärung 1900
+// 2. Ember-Klärung 1900 (abgestimmt: ohne status='cleared' und ohne clearing_id)
 const emb = R.openEmberClearing(docs);
 assert.strictEqual(emb.count, 1);
 assert.strictEqual(emb.sum, 25);
+
+const docs1900Edge = [
+  {
+    id: 'e-open', doc_number: 'EM-1', posting_date: '2026-12-10', status: 'open', source: 'ember_receipt',
+    fin_document_items: [{ account_id: '1900', amount: -20 }, { account_id: '4100', amount: 20 }]
+  },
+  {
+    id: 'e-cleared-status', doc_number: 'EM-2', posting_date: '2026-12-11', status: 'cleared', source: 'ember_receipt',
+    fin_document_items: [{ account_id: '1900', amount: -15 }, { account_id: '4100', amount: 15 }]
+  },
+  {
+    id: 'e-augbl', doc_number: 'BK-3', posting_date: '2026-12-12', status: 'open', source: 'bank_import',
+    fin_document_items: [{ account_id: '1900', amount: 15, clearing_id: 'augbl-uuid-1' }, { account_id: '1010', amount: -15 }]
+  },
+  {
+    id: 'e-diff', doc_number: 'DF-4', posting_date: '2026-12-13', status: 'cleared', source: 'manual_clearing_diff',
+    fin_document_items: [{ account_id: '1900', amount: 3 }, { account_id: '4510', amount: -3 }]
+  }
+];
+assert.deepStrictEqual(R.openEmberClearing(docs1900Edge), { count: 2, sum: -17 });
+const audit1900 = R.auditEmberClearing1900(docs1900Edge);
+assert.strictEqual(audit1900.legacy.count, 4);
+assert.strictEqual(audit1900.open.count, 2);
+assert.strictEqual(audit1900.byClearingNull.isNull, 3);
+assert.strictEqual(audit1900.byClearingNull.notNull, 1);
+assert.strictEqual(audit1900.byStatus.open, 2);
+assert.strictEqual(audit1900.byStatus.cleared, 2);
+assert.strictEqual(audit1900.bySource.ember_receipt, 2);
+assert.strictEqual(audit1900.bySource.bank_import, 1);
+assert.strictEqual(audit1900.bySource.manual_clearing_diff, 1);
 
 // 3. Stichtags-Nettovermögen (Vormonat Ende November = 3000)
 const nwNov = R.netWorthAtDate(docs, accounts, '2026-11-30');

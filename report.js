@@ -506,12 +506,18 @@
     };
   }
 
-  /** Offene Klärungsfälle (alle Zeiträume): Anzahl Belege und Summe auf 4990. */
+  /** Offene Klärungsfälle (alle Zeiträume): Anzahl Belege und Summe auf 4990 (ohne geklärte/ausgeglichene). */
   function openClearing(docs) {
     let count = 0, sum = 0;
     for (const d of live(docs)) {
+      if (d.status !== 'open' && d.status !== 'partially_cleared') continue;
       let s = 0, hit = false;
-      for (const it of d.fin_document_items || []) if (String(it.account_id) === CLEARING_ACCOUNT) { s += Number(it.amount) || 0; hit = true; }
+      for (const it of d.fin_document_items || []) {
+        if (String(it.account_id) === CLEARING_ACCOUNT && !it.clearing_id) {
+          s += Number(it.amount) || 0;
+          hit = true;
+        }
+      }
       if (hit) { count++; sum += s; }
     }
     return { count, sum: r2(sum) };
@@ -1234,17 +1240,61 @@
     return COST_CLUSTERS[4];                                     // Shopping / Sonstiges
   }
 
-  /** Offene Ember-Verrechnungsposten (alle Zeiträume): Anzahl Belege und Saldo auf 1900. */
+  const isOpen1900Doc = d => Boolean(d && (d.status === 'open' || d.status === 'partially_cleared' || d.source === 'manual_clearing_diff'));
+
+  /** Offene Ember-Verrechnungsposten (alle Zeiträume): konsistent mit der Offenen Postenliste (ohne status=cleared & ohne clearing_id). */
   function openEmberClearing(docs) {
     let count = 0, sum = 0;
     for (const d of live(docs)) {
+      if (!isOpen1900Doc(d)) continue;
       let s = 0, hit = false;
       for (const it of d.fin_document_items || []) {
-        if (String(it.account_id) === EMBER_ACCOUNT) { s += Number(it.amount) || 0; hit = true; }
+        if (String(it.account_id) === EMBER_ACCOUNT && !it.clearing_id) {
+          s += Number(it.amount) || 0;
+          hit = true;
+        }
       }
       if (hit && Math.abs(s) >= 0.005) { count++; sum += s; }
     }
     return { count, sum: r2(sum) };
+  }
+
+  /** Audit-Vergleich für Konto 1900: alte Dashboard-Zählmenge (ohne Status-/AUGBL-Filter) vs. abgestimmte offene Zählmenge. */
+  function auditEmberClearing1900(docs) {
+    let legacyCount = 0, legacySum = 0;
+    const bySource = {}, byStatus = {}, byClearingNull = { isNull: 0, notNull: 0 };
+    const legacyDocs = [];
+    for (const d of live(docs)) {
+      const items1900 = (d.fin_document_items || []).filter(it => String(it.account_id) === EMBER_ACCOUNT);
+      if (!items1900.length) continue;
+      const amt = r2(items1900.reduce((acc, it) => acc + (Number(it.amount) || 0), 0));
+      if (Math.abs(amt) < 0.005) continue;
+      legacyCount++;
+      legacySum += amt;
+      const src = d.source || '(ohne source)';
+      const st = d.status || '(ohne status)';
+      const allCleared = items1900.every(it => Boolean(it.clearing_id));
+      bySource[src] = (bySource[src] || 0) + 1;
+      byStatus[st] = (byStatus[st] || 0) + 1;
+      if (allCleared) byClearingNull.notNull++;
+      else byClearingNull.isNull++;
+      legacyDocs.push({
+        id: d.id,
+        doc_number: d.doc_number || '',
+        posting_date: d.posting_date || '',
+        source: src,
+        status: st,
+        clearing_id: items1900.find(it => it.clearing_id)?.clearing_id || null,
+        amount: amt
+      });
+    }
+    return {
+      legacy: { count: legacyCount, sum: r2(legacySum), docs: legacyDocs },
+      open: openEmberClearing(docs),
+      bySource,
+      byStatus,
+      byClearingNull
+    };
   }
 
   /** Stichtags-Nettovermögen (alle aktiven Belege bis inkl. asOfDate). */
@@ -1574,7 +1624,7 @@
     spreadAmount, costObjectReport, costElementReport, internalOrderTotalCost, importCoverage,
     formatOrderPeriod, orderDateDistance, sortInternalOrdersByProximity, buildInternalOrderOptions, suggestNearbyInternalOrders, suggestRecentInternalOrders,
     orderPeriodYM, filterOrdersForBulkClose, buildBulkCloseSuggestions,
-    COST_CLUSTERS, classifyCostCluster, openEmberClearing, netWorthAtDate, dbAverages, costObjectClusters, costObjectBreakdown, internalOrderAnalysis,
+    COST_CLUSTERS, classifyCostCluster, openEmberClearing, auditEmberClearing1900, netWorthAtDate, dbAverages, costObjectClusters, costObjectBreakdown, internalOrderAnalysis,
     CLEARING_ACCOUNT, EMBER_ACCOUNT, DB_NAMES, dbLevel, classify, accountMap, summaryAccountIds, periodRange, previousRange, shiftAnchor, addMonths, monthRange, monthLabel, monthShort,
     isClosingEntry, summarize, monthlySeries, balances, netWorth, netWorthBreakdown, openClearing, monthMatrix, incomeStatement, balanceSheet, toCsv, monthMatrixCsv, documentsCsv
   };

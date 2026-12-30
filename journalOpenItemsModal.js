@@ -1,9 +1,9 @@
 // journalOpenItemsModal.js – Offene Postenliste (Klärung 4990, Ember 1900, Forderungen 1310, Pfand 1320)
 // Inkl. revisionssicherem Postenausgleich (clearing_id / cleared_at, SAP AUGBL/AUGDT),
 // Ein-Klick-Differenzbuchung (z. B. Trinkgeld auf 4510 – Essen) & Ausgleich-Rücknahme (FBRA).
-import { bindRowSplitDelegation } from './journalSplitModal.js?v=20261230-016';
-import { confirmDialog } from './confirmDialog.js?v=20261230-016';
-import { formatSupabaseError } from './ledger.js?v=20261230-016';
+import { bindRowSplitDelegation } from './journalSplitModal.js?v=20261230-017';
+import { confirmDialog } from './confirmDialog.js?v=20261230-017';
+import { formatSupabaseError } from './ledger.js?v=20261230-017';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -14,6 +14,7 @@ const CATEGORIES = [
   { key: 'clearing1900', label: 'Verrechnung 1900', accountIds: ['1900'] },
   { key: '1310', label: 'Forderungen 1310', accountIds: ['1310', '1300'] },
   { key: '1320', label: 'Pfand 1320', accountIds: ['1320'] },
+  { key: 'audit1900', label: 'Dashboard-Zählmenge 1900', accountIds: ['1900'] },
   { key: 'other', label: 'Sonstige' }
 ];
 
@@ -329,9 +330,13 @@ function classifyOpenItems(ctx, docs) {
       );
       const clr = getClearingMeta(items1900);
       const isDiffDoc = doc.source === 'manual_clearing_diff';
+      const docNumber = window.FinParse?.getDocNumber ? window.FinParse.getDocNumber(doc) : String(doc.doc_number || '').trim();
+      const rawClearingId = clr.clearingId || items1900.find(i => i?.clearing_id)?.clearing_id || null;
+      const isLegacy1900Match = items1900.length > 0 && Math.abs(amt1900) >= 0.005;
       entries.push({
         id: `${doc.id}:${cat1900}`,
         docId: String(doc.id),
+        docNumber,
         itemIds: items1900.map(i => i.id).filter(Boolean),
         category: cat1900,
         accountId: '1900',
@@ -345,10 +350,12 @@ function classifyOpenItems(ctx, docs) {
         rawAmount: amt1900,
         isOpen: !clr.allCleared && (doc.status === 'open' || doc.status === 'partially_cleared' || isDiffDoc),
         clearingId: clr.allCleared ? clr.clearingId : null,
+        rawClearingId,
         clearedAt: clr.allCleared ? clr.clearedAt : null,
         status: doc.status,
         source: doc.source || '',
         isDiffDoc,
+        isLegacy1900Match,
         coOpen,
         selectable: items1900.length > 0
       });
@@ -451,42 +458,49 @@ function summarizeCategories(entries) {
     const total = openList.reduce((s, e) => s + (Number(e.amount) || 0), 0);
     return { count: openList.length, closedCount: list.length - openList.length, total: Math.round(total * 100) / 100 };
   };
+  const audit1900List = entries.filter(e => e.isLegacy1900Match);
+  const audit1900OpenList = audit1900List.filter(e => e.isOpen);
+  const audit1900Total = Math.round(audit1900List.reduce((s, e) => s + (Number(e.amount) || 0), 0) * 100) / 100;
   return {
     '4990': sumFor('4990'),
     '1900': sumFor('1900'),
     clearing1900: sumFor('clearing1900'),
     '1310': sumFor('1310'),
     '1320': sumFor('1320'),
+    audit1900: { count: audit1900List.length, openCount: audit1900OpenList.length, closedCount: audit1900List.length - audit1900OpenList.length, total: audit1900Total },
     other: sumFor('other')
   };
 }
 
 function getFilteredEntries(state) {
   const q = (state.search || '').trim().toLowerCase();
+  const isAudit = state.category === 'audit1900';
   return state.entries.filter(e => {
-    if (state.category !== 'all' && e.category !== state.category) return false;
-    if (state.statusFilter === 'open' && !e.isOpen) return false;
-    if (state.statusFilter === 'closed' && e.isOpen) return false;
+    if (isAudit) {
+      if (!e.isLegacy1900Match) return false;
+    } else {
+      if (state.category !== 'all' && e.category !== state.category) return false;
+      if (state.statusFilter === 'open' && !e.isOpen) return false;
+      if (state.statusFilter === 'closed' && e.isOpen) return false;
+    }
     if (!q) return true;
-    const hay = `${e.merchant} ${e.description} ${e.notes} ${e.accountId} ${e.date} ${e.clearingId || ''}`.toLowerCase();
+    const hay = `${e.docNumber || ''} ${e.merchant} ${e.description} ${e.notes} ${e.accountId} ${e.date} ${e.source || ''} ${e.status || ''} ${e.rawClearingId || e.clearingId || ''}`.toLowerCase();
     return hay.includes(q);
   });
 }
 
-function getSelectedEntries(state) {
-  if (!state?.selectedIds?.size) return [];
-  return (state.entries || []).filter(e => state.selectedIds.has(e.id) && e.isOpen && e.selectable && e.itemIds?.length);
-}
-
 function exportOpenItemsCsv(entries) {
   const rows = [
-    ['Datum', 'Status', 'Kategorie', 'Konto', 'Ausgleichs-ID', 'Ausgleichsdatum', 'Geschäftspartner', 'Verwendungszweck', 'Notiz', 'Betrag'],
+    ['Belegnummer', 'Datum', 'Status', 'Belegstatus', 'Quelle', 'Kategorie', 'Konto', 'Ausgleichs-ID', 'Ausgleichsdatum', 'Geschäftspartner', 'Verwendungszweck', 'Notiz', 'Betrag'],
     ...entries.map(e => [
+      e.docNumber || '',
       e.date,
       e.isOpen ? 'Offen' : 'Ausgeglichen',
+      e.status || '',
+      e.source || '',
       CATEGORIES.find(c => c.key === e.category)?.label || e.category,
       e.accountId,
-      e.clearingId || '',
+      e.rawClearingId || e.clearingId || '',
       e.clearedAt ? String(e.clearedAt).slice(0, 10) : '',
       e.merchant,
       e.description,
@@ -537,16 +551,22 @@ async function fetchAllPages(buildQuery, pageSize = 1000) {
   return rows;
 }
 
+function getSelectedEntries(state) {
+  if (!state?.selectedIds?.size) return [];
+  return (state.entries || []).filter(e => state.selectedIds.has(e.id) && e.isOpen && e.selectable && e.itemIds?.length);
+}
+
 async function fetchRelevantOpenItemDocs(ctx) {
   const coCol = ctx.hasCoColumn && ctx.coAvailable ? ', cost_object_id, accrual_months' : '';
   const clrCol = ctx.hasClearingIdColumn !== false ? ', clearing_id, cleared_at' : '';
+  const docNumCol = ctx.hasDocNumberColumn !== false ? ', doc_number' : '';
   const notesCol = ctx.hasNotesColumn ? ', notes' : '';
 
-  const buildSelect = (withClr) =>
-    `id, created_at, doc_date, posting_date, total_amount, status, reversed_by_doc_id, source, ember_receipt_id, merchant_id${notesCol}, fin_merchants(name), fin_document_items(id, line_no, account_id, amount, description${coCol}${withClr ? clrCol : ''})`;
+  const buildSelect = (withClr, withDocNum) =>
+    `id${withDocNum ? docNumCol : ''}, created_at, doc_date, posting_date, total_amount, status, reversed_by_doc_id, source, ember_receipt_id, merchant_id${notesCol}, fin_merchants(name), fin_document_items(id, line_no, account_id, amount, description${coCol}${withClr ? clrCol : ''})`;
 
-  const runLoad = async (withClr) => {
-    const selectStr = buildSelect(withClr);
+  const runLoad = async (withClr, withDocNum) => {
+    const selectStr = buildSelect(withClr, withDocNum);
     const [openDocs, specialRows] = await Promise.all([
       fetchAllPages((from, to, withCount) =>
         ctx.sb
@@ -605,11 +625,15 @@ async function fetchRelevantOpenItemDocs(ctx) {
   };
 
   try {
-    return await runLoad(Boolean(clrCol));
+    return await runLoad(Boolean(clrCol), Boolean(docNumCol));
   } catch (err) {
-    if (clrCol && /clearing_id|cleared_at|42703|PGRST204/i.test(String(err?.message || ''))) {
-      ctx.hasClearingIdColumn = false;
-      return await runLoad(false);
+    const msg = String(err?.message || '');
+    const missClr = Boolean(clrCol) && /clearing_id|cleared_at|42703|PGRST204/i.test(msg);
+    const missDocNum = Boolean(docNumCol) && /\bdoc_number\b/i.test(msg);
+    if (missClr || missDocNum) {
+      if (missClr) ctx.hasClearingIdColumn = false;
+      if (missDocNum) ctx.hasDocNumberColumn = false;
+      return await runLoad(Boolean(clrCol) && !missClr, Boolean(docNumCol) && !missDocNum);
     }
     throw err;
   }
@@ -808,7 +832,119 @@ function groupVisibleBlocks(filtered) {
   return blocks;
 }
 
+function renderAudit1900View(ctx, filtered) {
+  const bySource = {};
+  const byStatus = {};
+  let clrNull = 0;
+  let clrNotNull = 0;
+  let openNow = 0;
+  let totalAmt = 0;
+
+  for (const e of filtered) {
+    const src = e.source || '(ohne source)';
+    const st = e.status || '(ohne status)';
+    bySource[src] = (bySource[src] || 0) + 1;
+    byStatus[st] = (byStatus[st] || 0) + 1;
+    if (e.rawClearingId) clrNotNull++;
+    else clrNull++;
+    if (e.isOpen) openNow++;
+    totalAmt += Number(e.amount) || 0;
+  }
+  totalAmt = Math.round(totalAmt * 100) / 100;
+
+  const chips = (obj, cls) => Object.entries(obj)
+    .sort((a, b) => b[1] - a[1])
+    .map(([k, v]) => `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-mono ${cls}">${esc(k)}: <b>${v}</b></span>`)
+    .join('');
+
+  if (ctx.openItems?.loading && !filtered.length) {
+    return `<div class="max-w-5xl mx-auto py-12 text-center text-sm text-zinc-400">Lade Audit-Zählmenge 1900…</div>`;
+  }
+
+  return `
+    <div class="max-w-5xl mx-auto space-y-3 pb-16">
+      <div class="p-3 sm:p-4 rounded-xl border border-amber-500/35 bg-amber-950/15 space-y-2.5 text-xs">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div class="font-semibold text-amber-200">Audit: Alte Dashboard-Zählmenge 1900 (${filtered.length} Belege · ${esc(formatEur(totalAmt))})</div>
+            <div class="text-[11px] text-amber-100/75">Zeigt alle nicht-stornierten Belege mit <span class="font-mono">account_id = '1900'</span> und <span class="font-mono">|SUM(amount)| ≥ 0,005 €</span> (unabhängig von <span class="font-mono">status</span> &amp; <span class="font-mono">clearing_id</span>). Davon aktuell wirklich offen: <b class="text-emerald-300 font-mono">${openNow}</b>.</div>
+          </div>
+          <div class="flex flex-wrap gap-1.5">
+            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-rose-500/35 bg-rose-500/10 text-rose-200 text-[11px] font-mono">clearing_id IS NULL: <b>${clrNull}</b></span>
+            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-emerald-500/35 bg-emerald-500/10 text-emerald-200 text-[11px] font-mono">clearing_id NOT NULL: <b>${clrNotNull}</b></span>
+          </div>
+        </div>
+        <div class="flex flex-wrap items-center gap-1.5">
+          <span class="text-[10px] uppercase tracking-wider text-zinc-400 mr-1">source:</span>
+          ${chips(bySource, 'border-zinc-700 bg-zinc-900/90 text-zinc-200') || '<span class="text-zinc-500">—</span>'}
+          <span class="text-[10px] uppercase tracking-wider text-zinc-400 ml-2 mr-1">status:</span>
+          ${chips(byStatus, 'border-sky-500/30 bg-sky-500/10 text-sky-200') || '<span class="text-zinc-500">—</span>'}
+        </div>
+      </div>
+
+      ${!filtered.length ? `<div class="py-10 text-center text-sm text-zinc-500">Keine Belege in der 1900-Auditmenge.</div>` : `
+        <div class="hidden sm:block rounded-xl border border-zinc-800 bg-zinc-950/70 overflow-x-auto">
+          <table class="w-full text-xs text-left border-collapse">
+            <thead class="bg-zinc-900/90 text-zinc-400 border-b border-zinc-800 text-[11px]">
+              <tr>
+                <th class="px-3 py-2 font-medium">doc_number</th>
+                <th class="px-3 py-2 font-medium">posting_date</th>
+                <th class="px-3 py-2 font-medium">source</th>
+                <th class="px-3 py-2 font-medium">status</th>
+                <th class="px-3 py-2 font-medium">clearing_id</th>
+                <th class="px-3 py-2 font-medium">Partner / Text</th>
+                <th class="px-3 py-2 font-medium text-right">amount</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-zinc-800/70">
+              ${filtered.map(e => {
+                const amtCls = e.amount > 0 ? 'text-emerald-400' : (e.amount < 0 ? 'text-red-400' : 'text-zinc-300');
+                const stCls = e.isOpen ? 'text-rose-300' : 'text-emerald-300';
+                return `
+                  <tr role="button" tabindex="0" data-oi-open="${esc(e.docId)}" data-split-row-id="${esc(e.docId)}" class="hover:bg-zinc-900/80 cursor-pointer transition">
+                    <td class="px-3 py-2 font-mono text-zinc-200 whitespace-nowrap">${esc(e.docNumber || '—')}</td>
+                    <td class="px-3 py-2 font-mono text-zinc-300 whitespace-nowrap">${esc(e.date)}</td>
+                    <td class="px-3 py-2 font-mono text-zinc-300 whitespace-nowrap">${esc(e.source || '—')}</td>
+                    <td class="px-3 py-2 font-mono whitespace-nowrap ${stCls}">${esc(e.status || '—')}</td>
+                    <td class="px-3 py-2 font-mono whitespace-nowrap ${e.rawClearingId ? 'text-emerald-300' : 'text-zinc-500'}">${e.rawClearingId ? esc(shortAugbl(e.rawClearingId)) : 'NULL'}</td>
+                    <td class="px-3 py-2 text-zinc-300 max-w-[220px] truncate" title="${esc(e.merchant + ' · ' + (e.description || ''))}">${esc(e.merchant)}</td>
+                    <td class="px-3 py-2 font-mono font-medium text-right whitespace-nowrap ${amtCls}">${esc(formatEur(e.amount))}</td>
+                  </tr>
+                `;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>
+
+        <div class="sm:hidden space-y-2">
+          ${filtered.map(e => {
+            const amtCls = e.amount > 0 ? 'text-emerald-400' : (e.amount < 0 ? 'text-red-400' : 'text-zinc-300');
+            const stCls = e.isOpen ? 'text-rose-300' : 'text-emerald-300';
+            return `
+              <div role="button" tabindex="0" data-oi-open="${esc(e.docId)}" data-split-row-id="${esc(e.docId)}" class="p-3 rounded-xl border border-zinc-800 bg-zinc-950/70 space-y-1.5 cursor-pointer hover:bg-zinc-900/80 transition">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="font-mono text-xs text-zinc-200">${esc(e.docNumber || '—')} · ${esc(e.date)}</span>
+                  <span class="font-mono text-xs font-semibold ${amtCls}">${esc(formatEur(e.amount))}</span>
+                </div>
+                <div class="text-xs text-zinc-200 truncate">${esc(e.merchant)}</div>
+                <div class="flex flex-wrap gap-1.5 text-[10px] font-mono">
+                  <span class="px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-zinc-300">${esc(e.source || '—')}</span>
+                  <span class="px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800 ${stCls}">${esc(e.status || '—')}</span>
+                  <span class="px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800 ${e.rawClearingId ? 'text-emerald-300' : 'text-zinc-500'}">CLR: ${e.rawClearingId ? esc(shortAugbl(e.rawClearingId)) : 'NULL'}</span>
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `}
+    </div>
+  `;
+}
+
 function renderRowsHtml(ctx, filtered) {
+  if (ctx.openItems?.category === 'audit1900') {
+    return renderAudit1900View(ctx, filtered);
+  }
   const selectedIds = ctx.openItems?.selectedIds || new Set();
   const allEntries = ctx.openItems?.entries || filtered;
   if (ctx.openItems?.loading && !filtered.length) {
@@ -1728,8 +1864,8 @@ export function renderOpenItemsModal(ctx) {
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="flex flex-wrap items-center gap-2">
             <div class="flex bg-zinc-950 p-1 rounded-lg border border-zinc-800 text-xs overflow-x-auto max-w-full">
-              ${CATEGORIES.filter(c => (c.key !== 'other' || s.other.count > 0) && (c.key !== 'clearing1900' || s.clearing1900.count + s.clearing1900.closedCount > 0)).map(c => `
-                <button type="button" data-oi-cat="${c.key}" class="px-2.5 py-1 rounded whitespace-nowrap transition ${st.category === c.key ? 'stash-brand-grad font-semibold' : 'text-zinc-400 hover:text-zinc-200'}">${esc(c.label)}</button>
+              ${CATEGORIES.filter(c => (c.key !== 'other' || s.other.count > 0) && (c.key !== 'clearing1900' || s.clearing1900.count + s.clearing1900.closedCount > 0) && (c.key !== 'audit1900' || s.audit1900.count > 0)).map(c => `
+                <button type="button" data-oi-cat="${c.key}" class="px-2.5 py-1 rounded whitespace-nowrap transition ${st.category === c.key ? (c.key === 'audit1900' ? 'bg-amber-500/25 text-amber-200 border border-amber-500/40 font-semibold' : 'stash-brand-grad font-semibold') : 'text-zinc-400 hover:text-zinc-200'}">${esc(c.label)}${c.key === 'audit1900' ? ` (${s.audit1900.count})` : ''}</button>
               `).join('')}
             </div>
             <div class="flex bg-zinc-950 p-1 rounded-lg border border-zinc-800 text-xs">

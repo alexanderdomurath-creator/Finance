@@ -1,8 +1,8 @@
 // dashboard.js – Dashboard & Reporting für Stash (liest nur, bucht nichts). Rechenlogik: report.js (window.FinReport).
-import { showDrilldown } from './drilldown.js?v=20261230-016';
-import { openTimeLedgerModal } from './timeLedgerModal.js?v=20261230-016';
-import { renderOvpCard, renderOvpEmptyState, bindOvpDragAndDrop, openManageCardsModal } from './dashboardOvp.js?v=20261230-016';
-import { renderSubpageHeader, renderWealthDrilldown, renderDbDrilldown, renderMonthlyDrilldown, renderCostObjectDrilldown, renderInternalOrderDetailView } from './dashboardDrilldowns.js?v=20261230-016';
+import { showDrilldown } from './drilldown.js?v=20261230-017';
+import { openTimeLedgerModal } from './timeLedgerModal.js?v=20261230-017';
+import { renderOvpCard, renderOvpEmptyState, bindOvpDragAndDrop, openManageCardsModal } from './dashboardOvp.js?v=20261230-017';
+import { renderSubpageHeader, renderWealthDrilldown, renderDbDrilldown, renderMonthlyDrilldown, renderCostObjectDrilldown, renderInternalOrderDetailView } from './dashboardDrilldowns.js?v=20261230-017';
 const R = window.FinReport;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
@@ -115,13 +115,14 @@ export class DashboardController {
     this.render();
   }
 
-  async loadDocs(withCo) {
+  async loadDocs(withCo = true, withClr = true) {
     const out = [];
     const coCols = withCo ? ', cost_object_id, accrual_months' : '';
+    const clrCol = withClr ? ', clearing_id' : '';
     for (let from = 0; ; from += 1000) {
       const { data, error } = await this.sb
         .from('fin_documents')
-        .select(`id, posting_date, status, reversed_by_doc_id, total_amount, source, fin_merchants ( name ), fin_document_items ( account_id, amount${coCols} )`)
+        .select(`id, posting_date, status, reversed_by_doc_id, total_amount, source, fin_merchants ( name ), fin_document_items ( account_id, amount${coCols}${clrCol} )`)
         .neq('status', 'reversed')
         .is('reversed_by_doc_id', null)
         .order('posting_date', { ascending: false })
@@ -129,7 +130,11 @@ export class DashboardController {
         .range(from, from + 999);
       if (error && withCo && /cost_object_id|accrual_months/.test(error.message || '')) {
         this.hasCo = false; // Spalten fehlen: ohne CO-Daten neu laden
-        return this.loadDocs(false);
+        return this.loadDocs(false, withClr);
+      }
+      if (error && withClr && /clearing_id/.test(error.message || '')) {
+        this.hasClearingId = false; // Migration fehlt: ohne clearing_id neu laden
+        return this.loadDocs(withCo, false);
       }
       if (error) throw error;
       out.push(...data);
@@ -873,15 +878,21 @@ export class DashboardController {
     };
   }
 
-  /** Größte offene Klärungsposten (4990 / 1900) für die kompakte Klärungsposten-Karte. */
+  /** Größte offene Klärungsposten (4990 / 1900) für die kompakte Klärungsposten-Karte (konsistent ohne status=cleared & ohne clearing_id). */
   buildTopClearingItems(docs) {
     const out = [];
     for (const d of docs || []) {
-      if (d.status === 'reversed') continue;
+      if (!d || d.status === 'reversed' || d.reversed_by_doc_id) continue;
+      const isOpen4990 = d.status === 'open' || d.status === 'partially_cleared';
+      const isOpen1900 = isOpen4990 || d.source === 'manual_clearing_diff';
       let amt = 0, hit = false;
       for (const it of d.fin_document_items || []) {
         const id = String(it.account_id);
-        if (id === '4990' || id === '1900') { amt += Number(it.amount) || 0; hit = true; }
+        if (it.clearing_id) continue;
+        if ((id === '4990' && isOpen4990) || (id === '1900' && isOpen1900)) {
+          amt += Number(it.amount) || 0;
+          hit = true;
+        }
       }
       if (hit && Math.abs(amt) >= 0.005) {
         out.push({ date: String(d.posting_date || '').slice(5), label: d.fin_merchants?.name || d.description || 'Offener Beleg', amount: Math.abs(amt) });
