@@ -128,6 +128,19 @@
   const inRange = (d, range) => d.posting_date >= range.from && d.posting_date <= range.to;
 
   /**
+   * Normalisiert bekannte Händler-Schreibweisen für die Anzeige & Aggregation
+   * (insb. PayPal Europe Rechtsform-Varianten).
+   */
+  function normalizeMerchantName(name) {
+    const raw = String(name ?? '').trim();
+    if (!raw) return '(ohne Händler)';
+    if (/^paypal\s*(?:\(\s*europe\s*\)|europe(?:\b|$))/i.test(raw)) {
+      return 'PayPal (Europe)';
+    }
+    return raw;
+  }
+
+  /**
    * Kennzahlen eines Zeitraums: Einnahmen (Ertragskonten, Haben), Ausgaben (Aufwandskonten, Soll, inkl. Klärungskonto),
    * davon ungeklärt, Saldo, Sparquote, Verteilung nach Konto und Händler.
    */
@@ -140,7 +153,7 @@
     for (const d of operative(docs)) {
       if (!inRange(d, range)) continue;
       count++;
-      const merchant = d.fin_merchants?.name || '(ohne Händler)';
+      const merchant = normalizeMerchantName(d.fin_merchants?.name);
       let docUnclear = false;
       for (const it of d.fin_document_items || []) {
         const a = accInfo(map, it.account_id), amt = Number(it.amount) || 0;
@@ -1625,7 +1638,7 @@
     formatOrderPeriod, orderDateDistance, sortInternalOrdersByProximity, buildInternalOrderOptions, suggestNearbyInternalOrders, suggestRecentInternalOrders,
     orderPeriodYM, filterOrdersForBulkClose, buildBulkCloseSuggestions,
     COST_CLUSTERS, classifyCostCluster, openEmberClearing, auditEmberClearing1900, netWorthAtDate, dbAverages, costObjectClusters, costObjectBreakdown, internalOrderAnalysis,
-    CLEARING_ACCOUNT, EMBER_ACCOUNT, DB_NAMES, dbLevel, classify, accountMap, summaryAccountIds, periodRange, previousRange, shiftAnchor, addMonths, monthRange, monthLabel, monthShort,
+    CLEARING_ACCOUNT, EMBER_ACCOUNT, DB_NAMES, dbLevel, classify, accountMap, summaryAccountIds, normalizeMerchantName, periodRange, previousRange, shiftAnchor, addMonths, monthRange, monthLabel, monthShort,
     isClosingEntry, summarize, monthlySeries, balances, netWorth, netWorthBreakdown, openClearing, monthMatrix, incomeStatement, balanceSheet, toCsv, monthMatrixCsv, documentsCsv
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.FinReport = api;

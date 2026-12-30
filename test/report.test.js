@@ -537,3 +537,28 @@ console.log('report: alle Tests ok');
   assert.strictEqual(aSearch.rows[0].byParentAccount[0].children.length, 2);
   console.log('internalOrderAnalysis tests OK');
 }
+
+// normalizeMerchantName & PayPal-Aggregation in byMerchant
+{
+  assert.strictEqual(R.normalizeMerchantName('PayPal (Europe) S.a r.l. et Cie, S.C.A.'), 'PayPal (Europe)');
+  assert.strictEqual(R.normalizeMerchantName('PayPal Europe S.a.r.l. et Cie S.C.A'), 'PayPal (Europe)');
+  assert.strictEqual(R.normalizeMerchantName('PAYPAL (EUROPE) S.À R.L. ET CIE, S.C.A.'), 'PayPal (Europe)');
+  assert.strictEqual(R.normalizeMerchantName('EDEKA'), 'EDEKA');
+  assert.strictEqual(R.normalizeMerchantName(''), '(ohne Händler)');
+
+  const ppAccs = [
+    { id: '1010', name: 'Giro', account_class: 'asset' },
+    { id: '4100', name: 'Lebensmittel', account_class: 'expense' }
+  ];
+  const ppDocs = [
+    doc('2026-12-05', 'PayPal (Europe) S.a r.l. et Cie, S.C.A.', [['4100', 40], ['1010', -40]]),
+    doc('2026-12-10', 'PayPal Europe S.a.r.l. et Cie S.C.A', [['4100', 60], ['1010', -60]]),
+    doc('2026-12-12', 'EDEKA', [['4100', 25], ['1010', -25]])
+  ];
+  const ppSum = R.summarize(ppDocs, ppAccs, R.periodRange('month', '2026-12'));
+  assert.strictEqual(ppSum.byMerchant.length, 2, 'PayPal-Varianten muessen zu einem Eintrag aggregiert werden');
+  assert.strictEqual(ppSum.byMerchant[0].name, 'PayPal (Europe)');
+  assert.strictEqual(ppSum.byMerchant[0].amount, 100);
+  assert.strictEqual(ppSum.byMerchant[0].count, 2);
+  console.log('normalizeMerchantName tests OK');
+}

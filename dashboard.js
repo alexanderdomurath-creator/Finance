@@ -1,8 +1,8 @@
 // dashboard.js – Dashboard & Reporting für Stash (liest nur, bucht nichts). Rechenlogik: report.js (window.FinReport).
-import { showDrilldown } from './drilldown.js?v=20261230-023';
-import { openTimeLedgerModal } from './timeLedgerModal.js?v=20261230-023';
-import { renderOvpCard, renderOvpEmptyState, bindOvpDragAndDrop, openManageCardsModal } from './dashboardOvp.js?v=20261230-023';
-import { renderSubpageHeader, renderWealthDrilldown, renderDbDrilldown, renderMonthlyDrilldown, renderCostObjectDrilldown, renderInternalOrderDetailView } from './dashboardDrilldowns.js?v=20261230-023';
+import { showDrilldown } from './drilldown.js?v=20261230-024';
+import { openTimeLedgerModal } from './timeLedgerModal.js?v=20261230-024';
+import { renderOvpCard, renderOvpEmptyState, bindOvpDragAndDrop, openManageCardsModal } from './dashboardOvp.js?v=20261230-024';
+import { renderSubpageHeader, renderWealthDrilldown, renderDbDrilldown, renderMonthlyDrilldown, renderCostObjectDrilldown, renderInternalOrderDetailView } from './dashboardDrilldowns.js?v=20261230-024';
 const R = window.FinReport;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
@@ -12,7 +12,7 @@ const pct1 = n => (n * 100).toLocaleString('de-DE', { minimumFractionDigits: 1, 
 const ACC_COLORS = ['#38bdf8', '#f59e0b', '#a78bfa', '#fb7185', '#22d3ee', '#fb923c', '#818cf8', '#94a3b8'];
 const CARD = 'stash-card rounded-2xl p-4';
 const TILE = 'bg-zinc-950 border border-zinc-800 rounded-xl p-3';
-const SEG_ON = 'stash-brand-grad font-semibold', SEG_OFF = 'text-zinc-400 hover:text-zinc-200';
+const SEG_ON = 'bg-[#2DD4BF] text-[#0B0F14] font-semibold shadow-sm', SEG_OFF = 'text-[var(--text-muted)] hover:text-[var(--text)]';
 const KINDS = [['month', 'Monat'], ['quarter', 'Quartal'], ['year', 'Jahr'], ['last12', '12 Monate'], ['all', 'Gesamt']];
 const PAYMENT_ID = /^(10|11|12|21)\d{2}$/;
 
@@ -332,10 +332,10 @@ export class DashboardController {
     const isOvpHome = this.activeView === 'launchpad';
     const editBtnHtml = isOvpHome ? (this.ovpEditMode
       ? `<div class="flex items-center gap-1.5">
-          <button type="button" data-ovp-manage class="px-2.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs text-zinc-200 whitespace-nowrap">Karten</button>
-          <button type="button" data-ovp-edit-toggle class="px-2.5 py-1.5 rounded-lg stash-brand-grad text-xs font-semibold whitespace-nowrap">Fertig</button>
+          <button type="button" data-ovp-manage class="px-2.5 py-1.5 rounded-lg bg-[var(--card)] hover:bg-[var(--card-hover)] border border-[var(--border-strong)] text-xs text-[var(--text)] whitespace-nowrap">Karten</button>
+          <button type="button" data-ovp-edit-toggle class="px-2.5 py-1.5 rounded-lg bg-[#2DD4BF] text-[#0B0F14] text-xs font-semibold whitespace-nowrap">Fertig</button>
         </div>`
-      : `<button type="button" data-ovp-edit-toggle title="Dashboard anpassen" aria-label="Dashboard anpassen" class="px-2.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs text-zinc-300 hover:text-white whitespace-nowrap transition-colors">Anpassen</button>`) : '';
+      : `<button type="button" data-ovp-edit-toggle title="Dashboard anpassen" aria-label="Dashboard anpassen" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[var(--card)] hover:bg-[var(--card-hover)] border border-[var(--border)] text-xs text-[var(--text-muted)] hover:text-[var(--text)] whitespace-nowrap transition-colors"><svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h0A1.65 1.65 0 0 0 9 3.09V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h0a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v0a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span>Anpassen</span></button>`) : '';
 
     const stickyHeaderHtml = isMobile ? `
       <div class="sticky top-14 z-20 -mx-1 px-1 pt-1 pb-2 bg-[var(--bg)]/95 backdrop-blur">
@@ -354,18 +354,21 @@ export class DashboardController {
           </button>
         </div>
       </div>` : `
-      <div class="sticky top-2 z-20 bg-zinc-950/90 backdrop-blur border border-zinc-800 rounded-xl px-3 py-2 shadow-lg flex flex-wrap items-center justify-between gap-2">
-        <div class="flex items-center gap-2">
-          ${canNav ? `<button data-nav="-1" class="px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-800 hover:bg-zinc-800" aria-label="Zurück">‹</button>` : ''}
-          <h2 class="text-base font-medium text-zinc-100 min-w-[8rem] text-center">${esc(range.label)}</h2>
-          ${canNav ? `<button data-nav="1" ${atEnd ? 'disabled' : ''} class="px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 disabled:opacity-30" aria-label="Weiter">›</button>` : ''}
+      <div class="sticky top-2 z-20 ovp-topbar px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-1.5">
+          ${canNav ? `<button data-nav="-1" class="w-8 h-8 inline-flex items-center justify-center rounded-lg bg-[var(--card)] border border-[var(--border)] hover:bg-[var(--card-hover)] text-[var(--text-muted)] hover:text-[var(--text)] transition-colors" aria-label="Zurück">‹</button>` : ''}
+          <div class="inline-flex items-center gap-2 h-8 px-3 rounded-lg bg-[var(--card)] border border-[var(--border)]">
+            <svg class="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+            <h2 class="text-sm font-medium text-[var(--text)] min-w-[7.25rem] text-center whitespace-nowrap">${esc(range.label)}</h2>
+          </div>
+          ${canNav ? `<button data-nav="1" ${atEnd ? 'disabled' : ''} class="w-8 h-8 inline-flex items-center justify-center rounded-lg bg-[var(--card)] border border-[var(--border)] hover:bg-[var(--card-hover)] text-[var(--text-muted)] hover:text-[var(--text)] disabled:opacity-30 transition-colors" aria-label="Weiter">›</button>` : ''}
         </div>
         <div class="flex items-center gap-2 flex-wrap">
-          <div class="flex bg-zinc-900/90 p-1 rounded-lg border border-zinc-800 text-xs overflow-x-auto max-w-full">
-            ${KINDS.map(([k, l]) => `<button data-kind="${k}" class="px-2.5 py-1 rounded whitespace-nowrap ${this.kind === k ? SEG_ON : SEG_OFF}">${l}</button>`).join('')}
+          <div class="flex items-center bg-[var(--card)] p-0.5 rounded-lg border border-[var(--border)] text-xs overflow-x-auto max-w-full">
+            ${KINDS.map(([k, l]) => `<button data-kind="${k}" class="px-2.5 py-1 rounded-md whitespace-nowrap transition-colors ${this.kind === k ? SEG_ON : SEG_OFF}">${l}</button>`).join('')}
           </div>
           ${editBtnHtml}
-          <button type="button" id="dash-reload" title="Neu laden" aria-label="Neu laden" class="px-2.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs text-zinc-400 hover:text-zinc-100 transition-colors">↻</button>
+          <button type="button" id="dash-reload" title="Neu laden" aria-label="Neu laden" class="w-8 h-8 inline-flex items-center justify-center rounded-lg bg-[var(--card)] hover:bg-[var(--card-hover)] border border-[var(--border)] text-xs text-[var(--text-muted)] hover:text-[var(--text)] transition-colors">↻</button>
         </div>
       </div>`;
 
@@ -456,11 +459,45 @@ export class DashboardController {
             </div>
           </div>`
         : '';
-      const cardsHtml = visibleIds.map(id => renderOvpCard(id, ovpCtx)).join('');
-      const gridCls = isMobile ? 'flex flex-col gap-3' : 'ovp-masonry';
-      contentHtml = visibleIds.length
-        ? `${editBanner}<div id="ovp-grid" class="${gridCls}">${cardsHtml}</div>`
-        : renderOvpEmptyState();
+      const defaultDeskCols = [
+        [{ id: 'net-worth', grow: true }, { id: 'contribution-margin', grow: false }],
+        [{ id: 'monthly-flow', grow: true }, { id: 'clearing', grow: false }],
+        [{ id: 'orders-costcenters', grow: true }, { id: 'cost-types', grow: true }],
+        [{ id: 'carbon-ledger', grow: false }, { id: 'top-merchants', grow: true }, { id: 'income', grow: true }],
+        [{ id: 'balances', grow: true }, { id: 'actions-export', grow: false }]
+      ];
+      const defaultOrder = OVP?.DEFAULT_CONFIGS?.desktop?.order || [];
+      const curOrder = ovpConfig.order || [];
+      const isDefaultDeskOrder = !isMobile
+        && window.innerWidth >= 1280
+        && curOrder.length === defaultOrder.length
+        && curOrder.every((id, i) => id === defaultOrder[i]);
+
+      if (visibleIds.length) {
+        if (isMobile) {
+          const cardsHtml = visibleIds.map(id => renderOvpCard(id, ovpCtx)).join('');
+          contentHtml = `${editBanner}<div id="ovp-grid" class="flex flex-col gap-3">${cardsHtml}</div>`;
+        } else if (isDefaultDeskOrder) {
+          const placed = new Set(defaultDeskCols.flat().map(x => x.id));
+          const extraIds = visibleIds.filter(id => !placed.has(id));
+          const colsHtml = defaultDeskCols.map(col => {
+            const inner = col
+              .filter(item => !hiddenSet.has(item.id))
+              .map(item => renderOvpCard(item.id, { ...ovpCtx, extraCls: item.grow ? 'ovp-grow' : '' }))
+              .join('');
+            return inner ? `<div class="ovp-col">${inner}</div>` : '';
+          }).filter(Boolean).join('');
+          const extrasHtml = extraIds.length
+            ? `<div class="mt-3 ovp-grid-custom">${extraIds.map(id => renderOvpCard(id, ovpCtx)).join('')}</div>`
+            : '';
+          contentHtml = `${editBanner}<div id="ovp-grid" class="ovp-grid-5col">${colsHtml}</div>${extrasHtml}`;
+        } else {
+          const cardsHtml = visibleIds.map(id => renderOvpCard(id, ovpCtx)).join('');
+          contentHtml = `${editBanner}<div id="ovp-grid" class="ovp-grid-custom">${cardsHtml}</div>`;
+        }
+      } else {
+        contentHtml = renderOvpEmptyState();
+      }
       if (!hasRealAssets && !this.ovpEditMode) {
         contentHtml += '<div class="flex justify-end mt-1"><button id="dash-add-asset" class="text-[11px] text-zinc-500 hover:text-emerald-400 transition-colors">+ Sachwert erfassen</button></div>';
       }
@@ -895,7 +932,7 @@ export class DashboardController {
         }
       }
       if (hit && Math.abs(amt) >= 0.005) {
-        out.push({ date: String(d.posting_date || '').slice(5), label: d.fin_merchants?.name || d.description || 'Offener Beleg', amount: Math.abs(amt) });
+        out.push({ docId: d.id, date: String(d.posting_date || '').slice(5), label: d.fin_merchants?.name || d.description || 'Offener Beleg', amount: Math.abs(amt) });
       }
     }
     return out.sort((a, b) => b.amount - a.amount).slice(0, 3);

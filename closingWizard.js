@@ -1,13 +1,13 @@
 // closingWizard.js – Modularer Monats- & Jahresabschluss-Wizard für Stash
-import { LedgerService } from './ledger.js?v=20261230-023';
-import { stepOpenDocs } from './closingSteps/stepOpenDocs.js?v=20261230-023';
-import { stepClear4990 } from './closingSteps/stepClear4990.js?v=20261230-023';
-import { stepInventory1400 } from './closingSteps/stepInventory1400.js?v=20261230-023';
-import { stepAfa } from './closingSteps/stepAfa.js?v=20261230-023';
-import { stepPeriodChecks } from './closingSteps/stepPeriodChecks.js?v=20261230-023';
-import { stepAccruals } from './closingSteps/stepAccruals.js?v=20261230-023';
-import { stepYearEndCarryforward } from './closingSteps/stepYearEndCarryforward.js?v=20261230-023';
-import { stepFinalize } from './closingSteps/stepFinalize.js?v=20261230-023';
+import { LedgerService } from './ledger.js?v=20261230-024';
+import { stepOpenDocs } from './closingSteps/stepOpenDocs.js?v=20261230-024';
+import { stepClear4990 } from './closingSteps/stepClear4990.js?v=20261230-024';
+import { stepInventory1400 } from './closingSteps/stepInventory1400.js?v=20261230-024';
+import { stepAfa } from './closingSteps/stepAfa.js?v=20261230-024';
+import { stepPeriodChecks } from './closingSteps/stepPeriodChecks.js?v=20261230-024';
+import { stepAccruals } from './closingSteps/stepAccruals.js?v=20261230-024';
+import { stepYearEndCarryforward } from './closingSteps/stepYearEndCarryforward.js?v=20261230-024';
+import { stepFinalize } from './closingSteps/stepFinalize.js?v=20261230-024';
 
 export const MONTHLY_STEPS = [
   stepOpenDocs,
