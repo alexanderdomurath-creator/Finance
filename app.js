@@ -1,24 +1,24 @@
 // Stash – Hauptbuch-UI & Supabase-Integration
-import { LedgerService, diag } from './ledger.js?v=20261230-003';
-import { BankImporter, BANK_PROFILES } from './importer.js?v=20261230-003';
-import { JournalController } from './journalView.js?v=20261230-003';
-import { DashboardController } from './dashboard.js?v=20261230-003';
-import { StatementsController } from './statements.js?v=20261230-003';
-import { CostObjectController } from './costObjects.js?v=20261230-003';
-import { AssetsController } from './assetsView.js?v=20261230-003';
-import { CarbonController } from './carbonView.js?v=20261230-003';
-import { ChatController } from './chatView.js?v=20261230-003';
-import { loadUserProfile, clearProfileLocalCache, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile } from './profile.js?v=20261230-003';
-import { createImportView } from './importView.js?v=20261230-003';
-import { createInvoiceView } from './invoiceView.js?v=20261230-003';
-import { createAccountsView } from './accountsView.js?v=20261230-003';
-import { DemoStorage, isDemoMode, DEMO_FLAG_KEY, DEMO_STATE_KEY } from './demoStorage.js?v=20261230-003';
-import { confirmDialog } from './confirmDialog.js?v=20261230-003';
-import { openCaptureSourceDialog } from './capture.js?v=20261230-003';
-import { openManualBookingModal } from './manualBookingModal.js?v=20261230-003';
+import { LedgerService, diag } from './ledger.js?v=20261230-004';
+import { BankImporter, BANK_PROFILES } from './importer.js?v=20261230-004';
+import { JournalController } from './journalView.js?v=20261230-004';
+import { DashboardController } from './dashboard.js?v=20261230-004';
+import { StatementsController } from './statements.js?v=20261230-004';
+import { CostObjectController } from './costObjects.js?v=20261230-004';
+import { AssetsController } from './assetsView.js?v=20261230-004';
+import { CarbonController } from './carbonView.js?v=20261230-004';
+import { ChatController } from './chatView.js?v=20261230-004';
+import { loadUserProfile, clearProfileLocalCache, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile } from './profile.js?v=20261230-004';
+import { createImportView } from './importView.js?v=20261230-004';
+import { createInvoiceView } from './invoiceView.js?v=20261230-004';
+import { createAccountsView } from './accountsView.js?v=20261230-004';
+import { DemoStorage, isDemoMode, DEMO_FLAG_KEY, DEMO_STATE_KEY } from './demoStorage.js?v=20261230-004';
+import { confirmDialog } from './confirmDialog.js?v=20261230-004';
+import { openCaptureSourceDialog } from './capture.js?v=20261230-004';
+import { openManualBookingModal } from './manualBookingModal.js?v=20261230-004';
 
-const APP_VERSION = 'v20261230-003';
-const CACHE_VER = '20261230-003';
+const APP_VERSION = 'v20261230-004';
+const CACHE_VER = '20261230-004';
 
 const SUPABASE_URL = 'https://odaxtofsxgzptrmwmpge.supabase.co';           // gleiches Projekt wie Fuel & Flow
 const SUPABASE_ANON_KEY = 'sb_publishable_g6QltrJ_o277vLibdAx8AQ_XY74jXcq'; // publishable Key, Schutz liegt in RLS
@@ -299,6 +299,7 @@ window.addEventListener('popstate', (e) => {
   journal.returnTo = null;
   journal.returnToOpenItems = null;
   currentTab = nextTab;
+  if (nextTab === 'dash') dashboard.applyHistoryState(e.state);
   render();
 });
 
@@ -428,7 +429,8 @@ updateThemeToggleBtn();
 $('btn-brand-home')?.addEventListener('click', () => {
   if ($('view-main')?.classList.contains('hidden')) return;
   journal.returnTo = null;
-  navigateTo('dash');
+  dashboard.resetHome();
+  navigateTo('dash', { push: false, state: { ovpView: 'launchpad' } });
 });
 
 $('btn-header-back')?.addEventListener('click', () => {
@@ -436,10 +438,15 @@ $('btn-header-back')?.addEventListener('click', () => {
     journal.returnTo.onReturn();
     return;
   }
+  if (currentTab === 'dash' && dashboard.canGoBack()) {
+    dashboard.goBack();
+    return;
+  }
   if (history.state?.fromTab && VALID_TABS.has(history.state.fromTab)) {
     history.back();
   } else {
-    navigateTo('dash');
+    dashboard.resetHome();
+    navigateTo('dash', { push: false, state: { ovpView: 'launchpad' } });
   }
 });
 
@@ -1389,7 +1396,7 @@ async function renderClosing() {
   const root = $('tab-content');
   try {
     if (!closingWizard) {
-      const { ClosingWizardController } = await import('./closingWizard.js?v=20261230-003');
+      const { ClosingWizardController } = await import('./closingWizard.js?v=20261230-004');
       closingWizard = new ClosingWizardController(sb, { toast, esc, eur });
     }
     await closingWizard.init(root);

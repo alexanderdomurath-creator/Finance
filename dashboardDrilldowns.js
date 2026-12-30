@@ -11,7 +11,7 @@ export function renderSubpageHeader({ title, subtitle = '', rightHtml = '' }) {
   return `<div class="flex flex-wrap items-center justify-between gap-2 bg-zinc-900/80 border border-zinc-800 rounded-2xl px-3.5 py-2.5">
     <div class="flex items-center gap-2.5 min-w-0">
       <button type="button" data-lp-back class="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-zinc-950 hover:bg-zinc-800 border border-zinc-800 text-xs font-medium text-zinc-200 transition-colors">
-        <span aria-hidden="true">←</span><span>Launchpad</span>
+        <span aria-hidden="true">←</span><span>Zurück</span>
       </button>
       <div class="min-w-0">
         <h2 class="text-sm sm:text-base font-semibold text-zinc-50 truncate">${esc(title)}</h2>

@@ -1,8 +1,8 @@
 // dashboard.js – Dashboard & Reporting für Stash (liest nur, bucht nichts). Rechenlogik: report.js (window.FinReport).
-import { showDrilldown } from './drilldown.js?v=20261230-003';
-import { openTimeLedgerModal } from './timeLedgerModal.js?v=20261230-003';
-import { renderOvpCard, renderOvpEmptyState, bindOvpDragAndDrop, openManageCardsModal } from './dashboardOvp.js?v=20261230-003';
-import { renderSubpageHeader, renderWealthDrilldown, renderDbDrilldown, renderMonthlyDrilldown, renderCostObjectDrilldown } from './dashboardDrilldowns.js?v=20261230-003';
+import { showDrilldown } from './drilldown.js?v=20261230-004';
+import { openTimeLedgerModal } from './timeLedgerModal.js?v=20261230-004';
+import { renderOvpCard, renderOvpEmptyState, bindOvpDragAndDrop, openManageCardsModal } from './dashboardOvp.js?v=20261230-004';
+import { renderSubpageHeader, renderWealthDrilldown, renderDbDrilldown, renderMonthlyDrilldown, renderCostObjectDrilldown } from './dashboardDrilldowns.js?v=20261230-004';
 const R = window.FinReport;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
@@ -66,6 +66,7 @@ export class DashboardController {
     }
     this.merchantsExpanded = false;
     this.selectedChartMonth = null;
+    this.viewStack = [];
     this.ovpEditMode = false;
     this.activeView = 'launchpad'; // 'launchpad' | 'wealth' | 'db' | 'monthly' | 'cost_objects' | 'more'
     this.moreSection = null;
@@ -402,9 +403,10 @@ export class DashboardController {
     } else {
       const hiddenSet = new Set(ovpConfig.hidden || []);
       const visibleIds = (ovpConfig.order || []).filter(id => !hiddenSet.has(id));
+      const topClearingItems = this.buildTopClearingItems(docs);
       const ovpCtx = {
         isMobile, editMode: this.ovpEditMode, range, cur, nwLabel, nwDisplay, nwPrev,
-        hasRealAssets, showTotalNw, series, monthShort: R.monthShort, clearing, emberClearing,
+        hasRealAssets, showTotalNw, series, monthShort: R.monthShort, clearing, emberClearing, topClearingItems,
         coRep, lpCoMode: this.lpCoMode, clusters: R.COST_CLUSTERS,
         hasCo: this.hasCo && this.costObjects.length > 0,
         buildClusters: row => R.costObjectClusters(row),
@@ -421,9 +423,7 @@ export class DashboardController {
           </div>`
         : '';
       const cardsHtml = visibleIds.map(id => renderOvpCard(id, ovpCtx)).join('');
-      const gridCls = isMobile
-        ? 'grid grid-cols-1 gap-3'
-        : 'grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-3 items-stretch';
+      const gridCls = isMobile ? 'flex flex-col gap-3' : 'ovp-masonry';
       contentHtml = visibleIds.length
         ? `${editBanner}<div id="ovp-grid" class="${gridCls}">${cardsHtml}</div>`
         : renderOvpEmptyState();
@@ -550,9 +550,7 @@ export class DashboardController {
       tile.addEventListener('click', e => { if (e.target.closest('[data-lp-stop]')) return; go(); });
       tile.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target === tile) { e.preventDefault(); go(); } });
     });
-    this.el.querySelectorAll('[data-lp-back]').forEach(b => b.addEventListener('click', () => {
-      this.activeView = 'launchpad'; this.render(); window.scrollTo({ top: 0 });
-    }));
+    this.el.querySelectorAll('[data-lp-back]').forEach(b => b.addEventListener('click', () => this.goBack()));
     this.el.querySelectorAll('[data-lp-co-mode]').forEach(b => b.addEventListener('click', e => {
       e.preventDefault(); e.stopPropagation();
       this.lpCoMode = b.dataset.lpCoMode === 'cc' ? 'cc' : 'io';
@@ -562,10 +560,7 @@ export class DashboardController {
     }));
     this.el.querySelectorAll('[data-lp-co-id]').forEach(b => b.addEventListener('click', e => {
       e.preventDefault(); e.stopPropagation();
-      this.selectedCoId = b.dataset.lpCoId;
-      this.activeView = 'cost_objects';
-      this.render();
-      window.scrollTo({ top: 0 });
+      this.pushView('cost_objects', { selectedCoId: b.dataset.lpCoId });
     }));
     this.el.querySelectorAll('[data-lp-clearing]').forEach(b => b.addEventListener('click', () => this.onNavigate('tx', 'unassigned')));
     this.el.querySelectorAll('[data-lp-more]').forEach(b => b.addEventListener('click', () => {
@@ -638,10 +633,8 @@ export class DashboardController {
         if (this.ovpEditMode) return;
         const t = card.dataset.ovpOpen || '';
         if (t === 'clearing') return this.onNavigate('tx', 'unassigned');
-        if (t.startsWith('more:')) { this.moreSection = t.slice(5); this.activeView = 'more'; }
-        else { this.activeView = t; }
-        this.render();
-        window.scrollTo({ top: 0 });
+        if (t.startsWith('more:')) this.pushView('more', { moreSection: t.slice(5) });
+        else this.pushView(t);
       };
       card.addEventListener('click', e => { if (e.target.closest('[data-lp-stop]')) return; go(); });
       card.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target === card) { e.preventDefault(); go(); } });
@@ -677,7 +670,97 @@ export class DashboardController {
     });
   }
 
-  /** Operative Ertrags-/Aufwandsbelege eines Monats für die Line-Item-Liste im Monats-Drilldown. */
+  /** Navigation-Stack-Helfer (Overview -> Drilldown -> Zurück mit State-Erhalt). */
+  canGoBack() {
+    return this.activeView !== 'launchpad' || this.viewStack.length > 0;
+  }
+
+  pushView(view, opts = {}) {
+    this.viewStack.push({
+      activeView: this.activeView,
+      moreSection: this.moreSection,
+      selectedCoId: this.selectedCoId,
+      selectedChartMonth: this.selectedChartMonth,
+      kind: this.kind,
+      anchor: this.anchor
+    });
+    this.activeView = view;
+    if (opts.moreSection !== undefined) this.moreSection = opts.moreSection;
+    if (opts.selectedCoId !== undefined) this.selectedCoId = opts.selectedCoId;
+    try {
+      history.pushState({
+        tab: 'dash',
+        ovpView: this.activeView,
+        moreSection: this.moreSection,
+        selectedCoId: this.selectedCoId,
+        kind: this.kind,
+        anchor: this.anchor
+      }, '', '#dash');
+    } catch {}
+    this.render();
+    window.scrollTo({ top: 0 });
+  }
+
+  goBack() {
+    if (this.viewStack.length) {
+      const prev = this.viewStack.pop();
+      this.activeView = prev.activeView || 'launchpad';
+      this.moreSection = prev.moreSection ?? null;
+      this.selectedCoId = prev.selectedCoId ?? null;
+      this.selectedChartMonth = prev.selectedChartMonth ?? this.selectedChartMonth;
+      if (prev.kind) this.kind = prev.kind;
+      if (prev.anchor) this.anchor = prev.anchor;
+    } else {
+      this.activeView = 'launchpad';
+      this.moreSection = null;
+    }
+    this.render();
+    window.scrollTo({ top: 0 });
+  }
+
+  resetHome() {
+    this.viewStack = [];
+    this.activeView = 'launchpad';
+    this.moreSection = null;
+    this.ovpEditMode = false;
+    if (this.el && this.el.isConnected && this.docs) this.render();
+    window.scrollTo({ top: 0 });
+  }
+
+  applyHistoryState(state) {
+    if (!state || state.tab !== 'dash') return;
+    if (state.ovpView) {
+      this.activeView = state.ovpView;
+      this.moreSection = state.moreSection ?? null;
+      this.selectedCoId = state.selectedCoId ?? null;
+      if (state.kind) this.kind = state.kind;
+      if (state.anchor) this.anchor = state.anchor;
+    } else {
+      this.activeView = 'launchpad';
+      this.moreSection = null;
+      this.viewStack = [];
+    }
+    if (this.el && this.el.isConnected && this.docs) this.render();
+  }
+
+  /** Größte offene Klärungsposten (4990 / 1900) für die kompakte Klärungsposten-Karte. */
+  buildTopClearingItems(docs) {
+    const out = [];
+    for (const d of docs || []) {
+      if (d.status === 'reversed') continue;
+      let amt = 0, hit = false;
+      for (const it of d.fin_document_items || []) {
+        const id = String(it.account_id);
+        if (id === '4990' || id === '1900') { amt += Number(it.amount) || 0; hit = true; }
+      }
+      if (hit && Math.abs(amt) >= 0.005) {
+        out.push({ label: d.fin_merchants?.name || d.description || 'Offener Beleg', amount: Math.abs(amt) });
+      }
+    }
+    return out.sort((a, b) => b.amount - a.amount).slice(0, 3);
+  }
+
+    /** Operative Ertrags-/Aufwandsbelege eines Monats für die Line-Item-Liste im Monats-Drilldown. */
   buildMonthDocs(docs, map, ym) {
     const out = [];
     for (const d of docs || []) {
