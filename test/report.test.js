@@ -481,3 +481,59 @@ assert.deepStrictEqual(eqNwb.equityRows.map(r => r.id), ['2000', '2010']);
 assert.strictEqual(eqNwb.liabilityGroups.length, 1);
 
 console.log('report: alle Tests ok');
+
+// internalOrderAnalysis & lastBookingDate (kein Status-/is_active-Filter, ohne Doppelzaehlung)
+{
+  const ioAccs = [
+    { id: '1010', name: 'Bank', account_class: 'asset' },
+    { id: '4400', name: 'Mobilitaet', account_class: 'expense' },
+    { id: '4420', name: 'Transport', account_class: 'expense', parent_id: '4400' },
+    { id: '4430', name: 'Hotels', account_class: 'expense', parent_id: '4400' },
+    { id: '4500', name: 'Freizeit', account_class: 'expense' },
+    { id: '4510', name: 'Essen', account_class: 'expense', parent_id: '4500' }
+  ];
+  const ioObjs = [
+    { id: 'cc1', code: '5000', name: 'Reisen', type: 'COST_CENTER', status: 'ACTIVE' },
+    { id: 'ia1', code: '10001', name: 'Japan 2025', type: 'INTERNAL_ORDER', status: 'CLOSED', parent_cost_object_id: 'cc1' },
+    { id: 'ia2', code: '10002', name: 'Wochenende 2026', type: 'INTERNAL_ORDER', status: 'ACTIVE', parent_cost_object_id: 'cc1' },
+    { id: 'ia3', code: '10003', name: 'Alpine Trip', type: 'INTERNAL_ORDER', status: 'ACTIVE', parent_cost_object_id: 'cc1' }
+  ];
+  const ioDocs = [
+    { id: 'd1', posting_date: '2025-10-10', status: 'cleared', fin_merchants: { name: 'ANA' }, fin_document_items: [{ account_id: '4420', amount: 900, cost_object_id: 'ia1' }, { account_id: '1010', amount: -900 }] },
+    { id: 'd2', posting_date: '2025-10-12', status: 'cleared', fin_merchants: { name: 'Hotel Tokyo' }, fin_document_items: [{ account_id: '4430', amount: 600, cost_object_id: 'ia1' }, { account_id: '1010', amount: -600 }] },
+    { id: 'd3', posting_date: '2026-12-20', status: 'cleared', fin_merchants: { name: 'Cafe' }, fin_document_items: [{ account_id: '4510', amount: 45, cost_object_id: 'ia2' }, { account_id: '1010', amount: -45 }] },
+    { id: 'd4', posting_date: '2026-08-05', status: 'cleared', fin_merchants: { name: 'Bergbahn' }, fin_document_items: [{ account_id: '4420', amount: 120, cost_object_id: 'ia3' }, { account_id: '1010', amount: -120 }] },
+    { id: 'd5', posting_date: '2026-08-06', status: 'reversed', fin_merchants: { name: 'Storno' }, fin_document_items: [{ account_id: '4420', amount: 500, cost_object_id: 'ia3' }, { account_id: '1010', amount: -500 }] },
+    // Sammelkonto 4400 darf nicht doppelt zaehlen
+    { id: 'd6', posting_date: '2026-08-07', status: 'cleared', fin_merchants: { name: 'Summe' }, fin_document_items: [{ account_id: '4400', amount: 999, cost_object_id: 'ia3' }, { account_id: '1010', amount: -999 }] }
+  ];
+
+  // costObjectReport liefert lastBookingDate
+  const cor = R.costObjectReport(ioDocs, ioAccs, ioObjs, R.periodRange('year', '2026-12'));
+  assert.strictEqual(cor.rows.find(r => r.id === 'ia1').lastBookingDate, '2025-10-12');
+  assert.strictEqual(cor.rows.find(r => r.id === 'ia2').lastBookingDate, '2026-12-20');
+
+  // Default: Betrag absteigend, CLOSED ia1 bleibt enthalten
+  const aDesc = R.internalOrderAnalysis(ioDocs, ioAccs, ioObjs, {});
+  assert.deepStrictEqual(aDesc.rows.map(r => r.id), ['ia1', 'ia3', 'ia2']);
+  assert.strictEqual(aDesc.rows[0].totalAmount, 1500);
+  assert.strictEqual(aDesc.rows[1].totalAmount, 120); // Storno & Sammelkonto 4400 ignoriert
+  assert.strictEqual(aDesc.maxAmount, 1500);
+  assert.deepStrictEqual(aDesc.years, ['2026', '2025']);
+
+  // Recent sort: ia2 (2026-12-20) zuerst
+  const aRec = R.internalOrderAnalysis(ioDocs, ioAccs, ioObjs, { sort: 'recent' });
+  assert.deepStrictEqual(aRec.rows.map(r => r.id), ['ia2', 'ia3', 'ia1']);
+
+  // Year filter aktualisiert maxAmount dynamisch
+  const a2026 = R.internalOrderAnalysis(ioDocs, ioAccs, ioObjs, { year: '2026' });
+  assert.deepStrictEqual(a2026.rows.map(r => r.id), ['ia3', 'ia2']);
+  assert.strictEqual(a2026.maxAmount, 120);
+
+  // Search filter
+  const aSearch = R.internalOrderAnalysis(ioDocs, ioAccs, ioObjs, { search: 'japan' });
+  assert.deepStrictEqual(aSearch.rows.map(r => r.id), ['ia1']);
+  assert.strictEqual(aSearch.rows[0].byParentAccount[0].id, '4400');
+  assert.strictEqual(aSearch.rows[0].byParentAccount[0].children.length, 2);
+  console.log('internalOrderAnalysis tests OK');
+}

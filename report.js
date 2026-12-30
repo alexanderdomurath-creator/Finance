@@ -607,7 +607,7 @@
     const map = accounts instanceof Map ? accounts : accountMap(accounts);
     const months = monthRange(range.fromMonth, range.toMonth);
     const inPeriod = new Set(months);
-    const byObj = new Map((objects || []).map(o => [o.id, { total: 0, period: 0, byMonth: {}, all: {}, byAcc: {}, count: 0 }]));
+    const byObj = new Map((objects || []).map(o => [o.id, { total: 0, period: 0, byMonth: {}, all: {}, byAcc: {}, count: 0, lastBookingDate: '' }]));
     let uncoded = 0;
     for (const d of operative(docs)) {
       for (const it of d.fin_document_items || []) {
@@ -616,7 +616,7 @@
         const start = monthKey(d.posting_date);
         const agg = it.cost_object_id ? byObj.get(it.cost_object_id) : null;
         if (it.cost_object_id && !agg) continue; // unbekanntes Objekt (gelöscht): ignorieren
-        if (agg) agg.count++;
+        if (agg) { agg.count++; if (d.posting_date && (!agg.lastBookingDate || String(d.posting_date) > agg.lastBookingDate)) agg.lastBookingDate = String(d.posting_date); }
         parts.forEach((p, i) => {
           const m = addMonths(start, i);
           if (agg) {
@@ -663,7 +663,7 @@
       return {
         id: o.id, code: o.code, name: o.name, type: o.type, status: o.status, parentId: o.parent_cost_object_id || null,
         ist, istPeriod, ownPeriod, childPeriod, children: kids, accounts: accountsOf(a), budget: bud, diff: bud == null ? null : r2(bud - ist),
-        ratio: bud ? ist / bud : null, annual: annual != null, year: range.toMonth.slice(0, 4), count: a.count, byMonth
+        ratio: bud ? ist / bud : null, annual: annual != null, year: range.toMonth.slice(0, 4), count: a.count, lastBookingDate: a.lastBookingDate || '', byMonth
       };
     }).filter(r => r.status !== 'CLOSED' || r.ist !== 0 || r.istPeriod !== 0)
       .sort((a, b) => (a.type === b.type ? a.code.localeCompare(b.code) : a.type === 'COST_CENTER' ? -1 : 1));
@@ -1384,11 +1384,197 @@
     };
   }
 
+  /**
+   * Analyse-Daten für die Innenaufträge-Detailansicht (kein Status-/is_active-Filter).
+   * Sortiert dynamisch nach Betrag, Aktualität (MAX(posting_date)), Buchungsanzahl oder Name.
+   * Aggregiert Kostenarten ohne Doppelzählung (nur bebuchbare Unterkonten zählen; Oberkonten summieren ihre Kinder).
+   */
+  function internalOrderAnalysis(docs, accounts, objects, opts = {}) {
+    const map = accounts instanceof Map ? accounts : accountMap(accounts);
+    const yearFilter = String(opts.year || '').trim();
+    const search = String(opts.search || '').trim().toLowerCase();
+    const sortKey = String(opts.sort || 'amount_desc');
+    const summaryIds = new Set();
+    for (const a of map.values()) if (a.parent) summaryIds.add(String(a.parent));
+
+    const objList = objects || [];
+    const ccMap = new Map(objList.filter(o => o.type === 'COST_CENTER').map(o => [o.id, o]));
+    const ioList = objList.filter(o => o.type === 'INTERNAL_ORDER');
+    const ioSet = new Set(ioList.map(o => o.id));
+    const ccPalette = ['#38bdf8', '#10b981', '#f59e0b', '#a78bfa', '#fb7185', '#22d3ee', '#fb923c', '#818cf8'];
+    const ccColorMap = new Map();
+    [...ccMap.keys()].sort().forEach((id, idx) => ccColorMap.set(id, ccPalette[idx % ccPalette.length]));
+
+    const aggByIo = new Map(ioList.map(o => [o.id, {
+      obj: o,
+      totalAmount: 0,
+      count: 0,
+      lastBookingDate: '',
+      byCluster: new Map(COST_CLUSTERS.map(c => [c.id, 0])),
+      byParent: new Map(),
+      lineItems: []
+    }]));
+
+    const yearSet = new Set();
+
+    for (const d of operative(docs)) {
+      const pDate = String(d.posting_date || '');
+      const docYear = pDate.slice(0, 4);
+      const merchant = d.fin_merchants?.name || '(ohne Händler)';
+      const desc = d.description || '';
+      for (const it of d.fin_document_items || []) {
+        if (!it.cost_object_id || !ioSet.has(it.cost_object_id)) continue;
+        const accId = String(it.account_id || '');
+        if (summaryIds.has(accId)) continue; // Sammelkonten nie doppelt zählen
+        const a = accInfo(map, accId);
+        if (a.cls !== 'expense') continue;
+        if (/^\d{4}$/.test(docYear)) yearSet.add(docYear);
+        if (yearFilter && docYear !== yearFilter) continue;
+
+        const agg = aggByIo.get(it.cost_object_id);
+        const amt = r2(Number(it.amount) || 0);
+        agg.totalAmount = r2(agg.totalAmount + amt);
+        agg.count += 1;
+        if (pDate && (!agg.lastBookingDate || pDate > agg.lastBookingDate)) agg.lastBookingDate = pDate;
+
+        const cl = classifyCostCluster(accId);
+        if (amt > 0) agg.byCluster.set(cl.id, r2((agg.byCluster.get(cl.id) || 0) + amt));
+
+        const pInfo = a.parent ? accInfo(map, a.parent) : a;
+        const pId = pInfo.id;
+        const pName = pInfo.name;
+        const pCluster = classifyCostCluster(pId !== accId ? pId : accId);
+        let pGroup = agg.byParent.get(pId);
+        if (!pGroup) {
+          pGroup = { id: pId, name: pName, color: pCluster.color, amount: 0, count: 0, childrenMap: new Map() };
+          agg.byParent.set(pId, pGroup);
+        }
+        pGroup.amount = r2(pGroup.amount + amt);
+        pGroup.count += 1;
+        let ch = pGroup.childrenMap.get(accId);
+        if (!ch) {
+          ch = { id: accId, name: a.name, color: cl.color, amount: 0, count: 0 };
+          pGroup.childrenMap.set(accId, ch);
+        }
+        ch.amount = r2(ch.amount + amt);
+        ch.count += 1;
+
+        const parentCc = agg.obj.parent_cost_object_id ? ccMap.get(agg.obj.parent_cost_object_id) : null;
+        agg.lineItems.push({
+          docId: d.id,
+          postingDate: pDate,
+          merchant,
+          description: desc,
+          accountId: accId,
+          accountName: a.name,
+          parentAccountId: pId,
+          parentAccountName: pName,
+          costCenterId: parentCc?.id || '',
+          costCenterCode: parentCc?.code || '',
+          costCenterName: parentCc?.name || '',
+          accrualMonths: Math.max(1, Number(it.accrual_months) || 1),
+          amount: amt
+        });
+      }
+    }
+
+    let rows = [];
+    for (const agg of aggByIo.values()) {
+      if (agg.count === 0) continue;
+      const o = agg.obj;
+      const parentCc = o.parent_cost_object_id ? ccMap.get(o.parent_cost_object_id) : null;
+      const totalPos = agg.totalAmount > 0 ? agg.totalAmount : 0;
+
+      const byCluster = COST_CLUSTERS
+        .map(c => {
+          const amount = r2(agg.byCluster.get(c.id) || 0);
+          return { ...c, amount, share: totalPos > 0 ? amount / totalPos : 0 };
+        })
+        .filter(c => c.amount >= 0.005)
+        .sort((a, b) => b.amount - a.amount);
+
+      const byParentAccount = [...agg.byParent.values()]
+        .map(p => ({
+          id: p.id,
+          name: p.name,
+          color: p.color,
+          amount: r2(p.amount),
+          count: p.count,
+          share: totalPos > 0 ? r2(p.amount) / totalPos : 0,
+          children: [...p.childrenMap.values()]
+            .map(ch => ({ ...ch, amount: r2(ch.amount), share: totalPos > 0 ? r2(ch.amount) / totalPos : 0 }))
+            .filter(ch => Math.abs(ch.amount) >= 0.005)
+            .sort((a, b) => b.amount - a.amount)
+        }))
+        .filter(p => Math.abs(p.amount) >= 0.005)
+        .sort((a, b) => b.amount - a.amount);
+
+      const byCostCenter = parentCc
+        ? [{ id: parentCc.id, label: `${parentCc.code ? parentCc.code + ' · ' : ''}${parentCc.name}`, color: ccColorMap.get(parentCc.id) || '#38bdf8', amount: Math.max(0, agg.totalAmount), share: 1 }]
+        : [{ id: '__none__', label: 'Ohne Kostenstelle', color: '#64748b', amount: Math.max(0, agg.totalAmount), share: 1 }];
+
+      agg.lineItems.sort((a, b) => b.postingDate.localeCompare(a.postingDate) || (Math.abs(b.amount) - Math.abs(a.amount)));
+
+      rows.push({
+        id: o.id,
+        code: o.code || '',
+        name: o.name || '',
+        status: o.status || '',
+        parentId: parentCc?.id || '',
+        parentCode: parentCc?.code || '',
+        parentName: parentCc?.name || '',
+        totalAmount: r2(agg.totalAmount),
+        count: agg.count,
+        lastBookingDate: agg.lastBookingDate,
+        byCluster,
+        byParentAccount,
+        byCostCenter,
+        lineItems: agg.lineItems
+      });
+    }
+
+    if (search) {
+      rows = rows.filter(r =>
+        r.name.toLowerCase().includes(search) ||
+        r.code.toLowerCase().includes(search) ||
+        r.parentName.toLowerCase().includes(search) ||
+        r.parentCode.toLowerCase().includes(search)
+      );
+    }
+
+    const cmpRecent = (a, b) => (b.lastBookingDate || '').localeCompare(a.lastBookingDate || '');
+    const cmpAmtDesc = (a, b) => b.totalAmount - a.totalAmount;
+    switch (sortKey) {
+      case 'amount_asc':
+        rows.sort((a, b) => (a.totalAmount - b.totalAmount) || cmpRecent(a, b));
+        break;
+      case 'recent':
+        rows.sort((a, b) => cmpRecent(a, b) || cmpAmtDesc(a, b));
+        break;
+      case 'count_desc':
+        rows.sort((a, b) => (b.count - a.count) || cmpAmtDesc(a, b));
+        break;
+      case 'name_asc':
+        rows.sort((a, b) => a.name.localeCompare(b.name, 'de') || cmpAmtDesc(a, b));
+        break;
+      case 'amount_desc':
+      default:
+        rows.sort((a, b) => cmpAmtDesc(a, b) || cmpRecent(a, b));
+        break;
+    }
+
+    const maxAmount = rows.length ? Math.max(1, ...rows.map(r => Math.max(0, r.totalAmount))) : 1;
+    const totalSum = r2(rows.reduce((s, r) => s + r.totalAmount, 0));
+    const years = [...yearSet].sort((a, b) => b.localeCompare(a));
+
+    return { rows, years, maxAmount, totalSum, count: rows.length };
+  }
+
   const api = {
     spreadAmount, costObjectReport, costElementReport, internalOrderTotalCost, importCoverage,
     formatOrderPeriod, orderDateDistance, sortInternalOrdersByProximity, buildInternalOrderOptions, suggestNearbyInternalOrders, suggestRecentInternalOrders,
     orderPeriodYM, filterOrdersForBulkClose, buildBulkCloseSuggestions,
-    COST_CLUSTERS, classifyCostCluster, openEmberClearing, netWorthAtDate, dbAverages, costObjectClusters, costObjectBreakdown,
+    COST_CLUSTERS, classifyCostCluster, openEmberClearing, netWorthAtDate, dbAverages, costObjectClusters, costObjectBreakdown, internalOrderAnalysis,
     CLEARING_ACCOUNT, EMBER_ACCOUNT, DB_NAMES, dbLevel, classify, accountMap, summaryAccountIds, periodRange, previousRange, shiftAnchor, addMonths, monthRange, monthLabel, monthShort,
     isClosingEntry, summarize, monthlySeries, balances, netWorth, netWorthBreakdown, openClearing, monthMatrix, incomeStatement, balanceSheet, toCsv, monthMatrixCsv, documentsCsv
   };

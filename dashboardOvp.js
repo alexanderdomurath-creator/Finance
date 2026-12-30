@@ -228,8 +228,10 @@ export function renderOvpCard(cardId, ctx) {
         .filter(r => r.type === (isIO ? 'INTERNAL_ORDER' : 'COST_CENTER'))
         .map(r => ({ ...r, displayVal: safeNum(isIO ? (r.istPeriod > 0 ? r.istPeriod : r.ist) : r.istPeriod), segs: buildClusters(r) }))
         .filter(r => r.displayVal > 0.005)
-        .sort((a, b) => b.displayVal - a.displayVal)
-        .slice(0, limit);
+        .sort((a, b) => isIO
+          ? (String(b.lastBookingDate || '').localeCompare(String(a.lastBookingDate || '')) || (b.displayVal - a.displayVal))
+          : (b.displayVal - a.displayVal))
+        .slice(0, isIO ? 5 : limit);
       const maxVal = Math.max(1, ...filtered.map(r => r.displayVal));
       const toggle = `<div class="inline-flex bg-zinc-950 p-0.5 rounded border border-zinc-800 text-[10px]" data-lp-stop>
         <button type="button" data-lp-co-mode="io" class="px-1.5 py-0.5 rounded ${isIO ? 'stash-brand-grad font-semibold' : 'text-zinc-400'}">IA</button>

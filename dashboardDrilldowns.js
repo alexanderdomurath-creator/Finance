@@ -247,6 +247,293 @@ export function renderMonthlyDrilldown({ series, selectedMonth, monthDocs, month
   </div>`;
 }
 
+const fmtDateDe = iso => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || ''));
+  return m ? `${m[3]}.${m[2]}.${m[1]}` : String(iso || '');
+};
+
+/** 4a. Detailansicht „Innenaufträge“: Desktop 2-spaltig (45/55), Mobile 1-spaltig mit Sub-Views. */
+export function renderInternalOrderDetailView({
+  analysis, selectedId, sort = 'amount_desc', year = '', search = '', groupBy = 'category',
+  accountFilter = null, isMobile = false, mobileLevel = 'list', hasCo = true
+}) {
+  const modeToggle = `<div class="inline-flex bg-zinc-950 p-0.5 rounded-lg border border-zinc-800 text-xs">
+    <button type="button" data-lp-co-mode="io" class="px-2.5 py-1 rounded stash-brand-grad font-semibold">Innenaufträge</button>
+    <button type="button" data-lp-co-mode="cc" class="px-2.5 py-1 rounded text-zinc-400 hover:text-zinc-200">Kostenstellen</button>
+  </div>`;
+
+  const rows = analysis?.rows || [];
+  const years = analysis?.years || [];
+  const maxAmount = Math.max(1, safeNum(analysis?.maxAmount));
+  const selectedRow = rows.find(r => r.id === selectedId) || rows[0] || null;
+
+  const header = renderSubpageHeader({
+    title: 'Innenaufträge',
+    subtitle: `${rows.length} Aufträge · Summe ${eur0(analysis?.totalSum || 0)}${year ? ` · Jahr ${year}` : ' · Alle Jahre'}`,
+    rightHtml: modeToggle
+  });
+
+  if (!hasCo) {
+    return `<div class="space-y-4">${header}<div class="stash-card rounded-2xl p-6 text-center text-sm text-zinc-500">CO-Modul ist nicht aktiviert.</div></div>`;
+  }
+
+  const sortOpts = [
+    ['amount_desc', 'Betrag ↓'],
+    ['amount_asc', 'Betrag ↑'],
+    ['recent', 'Zuletzt bebucht'],
+    ['count_desc', 'Buchungen ×'],
+    ['name_asc', 'Name (A–Z)']
+  ];
+
+  const toolbarHtml = `<div class="space-y-2 pb-3 border-b border-zinc-800/80">
+    <div class="flex flex-wrap items-center gap-1.5">
+      <input type="search" data-io-search value="${esc(search)}" placeholder="IA suchen…" aria-label="Innenauftrag suchen"
+        class="flex-1 min-w-[140px] h-8 px-2.5 rounded-lg bg-zinc-950 border border-zinc-800 focus:border-emerald-500/60 focus:outline-none text-xs text-zinc-100 placeholder-zinc-500"/>
+      <select data-io-sort aria-label="Sortierung" class="h-8 px-2 rounded-lg bg-zinc-950 border border-zinc-800 text-xs text-zinc-200 focus:outline-none focus:border-emerald-500/60">
+        ${sortOpts.map(([k, l]) => `<option value="${k}" ${sort === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}
+      </select>
+      <select data-io-year aria-label="Jahr filtern" class="h-8 px-2 rounded-lg bg-zinc-950 border border-zinc-800 text-xs text-zinc-200 focus:outline-none focus:border-emerald-500/60">
+        <option value="" ${!year ? 'selected' : ''}>Alle Jahre</option>
+        ${years.map(y => `<option value="${esc(y)}" ${year === y ? 'selected' : ''}>${esc(y)}</option>`).join('')}
+      </select>
+    </div>
+    <div class="flex items-center justify-between gap-2 text-[11px]">
+      <span class="text-zinc-500">Balkensegmente:</span>
+      <div class="inline-flex bg-zinc-950 p-0.5 rounded-lg border border-zinc-800 text-[10px]">
+        <button type="button" data-io-groupby="category" class="px-2 py-0.5 rounded ${groupBy !== 'cost_center' ? 'stash-brand-grad font-semibold' : 'text-zinc-400 hover:text-zinc-200'}">Kostenart</button>
+        <button type="button" data-io-groupby="cost_center" class="px-2 py-0.5 rounded ${groupBy === 'cost_center' ? 'stash-brand-grad font-semibold' : 'text-zinc-400 hover:text-zinc-200'}">Kostenstelle</button>
+      </div>
+    </div>
+  </div>`;
+
+  const renderBarList = () => {
+    if (!rows.length) {
+      return '<p class="text-xs text-zinc-500 py-6 text-center">Keine Innenaufträge für den aktuellen Filter gefunden.</p>';
+    }
+    return `<div class="space-y-1.5 ${isMobile ? '' : 'max-h-[calc(100vh-17rem)] overflow-y-auto pr-1 [scrollbar-width:thin]'}">
+      ${rows.map(r => {
+        const isSel = !isMobile && selectedRow && r.id === selectedRow.id;
+        const segs = groupBy === 'cost_center' ? (r.byCostCenter || []) : (r.byCluster || []);
+        const segSum = segs.reduce((s, x) => s + Math.max(0, safeNum(x.amount)), 0) || Math.max(1, r.totalAmount);
+        const barW = r.totalAmount <= 0 ? 0 : Math.min(100, Math.max(4, (r.totalAmount / maxAmount) * 100));
+        const segHtml = segs.map(s => `<div style="width:${((Math.max(0, s.amount) / segSum) * 100).toFixed(1)}%;background-color:${s.color}" title="${esc(s.label)}: ${esc(eur(s.amount))}" class="h-full first:rounded-l-full last:rounded-r-full"></div>`).join('');
+        const topSeg = segs[0];
+        const sharePct = topSeg && segSum > 0 ? pct0(topSeg.amount / segSum) : '';
+        return `<button type="button" data-io-select="${esc(r.id)}" class="w-full text-left rounded-xl px-2.5 py-2 transition-colors ${isSel ? 'bg-emerald-500/10 ring-1 ring-emerald-500/40' : 'hover:bg-zinc-800/45'}">
+          <div class="flex items-baseline justify-between gap-2 text-xs mb-1">
+            <span class="text-zinc-100 font-medium truncate min-w-0">${r.code ? `<span class="font-mono text-[10px] text-zinc-500 mr-1">${esc(r.code)}</span>` : ''}${esc(r.name)}</span>
+            <span class="font-mono text-zinc-200 tabular-nums font-semibold shrink-0">${esc(eur(r.totalAmount))}</span>
+          </div>
+          <div class="ovp-bar-track-lg"><div class="h-full flex" style="width:${barW.toFixed(1)}%">${segHtml}</div></div>
+          <div class="flex items-center justify-between gap-2 text-[10px] text-zinc-500 mt-1">
+            <span class="truncate">${topSeg ? `${esc(topSeg.label)} ${esc(sharePct)}` : '–'}</span>
+            <span class="font-mono tabular-nums shrink-0">${r.count}×${r.lastBookingDate ? ` · ${esc(fmtDateDe(r.lastBookingDate))}` : ''}</span>
+          </div>
+        </button>`;
+      }).join('')}
+    </div>`;
+  };
+
+  const renderCategoriesPanel = (row) => {
+    const parents = row?.byParentAccount || [];
+    if (!parents.length) return '<p class="text-xs text-zinc-500 py-3">Keine Kostenarten für diesen Innenauftrag vorhanden.</p>';
+    const denom = Math.max(0.01, safeNum(row.totalAmount));
+    return `<div class="space-y-2">
+      ${parents.map(p => {
+        const pActive = accountFilter?.type === 'parent' && accountFilter.id === p.id;
+        const pShare = Math.max(0, safeNum(p.amount)) / denom;
+        const pBarW = Math.min(100, Math.max(2, pShare * 100));
+        return `<div class="rounded-xl border border-zinc-800/70 bg-zinc-950/50 overflow-hidden">
+          <button type="button" data-io-acc-filter="parent:${esc(p.id)}" class="w-full text-left px-3 py-2 transition-colors ${pActive ? 'bg-emerald-500/15 ring-1 ring-inset ring-emerald-500/40' : 'hover:bg-zinc-800/40'}">
+            <div class="flex items-center justify-between gap-2 text-xs">
+              <span class="flex items-center gap-1.5 min-w-0 font-semibold text-zinc-100">
+                <i class="w-2 h-2 rounded-sm shrink-0" style="background-color:${p.color}"></i>
+                <span class="font-mono text-[11px] text-zinc-500 shrink-0">${esc(p.id)}</span>
+                <span class="truncate">${esc(p.name)}</span>
+              </span>
+              <span class="font-mono tabular-nums text-zinc-100 shrink-0">${esc(eur(p.amount))} <span class="text-zinc-500 font-normal">${esc(pct0(pShare))} · ${p.count}×</span></span>
+            </div>
+            <div class="ovp-bar-track mt-1.5"><div class="h-full rounded-full" style="width:${pBarW.toFixed(1)}%;background-color:${p.color}"></div></div>
+          </button>
+          ${(p.children || []).length ? `<div class="divide-y divide-zinc-800/40 border-t border-zinc-800/50">
+            ${p.children.map(ch => {
+              const cActive = accountFilter?.type === 'leaf' && accountFilter.id === ch.id;
+              const cShare = Math.max(0, safeNum(ch.amount)) / denom;
+              const cBarW = Math.min(100, Math.max(2, cShare * 100));
+              return `<button type="button" data-io-acc-filter="leaf:${esc(ch.id)}" class="w-full text-left pl-6 pr-3 py-1.5 transition-colors ${cActive ? 'bg-emerald-500/15 ring-1 ring-inset ring-emerald-500/40' : 'hover:bg-zinc-800/35'}">
+                <div class="flex items-center justify-between gap-2 text-[11px]">
+                  <span class="min-w-0 truncate text-zinc-300"><span class="font-mono text-zinc-500 mr-1">${esc(ch.id)}</span>${esc(ch.name)}</span>
+                  <span class="font-mono tabular-nums text-zinc-300 shrink-0">${esc(eur(ch.amount))} <span class="text-zinc-500">${esc(pct0(cShare))} · ${ch.count}×</span></span>
+                </div>
+                <div class="ovp-bar-track mt-1" style="height:4px"><div class="h-full rounded-full opacity-75" style="width:${cBarW.toFixed(1)}%;background-color:${ch.color}"></div></div>
+              </button>`;
+            }).join('')}
+          </div>` : ''}
+        </div>`;
+      }).join('')}
+    </div>`;
+  };
+
+  const getFilteredItems = (row) => {
+    const all = row?.lineItems || [];
+    if (!accountFilter) return all;
+    if (accountFilter.type === 'parent') return all.filter(it => it.parentAccountId === accountFilter.id);
+    return all.filter(it => it.accountId === accountFilter.id);
+  };
+
+  const getFilterLabel = (row) => {
+    if (!accountFilter || !row) return '';
+    for (const p of row.byParentAccount || []) {
+      if (accountFilter.type === 'parent' && p.id === accountFilter.id) return `${p.id} ${p.name}`;
+      if (accountFilter.type === 'leaf') {
+        const ch = (p.children || []).find(c => c.id === accountFilter.id);
+        if (ch) return `${ch.id} ${ch.name}`;
+      }
+    }
+    return accountFilter.id;
+  };
+
+  const renderLineItemsPanel = (row) => {
+    const items = getFilteredItems(row);
+    const filterLabel = getFilterLabel(row);
+    const filterChip = filterLabel
+      ? `<button type="button" data-io-acc-clear class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-[11px] hover:bg-emerald-500/25">
+          <span>${esc(filterLabel)}</span><span aria-hidden="true">×</span>
+        </button>`
+      : '';
+    const sumItems = items.reduce((s, it) => s + safeNum(it.amount), 0);
+
+    if (!items.length) {
+      return `<div class="space-y-2">
+        <div class="flex flex-wrap items-center justify-between gap-2"><h4 class="text-xs uppercase tracking-wider font-semibold text-zinc-400">Einzelposten (0)</h4>${filterChip}</div>
+        <p class="text-xs text-zinc-500 py-3">Keine Buchungszeilen für diesen Filter.</p>
+      </div>`;
+    }
+
+    const listBody = isMobile
+      ? `<div class="divide-y divide-zinc-800/60">
+          ${items.slice(0, 150).map(it => `<button type="button" data-dd-open-doc="${esc(it.docId)}" class="w-full text-left py-2.5 px-1 hover:bg-zinc-800/40 rounded-lg transition-colors">
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <div class="text-xs font-medium text-zinc-100 truncate">${esc(it.merchant)}${it.description ? ` <span class="text-zinc-500 font-normal">· ${esc(it.description)}</span>` : ''}</div>
+                <div class="text-[11px] text-zinc-500 font-mono truncate mt-0.5">${esc(fmtDateDe(it.postingDate))} · ${esc(it.accountId)} ${esc(it.accountName)}${it.costCenterCode ? ` · ${esc(it.costCenterCode)}` : ''}</div>
+              </div>
+              <span class="font-mono text-xs tabular-nums text-zinc-100 shrink-0">${esc(eur(it.amount))}</span>
+            </div>
+          </button>`).join('')}
+        </div>`
+      : `<div class="overflow-x-auto max-h-[26rem] overflow-y-auto [scrollbar-width:thin]">
+          <table class="w-full text-xs">
+            <thead class="sticky top-0 bg-zinc-900/95 border-b border-zinc-800 text-zinc-500">
+              <tr>
+                <th class="text-left font-normal py-2 pr-2 whitespace-nowrap">Datum</th>
+                <th class="text-left font-normal py-2 px-2">Empfänger / Text</th>
+                <th class="text-left font-normal py-2 px-2 whitespace-nowrap">Konto</th>
+                <th class="text-left font-normal py-2 px-2 whitespace-nowrap">Kostenstelle</th>
+                <th class="text-right font-normal py-2 pl-2 whitespace-nowrap">Betrag</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-zinc-800/50">
+              ${items.slice(0, 200).map(it => `<tr data-dd-open-doc="${esc(it.docId)}" class="hover:bg-zinc-800/45 cursor-pointer transition-colors">
+                <td class="py-2 pr-2 font-mono text-zinc-400 whitespace-nowrap">${esc(fmtDateDe(it.postingDate))}</td>
+                <td class="py-2 px-2 text-zinc-100 max-w-[220px] truncate">${esc(it.merchant)}${it.description ? ` <span class="text-zinc-500">· ${esc(it.description)}</span>` : ''}</td>
+                <td class="py-2 px-2 text-zinc-300 whitespace-nowrap"><span class="font-mono text-zinc-500 mr-1">${esc(it.accountId)}</span>${esc(it.accountName)}</td>
+                <td class="py-2 px-2 text-zinc-400 whitespace-nowrap">${it.costCenterName ? esc(it.costCenterName) : (it.costCenterCode ? esc(it.costCenterCode) : '–')}</td>
+                <td class="py-2 pl-2 text-right font-mono tabular-nums text-zinc-100 whitespace-nowrap">${esc(eur(it.amount))}</td>
+              </tr>`).join('')}
+            </tbody>
+          </table>
+        </div>`;
+
+    return `<div class="space-y-2">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2 flex-wrap">
+          <h4 class="text-xs uppercase tracking-wider font-semibold text-zinc-400">Einzelposten (${items.length})</h4>
+          ${filterChip}
+        </div>
+        <span class="text-xs font-mono tabular-nums text-zinc-300">Summe: <b>${esc(eur(sumItems))}</b></span>
+      </div>
+      ${listBody}
+    </div>`;
+  };
+
+  const renderSummaryStrip = (row) => {
+    if (!row) return '';
+    return `<div class="flex flex-wrap items-baseline justify-between gap-2 pb-3 border-b border-zinc-800/80">
+      <div class="min-w-0">
+        <h3 class="text-sm sm:text-base font-semibold text-zinc-50 truncate">${row.code ? `<span class="font-mono text-xs text-zinc-500 mr-1.5">${esc(row.code)}</span>` : ''}${esc(row.name)}</h3>
+        <p class="text-[11px] text-zinc-400 truncate">${row.parentName ? `KSt: ${esc(row.parentName)} · ` : ''}${row.count} Buchungen${row.lastBookingDate ? ` · Zuletzt ${esc(fmtDateDe(row.lastBookingDate))}` : ''}</p>
+      </div>
+      <div class="text-lg sm:text-xl font-mono tabular-nums font-semibold text-emerald-400 shrink-0">${esc(eur(row.totalAmount))}</div>
+    </div>`;
+  };
+
+  // Mobile: 1-spaltig mit Sub-View Navigation (list -> categories -> items)
+  if (isMobile) {
+    if (mobileLevel === 'items' && selectedRow) {
+      return `<div class="space-y-3">
+        ${header}
+        <button type="button" data-io-mob-back="categories" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-zinc-900 border border-zinc-800 text-xs text-zinc-200 hover:bg-zinc-800">
+          <span aria-hidden="true">←</span><span>${esc(selectedRow.name)}</span>
+        </button>
+        <section class="stash-card rounded-2xl p-3.5 space-y-3">
+          ${renderSummaryStrip(selectedRow)}
+          ${renderLineItemsPanel(selectedRow)}
+        </section>
+      </div>`;
+    }
+    if (mobileLevel === 'categories' && selectedRow) {
+      return `<div class="space-y-3">
+        ${header}
+        <button type="button" data-io-mob-back="list" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-zinc-900 border border-zinc-800 text-xs text-zinc-200 hover:bg-zinc-800">
+          <span aria-hidden="true">←</span><span>Alle Innenaufträge</span>
+        </button>
+        <section class="stash-card rounded-2xl p-3.5 space-y-3">
+          ${renderSummaryStrip(selectedRow)}
+          <div class="flex items-center justify-between gap-2">
+            <h4 class="text-xs uppercase tracking-wider font-semibold text-zinc-400">Kostenarten</h4>
+            <button type="button" data-io-mob-show-items class="text-[11px] text-emerald-400 hover:text-emerald-300 underline">Alle Einzelposten (${selectedRow.lineItems?.length || 0}) →</button>
+          </div>
+          ${renderCategoriesPanel(selectedRow)}
+        </section>
+      </div>`;
+    }
+    return `<div class="space-y-3">
+      ${header}
+      <section class="stash-card rounded-2xl p-3.5 space-y-3">
+        ${toolbarHtml}
+        ${renderBarList()}
+      </section>
+    </div>`;
+  }
+
+  // Desktop: Zweispaltig (~45% links Liste, ~55% rechts permanentes Drilldown-Panel)
+  return `<div class="space-y-4">
+    ${header}
+    <div class="grid grid-cols-12 gap-4 items-start">
+      <section class="col-span-5 stash-card rounded-2xl p-4 space-y-3 min-w-0">
+        ${toolbarHtml}
+        ${renderBarList()}
+      </section>
+      <section class="col-span-7 stash-card rounded-2xl p-4 space-y-4 min-w-0">
+        ${selectedRow
+          ? `${renderSummaryStrip(selectedRow)}
+             <div class="space-y-2">
+               <div class="flex items-center justify-between gap-2">
+                 <h4 class="text-xs uppercase tracking-wider font-semibold text-zinc-400">Kostenarten-Drilldown</h4>
+                 <span class="text-[10px] text-zinc-500">Klick filtert Einzelposten</span>
+               </div>
+               ${renderCategoriesPanel(selectedRow)}
+             </div>
+             <div class="pt-3 border-t border-zinc-800/80">
+               ${renderLineItemsPanel(selectedRow)}
+             </div>`
+          : '<p class="text-sm text-zinc-500 py-8 text-center">Bitte links einen Innenauftrag auswählen.</p>'}
+      </section>
+    </div>
+  </div>`;
+}
+
 /** 4. Drilldown „Aufträge & Kostenstellen“ (Object Page: Gesamtkosten, Matrix Kostenart × Monat, Line Items). */
 export function renderCostObjectDrilldown({ rows, mode, selectedId, breakdown, monthShort, hasCo }) {
   const isIO = mode !== 'cc';

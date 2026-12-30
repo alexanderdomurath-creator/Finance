@@ -1,8 +1,8 @@
 // dashboard.js – Dashboard & Reporting für Stash (liest nur, bucht nichts). Rechenlogik: report.js (window.FinReport).
-import { showDrilldown } from './drilldown.js?v=20261230-006';
-import { openTimeLedgerModal } from './timeLedgerModal.js?v=20261230-006';
-import { renderOvpCard, renderOvpEmptyState, bindOvpDragAndDrop, openManageCardsModal } from './dashboardOvp.js?v=20261230-006';
-import { renderSubpageHeader, renderWealthDrilldown, renderDbDrilldown, renderMonthlyDrilldown, renderCostObjectDrilldown } from './dashboardDrilldowns.js?v=20261230-006';
+import { showDrilldown } from './drilldown.js?v=20261230-007';
+import { openTimeLedgerModal } from './timeLedgerModal.js?v=20261230-007';
+import { renderOvpCard, renderOvpEmptyState, bindOvpDragAndDrop, openManageCardsModal } from './dashboardOvp.js?v=20261230-007';
+import { renderSubpageHeader, renderWealthDrilldown, renderDbDrilldown, renderMonthlyDrilldown, renderCostObjectDrilldown, renderInternalOrderDetailView } from './dashboardDrilldowns.js?v=20261230-007';
 const R = window.FinReport;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
@@ -73,6 +73,12 @@ export class DashboardController {
     this.activeView = 'launchpad'; // 'launchpad' | 'wealth' | 'db' | 'monthly' | 'cost_objects' | 'more'
     this.moreSection = null;
     this.selectedCoId = null;
+    this.ioSort = 'amount_desc';
+    this.ioYear = '';
+    this.ioSearch = '';
+    this.ioGroupBy = 'category';
+    this.ioAccountFilter = null;
+    this.ioMobileLevel = 'list';
     this.openNwGroups = new Set(['asset:1000', 'asset:1100', 'liab:2100']);
     try { this.lpCoMode = localStorage.getItem('stash_dash_lp_co_mode_v1') === 'cc' ? 'cc' : 'io'; }
     catch { this.lpCoMode = 'io'; }
@@ -382,14 +388,28 @@ export class DashboardController {
         monthLabel: R.monthLabel, monthShort: R.monthShort, isMobile
       });
     } else if (this.activeView === 'cost_objects') {
-      const modeList = (coRep.rows || []).filter(r => r.type === (this.lpCoMode === 'cc' ? 'COST_CENTER' : 'INTERNAL_ORDER'));
-      const activeId = modeList.some(r => r.id === this.selectedCoId) ? this.selectedCoId : (modeList[0]?.id || null);
-      this.selectedCoId = activeId;
-      const breakdown = activeId ? R.costObjectBreakdown(docs, map, this.costObjects, activeId, range) : null;
-      contentHtml = renderCostObjectDrilldown({
-        rows: coRep.rows, mode: this.lpCoMode, selectedId: activeId, breakdown,
-        monthShort: R.monthShort, hasCo: this.hasCo && this.costObjects.length > 0
-      });
+      if (this.lpCoMode !== 'cc') {
+        const analysis = R.internalOrderAnalysis(docs, map, this.costObjects, {
+          year: this.ioYear, search: this.ioSearch, sort: this.ioSort
+        });
+        const activeId = analysis.rows.some(r => r.id === this.selectedCoId) ? this.selectedCoId : (analysis.rows[0]?.id || null);
+        this.selectedCoId = activeId;
+        contentHtml = renderInternalOrderDetailView({
+          analysis, selectedId: activeId,
+          sort: this.ioSort, year: this.ioYear, search: this.ioSearch, groupBy: this.ioGroupBy,
+          accountFilter: this.ioAccountFilter, isMobile, mobileLevel: this.ioMobileLevel,
+          hasCo: this.hasCo && this.costObjects.length > 0
+        });
+      } else {
+        const modeList = (coRep.rows || []).filter(r => r.type === 'COST_CENTER');
+        const activeId = modeList.some(r => r.id === this.selectedCoId) ? this.selectedCoId : (modeList[0]?.id || null);
+        this.selectedCoId = activeId;
+        const breakdown = activeId ? R.costObjectBreakdown(docs, map, this.costObjects, activeId, range) : null;
+        contentHtml = renderCostObjectDrilldown({
+          rows: coRep.rows, mode: this.lpCoMode, selectedId: activeId, breakdown,
+          monthShort: R.monthShort, hasCo: this.hasCo && this.costObjects.length > 0
+        });
+      }
     } else if (this.activeView === 'more') {
       const secMap = {
         cat: ['Kostenarten', catCardHtml],
@@ -569,7 +589,7 @@ export class DashboardController {
     }));
     this.el.querySelectorAll('[data-lp-co-id]').forEach(b => b.addEventListener('click', e => {
       e.preventDefault(); e.stopPropagation();
-      this.pushView('cost_objects', { selectedCoId: b.dataset.lpCoId });
+      this.pushView('cost_objects', { selectedCoId: b.dataset.lpCoId, ioMobileLevel: 'categories', ioAccountFilter: null });
     }));
     this.el.querySelectorAll('[data-lp-clearing]').forEach(b => b.addEventListener('click', () => this.onNavigate('tx', 'unassigned')));
     this.el.querySelectorAll('[data-lp-more]').forEach(b => b.addEventListener('click', () => {
@@ -598,6 +618,58 @@ export class DashboardController {
       const docId = b.dataset.ddOpenDoc;
       if (docId) this.onNavigate('tx', { docId });
     }));
+    // IA Detail View Events
+    this.el.querySelector('[data-io-sort]')?.addEventListener('change', e => {
+      this.ioSort = e.target.value || 'amount_desc';
+      this.render();
+    });
+    this.el.querySelector('[data-io-year]')?.addEventListener('change', e => {
+      this.ioYear = e.target.value || '';
+      this.ioAccountFilter = null;
+      this.render();
+    });
+    this.el.querySelector('[data-io-search]')?.addEventListener('input', e => {
+      const val = e.target.value || '';
+      const pos = e.target.selectionStart ?? val.length;
+      this.ioSearch = val;
+      this.ioAccountFilter = null;
+      this.render();
+      const inp = this.el.querySelector('[data-io-search]');
+      if (inp) { inp.focus(); try { inp.setSelectionRange(pos, pos); } catch {} }
+    });
+    this.el.querySelectorAll('[data-io-groupby]').forEach(b => b.addEventListener('click', () => {
+      this.ioGroupBy = b.dataset.ioGroupby === 'cost_center' ? 'cost_center' : 'category';
+      this.render();
+    }));
+    this.el.querySelectorAll('[data-io-select]').forEach(b => b.addEventListener('click', () => {
+      const nextId = b.dataset.ioSelect;
+      if (nextId !== this.selectedCoId) this.ioAccountFilter = null;
+      this.selectedCoId = nextId;
+      if (this._isMobileView) this.ioMobileLevel = 'categories';
+      this.render();
+    }));
+    this.el.querySelectorAll('[data-io-acc-filter]').forEach(b => b.addEventListener('click', () => {
+      const [type, ...rest] = String(b.dataset.ioAccFilter || '').split(':');
+      const id = rest.join(':');
+      if (!type || !id) return;
+      const same = this.ioAccountFilter && this.ioAccountFilter.type === type && this.ioAccountFilter.id === id;
+      this.ioAccountFilter = same ? null : { type, id };
+      if (!same && this._isMobileView) this.ioMobileLevel = 'items';
+      this.render();
+    }));
+    this.el.querySelector('[data-io-acc-clear]')?.addEventListener('click', () => {
+      this.ioAccountFilter = null;
+      this.render();
+    });
+    this.el.querySelectorAll('[data-io-mob-back]').forEach(b => b.addEventListener('click', () => {
+      this.ioMobileLevel = b.dataset.ioMobBack || 'list';
+      this.render();
+    }));
+    this.el.querySelector('[data-io-mob-show-items]')?.addEventListener('click', () => {
+      this.ioAccountFilter = null;
+      this.ioMobileLevel = 'items';
+      this.render();
+    });
     // OVP Edit Mode, Drag & Drop, Karten verwalten & Card Navigation
     this.el.querySelectorAll('[data-ovp-edit-toggle]').forEach(b => b.addEventListener('click', () => {
       this.ovpEditMode = !this.ovpEditMode;
@@ -641,6 +713,7 @@ export class DashboardController {
         if (t === 'clearing') return this.onNavigate('tx', 'unassigned');
         if (t.startsWith('tab:')) return this.onNavigate(t.slice(4));
         if (t.startsWith('more:')) this.pushView('more', { moreSection: t.slice(5) });
+        else if (t === 'cost_objects') this.pushView('cost_objects', { ioMobileLevel: 'list', ioAccountFilter: null });
         else this.pushView(t);
       };
       card.addEventListener('click', e => { if (e.target.closest('[data-lp-stop]')) return; go(); });
@@ -694,6 +767,8 @@ export class DashboardController {
     this.activeView = view;
     if (opts.moreSection !== undefined) this.moreSection = opts.moreSection;
     if (opts.selectedCoId !== undefined) this.selectedCoId = opts.selectedCoId;
+    if (opts.ioMobileLevel !== undefined) this.ioMobileLevel = opts.ioMobileLevel;
+    if (opts.ioAccountFilter !== undefined) this.ioAccountFilter = opts.ioAccountFilter;
     try {
       history.pushState({
         tab: 'dash',
