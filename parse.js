@@ -571,7 +571,11 @@
 
   function filterDocuments(docs, filters, findBankItem) {
     const f = filters || {};
-    const credQ = String(f.creditor || '').trim().toLowerCase();
+    const credList = Array.isArray(f.creditor)
+      ? f.creditor.map(s => String(s || '').trim().toLowerCase()).filter(Boolean)
+      : (String(f.creditor || '').trim() ? [String(f.creditor).trim().toLowerCase()] : []);
+    const credIsMulti = Array.isArray(f.creditor);
+    const hasCredFilter = credList.length > 0;
     const purpQ = String(f.purpose || '').trim().toLowerCase();
     const textQ = String(f.textQuery || '').trim().toLowerCase();
     const nq = normalizeDocQuery(f.textQuery || '');
@@ -614,7 +618,7 @@
         : null)
       : null;
     const dcSide = f.dcSide === 'debit' || f.dcSide === 'credit' ? f.dcSide : '';
-    if (!credQ && !purpQ && !textQ && !hasDocTypeFilter && !amtParsed && minAmt === null && maxAmt === null && !yearSet && !fromQ && !toQ && !accSet && !catSet && !clsSet && !dcSide) return docs;
+    if (!hasCredFilter && !purpQ && !textQ && !hasDocTypeFilter && !amtParsed && minAmt === null && maxAmt === null && !yearSet && !fromQ && !toQ && !accSet && !catSet && !clsSet && !dcSide) return docs;
 
     return docs.filter(doc => {
       if (hasDocTypeFilter) {
@@ -671,9 +675,16 @@
         if (minAmt !== null && absBank < minAmt - 0.005) return false;
         if (maxAmt !== null && absBank > maxAmt + 0.005) return false;
       }
-      if (credQ || purpQ || textQ) {
+      if (hasCredFilter || purpQ || textQ) {
         const info = extractCreditorAndPurpose(doc, bankItem);
-        if (credQ && !info.creditor.toLowerCase().includes(credQ) && !info.descParty.toLowerCase().includes(credQ)) return false;
+        if (hasCredFilter) {
+          const credLow = info.creditor.toLowerCase();
+          const partyLow = info.descParty.toLowerCase();
+          const matched = credIsMulti
+            ? credList.some(q => credLow === q || partyLow === q)
+            : credList.some(q => credLow.includes(q) || partyLow.includes(q));
+          if (!matched) return false;
+        }
         if (purpQ && !info.purposes.some(p => p.toLowerCase().includes(purpQ))) return false;
         if (textQ) {
           const docScore = scoreDocNumberMatch(doc, nq.raw);

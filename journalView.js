@@ -1,15 +1,15 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { confirmDialog } from './confirmDialog.js?v=20261231-005';
-import { makePicker } from './picker.js?v=20261231-005';
-import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch, rematchDetailResult } from './journalDetailMatcher.js?v=20261231-005';
-import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261231-005';
-import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261231-005';
-import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261231-005';
-import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl, bindRowSplitDelegation } from './journalSplitModal.js?v=20261231-005';
-import { openDepositModal } from './depositModal.js?v=20261231-005';
-import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261231-005';
-import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261231-005';
-import { openManualBookingModal, buildManualPrefillFromDoc } from './manualBookingModal.js?v=20261231-005';
+import { confirmDialog } from './confirmDialog.js?v=20261231-006';
+import { makePicker } from './picker.js?v=20261231-006';
+import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch, rematchDetailResult } from './journalDetailMatcher.js?v=20261231-006';
+import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261231-006';
+import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261231-006';
+import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261231-006';
+import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl, bindRowSplitDelegation } from './journalSplitModal.js?v=20261231-006';
+import { openDepositModal } from './depositModal.js?v=20261231-006';
+import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261231-006';
+import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261231-006';
+import { openManualBookingModal, buildManualPrefillFromDoc } from './manualBookingModal.js?v=20261231-006';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 export function isExpenseAccount(accountNumber) {
@@ -28,7 +28,7 @@ const RECENT_IO_STORAGE_KEY = 'stash_recent_internal_orders_v1';
 const RECENT_IO_LIMIT = 15;
 const VALID_LOAD_LIMITS = new Set(['300', '1000', '3000', 'all']);
 const RENDER_CHUNK_SIZE = 150;
-const MULTI_FILTER_KEYS = new Set(['account', 'category', 'accountClass', 'costCenter', 'internalOrder', 'profitCenter', 'year']);
+const MULTI_FILTER_KEYS = new Set(['creditor', 'account', 'category', 'accountClass', 'costCenter', 'internalOrder', 'profitCenter', 'year']);
 const DEFAULT_VISIBLE_FILTERS = ['creditor', 'purpose', 'amount', 'category', 'accountClass', 'costCenter', 'internalOrder', 'profitCenter', 'year', 'dateFrom', 'dateTo'];
 const FILTER_DEFS = [
   { key: 'creditor', label: 'Geschäftspartner' },
@@ -966,7 +966,7 @@ export class JournalController {
 
   emptyFilters() {
     return {
-      creditor: '', purpose: '', amount: '', minAmount: '', maxAmount: '', textQuery: '',
+      creditor: [], purpose: '', amount: '', minAmount: '', maxAmount: '', textQuery: '',
       dateFrom: '', dateTo: '',
       year: [], account: [], accountExclude: false, category: [], categoryExclude: false, categoryAnySide: true,
       includeChildren: true,
@@ -1412,7 +1412,7 @@ export class JournalController {
     else if (dim === 'dateRange') { this.filters.dateFrom = ''; this.filters.dateTo = ''; }
     else if (dim === 'amount') { this.filters.amount = ''; this.filters.minAmount = ''; this.filters.maxAmount = ''; }
     else if (dim === 'textQuery') { this.filters.textQuery = ''; }
-    else if (dim === 'creditor') { this.filters.creditor = ''; }
+    else if (dim === 'creditor') { this.filters.creditor = []; }
     else if (dim === 'purpose') { this.filters.purpose = ''; }
     else if (dim === 'year') { this.filters.year = []; }
     else if (dim === 'accountClass') { this.filters.accountClass = []; }
@@ -1487,8 +1487,10 @@ export class JournalController {
     if (f.textQuery.trim()) {
       chips.push({ dim: 'textQuery', label: `Suche: „${f.textQuery.trim()}“` });
     }
-    if (f.creditor.trim()) {
-      chips.push({ dim: 'creditor', label: `Partner: „${f.creditor.trim()}“` });
+    const credVals = Array.isArray(f.creditor) ? f.creditor.filter(Boolean) : (String(f.creditor || '').trim() ? [String(f.creditor).trim()] : []);
+    if (credVals.length) {
+      const lbl = credVals.length <= 2 ? credVals.join(', ') : `${credVals.slice(0, 2).join(', ')} +${credVals.length - 2}`;
+      chips.push({ dim: 'creditor', label: `Partner: ${lbl}` });
     }
     if (f.purpose.trim()) {
       chips.push({ dim: 'purpose', label: `Zweck: „${f.purpose.trim()}“` });
@@ -1959,7 +1961,7 @@ export class JournalController {
     const f = this.filters;
     const has = v => Array.isArray(v) ? v.length > 0 : Boolean(v);
     return !!(
-      f.creditor.trim() || f.purpose.trim() || f.amount.trim() ||
+      has(f.creditor) || f.purpose.trim() || f.amount.trim() ||
       (f.minAmount !== '' && f.minAmount != null) ||
       (f.maxAmount !== '' && f.maxAmount != null) ||
       String(f.textQuery || '').trim() ||
@@ -2440,6 +2442,330 @@ export class JournalController {
     ];
   }
 
+  getCreditorOptions() {
+    const counts = new Map();
+    const labels = new Map();
+    const addName = (raw, bump = true) => {
+      const name = String(raw || '').trim();
+      if (!name) return;
+      const key = name.toLowerCase();
+      if (!labels.has(key)) labels.set(key, name);
+      if (bump) counts.set(key, (counts.get(key) || 0) + 1);
+      else if (!counts.has(key)) counts.set(key, 0);
+    };
+    const docs = this.getVisibleRawDocuments ? this.getVisibleRawDocuments() : (this.rawDocuments || []);
+    for (const doc of docs) {
+      const bankItem = this.findBankItem(doc);
+      const info = window.FinParse?.extractCreditorAndPurpose
+        ? window.FinParse.extractCreditorAndPurpose(doc, bankItem)
+        : { creditor: doc?.fin_merchants?.name || '', descParty: '' };
+      const primary = String(info?.creditor || '').trim() || String(info?.descParty || '').trim();
+      if (primary) addName(primary, true);
+    }
+    const selected = Array.isArray(this.filters.creditor)
+      ? this.filters.creditor
+      : (this.filters.creditor ? [this.filters.creditor] : []);
+    for (const s of selected) addName(s, false);
+
+    return [...labels.entries()]
+      .map(([key, label]) => ({ value: label, label, count: counts.get(key) || 0 }))
+      .sort((a, b) => a.label.localeCompare(b.label, 'de', { sensitivity: 'base' }));
+  }
+
+  mountCreditorMultiSelect(targetEl, onChange) {
+    if (!targetEl) return null;
+    if (this._closeCreditorDropdown) {
+      this._closeCreditorDropdown();
+      this._closeCreditorDropdown = null;
+    }
+
+    const wrap = document.createElement('div');
+    wrap.id = 'f-creditor-wrap';
+    wrap.className = 'relative min-w-0';
+
+    const control = document.createElement('div');
+    control.id = 'f-creditor';
+    control.setAttribute('role', 'combobox');
+    control.setAttribute('aria-haspopup', 'listbox');
+    control.setAttribute('aria-expanded', 'false');
+    control.setAttribute('aria-label', 'Geschäftspartner filtern');
+    control.tabIndex = 0;
+    control.className = 'w-full min-h-[44px] sm:min-h-[38px] flex items-center gap-1 bg-zinc-900 border border-zinc-800 hover:border-zinc-700 focus-within:border-emerald-500/70 focus-within:ring-1 focus-within:ring-emerald-500/30 focus:outline-none focus:border-emerald-500/70 rounded-lg px-2 py-1 text-xs text-zinc-100 cursor-pointer transition';
+
+    const chipsBox = document.createElement('div');
+    chipsBox.className = 'flex-1 min-w-0 flex flex-wrap items-center gap-1';
+
+    const chevron = document.createElement('span');
+    chevron.className = 'shrink-0 text-zinc-400 transition-transform duration-150 ml-0.5';
+    chevron.setAttribute('aria-hidden', 'true');
+    chevron.innerHTML = '<svg class="w-3.5 h-3.5" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8l5 5 5-5"/></svg>';
+
+    control.append(chipsBox, chevron);
+
+    const dropdown = document.createElement('div');
+    dropdown.className = 'hidden absolute left-0 top-full mt-1 z-50 w-72 max-w-[calc(100vw-2rem)] bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl overflow-hidden';
+    dropdown.innerHTML = `
+      <div class="p-2 border-b border-zinc-800 space-y-1.5">
+        <input type="search" data-cred-search placeholder="Geschäftspartner suchen…" aria-label="Geschäftspartner suchen"
+          class="w-full bg-zinc-950 border border-zinc-800 focus:border-emerald-500/70 focus:outline-none rounded-lg px-2.5 py-1.5 text-xs text-zinc-100 placeholder-zinc-500">
+        <div class="flex items-center justify-between gap-2 text-[11px] text-zinc-400">
+          <span data-cred-count class="tabular-nums"></span>
+          <div class="flex items-center gap-2 shrink-0">
+            <button type="button" data-cred-select-all class="text-emerald-400 hover:text-emerald-300 transition">Alle Treffer</button>
+            <button type="button" data-cred-clear class="text-zinc-400 hover:text-zinc-200 transition">Leeren</button>
+          </div>
+        </div>
+      </div>
+      <div data-cred-list role="listbox" aria-multiselectable="true" class="max-h-60 overflow-y-auto overscroll-contain p-1.5 space-y-0.5"></div>
+    `;
+
+    wrap.append(control, dropdown);
+    targetEl.replaceWith(wrap);
+
+    const searchInput = dropdown.querySelector('[data-cred-search]');
+    const listEl = dropdown.querySelector('[data-cred-list]');
+    const countEl = dropdown.querySelector('[data-cred-count]');
+
+    let isOpen = false;
+    let options = [];
+    let visibleOptions = [];
+    let activeIdx = -1;
+
+    const getSelectedList = () => {
+      if (Array.isArray(this.filters.creditor)) return this.filters.creditor.filter(Boolean);
+      const s = String(this.filters.creditor || '').trim();
+      return s ? [s] : [];
+    };
+
+    const isSelectedVal = (val) => {
+      const low = String(val || '').toLowerCase();
+      return getSelectedList().some(s => String(s || '').toLowerCase() === low);
+    };
+
+    const setSelectedList = (arr) => {
+      this.filters.creditor = arr;
+      renderChips();
+      onChange?.();
+    };
+
+    const toggleValue = (val) => {
+      const cur = getSelectedList();
+      const low = String(val || '').toLowerCase();
+      const next = cur.some(s => String(s || '').toLowerCase() === low)
+        ? cur.filter(s => String(s || '').toLowerCase() !== low)
+        : [...cur, val];
+      setSelectedList(next);
+      renderList();
+    };
+
+    const renderChips = () => {
+      const sel = getSelectedList();
+      if (!sel.length) {
+        chipsBox.innerHTML = '<span class="text-zinc-500 truncate px-0.5 py-0.5">Alle Geschäftspartner</span>';
+        return;
+      }
+      chipsBox.innerHTML = sel.map((val, idx) => `
+        <span class="inline-flex items-center gap-1 max-w-full px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-[11px] leading-tight text-emerald-200">
+          <span class="truncate max-w-[9rem]">${esc(val)}</span>
+          <button type="button" data-cred-remove="${idx}" aria-label="${esc(val)} entfernen" title="${esc(val)} entfernen"
+            class="shrink-0 w-3.5 h-3.5 inline-flex items-center justify-center rounded-full text-emerald-300/80 hover:text-white hover:bg-emerald-500/30 leading-none transition">×</button>
+        </span>
+      `).join('');
+    };
+
+    const applyHighlight = () => {
+      const rows = [...listEl.querySelectorAll('[data-cred-opt]')];
+      rows.forEach((row, i) => {
+        const hi = i === activeIdx;
+        row.classList.toggle('bg-zinc-800', hi);
+        row.classList.toggle('ring-1', hi);
+        row.classList.toggle('ring-emerald-500/60', hi);
+        if (hi) row.scrollIntoView?.({ block: 'nearest' });
+      });
+    };
+
+    const renderList = () => {
+      const q = String(searchInput.value || '').trim().toLowerCase();
+      visibleOptions = q
+        ? options.filter(o => o.label.toLowerCase().includes(q))
+        : options;
+      const selCount = getSelectedList().length;
+      countEl.textContent = q
+        ? `${visibleOptions.length} / ${options.length} Partner${selCount ? ` · ${selCount} gewählt` : ''}`
+        : `${options.length} Partner${selCount ? ` · ${selCount} gewählt` : ''}`;
+
+      if (!visibleOptions.length) {
+        listEl.innerHTML = `<div class="px-2.5 py-3 text-xs text-zinc-500 text-center">${options.length ? 'Keine Treffer' : 'Keine Geschäftspartner gefunden'}</div>`;
+        activeIdx = -1;
+        return;
+      }
+
+      listEl.innerHTML = visibleOptions.map((o, idx) => {
+        const checked = isSelectedVal(o.value);
+        return `
+          <label data-cred-opt="${idx}" role="option" aria-selected="${checked ? 'true' : 'false'}"
+            class="flex items-center gap-2 px-2 py-2 sm:py-1.5 rounded-lg cursor-pointer text-xs transition ${checked ? 'bg-emerald-950/50 text-emerald-100 hover:bg-emerald-900/50' : 'text-zinc-200 hover:bg-zinc-800/80'}">
+            <input type="checkbox" data-cred-idx="${idx}" ${checked ? 'checked' : ''}
+              class="rounded border-zinc-600 bg-zinc-950 text-emerald-500 focus:ring-emerald-500/40 shrink-0">
+            <span class="flex-1 min-w-0 truncate">${esc(o.label)}</span>
+            ${o.count ? `<span class="shrink-0 text-[10px] text-zinc-500 tabular-nums">${o.count}</span>` : ''}
+          </label>
+        `;
+      }).join('');
+      if (activeIdx >= visibleOptions.length) activeIdx = visibleOptions.length - 1;
+      applyHighlight();
+    };
+
+    const onOutsidePointer = (ev) => {
+      if (!wrap.contains(ev.target)) close();
+    };
+
+    const onGlobalKey = (ev) => {
+      if (ev.key === 'Escape' && isOpen) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        close();
+        control.focus();
+      }
+    };
+
+    const positionDropdown = () => {
+      const rect = wrap.getBoundingClientRect();
+      const vw = window.innerWidth || document.documentElement.clientWidth || 1024;
+      const dropWidth = Math.min(288, vw - 32);
+      if (rect.left + dropWidth > vw - 12) {
+        dropdown.classList.remove('left-0');
+        dropdown.classList.add('right-0');
+      } else {
+        dropdown.classList.add('left-0');
+        dropdown.classList.remove('right-0');
+      }
+    };
+
+    const open = () => {
+      if (isOpen) return;
+      isOpen = true;
+      options = this.getCreditorOptions();
+      searchInput.value = '';
+      activeIdx = -1;
+      renderList();
+      dropdown.classList.remove('hidden');
+      positionDropdown();
+      control.setAttribute('aria-expanded', 'true');
+      chevron.classList.add('rotate-180');
+      document.addEventListener('pointerdown', onOutsidePointer, true);
+      document.addEventListener('keydown', onGlobalKey, true);
+      if (window.matchMedia?.('(hover: hover)').matches) {
+        requestAnimationFrame(() => searchInput.focus());
+      }
+    };
+
+    const close = () => {
+      if (!isOpen) return;
+      isOpen = false;
+      dropdown.classList.add('hidden');
+      control.setAttribute('aria-expanded', 'false');
+      chevron.classList.remove('rotate-180');
+      document.removeEventListener('pointerdown', onOutsidePointer, true);
+      document.removeEventListener('keydown', onGlobalKey, true);
+    };
+
+    this._closeCreditorDropdown = close;
+
+    renderChips();
+
+    control.addEventListener('click', (ev) => {
+      const rmBtn = ev.target.closest('[data-cred-remove]');
+      if (rmBtn) {
+        ev.stopPropagation();
+        const idx = Number(rmBtn.dataset.credRemove);
+        const cur = getSelectedList();
+        if (idx >= 0 && idx < cur.length) {
+          setSelectedList(cur.filter((_, i) => i !== idx));
+          if (isOpen) renderList();
+        }
+        return;
+      }
+      if (isOpen) close();
+      else open();
+    });
+
+    control.addEventListener('keydown', (ev) => {
+      if (ev.target.closest('[data-cred-remove]')) return;
+      if (ev.key === 'Enter' || ev.key === ' ') {
+        ev.preventDefault();
+        if (isOpen) close();
+        else open();
+      } else if (ev.key === 'ArrowDown') {
+        ev.preventDefault();
+        if (!isOpen) open();
+        searchInput.focus();
+      } else if (ev.key === 'Backspace') {
+        const cur = getSelectedList();
+        if (cur.length) {
+          ev.preventDefault();
+          setSelectedList(cur.slice(0, -1));
+          if (isOpen) renderList();
+        }
+      }
+    });
+
+    searchInput.addEventListener('input', () => {
+      activeIdx = -1;
+      renderList();
+    });
+
+    searchInput.addEventListener('keydown', (ev) => {
+      if (ev.key === 'ArrowDown') {
+        ev.preventDefault();
+        if (visibleOptions.length) {
+          activeIdx = activeIdx < 0 ? 0 : (activeIdx + 1) % visibleOptions.length;
+          applyHighlight();
+        }
+      } else if (ev.key === 'ArrowUp') {
+        ev.preventDefault();
+        if (visibleOptions.length) {
+          activeIdx = activeIdx <= 0 ? visibleOptions.length - 1 : activeIdx - 1;
+          applyHighlight();
+        }
+      } else if (ev.key === 'Enter' && activeIdx >= 0 && visibleOptions[activeIdx]) {
+        ev.preventDefault();
+        toggleValue(visibleOptions[activeIdx].value);
+      }
+    });
+
+    listEl.addEventListener('change', (ev) => {
+      const cb = ev.target.closest('input[data-cred-idx]');
+      if (!cb) return;
+      const opt = visibleOptions[Number(cb.dataset.credIdx)];
+      if (opt) toggleValue(opt.value);
+    });
+
+    dropdown.querySelector('[data-cred-select-all]')?.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const cur = getSelectedList();
+      const existing = new Set(cur.map(s => String(s || '').toLowerCase()));
+      const next = [...cur];
+      for (const o of visibleOptions) {
+        const low = o.value.toLowerCase();
+        if (!existing.has(low)) {
+          existing.add(low);
+          next.push(o.value);
+        }
+      }
+      setSelectedList(next);
+      renderList();
+    });
+
+    dropdown.querySelector('[data-cred-clear]')?.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      setSelectedList([]);
+      renderList();
+    });
+
+    return wrap;
+  }
+
   mountMultiFilter(targetEl, pickerId, key, options, placeholder, onChange) {
     if (!targetEl) return null;
     const val = Array.isArray(this.filters[key])
@@ -2465,9 +2791,9 @@ export class JournalController {
   renderFilterField(key) {
     switch (key) {
       case 'creditor':
-        return `<div>
+        return `<div class="min-w-0">
           <label for="f-creditor" class="block text-[11px] text-zinc-400 mb-1">Geschäftspartner</label>
-          <input id="f-creditor" type="text" value="${esc(this.filters.creditor)}" placeholder="Name…" class="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-100 placeholder-zinc-500">
+          <div id="f-creditor-slot"></div>
         </div>`;
       case 'purpose':
         return `<div>
@@ -2576,8 +2902,8 @@ export class JournalController {
       const key = def.key;
       const raw = f[key];
       if (key === 'creditor') {
-        const v = String(raw || '').trim();
-        if (v) chips.push({ key, label: 'Geschäftspartner', value: v });
+        const arr = Array.isArray(raw) ? raw.filter(Boolean) : (raw ? [raw] : []);
+        if (arr.length) chips.push({ key, label: 'Geschäftspartner', value: joinValues(arr, v => v) });
       } else if (key === 'purpose') {
         const v = String(raw || '').trim();
         if (v) chips.push({ key, label: 'Verwendungszweck', value: v });
@@ -5227,7 +5553,7 @@ export class JournalController {
         onSearchChange();
       });
     };
-    bindSearch('#f-creditor', 'creditor', 'input');
+    this.mountCreditorMultiSelect(this.container.querySelector('#f-creditor-slot'), onSearchChange);
     bindSearch('#f-purpose', 'purpose', 'input');
     bindSearch('#f-amount', 'amount', 'input');
     bindSearch('#f-date-from', 'dateFrom', 'change');

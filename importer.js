@@ -1,5 +1,5 @@
 // importer.js – CSV-Parser & Hauptbuch-Belegbuchung
-import { callWithRetry, diag } from './ledger.js?v=20261231-005';
+import { callWithRetry, diag } from './ledger.js?v=20261231-006';
 
 export const HASH_CHUNK_SIZE = 200;
 
