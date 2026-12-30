@@ -1216,10 +1216,179 @@
     };
   }
 
+  // ---------- Launchpad-Helfer: Kostenarten-Cluster, Ember-Klärung, Ø 6 Monate, Object-Page-Drilldown ----------
+  const COST_CLUSTERS = [
+    { id: 'housing',  label: 'Wohnen / Fix',          color: '#38bdf8' },
+    { id: 'mobility', label: 'Mobilität / Unterkunft', color: '#f59e0b' },
+    { id: 'food',     label: 'Lebensmittel / Essen',   color: '#10b981' },
+    { id: 'leisure',  label: 'Freizeit',               color: '#a78bfa' },
+    { id: 'shopping', label: 'Shopping / Sonstiges',   color: '#94a3b8' }
+  ];
+
+  function classifyCostCluster(accountId) {
+    const id = String(accountId || '');
+    if (id === '4100' || id === '4510') return COST_CLUSTERS[2]; // Lebensmittel / Essen
+    if (/^43/.test(id)) return COST_CLUSTERS[0];                 // Wohnen / Fix
+    if (/^44/.test(id)) return COST_CLUSTERS[1];                 // Mobilität / Unterkunft
+    if (/^45/.test(id)) return COST_CLUSTERS[3];                 // Freizeit
+    return COST_CLUSTERS[4];                                     // Shopping / Sonstiges
+  }
+
+  /** Offene Ember-Verrechnungsposten (alle Zeiträume): Anzahl Belege und Saldo auf 1900. */
+  function openEmberClearing(docs) {
+    let count = 0, sum = 0;
+    for (const d of live(docs)) {
+      let s = 0, hit = false;
+      for (const it of d.fin_document_items || []) {
+        if (String(it.account_id) === EMBER_ACCOUNT) { s += Number(it.amount) || 0; hit = true; }
+      }
+      if (hit && Math.abs(s) >= 0.005) { count++; sum += s; }
+    }
+    return { count, sum: r2(sum) };
+  }
+
+  /** Stichtags-Nettovermögen (alle aktiven Belege bis inkl. asOfDate). */
+  function netWorthAtDate(docs, accounts, asOfDate, realAssets = null) {
+    const cut = String(asOfDate || '');
+    const filtered = cut ? live(docs).filter(d => String(d.posting_date || '') <= cut) : live(docs);
+    return netWorth(filtered, accounts, realAssets);
+  }
+
+  /** Ø der letzten N Monate (nur Monate mit Buchungen im Fenster) für die DB-Analytical-Page. */
+  function dbAverages(docs, accounts, toMonth, count = 6) {
+    const map = accounts instanceof Map ? accounts : accountMap(accounts);
+    const n = Math.max(1, Math.min(24, Number(count) || 6));
+    const fromMonth = addMonths(toMonth, -(n - 1));
+    const months = monthRange(fromMonth, toMonth);
+    let activeMonths = 0;
+    const sumDb = { 0: 0, 1: 0, 2: 0, 3: 0 };
+    let sumInc = 0, sumExp = 0;
+    for (const m of months) {
+      const s = summarize(docs, map, { from: m + '-01', to: monthEnd(m), fromMonth: m, toMonth: m });
+      if (s.docCount > 0 || Math.abs(s.income) >= 0.005 || Math.abs(s.expense) >= 0.005) {
+        activeMonths++;
+        sumInc += s.income;
+        sumExp += s.expense;
+        for (const k of [0, 1, 2, 3]) sumDb[k] += s.db[k] || 0;
+      }
+    }
+    const div = activeMonths > 0 ? activeMonths : 1;
+    const income = r2(sumInc / div);
+    const expense = r2(sumExp / div);
+    const db = { 0: r2(sumDb[0] / div), 1: r2(sumDb[1] / div), 2: r2(sumDb[2] / div), 3: r2(sumDb[3] / div) };
+    const net = r2(income - expense);
+    return {
+      monthsUsed: activeMonths,
+      income, expense, net, db,
+      cascade: { db1: r2(income - db[1]), db2: r2(income - db[1] - db[2]), rest: net }
+    };
+  }
+
+  /** Aggregiert die Kostenarten eines Objekts (ohne Doppelzählung) in die 5 Kostenarten-Cluster. */
+  function costObjectClusters(row, { usePeriod = false } = {}) {
+    if (!row) return [];
+    const totals = new Map(COST_CLUSTERS.map(c => [c.id, 0]));
+    const addAccs = (accs) => {
+      for (const a of accs || []) {
+        const cl = classifyCostCluster(a.id);
+        const val = Number(a.ist) || 0;
+        if (val > 0) totals.set(cl.id, r2((totals.get(cl.id) || 0) + val));
+      }
+    };
+    addAccs(row.accounts);
+    if (row.type === 'COST_CENTER') {
+      for (const kid of row.children || []) addAccs(kid.accounts);
+    }
+    const sum = r2([...totals.values()].reduce((s, v) => s + v, 0));
+    return COST_CLUSTERS
+      .map(c => ({ ...c, amount: r2(totals.get(c.id) || 0), share: sum > 0 ? (totals.get(c.id) || 0) / sum : 0 }))
+      .filter(c => c.amount >= 0.005);
+  }
+
+  /** Detail-Drilldown für ein Kontierungsobjekt: Matrix Kostenart × Monat + Einzelposten (Line Items). */
+  function costObjectBreakdown(docs, accounts, objects, targetId, range = null) {
+    const map = accounts instanceof Map ? accounts : accountMap(accounts);
+    const objMap = new Map((objects || []).map(o => [o.id, o]));
+    const target = objMap.get(targetId);
+    if (!target) return null;
+
+    const includedIds = new Set([target.id]);
+    if (target.type === 'COST_CENTER') {
+      for (const o of objects || []) {
+        if (o.type === 'INTERNAL_ORDER' && o.parent_cost_object_id === target.id) includedIds.add(o.id);
+      }
+    }
+
+    const byAcc = new Map();
+    const monthSet = new Set();
+    const lineItems = [];
+    let total = 0, periodTotal = 0;
+    const inPeriod = (m) => !range || (m >= range.fromMonth && m <= range.toMonth);
+
+    for (const d of operative(docs)) {
+      const start = monthKey(d.posting_date);
+      const merchant = d.fin_merchants?.name || '(ohne Händler)';
+      for (const it of d.fin_document_items || []) {
+        if (!it.cost_object_id || !includedIds.has(it.cost_object_id)) continue;
+        const a = accInfo(map, it.account_id);
+        if (a.cls !== 'expense') continue;
+        const obj = objMap.get(it.cost_object_id);
+        const rawAmt = r2(Number(it.amount) || 0);
+        const parts = spreadAmount(rawAmt, it.accrual_months);
+        total = r2(total + rawAmt);
+
+        let itemHitsPeriod = false;
+        parts.forEach((p, i) => {
+          const m = addMonths(start, i);
+          monthSet.add(m);
+          if (inPeriod(m)) { periodTotal = r2(periodTotal + p); itemHitsPeriod = true; }
+          if (!byAcc.has(a.id)) {
+            byAcc.set(a.id, { accountId: a.id, accountName: a.name, cluster: classifyCostCluster(a.id), byMonth: {}, total: 0 });
+          }
+          const row = byAcc.get(a.id);
+          row.byMonth[m] = r2((row.byMonth[m] || 0) + p);
+          row.total = r2(row.total + p);
+        });
+
+        lineItems.push({
+          docId: d.id,
+          postingDate: d.posting_date,
+          merchant,
+          description: d.description || '',
+          accountId: a.id,
+          accountName: a.name,
+          costObjectId: it.cost_object_id,
+          costObjectCode: obj?.code || '',
+          costObjectName: obj?.name || '',
+          accrualMonths: Math.max(1, Number(it.accrual_months) || 1),
+          amount: rawAmt,
+          inPeriod: itemHitsPeriod
+        });
+      }
+    }
+
+    const months = [...monthSet].sort().slice(-12);
+    const matrix = [...byAcc.values()]
+      .filter(r => Math.abs(r.total) >= 0.005)
+      .sort((a, b) => b.total - a.total);
+    lineItems.sort((a, b) => String(b.postingDate || '').localeCompare(String(a.postingDate || '')) || (Math.abs(b.amount) - Math.abs(a.amount)));
+
+    return {
+      object: target,
+      includedCount: includedIds.size,
+      total,
+      periodTotal,
+      months,
+      matrix,
+      lineItems
+    };
+  }
+
   const api = {
     spreadAmount, costObjectReport, costElementReport, internalOrderTotalCost, importCoverage,
     formatOrderPeriod, orderDateDistance, sortInternalOrdersByProximity, buildInternalOrderOptions, suggestNearbyInternalOrders, suggestRecentInternalOrders,
     orderPeriodYM, filterOrdersForBulkClose, buildBulkCloseSuggestions,
+    COST_CLUSTERS, classifyCostCluster, openEmberClearing, netWorthAtDate, dbAverages, costObjectClusters, costObjectBreakdown,
     CLEARING_ACCOUNT, EMBER_ACCOUNT, DB_NAMES, dbLevel, classify, accountMap, summaryAccountIds, periodRange, previousRange, shiftAnchor, addMonths, monthRange, monthLabel, monthShort,
     isClosingEntry, summarize, monthlySeries, balances, netWorth, netWorthBreakdown, openClearing, monthMatrix, incomeStatement, balanceSheet, toCsv, monthMatrixCsv, documentsCsv
   };

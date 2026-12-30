@@ -1,6 +1,8 @@
 // dashboard.js – Dashboard & Reporting für Stash (liest nur, bucht nichts). Rechenlogik: report.js (window.FinReport).
-import { showDrilldown } from './drilldown.js?v=20261230-001';
-import { openTimeLedgerModal } from './timeLedgerModal.js?v=20261230-001';
+import { showDrilldown } from './drilldown.js?v=20261230-002';
+import { openTimeLedgerModal } from './timeLedgerModal.js?v=20261230-002';
+import { renderWealthTile, renderDbTile, renderMonthlyTile, renderCostObjectsTile, renderClearingTile, renderMoreBar } from './dashboardLaunchpad.js?v=20261230-002';
+import { renderSubpageHeader, renderWealthDrilldown, renderDbDrilldown, renderMonthlyDrilldown, renderCostObjectDrilldown } from './dashboardDrilldowns.js?v=20261230-002';
 const R = window.FinReport;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
@@ -64,6 +66,12 @@ export class DashboardController {
     }
     this.merchantsExpanded = false;
     this.selectedChartMonth = null;
+    this.activeView = 'launchpad'; // 'launchpad' | 'wealth' | 'db' | 'monthly' | 'cost_objects' | 'more'
+    this.moreSection = null;
+    this.selectedCoId = null;
+    this.openNwGroups = new Set(['asset:1000', 'asset:1100', 'liab:2100']);
+    try { this.lpCoMode = localStorage.getItem('stash_dash_lp_co_mode_v1') === 'cc' ? 'cc' : 'io'; }
+    catch { this.lpCoMode = 'io'; }
     this._isMobileView = window.innerWidth < 1024;
     this._onResize = () => {
       const nowMob = window.innerWidth < 1024;
@@ -294,15 +302,14 @@ export class DashboardController {
       <p class="text-xs text-zinc-500 mt-3">${docs.length} aktive Belege geladen${this.loadedAt ? ` · Stand ${this.loadedAt.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} Uhr` : ''} · <button id="dash-reload" class="underline hover:text-zinc-300">Neu laden</button></p>`
     );
 
-    const mobileTabs = [
-      ['overview', 'Überblick'],
-      ['analysis', 'Analyse'],
-      ['wealth', 'Vermögen'],
-      ['export', 'Export']
-    ];
+    const emberClearing = R.openEmberClearing(docs);
+    const prevMonthEnd = monthBounds(R.addMonths(range.toMonth, -1)).dateTo;
+    const nwPrevObj = R.netWorthAtDate(docs, map, prevMonthEnd, this.realAssets);
+    const nwPrev = showTotalNw ? nwPrevObj.totalNet : nwPrevObj.liquidNet;
+    const coRep = this.hasCo && this.costObjects.length ? R.costObjectReport(docs, map, this.costObjects, range) : { rows: [], uncoded: 0 };
 
     const stickyHeaderHtml = isMobile ? `
-      <div class="sticky top-14 z-20 -mx-1 px-1 pt-1 pb-2 bg-[var(--bg)]/95 backdrop-blur space-y-2">
+      <div class="sticky top-14 z-20 -mx-1 px-1 pt-1 pb-2 bg-[var(--bg)]/95 backdrop-blur">
         <div class="min-h-[48px] flex items-center justify-between gap-2 bg-zinc-950/90 border border-zinc-800 rounded-xl px-2 py-1.5 shadow-lg">
           <div class="flex items-center gap-1 min-w-0 flex-1">
             ${canNav ? `<button type="button" data-nav="-1" class="w-9 h-9 flex items-center justify-center rounded-lg bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 text-base shrink-0" aria-label="Zurück">‹</button>` : ''}
@@ -316,74 +323,90 @@ export class DashboardController {
             <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
           </button>
         </div>
-        <div role="tablist" aria-label="Dashboard-Bereiche" class="flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          ${mobileTabs.map(([id, label]) => `<button type="button" role="tab" aria-selected="${mobTab === id}" data-mob-tab="${id}" class="px-3 py-1.5 rounded-xl text-xs whitespace-nowrap shrink-0 border transition-colors ${mobTab === id ? 'stash-brand-grad font-semibold border-transparent' : 'bg-zinc-900 text-zinc-400 border-zinc-800 hover:text-zinc-200'}">${label}</button>`).join('')}
-        </div>
       </div>` : `
-      <div class="sticky top-2 z-20 bg-zinc-950/90 backdrop-blur border border-zinc-800 rounded-xl p-2.5 shadow-lg space-y-2">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div class="flex items-center gap-2">
-            ${canNav ? `<button data-nav="-1" class="px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-800 hover:bg-zinc-800" aria-label="Zurück">‹</button>` : ''}
-            <h2 class="text-base font-medium text-zinc-100 min-w-[8rem] text-center">${esc(range.label)}</h2>
-            ${canNav ? `<button data-nav="1" ${atEnd ? 'disabled' : ''} class="px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 disabled:opacity-30" aria-label="Weiter">›</button>` : ''}
-          </div>
+      <div class="sticky top-2 z-20 bg-zinc-950/90 backdrop-blur border border-zinc-800 rounded-xl px-3 py-2 shadow-lg flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          ${canNav ? `<button data-nav="-1" class="px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-800 hover:bg-zinc-800" aria-label="Zurück">‹</button>` : ''}
+          <h2 class="text-base font-medium text-zinc-100 min-w-[8rem] text-center">${esc(range.label)}</h2>
+          ${canNav ? `<button data-nav="1" ${atEnd ? 'disabled' : ''} class="px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 disabled:opacity-30" aria-label="Weiter">›</button>` : ''}
+        </div>
+        <div class="flex items-center gap-2 flex-wrap">
           <div class="flex bg-zinc-900/90 p-1 rounded-lg border border-zinc-800 text-xs overflow-x-auto max-w-full">
             ${KINDS.map(([k, l]) => `<button data-kind="${k}" class="px-2.5 py-1 rounded whitespace-nowrap ${this.kind === k ? SEG_ON : SEG_OFF}">${l}</button>`).join('')}
           </div>
+          <button type="button" id="dash-reload" title="Neu laden" aria-label="Neu laden" class="px-2.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs text-zinc-400 hover:text-zinc-100 transition-colors">↻</button>
         </div>
-        <nav aria-label="Sektionen der Übersicht" class="flex items-center gap-1.5 pt-2 border-t border-zinc-800/80">
-          <span class="text-[11px] uppercase tracking-wider text-zinc-500 shrink-0 hidden sm:inline mr-1">Sektionen</span>
-          <div class="flex items-center gap-1.5 overflow-x-auto flex-1 min-w-0">
-            ${anchors.map(([k, label]) => `<button type="button" data-anchor-sec="${k}" class="px-2.5 py-1 rounded-lg text-xs whitespace-nowrap bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 hover:border-zinc-700 text-zinc-300 hover:text-white transition-colors shrink-0">${label}</button>`).join('')}
-          </div>
-          <button type="button" id="dash-scroll-top" title="Nach oben" aria-label="Nach oben" class="px-2 py-1 rounded-lg text-xs bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-400 hover:text-white transition-colors shrink-0">↑</button>
-        </nav>
       </div>`;
 
-    const realAssetBarHtml = !isMobile ? (hasRealAssets ? `
-      <div class="flex flex-wrap items-center justify-between gap-2 bg-zinc-900/70 border border-zinc-800 rounded-xl px-3 py-2 text-xs">
-        <span class="text-zinc-400">Vermögensansicht:</span>
-        <div class="flex bg-zinc-950 p-0.5 rounded-lg border border-zinc-800">
-          <button data-nw-mode="liquid" class="px-2.5 py-1 rounded ${!this.includeRealAssets ? SEG_ON : SEG_OFF}">Nur liquide Mittel</button>
-          <button data-nw-mode="total" class="px-2.5 py-1 rounded ${this.includeRealAssets ? SEG_ON : SEG_OFF}">Gesamtvermögen (inkl. Sachwerte)</button>
-        </div>
-      </div>` : `
-      <div class="flex justify-end text-xs">
-        <button id="dash-add-asset" class="text-zinc-500 hover:text-emerald-400 transition-colors">+ Sachwert erfassen</button>
-      </div>`) : '';
+    const moreItems = [
+      { id: 'cat', label: 'Kostenarten' },
+      { id: 'merchants', label: 'Top-Händler' },
+      { id: 'income', label: 'Einnahmen' },
+      ...(!hideSal ? [{ id: 'payslip', label: 'Brutto & Gehalt' }] : []),
+      ...(eqCardHtml ? [{ id: 'equipment', label: 'Equipment / TCO' }] : []),
+      { id: 'accounts', label: 'Kontostände' },
+      { id: 'export', label: 'CSV-Export' }
+    ];
 
     let contentHtml = '';
-    if (isMobile) {
-      if (mobTab === 'overview') {
-        contentHtml = `${clearingBannerHtml}${kpiGridHtml}${chartCardHtml}${dbCardHtml}`;
-      } else if (mobTab === 'analysis') {
-        contentHtml = `${catCardHtml}${coCardHtml}${merchantCardHtml}${incomeCardHtml}`;
-      } else if (mobTab === 'wealth') {
-        contentHtml = `${hasRealAssets ? '' : `<div class="flex justify-end text-xs"><button id="dash-add-asset" class="text-zinc-500 hover:text-emerald-400 transition-colors">+ Sachwert erfassen</button></div>`}${accountsCardHtml}${eqCardHtml}${payslipCardHtml}`;
-      } else {
-        contentHtml = exportCardHtml;
-      }
+    if (this.activeView === 'wealth') {
+      const breakdown = R.netWorthBreakdown(docs, map, this.realAssets, { includeRealAssets: showTotalNw });
+      contentHtml = renderWealthDrilldown({ breakdown, hasRealAssets, showTotalNw, openGroups: this.openNwGroups });
+    } else if (this.activeView === 'db') {
+      const avg6 = R.dbAverages(docs, map, range.toMonth, 6);
+      contentHtml = renderDbDrilldown({ cur, old, avg6, dbCascadeHtml: this.dbCascade(cur, old, isMobile), rangeLabel: range.label });
+    } else if (this.activeView === 'monthly') {
+      const monthDocs = this.selectedChartMonth ? this.buildMonthDocs(docs, map, this.selectedChartMonth) : [];
+      contentHtml = renderMonthlyDrilldown({
+        series, selectedMonth: this.selectedChartMonth, monthDocs,
+        monthLabel: R.monthLabel, monthShort: R.monthShort, isMobile
+      });
+    } else if (this.activeView === 'cost_objects') {
+      const modeList = (coRep.rows || []).filter(r => r.type === (this.lpCoMode === 'cc' ? 'COST_CENTER' : 'INTERNAL_ORDER'));
+      const activeId = modeList.some(r => r.id === this.selectedCoId) ? this.selectedCoId : (modeList[0]?.id || null);
+      this.selectedCoId = activeId;
+      const breakdown = activeId ? R.costObjectBreakdown(docs, map, this.costObjects, activeId, range) : null;
+      contentHtml = renderCostObjectDrilldown({
+        rows: coRep.rows, mode: this.lpCoMode, selectedId: activeId, breakdown,
+        monthShort: R.monthShort, hasCo: this.hasCo && this.costObjects.length > 0
+      });
+    } else if (this.activeView === 'more') {
+      const secMap = {
+        cat: ['Kostenarten', catCardHtml],
+        merchants: ['Top-Händler', merchantCardHtml],
+        income: ['Einnahmequellen', incomeCardHtml],
+        payslip: ['Brutto & Gehalt', payslipCardHtml],
+        equipment: ['Equipment / TCO', eqCardHtml],
+        accounts: ['Kontostände', accountsCardHtml],
+        export: ['Reporting & CSV-Export', exportCardHtml]
+      };
+      const [secTitle, secHtml] = secMap[this.moreSection] || ['Weitere Auswertungen', catCardHtml];
+      contentHtml = `<div class="space-y-4">
+        ${renderSubpageHeader({ title: secTitle, subtitle: range.label })}
+        ${secHtml || '<p class="text-sm text-zinc-500 p-4">Keine Daten für diese Ansicht vorhanden.</p>'}
+      </div>`;
     } else {
+      const wealthTile = renderWealthTile({ nwLabel, nwDisplay, nwPrev, cur, hasRealAssets, showTotalNw, nwSub, isMobile });
+      const dbTile = renderDbTile({ cur, rangeLabel: range.label });
+      const monthlyTile = renderMonthlyTile({ series, monthShort: R.monthShort });
+      const coTile = renderCostObjectsTile({
+        rows: coRep.rows, mode: this.lpCoMode, clusters: R.COST_CLUSTERS,
+        hasCo: this.hasCo && this.costObjects.length > 0,
+        buildClusters: row => R.costObjectClusters(row)
+      });
+      const clearingTile = renderClearingTile({ clearing4990: clearing, ember1900: emberClearing });
+      const assetHint = !hasRealAssets ? '<div class="flex justify-end"><button id="dash-add-asset" class="text-[11px] text-zinc-500 hover:text-emerald-400 transition-colors">+ Sachwert erfassen</button></div>' : '';
+
       contentHtml = `
-        ${realAssetBarHtml}
-        ${clearingBannerHtml}
-        ${kpiGridHtml}
-        <div class="grid xl:grid-cols-12 gap-4 items-start">
-          <div class="xl:col-span-5 min-w-0">${dbCardHtml}</div>
-          <div class="xl:col-span-7 min-w-0">${chartCardHtml}</div>
+        ${clearingTile}
+        <div class="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-4 gap-3 sm:gap-4 items-stretch">
+          ${wealthTile}
+          ${dbTile}
+          ${monthlyTile}
+          ${coTile}
         </div>
-        ${payslipCardHtml}
-        ${coCardHtml}
-        ${eqCardHtml}
-        <div class="grid lg:grid-cols-2 gap-4 items-start">
-          ${catCardHtml}
-          <div class="space-y-4 min-w-0">
-            ${merchantCardHtml}
-            ${incomeCardHtml}
-          </div>
-        </div>
-        ${accountsCardHtml}
-        ${exportCardHtml}`;
+        ${assetHint}
+        ${renderMoreBar({ items: moreItems })}`;
     }
 
     this.el.innerHTML = `
@@ -498,12 +521,94 @@ export class DashboardController {
     this.el.querySelector('#dash-chart-strip-go')?.addEventListener('click', () => {
       if (this.selectedChartMonth) this.openJournalWithFilters(monthBounds(this.selectedChartMonth));
     });
+    // Launchpad & Drilldown Navigation
+    this.el.querySelectorAll('[data-lp-open]').forEach(tile => {
+      const go = () => { this.activeView = tile.dataset.lpOpen; this.render(); window.scrollTo({ top: 0 }); };
+      tile.addEventListener('click', e => { if (e.target.closest('[data-lp-stop]')) return; go(); });
+      tile.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target === tile) { e.preventDefault(); go(); } });
+    });
+    this.el.querySelectorAll('[data-lp-back]').forEach(b => b.addEventListener('click', () => {
+      this.activeView = 'launchpad'; this.render(); window.scrollTo({ top: 0 });
+    }));
+    this.el.querySelectorAll('[data-lp-co-mode]').forEach(b => b.addEventListener('click', e => {
+      e.preventDefault(); e.stopPropagation();
+      this.lpCoMode = b.dataset.lpCoMode === 'cc' ? 'cc' : 'io';
+      try { localStorage.setItem('stash_dash_lp_co_mode_v1', this.lpCoMode); } catch {}
+      this.selectedCoId = null;
+      this.render();
+    }));
+    this.el.querySelectorAll('[data-lp-co-id]').forEach(b => b.addEventListener('click', e => {
+      e.preventDefault(); e.stopPropagation();
+      this.selectedCoId = b.dataset.lpCoId;
+      this.activeView = 'cost_objects';
+      this.render();
+      window.scrollTo({ top: 0 });
+    }));
+    this.el.querySelectorAll('[data-lp-clearing]').forEach(b => b.addEventListener('click', () => this.onNavigate('tx', 'unassigned')));
+    this.el.querySelectorAll('[data-lp-more]').forEach(b => b.addEventListener('click', () => {
+      this.moreSection = b.dataset.lpMore;
+      this.activeView = 'more';
+      this.render();
+      window.scrollTo({ top: 0 });
+    }));
+    this.el.querySelectorAll('[data-dd-nw-toggle]').forEach(b => b.addEventListener('click', () => {
+      const k = b.dataset.ddNwToggle;
+      if (this.openNwGroups.has(k)) this.openNwGroups.delete(k); else this.openNwGroups.add(k);
+      this.render();
+    }));
+    this.el.querySelectorAll('[data-drill-nw-acc]').forEach(b => b.addEventListener('click', () => {
+      this.drillAcc(b.dataset.drillNwAcc, null);
+    }));
+    this.el.querySelectorAll('[data-dd-month]').forEach(b => b.addEventListener('click', () => {
+      this.selectedChartMonth = b.dataset.ddMonth;
+      this.render();
+    }));
+    this.el.querySelectorAll('[data-dd-journal-month]').forEach(b => b.addEventListener('click', () => {
+      this.openJournalWithFilters(monthBounds(b.dataset.ddJournalMonth));
+    }));
+    this.el.querySelectorAll('[data-dd-co-pick]').forEach(b => b.addEventListener('click', () => {
+      this.selectedCoId = b.dataset.ddCoPick;
+      this.render();
+    }));
+    this.el.querySelectorAll('[data-dd-open-doc]').forEach(b => b.addEventListener('click', () => {
+      const docId = b.dataset.ddOpenDoc;
+      if (docId) this.onNavigate('tx', { docId });
+    }));
     this.bindCoFilters();
     this.bindChartTooltips();
     this.el.querySelector('#dash-csv-docs')?.addEventListener('click', () => {
       const expDocs = hideSal && window.FinPrivacy?.isSalaryDoc ? docs.filter(d => !window.FinPrivacy.isSalaryDoc(d)) : docs;
       this.download(`stash-belege-${range.from}_${range.to}.csv`, R.documentsCsv(expDocs, map, range));
     });
+  }
+
+  /** Operative Ertrags-/Aufwandsbelege eines Monats für die Line-Item-Liste im Monats-Drilldown. */
+  buildMonthDocs(docs, map, ym) {
+    const out = [];
+    for (const d of docs || []) {
+      if (d.status === 'reversed') continue;
+      if (String(d.posting_date || '').slice(0, 7) !== ym) continue;
+      let flow = 0;
+      const accNames = [];
+      for (const it of d.fin_document_items || []) {
+        const a = map.get(String(it.account_id));
+        const cls = a ? R.classify(a) : null;
+        if (cls === 'expense' || cls === 'income') {
+          flow -= Number(it.amount) || 0;
+          accNames.push(a.name || it.account_id);
+        }
+      }
+      if (Math.abs(flow) < 0.005) continue;
+      out.push({
+        id: d.id,
+        posting_date: d.posting_date,
+        merchant: d.fin_merchants?.name || '',
+        description: d.description || '',
+        accountSummary: [...new Set(accNames)].slice(0, 2).join(', '),
+        flowAmount: Math.round(flow * 100) / 100
+      });
+    }
+    return out.sort((a, b) => String(b.posting_date || '').localeCompare(String(a.posting_date || '')));
   }
 
   openPeriodSheet() {
