@@ -1,8 +1,9 @@
 // dashboard.js – Dashboard & Reporting für Stash (liest nur, bucht nichts). Rechenlogik: report.js (window.FinReport).
-import { showDrilldown } from './drilldown.js?v=20261231-001';
-import { openTimeLedgerModal } from './timeLedgerModal.js?v=20261231-001';
-import { renderOvpCard, renderOvpEmptyState, bindOvpDragAndDrop, openManageCardsModal } from './dashboardOvp.js?v=20261231-001';
-import { renderSubpageHeader, renderWealthDrilldown, renderDbDrilldown, renderMonthlyDrilldown, renderCostObjectDrilldown, renderInternalOrderDetailView } from './dashboardDrilldowns.js?v=20261231-001';
+import { showDrilldown } from './drilldown.js?v=20261231-004';
+import { openTimeLedgerModal } from './timeLedgerModal.js?v=20261231-004';
+import { renderOvpCard, renderOvpEmptyState, bindOvpDragAndDrop, openManageCardsModal } from './dashboardOvp.js?v=20261231-004';
+import { renderSubpageHeader, renderWealthDrilldown, renderDbDrilldown, renderMonthlyDrilldown, renderCostObjectDrilldown, renderInternalOrderDetailView } from './dashboardDrilldowns.js?v=20261231-004';
+import { buildFlowChartDefs, INCOME_BAR_GLOW } from './chartTheme.js?v=20261231-004';
 const R = window.FinReport;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
@@ -10,7 +11,7 @@ const eur0 = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', cu
 const pct = n => (n * 100).toLocaleString('de-DE', { maximumFractionDigits: 0 }) + ' %';
 const pct1 = n => (n * 100).toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' %';
 const ACC_COLORS = ['#38bdf8', '#f59e0b', '#a78bfa', '#fb7185', '#22d3ee', '#fb923c', '#818cf8', '#94a3b8'];
-const CARD = 'stash-card rounded-2xl p-4';
+const CARD = 'ovp-surface p-4';
 const TILE = 'bg-zinc-950 border border-zinc-800 rounded-xl p-3';
 const SEG_ON = 'is-active', SEG_OFF = '';
 const KINDS = [['month', 'Monat'], ['quarter', 'Quartal'], ['year', 'Jahr'], ['last12', '12 Monate'], ['all', 'Gesamt']];
@@ -1113,9 +1114,9 @@ export class DashboardController {
       const expense = Number(col.dataset.tipExpense || 0);
       const net = Number(col.dataset.tipNet || 0);
       tip.innerHTML = `<div class="monthly-chart-tip-title">${esc(label)}</div>
-        <div class="monthly-chart-tip-row"><span class="monthly-chart-tip-label"><i class="monthly-chart-tip-dot" style="background:#10b981"></i>Einnahmen</span><span class="monthly-chart-tip-val">${esc(fmtEur(income))}</span></div>
-        <div class="monthly-chart-tip-row"><span class="monthly-chart-tip-label"><i class="monthly-chart-tip-dot" style="background:#71717a"></i>Ausgaben</span><span class="monthly-chart-tip-val">${esc(fmtEur(expense))}</span></div>
-        <div class="monthly-chart-tip-row"><span class="monthly-chart-tip-label"><i class="monthly-chart-tip-dot" style="background:#38bdf8"></i>Saldo</span><span class="monthly-chart-tip-val">${esc(fmtEur(net))}</span></div>`;
+        <div class="monthly-chart-tip-row"><span class="monthly-chart-tip-label"><i class="monthly-chart-tip-dot" style="background:#2DD4BF"></i>Einnahmen</span><span class="monthly-chart-tip-val">${esc(fmtEur(income))}</span></div>
+        <div class="monthly-chart-tip-row"><span class="monthly-chart-tip-label"><i class="monthly-chart-tip-dot" style="background:#475569"></i>Ausgaben</span><span class="monthly-chart-tip-val">${esc(fmtEur(expense))}</span></div>
+        <div class="monthly-chart-tip-row"><span class="monthly-chart-tip-label"><i class="monthly-chart-tip-dot" style="background:#38BDF8"></i>Saldo</span><span class="monthly-chart-tip-val">${esc(fmtEur(net))}</span></div>`;
       tip.hidden = false;
       tip.setAttribute('aria-hidden', 'false');
       place(clientX, clientY);
@@ -1618,18 +1619,17 @@ export class DashboardController {
     const bars = series.map((s, i) => {
       const x = pl + i * bw, w = Math.max(2, bw * 0.34), o = inRange(s.month) ? 1 : 0.35;
       const tipLines = `Einnahmen: ${eur(s.income)}||Ausgaben: ${eur(s.expense)}||Saldo: ${(s.net > 0 ? '+' : '') + eur(s.net)}`;
-      const incBar = `<rect x="${(x + bw / 2 - w - 1).toFixed(1)}" y="${y(s.income).toFixed(1)}" width="${w.toFixed(1)}" height="${(H - pb - y(s.income)).toFixed(1)}" rx="2.5" fill="url(#stash-chart-inc)"/>`;
+      const incBar = `<rect x="${(x + bw / 2 - w - 1).toFixed(1)}" y="${y(s.income).toFixed(1)}" width="${w.toFixed(1)}" height="${(H - pb - y(s.income)).toFixed(1)}" rx="3.5" fill="url(#stash-chart-inc)" style="${INCOME_BAR_GLOW}"/>`;
       const expX = x + bw / 2 + 1;
       return `<g opacity="${o}" class="group/bar cursor-pointer" data-tip-title="${esc(R.monthLabel(s.month))}" data-tip-lines="${esc(tipLines)}" ${tipJournalAttr(monthBounds(s.month))}>
-        <rect x="${x.toFixed(1)}" y="${pt}" width="${bw.toFixed(1)}" height="${H - pt - pb}" rx="4" fill="var(--card-hover)" class="opacity-0 group-hover/bar:opacity-70 transition-opacity"/>
+        <rect x="${x.toFixed(1)}" y="${pt}" width="${bw.toFixed(1)}" height="${H - pt - pb}" rx="4" fill="rgba(45,212,191,0.06)" stroke="rgba(45,212,191,0.2)" class="opacity-0 group-hover/bar:opacity-100 transition-opacity"/>
         ${incBar}
-        <rect x="${expX.toFixed(1)}" y="${y(s.expense).toFixed(1)}" width="${w.toFixed(1)}" height="${(H - pb - y(s.expense)).toFixed(1)}" rx="2.5" fill="var(--text-muted)"/>
+        <rect x="${expX.toFixed(1)}" y="${y(s.expense).toFixed(1)}" width="${w.toFixed(1)}" height="${(H - pb - y(s.expense)).toFixed(1)}" rx="3" fill="url(#stash-chart-exp)"/>
         <text x="${(x + bw / 2).toFixed(1)}" y="${H - 8}" text-anchor="middle" font-size="${series.length > 18 ? 8 : 10}" fill="var(--text-dim)">${R.monthShort(s.month)}${s.month.endsWith('-01') || i === 0 ? ' ' + s.month.slice(2, 4) : ''}</text></g>`;
     }).join('');
     const gridV = [0.5, 1].map(f => `<line x1="${pl}" x2="${W - pr}" y1="${y(max * f).toFixed(1)}" y2="${y(max * f).toFixed(1)}" stroke="var(--border)" stroke-dasharray="3 3"/>
       <text x="${W - pr}" y="${(y(max * f) - 3).toFixed(1)}" text-anchor="end" font-size="9" fill="var(--text-dim)">${eur0(max * f)}</text>`).join('');
-    const defs = `<defs><linearGradient id="stash-chart-inc" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#34D399"/><stop offset="50%" stop-color="#2DD4BF"/><stop offset="100%" stop-color="#22D3EE"/></linearGradient></defs>`;
-    return `<svg viewBox="0 0 ${W} ${H}" class="w-full h-auto" role="img" aria-label="Balkendiagramm Einnahmen und Ausgaben je Monat">${defs}${gridV}<line x1="${pl}" x2="${W - pr}" y1="${H - pb}" y2="${H - pb}" stroke="var(--border-strong)"/>${bars}</svg>`;
+    return `<svg viewBox="0 0 ${W} ${H}" overflow="visible" class="w-full h-auto" role="img" aria-label="Balkendiagramm Einnahmen und Ausgaben je Monat">${buildFlowChartDefs('stash-chart')}${gridV}<line x1="${pl}" x2="${W - pr}" y1="${H - pb}" y2="${H - pb}" stroke="var(--border-strong)"/>${bars}</svg>`;
   }
 
   /** Kaskade Einnahmen → DB I → DB II → Rest; Beträge mit Anteil an den Einnahmen, Vorperiode und aufklappbaren Kostenarten. */
@@ -1999,11 +1999,11 @@ export class DashboardController {
         const tipLines = `Ist: ${eur(x.v)}${x.b != null ? `||Budget: ${eur(x.b)}${over ? ` (+${eur(x.v - x.b)})` : ''}` : ''}`;
         return `<g class="group/bar cursor-pointer" data-tip-title="${esc(R.monthLabel(x.m))}" data-tip-lines="${esc(tipLines)}" ${tipJournalAttr({ ...monthBounds(x.m), costCenter: r.id })}>
           <rect x="${xCol.toFixed(1)}" y="${pt}" width="${bw.toFixed(1)}" height="${H - pt - pb}" rx="3" fill="#27272a" class="opacity-0 group-hover/bar:opacity-50 transition-opacity"/>
-          <rect x="${(cx - w / 2).toFixed(1)}" y="${y(x.v).toFixed(1)}" width="${w.toFixed(1)}" height="${Math.max(0, H - pb - y(x.v)).toFixed(1)}" rx="2" fill="${over ? '#f59e0b' : '#10b981'}" class="group-hover/bar:brightness-110 transition-[filter]"/>
-          <text x="${cx.toFixed(1)}" y="${H - 5}" text-anchor="middle" font-size="9" fill="#71717a">${R.monthShort(x.m)}</text></g>`;
+          <rect x="${(cx - w / 2).toFixed(1)}" y="${y(x.v).toFixed(1)}" width="${w.toFixed(1)}" height="${Math.max(0, H - pb - y(x.v)).toFixed(1)}" rx="2.5" fill="${over ? '#F59E0B' : 'url(#stash-co-inc)'}" style="${over ? '' : INCOME_BAR_GLOW}" class="group-hover/bar:brightness-110 transition-[filter]"/>
+          <text x="${cx.toFixed(1)}" y="${H - 5}" text-anchor="middle" font-size="9" fill="#94A3B8">${R.monthShort(x.m)}</text></g>`;
       }).join('');
       const budgetPts = vals.map((x, i) => x.b == null ? null : [pl + i * bw, pl + (i + 1) * bw, y(x.b)]).filter(Boolean);
-      const budgetLine = budgetPts.map(([x1, x2, yy]) => `<line x1="${x1.toFixed(1)}" x2="${x2.toFixed(1)}" y1="${yy.toFixed(1)}" y2="${yy.toFixed(1)}" stroke="#e4e4e7" stroke-width="1.5" stroke-dasharray="4 3"/>`).join('');
+      const budgetLine = budgetPts.map(([x1, x2, yy]) => `<line x1="${x1.toFixed(1)}" x2="${x2.toFixed(1)}" y1="${yy.toFixed(1)}" y2="${yy.toFixed(1)}" stroke="#E2E8F0" stroke-width="1.5" stroke-dasharray="4 3"/>`).join('');
       const sum = vals.reduce((a, x) => a + x.v, 0);
       return `<details class="group/tr">
         <summary class="list-none [&::-webkit-details-marker]:hidden text-[11px] text-zinc-400 cursor-pointer hover:text-zinc-200 flex items-center gap-1.5 select-none">
@@ -2011,8 +2011,8 @@ export class DashboardController {
           <span>Monatsverlauf (12 Mon. · Ø ${eur0(sum / vals.length)}/M)</span>
         </summary>
         <div class="mt-2 pt-2 border-t border-zinc-800/80">
-          <svg viewBox="0 0 ${W} ${H}" class="w-full h-auto" role="img" aria-label="Monatsverlauf ${esc(r.code)}"><line x1="${pl}" x2="${W - pr}" y1="${H - pb}" y2="${H - pb}" stroke="#3f3f46"/>${bars}${budgetLine}
-            <text x="${W - pr}" y="${pt + 8}" text-anchor="end" font-size="9" fill="#52525b">${eur0(max)}</text></svg>
+          <svg viewBox="0 0 ${W} ${H}" overflow="visible" class="w-full h-auto" role="img" aria-label="Monatsverlauf ${esc(r.code)}">${buildFlowChartDefs('stash-co')}<line x1="${pl}" x2="${W - pr}" y1="${H - pb}" y2="${H - pb}" stroke="#1E2633"/>${bars}${budgetLine}
+            <text x="${W - pr}" y="${pt + 8}" text-anchor="end" font-size="9" fill="#64748B">${eur0(max)}</text></svg>
           ${budgetPts.length ? '<div class="text-[10px] text-zinc-500 mt-1">gestrichelt = Monatsbudget (bzw. Jahresbudget ÷ 12) · gelb = über Budget</div>' : ''}
         </div>
       </details>`;
@@ -2527,17 +2527,16 @@ export class DashboardController {
         return `class="${cls}" data-tip-title="${esc(`${m.period} · ${titleLabel}`)}" data-tip-lines="${esc(lines)}"${docAttr}`;
       };
       return `<g>
-        <rect x="${x1.toFixed(1)}" y="${yNet.toFixed(1)}" width="${barW.toFixed(1)}" height="${hNet.toFixed(1)}" rx="2" fill="url(#stash-ps-net)" ${segAttrs(m.netStatutory > 0 ? 'Ges. Netto' : 'Netto', statNet, payslipId, 'Gehaltsabrechnungsbeleg →')}/>
-        <rect x="${x1.toFixed(1)}" y="${ySv.toFixed(1)}" width="${barW.toFixed(1)}" height="${hSv.toFixed(1)}" fill="#38bdf8" ${segAttrs('Sozialabgaben', m.totalSv, payslipId, 'Gehaltsabrechnungsbeleg →')}/>
-        <rect x="${x1.toFixed(1)}" y="${yTax.toFixed(1)}" width="${barW.toFixed(1)}" height="${hTax.toFixed(1)}" rx="2" fill="#fbbf24" ${segAttrs('Steuern', m.totalTaxes, payslipId, 'Gehaltsabrechnungsbeleg →')}/>
-        <rect x="${x2.toFixed(1)}" y="${yPayout.toFixed(1)}" width="${barW.toFixed(1)}" height="${hPayout.toFixed(1)}" rx="2" fill="#a78bfa" ${segAttrs('Auszahlung', m.netPayout, payoutId, 'Auszahlungsbeleg →')}/>
+        <rect x="${x1.toFixed(1)}" y="${yNet.toFixed(1)}" width="${barW.toFixed(1)}" height="${hNet.toFixed(1)}" rx="3" fill="url(#stash-ps-inc)" style="${INCOME_BAR_GLOW}" ${segAttrs(m.netStatutory > 0 ? 'Ges. Netto' : 'Netto', statNet, payslipId, 'Gehaltsabrechnungsbeleg →')}/>
+        <rect x="${x1.toFixed(1)}" y="${ySv.toFixed(1)}" width="${barW.toFixed(1)}" height="${hSv.toFixed(1)}" fill="#38BDF8" ${segAttrs('Sozialabgaben', m.totalSv, payslipId, 'Gehaltsabrechnungsbeleg →')}/>
+        <rect x="${x1.toFixed(1)}" y="${yTax.toFixed(1)}" width="${barW.toFixed(1)}" height="${hTax.toFixed(1)}" rx="2.5" fill="#F59E0B" ${segAttrs('Steuern', m.totalTaxes, payslipId, 'Gehaltsabrechnungsbeleg →')}/>
+        <rect x="${x2.toFixed(1)}" y="${yPayout.toFixed(1)}" width="${barW.toFixed(1)}" height="${hPayout.toFixed(1)}" rx="3" fill="#A78BFA" ${segAttrs('Auszahlung', m.netPayout, payoutId, 'Auszahlungsbeleg →')}/>
         <text x="${(x1 + groupW / 2).toFixed(1)}" y="${H - 6}" text-anchor="middle" fill="var(--text-dim)" font-size="9" class="pointer-events-none">${esc(m.period.slice(2))}</text>
       </g>`;
     }).join('');
 
-    const defs = `<defs><linearGradient id="stash-ps-net" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#34D399"/><stop offset="50%" stop-color="#2DD4BF"/><stop offset="100%" stop-color="#22D3EE"/></linearGradient></defs>`;
-    return `<svg viewBox="0 0 ${W} ${H}" class="w-full h-36 overflow-visible">
-      ${defs}
+    return `<svg viewBox="0 0 ${W} ${H}" overflow="visible" class="w-full h-36 overflow-visible">
+      ${buildFlowChartDefs('stash-ps')}
       <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + plotH}" stroke="var(--border)"/>
       <line x1="${padL}" y1="${padT + plotH}" x2="${W - 8}" y2="${padT + plotH}" stroke="var(--border-strong)"/>
       <text x="${padL - 5}" y="${padT + 8}" text-anchor="end" fill="var(--text-dim)" font-size="9">${esc(eur0(max))}</text>

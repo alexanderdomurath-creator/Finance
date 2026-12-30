@@ -83,57 +83,61 @@ html[data-theme="light"] .ovp-bar-marker {
   outline-offset: 2px;
 }
 
-/* --- Monthly Drilldown Chart (Desktop Compact + Interactive Tooltip) --- */
+/* --- Monthly Drilldown Chart (Full Width Desktop + Horizontal Scroll Mobile) --- */
 .monthly-chart-wrap {
   position: relative;
   width: 100%;
+  overflow: visible;
 }
 .monthly-chart-scroll {
   width: 100%;
   overflow-x: auto;
+  overflow-y: visible;
   padding-bottom: 0.25rem;
 }
 .monthly-chart-svg {
   display: block;
   width: 100%;
-  min-width: 540px;
-  height: 224px;
+  min-width: 600px;
+  height: 250px;
+  overflow: visible;
 }
 .monthly-chart-legend {
   width: 100%;
 }
 @media (min-width: 1024px) {
   .monthly-chart-wrap {
-    max-width: 820px;
-    margin-left: auto;
-    margin-right: auto;
+    width: 100%;
+    max-width: none;
+    margin-left: 0;
+    margin-right: 0;
   }
   .monthly-chart-scroll {
-    overflow-x: visible;
+    overflow: visible;
     padding-bottom: 0;
-    max-height: 290px;
-    aspect-ratio: 720 / 220;
   }
   .monthly-chart-svg {
     min-width: 0;
     width: 100%;
-    height: 100%;
-    max-height: 290px;
+    height: 280px;
   }
   .monthly-chart-legend {
-    max-width: 820px;
-    margin-left: auto;
-    margin-right: auto;
+    width: 100%;
+    max-width: none;
+    margin-left: 0;
+    margin-right: 0;
   }
 }
 .monthly-chart-col {
   cursor: pointer;
 }
 .monthly-chart-col:hover .monthly-chart-hit-bg {
-  fill: rgba(161, 161, 170, 0.12);
+  fill: rgba(45, 212, 191, 0.04);
+  stroke: rgba(45, 212, 191, 0.14);
 }
 .monthly-chart-col.is-selected:hover .monthly-chart-hit-bg {
-  fill: rgba(16, 185, 129, 0.18);
+  fill: rgba(45, 212, 191, 0.09);
+  stroke: rgba(45, 212, 191, 0.30);
 }
 .monthly-chart-tooltip {
   position: absolute;
@@ -207,6 +211,13 @@ html[data-theme="light"] .monthly-chart-tip-val {
 }
 html[data-theme="light"] .monthly-chart-col:hover .monthly-chart-hit-bg {
   fill: rgba(148, 163, 184, 0.22);
+}
+/* Missing grid-span helpers for precompiled Tailwind styles.css (detail views) */
+.col-span-5 { grid-column: span 5 / span 5; }
+@media (min-width: 1024px) {
+  .lg\:grid-cols-12 { grid-template-columns: repeat(12, minmax(0, 1fr)); }
+  .lg\:col-span-5 { grid-column: span 5 / span 5; }
+  .lg\:col-span-7 { grid-column: span 7 / span 7; }
 }
 /* API-Token optisch maskieren, ohne type="password"-Heuristiken auszulösen */
 .stash-secret-masked {

@@ -1,5 +1,6 @@
-﻿// dashboardDrilldowns.js – Fokussierte SAP Fiori Drilldown-Subpages (Analytical / Object Page -> Line Item).
-// Rein funktionales Rendering; nutzt die bereits berechneten Daten aus report.js.
+// dashboardDrilldowns.js – Fokussierte SAP Fiori Drilldown-Subpages (Analytical / Object Page -> Line Item).
+// Rein funktionales Rendering; nutzt die bereits berechneten Daten aus report.js & das zentrale Chart-Design-System.
+import { buildFlowChartDefs, renderSaldoPoint, barGlowStyle, INCOME_BAR_GLOW } from './chartTheme.js?v=20261231-004';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
 const eur0 = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
@@ -8,14 +9,14 @@ const safeNum = n => (Number.isFinite(Number(n)) ? Number(n) : 0);
 
 /** Gemeinsamer Zurück-Header für jede Drilldown-Subpage. */
 export function renderSubpageHeader({ title, subtitle = '', rightHtml = '' }) {
-  return `<div class="flex flex-wrap items-center justify-between gap-2 bg-zinc-900/80 border border-zinc-800 rounded-2xl px-3.5 py-2.5">
+  return `<div class="ovp-surface flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
     <div class="flex items-center gap-2.5 min-w-0">
-      <button type="button" data-lp-back class="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-zinc-950 hover:bg-zinc-800 border border-zinc-800 text-xs font-medium text-zinc-200 transition-colors">
+      <button type="button" data-lp-back class="ovp-topbar-btn shrink-0">
         <span aria-hidden="true">←</span><span>Zurück</span>
       </button>
       <div class="min-w-0">
-        <h2 class="text-sm sm:text-base font-semibold text-zinc-50 truncate">${esc(title)}</h2>
-        ${subtitle ? `<p class="text-[11px] text-zinc-400 truncate">${esc(subtitle)}</p>` : ''}
+        <h2 class="text-sm sm:text-base font-semibold ovp-txt truncate">${esc(title)}</h2>
+        ${subtitle ? `<p class="text-[11px] ovp-txt-muted truncate">${esc(subtitle)}</p>` : ''}
       </div>
     </div>
     ${rightHtml ? `<div class="flex items-center gap-2 shrink-0">${rightHtml}</div>` : ''}
@@ -63,9 +64,9 @@ export function renderWealthDrilldown({ breakdown, hasRealAssets, showTotalNw, o
   };
 
   const modeToggle = hasRealAssets ? `
-    <div class="inline-flex bg-zinc-950 p-0.5 rounded-lg border border-zinc-800 text-xs">
-      <button type="button" data-nw-mode="liquid" class="px-2.5 py-1 rounded ${!showTotalNw ? 'stash-brand-grad font-semibold' : 'text-zinc-400 hover:text-zinc-200'}">Nur liquide Mittel</button>
-      <button type="button" data-nw-mode="total" class="px-2.5 py-1 rounded ${showTotalNw ? 'stash-brand-grad font-semibold' : 'text-zinc-400 hover:text-zinc-200'}">Inkl. Sachwerte</button>
+    <div class="ovp-seg-group">
+      <button type="button" data-nw-mode="liquid" class="ovp-seg-btn ${!showTotalNw ? 'is-active' : ''}">Nur liquide Mittel</button>
+      <button type="button" data-nw-mode="total" class="ovp-seg-btn ${showTotalNw ? 'is-active' : ''}">Inkl. Sachwerte</button>
     </div>` : '';
 
   const header = renderSubpageHeader({
@@ -74,34 +75,34 @@ export function renderWealthDrilldown({ breakdown, hasRealAssets, showTotalNw, o
     rightHtml: modeToggle
   });
 
-  const warnHtml = warnings.length ? `<div class="bg-amber-500/10 border border-amber-500/30 rounded-xl px-3.5 py-2.5 text-xs text-amber-200 space-y-1">
+  const warnHtml = warnings.length ? `<div class="ovp-surface-alert px-3.5 py-2.5 text-xs text-amber-200 space-y-1">
     ${warnings.slice(0, 4).map(w => `<div>• ${esc(w.text)}</div>`).join('')}
   </div>` : '';
 
   return `<div class="space-y-4">
     ${header}
     <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-      <div class="stash-card rounded-2xl p-4">
-        <div class="text-[11px] uppercase tracking-wider text-zinc-500">Aktiva gesamt</div>
-        <div class="text-2xl font-mono tabular-nums font-semibold text-emerald-400 mt-1">${esc(eur(rec.assetsTotal))}</div>
+      <div class="ovp-surface-hero p-4">
+        <div class="text-[11px] uppercase tracking-wider ovp-txt-muted">Aktiva gesamt</div>
+        <div class="text-2xl font-mono tabular-nums font-semibold ovp-c-pos mt-1" style="text-shadow:0 0 20px rgba(45,212,191,0.18)">${esc(eur(rec.assetsTotal))}</div>
       </div>
-      <div class="stash-card rounded-2xl p-4">
-        <div class="text-[11px] uppercase tracking-wider text-zinc-500">Passiva / Verbindlichkeiten</div>
-        <div class="text-2xl font-mono tabular-nums font-semibold text-zinc-200 mt-1">${esc(eur(rec.liabilities))}</div>
+      <div class="ovp-surface p-4">
+        <div class="text-[11px] uppercase tracking-wider ovp-txt-muted">Passiva / Verbindlichkeiten</div>
+        <div class="text-2xl font-mono tabular-nums font-semibold ovp-txt mt-1">${esc(eur(rec.liabilities))}</div>
       </div>
-      <div class="stash-card rounded-2xl p-4">
-        <div class="text-[11px] uppercase tracking-wider text-zinc-500">${showTotalNw ? 'Gesamtvermögen' : 'Nettovermögen'}</div>
-        <div class="text-2xl font-mono tabular-nums font-semibold mt-1 ${safeNum(rec.net) >= 0 ? 'text-zinc-50' : 'text-amber-400'}">${esc(eur(rec.net))}</div>
+      <div class="ovp-surface p-4">
+        <div class="text-[11px] uppercase tracking-wider ovp-txt-muted">${showTotalNw ? 'Gesamtvermögen' : 'Nettovermögen'}</div>
+        <div class="text-2xl font-mono tabular-nums font-semibold mt-1 ${safeNum(rec.net) >= 0 ? 'ovp-txt' : 'ovp-c-warn'}">${esc(eur(rec.net))}</div>
       </div>
     </div>
     ${warnHtml}
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
-      <section class="stash-card rounded-2xl p-4">
-        <h3 class="text-sm font-semibold text-zinc-100 mb-2">Aktiva (1xxx)</h3>
+      <section class="ovp-surface p-4">
+        <h3 class="text-sm font-semibold ovp-txt mb-2">Aktiva (1xxx)</h3>
         ${renderGroupList(assetGroups, 'asset')}
       </section>
-      <section class="stash-card rounded-2xl p-4">
-        <h3 class="text-sm font-semibold text-zinc-100 mb-2">Passiva (2xxx)</h3>
+      <section class="ovp-surface p-4">
+        <h3 class="text-sm font-semibold ovp-txt mb-2">Passiva (2xxx)</h3>
         ${renderGroupList(liabGroups, 'liab')}
       </section>
     </div>
@@ -123,18 +124,18 @@ export function renderDbDrilldown({ cur, old, avg6, dbCascadeHtml, rangeLabel })
   ];
 
   const cmpCardsHtml = `<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-    ${cmpRows.map(r => {
+    ${cmpRows.map((r, i) => {
       const now = safeNum(r.now);
       const diffAvg = avg6?.monthsUsed ? now - safeNum(r.avg) : null;
-      const toneCls = r.tone || (now >= 0 ? 'text-zinc-100' : 'text-amber-400');
-      return `<div class="stash-card rounded-2xl p-3.5">
-        <div class="text-[11px] text-zinc-400 truncate">${esc(r.label)}</div>
+      const toneCls = r.tone ? 'ovp-c-pos' : (now >= 0 ? 'ovp-txt' : 'ovp-c-warn');
+      return `<div class="${i === 0 ? 'ovp-surface-hero' : 'ovp-surface'} p-3.5">
+        <div class="text-[11px] ovp-txt-muted truncate">${esc(r.label)}</div>
         <div class="text-xl font-mono tabular-nums font-semibold mt-1 ${toneCls}">${esc(eur(now))}</div>
-        <div class="flex flex-wrap items-center justify-between gap-1 text-[11px] text-zinc-500 mt-1.5 font-mono tabular-nums">
+        <div class="flex flex-wrap items-center justify-between gap-1 text-[11px] ovp-txt-dim mt-1.5 font-mono tabular-nums">
           <span>Vorper.: ${old ? esc(eur0(r.prev)) : '–'}</span>
           <span>Ø ${avg6?.monthsUsed || 0}M: ${avg6?.monthsUsed ? esc(eur0(r.avg)) : '–'}</span>
         </div>
-        ${diffAvg != null ? `<div class="text-[10px] mt-1 ${diffAvg >= 0 ? 'text-emerald-400' : 'text-amber-400'}">${diffAvg >= 0 ? '▲' : '▼'} ${esc(eur0(Math.abs(diffAvg)))} vs. Ø</div>` : ''}
+        ${diffAvg != null ? `<div class="text-[10px] mt-1 ${diffAvg >= 0 ? 'ovp-c-pos' : 'ovp-c-warn'}">${diffAvg >= 0 ? '▲' : '▼'} ${esc(eur0(Math.abs(diffAvg)))} vs. Ø</div>` : ''}
       </div>`;
     }).join('')}
   </div>`;
@@ -142,8 +143,8 @@ export function renderDbDrilldown({ cur, old, avg6, dbCascadeHtml, rangeLabel })
   return `<div class="space-y-4">
     ${header}
     ${cmpCardsHtml}
-    <section class="stash-card rounded-2xl p-4">
-      <h3 class="text-sm font-semibold text-zinc-100 mb-3">Gestaffelte DB-Kaskade (aufklappbar nach Sachkonto)</h3>
+    <section class="ovp-surface p-4">
+      <h3 class="text-sm font-semibold ovp-txt mb-3">Gestaffelte DB-Kaskade (aufklappbar nach Sachkonto)</h3>
       ${dbCascadeHtml}
     </section>
   </div>`;
@@ -160,12 +161,12 @@ export function renderMonthlyDrilldown({ series, selectedMonth, monthDocs, month
   const hasData = list.some(s => Math.abs(safeNum(s.income)) >= 0.005 || Math.abs(safeNum(s.expense)) >= 0.005);
   const sel = list.find(s => s.month === selectedMonth) || (list.length ? list[list.length - 1] : null);
 
-  let chartHtml = '<p class="text-sm text-zinc-500 py-8 text-center">Noch keine Buchungen im 12-Monats-Fenster.</p>';
+  let chartHtml = '<p class="text-sm ovp-txt-dim py-8 text-center">Noch keine Buchungen im 12-Monats-Fenster.</p>';
   if (hasData && list.length) {
-    const W = 720, H = 220, pl = 10, pr = 10, pt = 14, pb = 28;
+    const W = 960, H = 250, pl = 8, pr = 8, pt = 18, pb = 30;
     const maxBar = Math.max(1, ...list.map(s => Math.max(safeNum(s.income), safeNum(s.expense))));
     const minNet = Math.min(0, ...list.map(s => safeNum(s.net)));
-    const maxNet = Math.max(maxBar * 0.5, ...list.map(s => safeNum(s.net)));
+    const maxNet = Math.max(maxBar * 0.45, ...list.map(s => safeNum(s.net)));
     const netSpan = Math.max(1, maxNet - minNet);
 
     const slotW = (W - pl - pr) / list.length;
@@ -173,36 +174,51 @@ export function renderMonthlyDrilldown({ series, selectedMonth, monthDocs, month
     const yNet = v => pt + (H - pt - pb) * (1 - (v - minNet) / netSpan);
 
     const linePts = list.map((s, i) => `${(pl + i * slotW + slotW / 2).toFixed(1)},${yNet(safeNum(s.net)).toFixed(1)}`).join(' ');
+    const firstX = (pl + slotW / 2).toFixed(1);
+    const lastX = (pl + (list.length - 1) * slotW + slotW / 2).toFixed(1);
+    const netAreaPts = `${firstX},${H - pb} ${linePts} ${lastX},${H - pb}`;
+    const uid = 'mf-detail';
+
     const bars = list.map((s, i) => {
       const cx = pl + i * slotW + slotW / 2;
-      const bw = Math.max(4, Math.min(18, slotW * 0.3));
+      const bw = Math.max(8, Math.min(26, slotW * 0.34));
       const isSel = sel && s.month === sel.month;
-      const incH = Math.max(s.income > 0 ? 2 : 0, H - pb - yBar(s.income));
-      const expH = Math.max(s.expense > 0 ? 2 : 0, H - pb - yBar(s.expense));
+      const incH = Math.max(s.income > 0 ? 5 : 0, H - pb - yBar(s.income));
+      const expH = Math.max(s.expense > 0 ? 5 : 0, H - pb - yBar(s.expense));
       return `<g class="monthly-chart-col${isSel ? ' is-selected' : ''}" data-dd-month="${esc(s.month)}" data-tip-month-label="${esc(monthLabel(s.month))}" data-tip-income="${safeNum(s.income).toFixed(2)}" data-tip-expense="${safeNum(s.expense).toFixed(2)}" data-tip-net="${safeNum(s.net).toFixed(2)}">
-        <rect class="monthly-chart-hit-bg" x="${(pl + i * slotW + 2).toFixed(1)}" y="${pt - 6}" width="${(slotW - 4).toFixed(1)}" height="${H - pt + 2}" rx="6" fill="${isSel ? 'rgba(16,185,129,0.12)' : 'transparent'}"/>
-        <rect x="${(cx - bw - 1).toFixed(1)}" y="${(H - pb - incH).toFixed(1)}" width="${bw.toFixed(1)}" height="${incH.toFixed(1)}" rx="2.5" fill="#10b981" opacity="${isSel ? '1' : '0.8'}" pointer-events="none"/>
-        <rect x="${(cx + 1).toFixed(1)}" y="${(H - pb - expH).toFixed(1)}" width="${bw.toFixed(1)}" height="${expH.toFixed(1)}" rx="2.5" fill="#71717a" opacity="${isSel ? '1' : '0.75'}" pointer-events="none"/>
-        <circle cx="${cx.toFixed(1)}" cy="${yNet(safeNum(s.net)).toFixed(1)}" r="${isSel ? '4.5' : '3'}" fill="${safeNum(s.net) >= 0 ? '#38bdf8' : '#f59e0b'}" stroke="#09090b" stroke-width="1.5" pointer-events="none"/>
-        <text x="${cx.toFixed(1)}" y="${H - 10}" text-anchor="middle" font-size="10" font-weight="${isSel ? '700' : '400'}" fill="${isSel ? '#f4f4f5' : '#71717a'}" pointer-events="none">${esc(monthShort(s.month))}</text>
+        <rect class="monthly-chart-hit-bg" x="${(pl + i * slotW + 3).toFixed(1)}" y="${pt - 8}" width="${(slotW - 6).toFixed(1)}" height="${H - pt + 2}" rx="8" fill="${isSel ? 'rgba(45,212,191,0.06)' : 'transparent'}" stroke="${isSel ? 'rgba(45,212,191,0.22)' : 'transparent'}" stroke-width="1"/>
+        <rect x="${(cx - bw - 1.5).toFixed(1)}" y="${(H - pb - incH).toFixed(1)}" width="${bw.toFixed(1)}" height="${incH.toFixed(1)}" rx="4.5" fill="url(#${uid}-inc)" opacity="${isSel ? '1' : '0.88'}" style="${INCOME_BAR_GLOW}" pointer-events="none"/>
+        <rect x="${(cx + 1.5).toFixed(1)}" y="${(H - pb - expH).toFixed(1)}" width="${bw.toFixed(1)}" height="${expH.toFixed(1)}" rx="4" fill="url(#${uid}-exp)" opacity="${isSel ? '1' : '0.85'}" pointer-events="none"/>
+        <text x="${cx.toFixed(1)}" y="${H - 9}" text-anchor="middle" font-size="11" font-weight="${isSel ? '600' : '400'}" fill="${isSel ? '#2DD4BF' : '#94A3B8'}" pointer-events="none">${esc(monthShort(s.month))}</text>
         <rect x="${(pl + i * slotW).toFixed(1)}" y="0" width="${slotW.toFixed(1)}" height="${H}" fill="transparent"/>
       </g>`;
     }).join('');
 
+    const dots = list.map(s => renderSaldoPoint({
+      cx: pl + list.indexOf(s) * slotW + slotW / 2,
+      cy: yNet(safeNum(s.net)),
+      isActive: !!(sel && s.month === sel.month),
+      isNeg: safeNum(s.net) < 0,
+      pointerEventsNone: true
+    })).join('');
+
     chartHtml = `<div class="monthly-chart-wrap" data-monthly-chart>
       <div class="monthly-chart-scroll">
-        <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" class="monthly-chart-svg" role="img" aria-label="12-Monats-Balkendiagramm mit Saldo-Linie">
-          <line x1="${pl}" y1="${H - pb}" x2="${W - pr}" y2="${H - pb}" stroke="var(--border)" stroke-width="1"/>
+        <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMax meet" overflow="visible" class="monthly-chart-svg" role="img" aria-label="12-Monats-Balkendiagramm mit Saldo-Linie">
+          ${buildFlowChartDefs(uid)}
+          <line x1="${pl}" y1="${H - pb}" x2="${W - pr}" y2="${H - pb}" stroke="#1E2633" stroke-width="1"/>
           ${bars}
-          <polyline fill="none" stroke="#38bdf8" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" points="${linePts}" opacity="0.9" pointer-events="none"/>
+          <polygon points="${netAreaPts}" fill="url(#${uid}-area)" pointer-events="none"/>
+          <polyline fill="none" stroke="#38BDF8" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" points="${linePts}" filter="url(#${uid}-glow)" pointer-events="none"/>
+          ${dots}
         </svg>
       </div>
       <div class="monthly-chart-tooltip" data-monthly-tip hidden role="tooltip" aria-hidden="true"></div>
     </div>
-    <div class="monthly-chart-legend flex flex-wrap items-center gap-4 text-[11px] text-zinc-400 mt-1.5">
-      <span class="flex items-center gap-1.5"><i class="w-2.5 h-2.5 rounded-sm bg-emerald-500"></i>Einnahmen</span>
-      <span class="flex items-center gap-1.5"><i class="w-2.5 h-2.5 rounded-sm bg-zinc-500"></i>Ausgaben</span>
-      <span class="flex items-center gap-1.5"><i class="w-3 h-0.5 bg-sky-400 inline-block"></i>Saldo-Linie</span>
+    <div class="monthly-chart-legend ovp-flow-legend mt-2.5">
+      <span class="ovp-flow-legend-item"><i class="ovp-dot" style="background-color:#2DD4BF"></i>Einnahmen</span>
+      <span class="ovp-flow-legend-item"><i class="ovp-dot" style="background-color:#475569"></i>Ausgaben</span>
+      <span class="ovp-flow-legend-item"><i class="ovp-swatch-line" style="background-color:#38BDF8"></i>Saldo</span>
     </div>`;
   }
 
@@ -211,39 +227,39 @@ export function renderMonthlyDrilldown({ series, selectedMonth, monthDocs, month
     ${rowsDesc.map(s => {
       const isSel = sel && s.month === sel.month;
       const net = safeNum(s.net);
-      return `<button type="button" data-dd-month="${esc(s.month)}" class="w-full flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 rounded-lg text-left transition-colors ${isSel ? 'bg-emerald-500/10 ring-1 ring-emerald-500/30' : 'hover:bg-zinc-800/50'}">
-        <span class="text-sm font-medium text-zinc-100 min-w-[7rem]">${esc(monthLabel(s.month))}</span>
+      return `<button type="button" data-dd-month="${esc(s.month)}" class="w-full flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 rounded-lg text-left transition-colors ${isSel ? 'bg-teal-500/10 ring-1 ring-teal-500/30' : 'hover:bg-zinc-800/50'}">
+        <span class="text-sm font-medium ${isSel ? 'ovp-c-pos' : 'ovp-txt'} min-w-[7rem]">${esc(monthLabel(s.month))}</span>
         <div class="flex items-center gap-3 sm:gap-5 font-mono text-xs tabular-nums">
-          <span class="text-emerald-400">+${esc(eur0(s.income))}</span>
-          <span class="text-zinc-300">−${esc(eur0(s.expense))}</span>
-          <span class="font-semibold min-w-[5.2rem] text-right ${net >= 0 ? 'text-emerald-400' : 'text-amber-400'}">${net > 0 ? '+' : ''}${esc(eur(net))}</span>
+          <span class="ovp-c-pos">+${esc(eur0(s.income))}</span>
+          <span class="ovp-txt-muted">−${esc(eur0(s.expense))}</span>
+          <span class="font-semibold min-w-[5.2rem] text-right ${net >= 0 ? 'ovp-c-pos' : 'ovp-c-warn'}">${net > 0 ? '+' : ''}${esc(eur(net))}</span>
         </div>
       </button>`;
     }).join('')}
-  </div>` : '<p class="text-xs text-zinc-500">Keine Monate verfügbar.</p>';
+  </div>` : '<p class="text-xs ovp-txt-dim">Keine Monate verfügbar.</p>';
 
   const lineItemsHtml = (monthDocs || []).length ? `<div class="divide-y divide-zinc-800/60">
     ${monthDocs.slice(0, 80).map(d => `<button type="button" data-dd-open-doc="${esc(d.id)}" class="w-full flex items-center justify-between gap-3 py-2 px-2 hover:bg-zinc-800/50 rounded-lg text-left transition-colors">
       <div class="min-w-0">
-        <div class="text-xs sm:text-sm text-zinc-100 truncate">${esc(d.merchant || d.description || 'Beleg')}</div>
-        <div class="text-[11px] text-zinc-500 truncate font-mono">${esc(d.posting_date || '')}${d.accountSummary ? ' · ' + esc(d.accountSummary) : ''}</div>
+        <div class="text-xs sm:text-sm ovp-txt truncate">${esc(d.merchant || d.description || 'Beleg')}</div>
+        <div class="text-[11px] ovp-txt-dim truncate font-mono">${esc(d.posting_date || '')}${d.accountSummary ? ' · ' + esc(d.accountSummary) : ''}</div>
       </div>
-      <span class="font-mono text-xs sm:text-sm tabular-nums shrink-0 ${safeNum(d.flowAmount) >= 0 ? 'text-emerald-400' : 'text-zinc-200'}">${safeNum(d.flowAmount) > 0 ? '+' : ''}${esc(eur(d.flowAmount))}</span>
+      <span class="font-mono text-xs sm:text-sm tabular-nums shrink-0 ${safeNum(d.flowAmount) >= 0 ? 'ovp-c-pos' : 'ovp-txt'}">${safeNum(d.flowAmount) > 0 ? '+' : ''}${esc(eur(d.flowAmount))}</span>
     </button>`).join('')}
-  </div>` : '<p class="text-xs text-zinc-500 py-3">Keine operativen Ertrags-/Aufwandsbuchungen in diesem Monat.</p>';
+  </div>` : '<p class="text-xs ovp-txt-dim py-3">Keine operativen Ertrags-/Aufwandsbuchungen in diesem Monat.</p>';
 
   return `<div class="space-y-4">
     ${header}
-    <section class="stash-card rounded-2xl p-4">${chartHtml}</section>
+    <section class="ovp-surface p-4 sm:p-5">${chartHtml}</section>
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-      <section class="lg:col-span-5 stash-card rounded-2xl p-4">
-        <h3 class="text-sm font-semibold text-zinc-100 mb-2">Monatsübersicht</h3>
+      <section class="lg:col-span-5 ovp-surface p-4">
+        <h3 class="text-sm font-semibold ovp-txt mb-2">Monatsübersicht</h3>
         ${tableHtml}
       </section>
-      <section class="lg:col-span-7 stash-card rounded-2xl p-4">
+      <section class="lg:col-span-7 ovp-surface p-4">
         <div class="flex items-center justify-between gap-2 mb-2">
-          <h3 class="text-sm font-semibold text-zinc-100">Einzelbuchungen ${sel ? '· ' + esc(monthLabel(sel.month)) : ''}</h3>
-          ${sel ? `<button type="button" data-dd-journal-month="${esc(sel.month)}" class="text-xs text-emerald-400 hover:text-emerald-300 underline whitespace-nowrap">Im Journal öffnen →</button>` : ''}
+          <h3 class="text-sm font-semibold ovp-txt">Einzelbuchungen ${sel ? '· ' + esc(monthLabel(sel.month)) : ''}</h3>
+          ${sel ? `<button type="button" data-dd-journal-month="${esc(sel.month)}" class="text-xs ovp-c-pos hover:underline whitespace-nowrap">Im Journal öffnen →</button>` : ''}
         </div>
         ${lineItemsHtml}
       </section>
@@ -261,9 +277,9 @@ export function renderInternalOrderDetailView({
   analysis, selectedId, sort = 'amount_desc', year = '', search = '', groupBy = 'category',
   accountFilter = null, isMobile = false, mobileLevel = 'list', hasCo = true
 }) {
-  const modeToggle = `<div class="inline-flex bg-zinc-950 p-0.5 rounded-lg border border-zinc-800 text-xs">
-    <button type="button" data-lp-co-mode="io" class="px-2.5 py-1 rounded stash-brand-grad font-semibold">Innenaufträge</button>
-    <button type="button" data-lp-co-mode="cc" class="px-2.5 py-1 rounded text-zinc-400 hover:text-zinc-200">Kostenstellen</button>
+  const modeToggle = `<div class="ovp-seg-group">
+    <button type="button" data-lp-co-mode="io" class="ovp-seg-btn is-active">Innenaufträge</button>
+    <button type="button" data-lp-co-mode="cc" class="ovp-seg-btn">Kostenstellen</button>
   </div>`;
 
   const rows = analysis?.rows || [];
@@ -278,7 +294,7 @@ export function renderInternalOrderDetailView({
   });
 
   if (!hasCo) {
-    return `<div class="space-y-4">${header}<div class="stash-card rounded-2xl p-6 text-center text-sm text-zinc-500">CO-Modul ist nicht aktiviert.</div></div>`;
+    return `<div class="space-y-4">${header}<div class="ovp-surface p-6 text-center text-sm ovp-txt-dim">CO-Modul ist nicht aktiviert.</div></div>`;
   }
 
   const sortOpts = [
@@ -302,10 +318,10 @@ export function renderInternalOrderDetailView({
       </select>
     </div>
     <div class="flex items-center justify-between gap-2 text-[11px]">
-      <span class="text-zinc-500">Balkensegmente:</span>
-      <div class="inline-flex bg-zinc-950 p-0.5 rounded-lg border border-zinc-800 text-[10px]">
-        <button type="button" data-io-groupby="category" class="px-2 py-0.5 rounded ${groupBy !== 'cost_center' ? 'stash-brand-grad font-semibold' : 'text-zinc-400 hover:text-zinc-200'}">Kostenart</button>
-        <button type="button" data-io-groupby="cost_center" class="px-2 py-0.5 rounded ${groupBy === 'cost_center' ? 'stash-brand-grad font-semibold' : 'text-zinc-400 hover:text-zinc-200'}">Kostenstelle</button>
+      <span class="ovp-txt-dim">Balkensegmente:</span>
+      <div class="ovp-seg-group">
+        <button type="button" data-io-groupby="category" class="ovp-seg-btn-xs ${groupBy !== 'cost_center' ? 'is-active' : ''}">Kostenart</button>
+        <button type="button" data-io-groupby="cost_center" class="ovp-seg-btn-xs ${groupBy === 'cost_center' ? 'is-active' : ''}">Kostenstelle</button>
       </div>
     </div>
   </div>`;
@@ -320,7 +336,7 @@ export function renderInternalOrderDetailView({
         const segs = groupBy === 'cost_center' ? (r.byCostCenter || []) : (r.byCluster || []);
         const segSum = segs.reduce((s, x) => s + Math.max(0, safeNum(x.amount)), 0) || Math.max(1, r.totalAmount);
         const barW = r.totalAmount <= 0 ? 0 : Math.min(100, Math.max(4, (r.totalAmount / maxAmount) * 100));
-        const segHtml = segs.map(s => `<div style="width:${((Math.max(0, s.amount) / segSum) * 100).toFixed(1)}%;background-color:${s.color}" title="${esc(s.label)}: ${esc(eur(s.amount))}" class="h-full first:rounded-l-full last:rounded-r-full"></div>`).join('');
+        const segHtml = segs.map(s => `<div style="width:${((Math.max(0, s.amount) / segSum) * 100).toFixed(1)}%;background-color:${s.color};${barGlowStyle(s.color)}" title="${esc(s.label)}: ${esc(eur(s.amount))}" class="h-full first:rounded-l-full last:rounded-r-full"></div>`).join('');
         const topSeg = segs[0];
         const sharePct = topSeg && segSum > 0 ? pct0(topSeg.amount / segSum) : '';
         return `<button type="button" data-io-select="${esc(r.id)}" class="w-full text-left rounded-xl px-2.5 py-2 transition-colors ${isSel ? 'bg-emerald-500/10 ring-1 ring-emerald-500/40' : 'hover:bg-zinc-800/45'}">
@@ -357,7 +373,7 @@ export function renderInternalOrderDetailView({
               </span>
               <span class="font-mono tabular-nums text-zinc-100 shrink-0">${esc(eur(p.amount))} <span class="text-zinc-500 font-normal">${esc(pct0(pShare))} · ${p.count}×</span></span>
             </div>
-            <div class="ovp-bar-track mt-1.5"><div class="h-full rounded-full" style="width:${pBarW.toFixed(1)}%;background-color:${p.color}"></div></div>
+            <div class="ovp-bar-track mt-1.5"><div class="h-full rounded-full" style="width:${pBarW.toFixed(1)}%;background-color:${p.color};${barGlowStyle(p.color)}"></div></div>
           </button>
           ${(p.children || []).length ? `<div class="divide-y divide-zinc-800/40 border-t border-zinc-800/50">
             ${p.children.map(ch => {
@@ -477,10 +493,10 @@ export function renderInternalOrderDetailView({
     if (mobileLevel === 'items' && selectedRow) {
       return `<div class="space-y-3">
         ${header}
-        <button type="button" data-io-mob-back="categories" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-zinc-900 border border-zinc-800 text-xs text-zinc-200 hover:bg-zinc-800">
+        <button type="button" data-io-mob-back="categories" class="ovp-topbar-btn">
           <span aria-hidden="true">←</span><span>${esc(selectedRow.name)}</span>
         </button>
-        <section class="stash-card rounded-2xl p-3.5 space-y-3">
+        <section class="ovp-surface p-3.5 space-y-3">
           ${renderSummaryStrip(selectedRow)}
           ${renderLineItemsPanel(selectedRow)}
         </section>
@@ -489,14 +505,14 @@ export function renderInternalOrderDetailView({
     if (mobileLevel === 'categories' && selectedRow) {
       return `<div class="space-y-3">
         ${header}
-        <button type="button" data-io-mob-back="list" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-zinc-900 border border-zinc-800 text-xs text-zinc-200 hover:bg-zinc-800">
+        <button type="button" data-io-mob-back="list" class="ovp-topbar-btn">
           <span aria-hidden="true">←</span><span>Alle Innenaufträge</span>
         </button>
-        <section class="stash-card rounded-2xl p-3.5 space-y-3">
+        <section class="ovp-surface p-3.5 space-y-3">
           ${renderSummaryStrip(selectedRow)}
           <div class="flex items-center justify-between gap-2">
-            <h4 class="text-xs uppercase tracking-wider font-semibold text-zinc-400">Kostenarten</h4>
-            <button type="button" data-io-mob-show-items class="text-[11px] text-emerald-400 hover:text-emerald-300 underline">Alle Einzelposten (${selectedRow.lineItems?.length || 0}) →</button>
+            <h4 class="text-xs uppercase tracking-wider font-semibold ovp-txt-muted">Kostenarten</h4>
+            <button type="button" data-io-mob-show-items class="text-[11px] ovp-c-pos hover:underline">Alle Einzelposten (${selectedRow.lineItems?.length || 0}) →</button>
           </div>
           ${renderCategoriesPanel(selectedRow)}
         </section>
@@ -504,7 +520,7 @@ export function renderInternalOrderDetailView({
     }
     return `<div class="space-y-3">
       ${header}
-      <section class="stash-card rounded-2xl p-3.5 space-y-3">
+      <section class="ovp-surface p-3.5 space-y-3">
         ${toolbarHtml}
         ${renderBarList()}
       </section>
@@ -515,24 +531,24 @@ export function renderInternalOrderDetailView({
   return `<div class="space-y-4">
     ${header}
     <div class="grid grid-cols-12 gap-4 items-start">
-      <section class="col-span-5 stash-card rounded-2xl p-4 space-y-3 min-w-0">
+      <section class="col-span-5 ovp-surface p-4 space-y-3 min-w-0">
         ${toolbarHtml}
         ${renderBarList()}
       </section>
-      <section class="col-span-7 stash-card rounded-2xl p-4 space-y-4 min-w-0">
+      <section class="col-span-7 ovp-surface p-4 space-y-4 min-w-0">
         ${selectedRow
           ? `${renderSummaryStrip(selectedRow)}
              <div class="space-y-2">
                <div class="flex items-center justify-between gap-2">
-                 <h4 class="text-xs uppercase tracking-wider font-semibold text-zinc-400">Kostenarten-Drilldown</h4>
-                 <span class="text-[10px] text-zinc-500">Klick filtert Einzelposten</span>
+                 <h4 class="text-xs uppercase tracking-wider font-semibold ovp-txt-muted">Kostenarten-Drilldown</h4>
+                 <span class="text-[10px] ovp-txt-dim">Klick filtert Einzelposten</span>
                </div>
                ${renderCategoriesPanel(selectedRow)}
              </div>
              <div class="pt-3 border-t border-zinc-800/80">
                ${renderLineItemsPanel(selectedRow)}
              </div>`
-          : '<p class="text-sm text-zinc-500 py-8 text-center">Bitte links einen Innenauftrag auswählen.</p>'}
+          : '<p class="text-sm ovp-txt-dim py-8 text-center">Bitte links einen Innenauftrag auswählen.</p>'}
       </section>
     </div>
   </div>`;
@@ -544,9 +560,9 @@ export function renderCostObjectDrilldown({ rows, mode, selectedId, breakdown, m
   const list = (rows || []).filter(r => r.type === (isIO ? 'INTERNAL_ORDER' : 'COST_CENTER'));
   const selectedRow = list.find(r => r.id === selectedId) || list[0] || null;
 
-  const modeToggle = `<div class="inline-flex bg-zinc-950 p-0.5 rounded-lg border border-zinc-800 text-xs">
-    <button type="button" data-lp-co-mode="io" class="px-2.5 py-1 rounded ${isIO ? 'stash-brand-grad font-semibold' : 'text-zinc-400 hover:text-zinc-200'}">Innenaufträge</button>
-    <button type="button" data-lp-co-mode="cc" class="px-2.5 py-1 rounded ${!isIO ? 'stash-brand-grad font-semibold' : 'text-zinc-400 hover:text-zinc-200'}">Kostenstellen</button>
+  const modeToggle = `<div class="ovp-seg-group">
+    <button type="button" data-lp-co-mode="io" class="ovp-seg-btn ${isIO ? 'is-active' : ''}">Innenaufträge</button>
+    <button type="button" data-lp-co-mode="cc" class="ovp-seg-btn ${!isIO ? 'is-active' : ''}">Kostenstellen</button>
   </div>`;
 
   const header = renderSubpageHeader({
@@ -556,13 +572,13 @@ export function renderCostObjectDrilldown({ rows, mode, selectedId, breakdown, m
   });
 
   if (!hasCo || !list.length) {
-    return `<div class="space-y-4">${header}<div class="stash-card rounded-2xl p-6 text-center text-sm text-zinc-500">Keine aktiven ${isIO ? 'Innenaufträge' : 'Kostenstellen'} vorhanden.</div></div>`;
+    return `<div class="space-y-4">${header}<div class="ovp-surface p-6 text-center text-sm ovp-txt-dim">Keine aktiven ${isIO ? 'Innenaufträge' : 'Kostenstellen'} vorhanden.</div></div>`;
   }
 
   const picker = `<div class="flex items-center gap-1.5 overflow-x-auto pb-1 [scrollbar-width:thin]">
     ${list.map(r => {
       const on = selectedRow && r.id === selectedRow.id;
-      return `<button type="button" data-dd-co-pick="${esc(r.id)}" class="shrink-0 px-3 py-1.5 rounded-xl text-xs border transition-colors ${on ? 'stash-brand-grad font-semibold border-transparent' : 'bg-zinc-900 border-zinc-800 text-zinc-300 hover:border-zinc-700'}">${r.code ? esc(r.code) + ' · ' : ''}${esc(r.name)}</button>`;
+      return `<button type="button" data-dd-co-pick="${esc(r.id)}" class="shrink-0 ${on ? 'ovp-seg-btn is-active' : 'ovp-topbar-btn'}">${r.code ? esc(r.code) + ' · ' : ''}${esc(r.name)}</button>`;
     }).join('')}
   </div>`;
 
@@ -573,21 +589,21 @@ export function renderCostObjectDrilldown({ rows, mode, selectedId, breakdown, m
   const ratio = budgetVal ? safeNum(selectedRow?.ist) / budgetVal : null;
 
   const kpis = `<div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-    <div class="stash-card rounded-2xl p-4">
-      <div class="text-[11px] uppercase tracking-wider text-zinc-500">Gesamtkosten (Ist)</div>
-      <div class="text-2xl font-mono tabular-nums font-semibold text-zinc-50 mt-1">${esc(eur(totalVal))}</div>
-      <div class="text-[11px] text-zinc-500 mt-0.5">${breakdown?.lineItems?.length || 0} Positionen${breakdown?.includedCount > 1 ? ` · inkl. ${breakdown.includedCount - 1} IA` : ''}</div>
+    <div class="ovp-surface-hero p-4">
+      <div class="text-[11px] uppercase tracking-wider ovp-txt-muted">Gesamtkosten (Ist)</div>
+      <div class="text-2xl font-mono tabular-nums font-semibold ovp-txt mt-1">${esc(eur(totalVal))}</div>
+      <div class="text-[11px] ovp-txt-dim mt-0.5">${breakdown?.lineItems?.length || 0} Positionen${breakdown?.includedCount > 1 ? ` · inkl. ${breakdown.includedCount - 1} IA` : ''}</div>
     </div>
-    <div class="stash-card rounded-2xl p-4">
-      <div class="text-[11px] uppercase tracking-wider text-zinc-500">In gewählter Periode</div>
-      <div class="text-2xl font-mono tabular-nums font-semibold text-sky-400 mt-1">${esc(eur(periodVal))}</div>
+    <div class="ovp-surface p-4">
+      <div class="text-[11px] uppercase tracking-wider ovp-txt-muted">In gewählter Periode</div>
+      <div class="text-2xl font-mono tabular-nums font-semibold ovp-c-sky mt-1">${esc(eur(periodVal))}</div>
     </div>
-    <div class="stash-card rounded-2xl p-4">
-      <div class="text-[11px] uppercase tracking-wider text-zinc-500">Budget / Auslastung</div>
+    <div class="ovp-surface p-4">
+      <div class="text-[11px] uppercase tracking-wider ovp-txt-muted">Budget / Auslastung</div>
       ${budgetVal != null
-        ? `<div class="text-2xl font-mono tabular-nums font-semibold mt-1 ${diffVal >= 0 ? 'text-emerald-400' : 'text-amber-400'}">${esc(eur(budgetVal))}</div>
-           <div class="text-[11px] text-zinc-400 mt-0.5 font-mono">Rest: ${esc(eur(diffVal))} (${pct0(ratio)})</div>`
-        : '<div class="text-lg font-medium text-zinc-500 mt-1.5">Kein Budget hinterlegt</div>'}
+        ? `<div class="text-2xl font-mono tabular-nums font-semibold mt-1 ${diffVal >= 0 ? 'ovp-c-pos' : 'ovp-c-warn'}">${esc(eur(budgetVal))}</div>
+           <div class="text-[11px] ovp-txt-muted mt-0.5 font-mono">Rest: ${esc(eur(diffVal))} (${pct0(ratio)})</div>`
+        : '<div class="text-lg font-medium ovp-txt-dim mt-1.5">Kein Budget hinterlegt</div>'}
     </div>
   </div>`;
 
@@ -636,12 +652,12 @@ export function renderCostObjectDrilldown({ rows, mode, selectedId, breakdown, m
     ${header}
     ${picker}
     ${kpis}
-    <section class="stash-card rounded-2xl p-4">
-      <h3 class="text-sm font-semibold text-zinc-100 mb-2">Matrix: Kostenart × Monat</h3>
+    <section class="ovp-surface p-4">
+      <h3 class="text-sm font-semibold ovp-txt mb-2">Matrix: Kostenart × Monat</h3>
       ${matrixHtml}
     </section>
-    <section class="stash-card rounded-2xl p-4">
-      <h3 class="text-sm font-semibold text-zinc-100 mb-2">Einzelposten (Line Items)</h3>
+    <section class="ovp-surface p-4">
+      <h3 class="text-sm font-semibold ovp-txt mb-2">Einzelposten (Line Items)</h3>
       ${lineItemsHtml}
     </section>
   </div>`;

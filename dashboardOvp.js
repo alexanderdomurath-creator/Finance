@@ -1,4 +1,5 @@
-﻿// dashboardOvp.js – Dichte, anpassbare SAP Fiori Overview Page (OVP) für Desktop (5-Spalten-Grid) & Mobile (1 Spalte).
+// dashboardOvp.js – Dichte, anpassbare SAP Fiori Overview Page (OVP) für Desktop (5-Spalten-Grid) & Mobile (1 Spalte).
+import { CAT_COLORS, CO2_SECTORS, buildFlowChartDefs, buildDonutDefs, renderSaldoPoint, barGlowStyle, INCOME_BAR_GLOW } from './chartTheme.js?v=20261231-004';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
 const eur0 = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
@@ -6,13 +7,6 @@ const pct0 = n => (Number.isFinite(n) ? (n * 100).toLocaleString('de-DE', { maxi
 const safeNum = n => (Number.isFinite(Number(n)) ? Number(n) : 0);
 
 const LIQUID_ACCOUNT_IDS = new Set(['1010', '1020', '1110', '1120', '1200', '2110']);
-const CAT_COLORS = ['#2DD4BF', '#38BDF8', '#818CF8', '#A78BFA'];
-const CO2_SECTORS = [
-  { id: 'mobility',    label: 'Mobilität',        color: '#2DD4BF', colorEnd: '#06B6D4' },
-  { id: 'nutrition',   label: 'Ernährung',        color: '#38BDF8', colorEnd: '#3B82F6' },
-  { id: 'housing',     label: 'Wohnen & Energie', color: '#818CF8', colorEnd: '#6366F1' },
-  { id: 'consumption', label: 'Konsum',           color: '#A78BFA', colorEnd: '#8B5CF6' }
-];
 const fmtCo2 = kg => Math.abs(Number(kg || 0)) >= 1000
   ? `${(Number(kg) / 1000).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} t`
   : `${Number(kg || 0).toLocaleString('de-DE', { maximumFractionDigits: 0 })} kg`;
@@ -138,7 +132,7 @@ export function renderOvpCard(cardId, ctx) {
             <span class="font-mono tabular-nums text-right ovp-txt-muted">${r.base ? (inc > 0 ? '100%' : '–') : pct0(share)}</span>
           </div>
           <div class="ovp-bar-track">
-            <div class="h-full rounded-full" style="width:${w.toFixed(1)}%;background-color:${r.color};${r.color === '#2DD4BF' ? 'box-shadow:0 0 8px rgba(45,212,191,0.25);' : (r.color === '#38BDF8' ? 'box-shadow:0 0 8px rgba(56,189,248,0.22);' : '')}"></div>
+            <div class="h-full rounded-full" style="width:${w.toFixed(1)}%;background-color:${r.color};${barGlowStyle(r.color)}"></div>
             ${markerLeft != null ? `<span class="ovp-bar-marker" style="left:${markerLeft.toFixed(1)}%" title="${esc(avgTip)}"></span>` : ''}
           </div>
           ${avgDiff != null ? `<div class="flex items-center justify-between gap-2 text-[10px] font-mono tabular-nums leading-tight">
@@ -175,25 +169,7 @@ export function renderOvpCard(cardId, ctx) {
         const netAreaPts = `${firstX},${H - pb} ${netPts} ${lastX},${H - pb}`;
         const uid = `mf-${isMobile ? 'm' : 'd'}`;
         chartHtml = `<div class="ovp-hero-chart-box"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMax meet" overflow="visible" aria-hidden="true">
-          <defs>
-            <linearGradient id="${uid}-inc" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stop-color="#5EEAD4" stop-opacity="1"/>
-              <stop offset="28%" stop-color="#2DD4BF" stop-opacity="0.96"/>
-              <stop offset="100%" stop-color="#0F766E" stop-opacity="0.25"/>
-            </linearGradient>
-            <linearGradient id="${uid}-exp" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stop-color="#334155" stop-opacity="0.72"/>
-              <stop offset="100%" stop-color="#1E293B" stop-opacity="0.58"/>
-            </linearGradient>
-            <linearGradient id="${uid}-area" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stop-color="rgba(56,189,248,0.18)"/>
-              <stop offset="100%" stop-color="rgba(56,189,248,0)"/>
-            </linearGradient>
-            <filter id="${uid}-glow" x="-35%" y="-35%" width="170%" height="170%">
-              <feGaussianBlur stdDeviation="3.5" result="blur"/>
-              <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
-            </filter>
-          </defs>
+          ${buildFlowChartDefs(uid)}
           <line x1="${padX}" y1="${H - pb}" x2="${W - padX}" y2="${H - pb}" stroke="#1E2633" stroke-width="1"/>
           ${avgExp > 0 ? `<line x1="${padX}" y1="${avgY.toFixed(1)}" x2="${W - padX}" y2="${avgY.toFixed(1)}" stroke="#64748B" stroke-width="1" stroke-dasharray="3 3" opacity="0.4"/>` : ''}
           ${recent.map((s, idx) => {
@@ -203,23 +179,19 @@ export function renderOvpCard(cardId, ctx) {
             const incH = Math.max(s.income > 0 ? 5 : 0, H - pb - y(s.income));
             const expH = Math.max(s.expense > 0 ? 5 : 0, H - pb - y(s.expense));
             return `<g opacity="${isCur ? 1 : 0.85}">
-              <rect x="${(cx - bw - 1.5).toFixed(1)}" y="${(H - pb - incH).toFixed(1)}" width="${bw}" height="${incH.toFixed(1)}" rx="4.5" fill="url(#${uid}-inc)" style="filter:drop-shadow(0 0 8px rgba(45,212,191,0.4))"/>
+              <rect x="${(cx - bw - 1.5).toFixed(1)}" y="${(H - pb - incH).toFixed(1)}" width="${bw}" height="${incH.toFixed(1)}" rx="4.5" fill="url(#${uid}-inc)" style="${INCOME_BAR_GLOW}"/>
               <rect x="${(cx + 1.5).toFixed(1)}" y="${(H - pb - expH).toFixed(1)}" width="${bw}" height="${expH.toFixed(1)}" rx="4" fill="url(#${uid}-exp)"/>
               <text x="${cx.toFixed(1)}" y="${H - 5}" text-anchor="middle" font-size="11" font-weight="${isCur ? '600' : '400'}" fill="${isCur ? '#F1F5F9' : '#94A3B8'}">${esc(monthShort(s.month))}</text>
             </g>`;
           }).join('')}
           <polygon points="${netAreaPts}" fill="url(#${uid}-area)"/>
           <polyline fill="none" stroke="#38BDF8" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" points="${netPts}" filter="url(#${uid}-glow)"/>
-          ${recent.map((s, idx) => {
-            const cx = padX + idx * slotW + slotW / 2;
-            const ny = yNet(safeNum(s.net));
-            const isCur = idx === recent.length - 1;
-            const col = safeNum(s.net) >= 0 ? '#38BDF8' : '#F87171';
-            return `<g>
-              <circle cx="${cx.toFixed(1)}" cy="${ny.toFixed(1)}" r="${isCur ? '7.5' : '5.5'}" fill="${col}" opacity="0.32" style="filter:blur(2px)"/>
-              <circle cx="${cx.toFixed(1)}" cy="${ny.toFixed(1)}" r="${isCur ? '3.5' : '2.8'}" fill="#E0F2FE" stroke="${col}" stroke-width="1.8"/>
-            </g>`;
-          }).join('')}
+          ${recent.map((s, idx) => renderSaldoPoint({
+            cx: padX + idx * slotW + slotW / 2,
+            cy: yNet(safeNum(s.net)),
+            isActive: idx === recent.length - 1,
+            isNeg: safeNum(s.net) < 0
+          })).join('')}
         </svg></div>`;
       }
       const net = safeNum(current?.net);
@@ -293,8 +265,7 @@ export function renderOvpCard(cardId, ctx) {
               const segs = r.segs.length
                 ? r.segs.map((s, si) => {
                     const col = CAT_COLORS[si % CAT_COLORS.length];
-                    const glow = col === '#2DD4BF' ? 'box-shadow:0 0 8px rgba(45,212,191,0.25);' : (col === '#38BDF8' ? 'box-shadow:0 0 8px rgba(56,189,248,0.22);' : '');
-                    return `<div style="width:${((s.amount / segSum) * 100).toFixed(1)}%;background-color:${col};${glow}" title="${esc(s.label)}: ${esc(eur(s.amount))}" class="h-full first:rounded-l-full last:rounded-r-full"></div>`;
+                    return `<div style="width:${((s.amount / segSum) * 100).toFixed(1)}%;background-color:${col};${barGlowStyle(col)}" title="${esc(s.label)}: ${esc(eur(s.amount))}" class="h-full first:rounded-l-full last:rounded-r-full"></div>`;
                   }).join('')
                 : `<div style="width:100%;background-color:${fallbackColor}" class="h-full rounded-full"></div>`;
               const topSeg = r.segs[0];
@@ -332,7 +303,7 @@ export function renderOvpCard(cardId, ctx) {
                 <span class="ovp-txt truncate">${esc(c.name)}</span>
                 <span class="font-mono tabular-nums ovp-txt shrink-0">${esc(eur0(c.amount))} <span class="ovp-txt-muted ml-1">${esc(pct0(share))}</span></span>
               </div>
-              <div class="ovp-bar-track"><div class="h-full rounded-full" style="width:${Math.min(100, Math.max(3, share * 100)).toFixed(1)}%;background-color:${catPalette[idx % catPalette.length]};${catPalette[idx % catPalette.length] === '#38BDF8' ? 'box-shadow:0 0 8px rgba(56,189,248,0.22);' : (catPalette[idx % catPalette.length] === '#2DD4BF' ? 'box-shadow:0 0 8px rgba(45,212,191,0.25);' : '')}"></div></div>
+              <div class="ovp-bar-track"><div class="h-full rounded-full" style="width:${Math.min(100, Math.max(3, share * 100)).toFixed(1)}%;background-color:${catPalette[idx % catPalette.length]};${barGlowStyle(catPalette[idx % catPalette.length])}"></div></div>
             </div>`;
           }).join('')}</div>`;
       return wrapOvpCard({ id: cardId, title: 'Kostenarten', badge: `${items.length}/${(cur?.byCategory || []).length}`, openTarget: 'more:cat', editMode, isMobile, extraCls, bodyHtml });
@@ -350,7 +321,6 @@ export function renderOvpCard(cardId, ctx) {
       const uid = `co2-${isMobile ? 'm' : 'd'}`;
       let offset = 0;
       const gapLen = secRows.length > 1 ? 5 : 0;
-      const defs = secRows.map(s => `<linearGradient id="${uid}-${s.id}" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${s.color}"/><stop offset="100%" stop-color="${s.colorEnd || s.color}"/></linearGradient>`).join('');
       const makeArcs = (withTitles) => secTotal > 0 ? secRows.map(s => {
         const rawLen = (s.kg / secTotal) * circ;
         const len = Math.max(rawLen > 2 ? 2 : 0, rawLen - gapLen);
@@ -369,11 +339,7 @@ export function renderOvpCard(cardId, ctx) {
           : `<div class="flex items-center gap-3.5">
               <div class="ovp-hero-donut-box relative">
                 <svg viewBox="0 0 100 100" overflow="visible" class="w-full h-full" aria-hidden="true">
-                  <defs>${defs}
-                    <filter id="${uid}-neon" x="-40%" y="-40%" width="180%" height="180%">
-                      <feGaussianBlur stdDeviation="4" result="blur"/>
-                    </filter>
-                  </defs>
+                  ${buildDonutDefs(uid, secRows)}
                   <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#1E2633" stroke-width="${strokeW}"/>
                   <g filter="url(#${uid}-neon)" opacity="0.62">${glowArcs}</g>
                   <g>${sharpArcs}</g>
