@@ -952,7 +952,7 @@ export class LedgerService {
 
     const plainItems = items.map(({ account_id, amount, description }) => ({ account_id, amount, description }));
     const reclassHash = `reclass:${origDocId}`;
-    const hasOpSplit = newSplits.some(s => ['4990', '1900', '1300', '1310', '1320'].includes(String(s.account_id)));
+    const hasOpSplit = newSplits.some(s => ['4990', '1900', '1300', '1310', '1320', '2120'].includes(String(s.account_id)));
     const keepOpen = Boolean(options.preserveOpen)
       || newSplits.some(s => s.account_id === '4990')
       || (origDoc.status === 'open' && hasOpSplit)
@@ -1494,7 +1494,7 @@ export class LedgerService {
           .select('id, account_id, clearing_id')
           .eq('document_id', docId);
         if (iErr || !docItems) continue;
-        const opItems = docItems.filter(it => ['1900', '1300', '1310', '1320'].includes(String(it.account_id)));
+        const opItems = docItems.filter(it => ['1900', '1300', '1310', '1320', '2120'].includes(String(it.account_id)));
         const hasOpen4990 = docItems.some(it => String(it.account_id) === '4990');
         if (opItems.length > 0 && !hasOpen4990 && opItems.every(it => Boolean(it.clearing_id))) {
           await this.sb.from('fin_documents').update({ status: 'cleared' }).eq('id', docId);

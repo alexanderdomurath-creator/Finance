@@ -1,9 +1,9 @@
-// journalOpenItemsModal.js – Offene Postenliste (Klärung 4990, Ember 1900, Forderungen 1310, Pfand 1320)
+// journalOpenItemsModal.js – Offene Postenliste (Klärung 4990, Ember 1900, Forderungen 1310, Pfand 1320, Verbindl. 2120)
 // Inkl. revisionssicherem Postenausgleich (clearing_id / cleared_at, SAP AUGBL/AUGDT),
 // Ein-Klick-Differenzbuchung (z. B. Trinkgeld auf 4510 – Essen) & Ausgleich-Rücknahme (FBRA).
-import { bindRowSplitDelegation } from './journalSplitModal.js?v=20261230-026';
-import { confirmDialog } from './confirmDialog.js?v=20261230-026';
-import { formatSupabaseError } from './ledger.js?v=20261230-026';
+import { bindRowSplitDelegation } from './journalSplitModal.js?v=20261231-001';
+import { confirmDialog } from './confirmDialog.js?v=20261231-001';
+import { formatSupabaseError } from './ledger.js?v=20261231-001';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -14,6 +14,7 @@ const CATEGORIES = [
   { key: 'clearing1900', label: 'Verrechnung 1900', accountIds: ['1900'] },
   { key: '1310', label: 'Forderungen 1310', accountIds: ['1310', '1300'] },
   { key: '1320', label: 'Pfand 1320', accountIds: ['1320'] },
+  { key: '2120', label: 'Verbindl. 2120', accountIds: ['2120'] },
   { key: 'audit1900', label: 'Dashboard-Zählmenge 1900', accountIds: ['1900'] },
   { key: 'other', label: 'Sonstige' }
 ];
@@ -24,6 +25,7 @@ const BADGE_STYLE = {
   clearing1900: 'background:rgba(56,189,248,0.14);color:#7dd3fc;border-color:rgba(56,189,248,0.32);',
   '1310': 'background:rgba(16,185,129,0.14);color:#6ee7b7;border-color:rgba(16,185,129,0.32);',
   '1320': 'background:rgba(20,184,166,0.14);color:#5eead4;border-color:rgba(20,184,166,0.32);',
+  '2120': 'background:rgba(168,85,247,0.14);color:#d8b4fe;border-color:rgba(168,85,247,0.34);',
   other: 'background:rgba(63,63,70,0.4);color:#d4d4d8;border-color:rgba(82,82,91,0.45);'
 };
 
@@ -31,7 +33,8 @@ const RECLASSIFY_TARGETS = [
   { accountId: '1900', label: 'Verrechnung 1900', hint: 'Für Gegenbuchungen zu Ember-Kassenbons (ausgleichbar)' },
   { accountId: '4990', label: 'Klärung 4990', hint: 'Zur späteren Kategorisierung im Journal' },
   { accountId: '1310', label: 'Forderungen 1310', hint: 'Auslagen / Splitwise (ausgleichbar)' },
-  { accountId: '1320', label: 'Pfand 1320', hint: 'Pfandguthaben (ausgleichbar)' }
+  { accountId: '1320', label: 'Pfand 1320', hint: 'Pfandguthaben (ausgleichbar)' },
+  { accountId: '2120', label: 'Verbindl. 2120', hint: 'Sonstige Verbindlichkeiten / Eingangsrechnungen (ausgleichbar)' }
 ];
 
 function canEditEntryCategory(e) {
@@ -415,7 +418,36 @@ function classifyOpenItems(ctx, docs) {
       });
     }
 
-    if (doc.status === 'open' && !items4990.length && !isEmberDoc && !isClearing1900 && !items1310.length && !items1320.length) {
+    const items2120 = items.filter(i => String(i.account_id) === '2120');
+    if (items2120.length) {
+      const amt2120 = items2120.reduce((s, i) => s + (Number(i.amount) || 0), 0);
+      const clr = getClearingMeta(items2120);
+      const docNumber = window.FinParse?.getDocNumber ? window.FinParse.getDocNumber(doc) : String(doc.doc_number || '').trim();
+      entries.push({
+        id: `${doc.id}:2120`,
+        docId: String(doc.id),
+        docNumber,
+        itemIds: items2120.map(i => i.id).filter(Boolean),
+        category: '2120',
+        accountId: '2120',
+        date: doc.posting_date || doc.doc_date || '',
+        merchant,
+        merchantId,
+        costObjectId: docCostObjectId,
+        description: items2120.map(i => i.description).filter(Boolean).join(' · ') || baseDesc,
+        notes: doc.notes || '',
+        amount: amt2120,
+        rawAmount: amt2120,
+        isOpen: !clr.allCleared,
+        clearingId: clr.allCleared ? clr.clearingId : null,
+        clearedAt: clr.allCleared ? clr.clearedAt : null,
+        status: doc.status,
+        source: doc.source || '',
+        selectable: items2120.length > 0
+      });
+    }
+
+    if (doc.status === 'open' && !items4990.length && !isEmberDoc && !isClearing1900 && !items1310.length && !items1320.length && !items2120.length) {
       const counterItems = bankItem
         ? items.filter(i => i !== bankItem && String(i.id) !== String(bankItem.id))
         : items;
@@ -446,6 +478,7 @@ function classifyOpenItems(ctx, docs) {
 
   markSettledAccountEntries(entries, '1310');
   markSettledAccountEntries(entries, '1320');
+  markSettledAccountEntries(entries, '2120');
   pairEmber1900Entries(entries);
   entries.sort((a, b) => (b.date || '').localeCompare(a.date || '') || String(b.docId).localeCompare(String(a.docId)));
   return { entries, docById };
@@ -467,6 +500,7 @@ function summarizeCategories(entries) {
     clearing1900: sumFor('clearing1900'),
     '1310': sumFor('1310'),
     '1320': sumFor('1320'),
+    '2120': sumFor('2120'),
     audit1900: { count: audit1900List.length, openCount: audit1900OpenList.length, closedCount: audit1900List.length - audit1900OpenList.length, total: audit1900Total },
     other: sumFor('other')
   };
@@ -582,7 +616,7 @@ async function fetchRelevantOpenItemDocs(ctx) {
         ctx.sb
           .from('fin_document_items')
           .select('document_id', withCount ? { count: 'exact' } : undefined)
-          .in('account_id', ['1900', '1300', '1310', '1320'])
+          .in('account_id', ['1900', '1300', '1310', '1320', '2120'])
           .range(from, to)
       )
     ]);
@@ -787,7 +821,7 @@ function renderSingleRowHtml(e, { inGroup = false, selectedIds = null, allEntrie
         ${e.coOpen ? `<span class="px-2 py-0.5 rounded-md border text-[11px] font-medium shrink-0 bg-amber-500/15 text-amber-300 border-amber-500/35" title="Kostenstelle / Innenauftrag noch nicht zugeordnet">Kontierung offen</span>` : ''}
         <div class="min-w-0 flex-1">
           <div class="text-sm font-medium text-zinc-100 truncate">${esc(e.merchant)}</div>
-          <div class="text-xs text-zinc-400 truncate">${esc(e.description || '—')}${e.notes ? ` · <span class="text-zinc-500">${esc(e.notes)}</span>` : ''}</div>
+          <div class="text-xs text-zinc-400 truncate">${e.category === '2120' && e.docNumber ? `<span class="font-mono text-[11px] text-purple-300/90 mr-1.5">${esc(e.docNumber)}</span>` : ''}${esc(e.description || '—')}${e.notes ? ` · <span class="text-zinc-500">${esc(e.notes)}</span>` : ''}</div>
           <div class="flex flex-wrap items-center gap-1.5">${augblChip}${counterpartChip}${partnerChip}</div>
         </div>
       </div>
@@ -948,14 +982,14 @@ function renderRowsHtml(ctx, filtered) {
   const selectedIds = ctx.openItems?.selectedIds || new Set();
   const allEntries = ctx.openItems?.entries || filtered;
   if (ctx.openItems?.loading && !filtered.length) {
-    return `<div class="max-w-5xl mx-auto py-12 text-center text-sm text-zinc-400">Lade offene Posten…</div>`;
+    return `<div class="max-w-6xl mx-auto py-12 text-center text-sm text-zinc-400">Lade offene Posten…</div>`;
   }
   if (!filtered.length) {
-    return `<div class="max-w-5xl mx-auto py-12 text-center text-sm text-zinc-500">Keine Posten in dieser Auswahl.</div>`;
+    return `<div class="max-w-6xl mx-auto py-12 text-center text-sm text-zinc-500">Keine Posten in dieser Auswahl.</div>`;
   }
   const blocks = groupVisibleBlocks(filtered);
   return `
-    <div class="max-w-5xl mx-auto space-y-2 pb-16">
+    <div class="max-w-6xl mx-auto space-y-2 pb-16">
       ${blocks.map(b => {
         if (b.type === 'single') {
           return `<div class="bg-zinc-950/60 border border-zinc-800 rounded-xl overflow-hidden">${renderSingleRowHtml(b.item, { selectedIds, allEntries })}</div>`;
@@ -1840,7 +1874,7 @@ export function renderOpenItemsModal(ctx) {
   };
 
   modal.innerHTML = `
-    <div class="relative bg-zinc-900 border border-zinc-800 rounded-2xl w-full max-w-5xl flex flex-col shadow-2xl overflow-hidden text-zinc-100" style="height:90vh;height:90dvh;max-height:90vh;max-height:90dvh;">
+    <div class="relative bg-zinc-900 border border-zinc-800 rounded-2xl w-full max-w-6xl flex flex-col shadow-2xl overflow-hidden text-zinc-100" style="height:90vh;height:90dvh;max-height:90vh;max-height:90dvh;">
       <div class="shrink-0 px-4 sm:px-5 py-3.5 border-b border-zinc-800 flex flex-wrap items-center justify-between gap-3 bg-zinc-950/60" style="flex-shrink:0;">
         <div>
           <h3 class="text-base font-semibold text-white">Offene Postenliste</h3>
@@ -1854,11 +1888,12 @@ export function renderOpenItemsModal(ctx) {
       </div>
 
       <div class="shrink-0 px-4 sm:px-5 py-3 border-b border-zinc-800 space-y-2.5 bg-zinc-900/80" style="flex-shrink:0;">
-        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+        <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
           ${kpiCard('4990', 'Klärung 4990', s['4990'], 'color:#fde047;')}
           ${kpiCard('1900', 'Ember-Bons 1900', s['1900'], 'color:#fb923c;')}
           ${kpiCard('1310', 'Forderungen 1310', s['1310'], 'color:#6ee7b7;')}
           ${kpiCard('1320', 'Pfandguthaben 1320', s['1320'], 'color:#5eead4;')}
+          ${kpiCard('2120', 'Verbindl. 2120', s['2120'], 'color:#d8b4fe;')}
         </div>
 
         <div class="flex flex-wrap items-center justify-between gap-2">
