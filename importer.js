@@ -523,7 +523,7 @@ export class BankImporter {
             amount: tx.amount,
             outcome,
             targetAccount,
-            emberDocId: outcome === 'cleared_ember' ? (matchedReceipt?.id || null) : null,
+            emberDocId: outcome === 'cleared_ember' ? (matchedReceipts.id || null) : null,
             emberCoOpen: outcome === 'cleared_ember' ? emberCoOpen : false
           }
         });
