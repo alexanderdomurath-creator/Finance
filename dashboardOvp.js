@@ -8,10 +8,10 @@ const safeNum = n => (Number.isFinite(Number(n)) ? Number(n) : 0);
 const LIQUID_ACCOUNT_IDS = new Set(['1010', '1020', '1110', '1120', '1200', '2110']);
 const CAT_COLORS = ['#2DD4BF', '#38BDF8', '#818CF8', '#A78BFA'];
 const CO2_SECTORS = [
-  { id: 'mobility',    label: 'Mobilität',        color: '#38BDF8', colorEnd: '#818CF8' },
-  { id: 'nutrition',   label: 'Ernährung',        color: '#2DD4BF', colorEnd: '#38BDF8' },
-  { id: 'housing',     label: 'Wohnen & Energie', color: '#818CF8', colorEnd: '#A78BFA' },
-  { id: 'consumption', label: 'Konsum',           color: '#A78BFA', colorEnd: '#818CF8' }
+  { id: 'mobility',    label: 'Mobilität',        color: '#2DD4BF', colorEnd: '#06B6D4' },
+  { id: 'nutrition',   label: 'Ernährung',        color: '#38BDF8', colorEnd: '#3B82F6' },
+  { id: 'housing',     label: 'Wohnen & Energie', color: '#818CF8', colorEnd: '#6366F1' },
+  { id: 'consumption', label: 'Konsum',           color: '#A78BFA', colorEnd: '#8B5CF6' }
 ];
 const fmtCo2 = kg => Math.abs(Number(kg || 0)) >= 1000
   ? `${(Number(kg) / 1000).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} t`
@@ -160,62 +160,64 @@ export function renderOvpCard(cardId, ctx) {
 
       let chartHtml = '<div class="ovp-hero-chart-box flex items-center justify-center text-xs ovp-txt-dim">Keine Monatsdaten</div>';
       if (hasData && current) {
-        const W = 320, H = 178, pt = 10, pb = 22;
-        const slotW = W / recent.length;
+        const W = 320, H = 190, pt = 12, pb = 22, padX = 4;
+        const innerW = W - padX * 2;
+        const slotW = innerW / recent.length;
         const y = v => pt + (H - pt - pb) * (1 - Math.max(0, v) / maxVal);
         const minNet = Math.min(0, ...recent.map(s => safeNum(s.net)));
         const maxNet = Math.max(maxVal * 0.45, ...recent.map(s => safeNum(s.net)));
         const netSpan = Math.max(1, maxNet - minNet);
         const yNet = v => pt + (H - pt - pb) * (1 - (v - minNet) / netSpan);
         const avgY = y(avgExp);
-        const netPts = recent.map((s, idx) => `${(idx * slotW + slotW / 2).toFixed(1)},${yNet(safeNum(s.net)).toFixed(1)}`).join(' ');
-        const firstX = (slotW / 2).toFixed(1);
-        const lastX = ((recent.length - 1) * slotW + slotW / 2).toFixed(1);
+        const netPts = recent.map((s, idx) => `${(padX + idx * slotW + slotW / 2).toFixed(1)},${yNet(safeNum(s.net)).toFixed(1)}`).join(' ');
+        const firstX = (padX + slotW / 2).toFixed(1);
+        const lastX = (padX + (recent.length - 1) * slotW + slotW / 2).toFixed(1);
         const netAreaPts = `${firstX},${H - pb} ${netPts} ${lastX},${H - pb}`;
         const uid = `mf-${isMobile ? 'm' : 'd'}`;
-        chartHtml = `<div class="ovp-hero-chart-box"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMax meet" aria-hidden="true">
+        chartHtml = `<div class="ovp-hero-chart-box"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMax meet" overflow="visible" aria-hidden="true">
           <defs>
             <linearGradient id="${uid}-inc" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stop-color="#2DD4BF" stop-opacity="0.98"/>
-              <stop offset="100%" stop-color="#2DD4BF" stop-opacity="0.18"/>
+              <stop offset="0%" stop-color="#5EEAD4" stop-opacity="1"/>
+              <stop offset="28%" stop-color="#2DD4BF" stop-opacity="0.96"/>
+              <stop offset="100%" stop-color="#0F766E" stop-opacity="0.25"/>
             </linearGradient>
             <linearGradient id="${uid}-exp" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stop-color="#64748B" stop-opacity="0.88"/>
-              <stop offset="100%" stop-color="#1E2633" stop-opacity="0.45"/>
+              <stop offset="0%" stop-color="#334155" stop-opacity="0.72"/>
+              <stop offset="100%" stop-color="#1E293B" stop-opacity="0.58"/>
             </linearGradient>
             <linearGradient id="${uid}-area" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.12"/>
-              <stop offset="100%" stop-color="#38BDF8" stop-opacity="0"/>
+              <stop offset="0%" stop-color="rgba(56,189,248,0.18)"/>
+              <stop offset="100%" stop-color="rgba(56,189,248,0)"/>
             </linearGradient>
-            <filter id="${uid}-glow" x="-30%" y="-30%" width="160%" height="160%">
-              <feGaussianBlur stdDeviation="2.8" result="blur"/>
+            <filter id="${uid}-glow" x="-35%" y="-35%" width="170%" height="170%">
+              <feGaussianBlur stdDeviation="3.5" result="blur"/>
               <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
             </filter>
           </defs>
-          <line x1="0" y1="${H - pb}" x2="${W}" y2="${H - pb}" stroke="#1E2633" stroke-width="1"/>
-          ${avgExp > 0 ? `<line x1="0" y1="${avgY.toFixed(1)}" x2="${W}" y2="${avgY.toFixed(1)}" stroke="#64748B" stroke-width="1" stroke-dasharray="3 3" opacity="0.45"/>` : ''}
+          <line x1="${padX}" y1="${H - pb}" x2="${W - padX}" y2="${H - pb}" stroke="#1E2633" stroke-width="1"/>
+          ${avgExp > 0 ? `<line x1="${padX}" y1="${avgY.toFixed(1)}" x2="${W - padX}" y2="${avgY.toFixed(1)}" stroke="#64748B" stroke-width="1" stroke-dasharray="3 3" opacity="0.4"/>` : ''}
           ${recent.map((s, idx) => {
             const isCur = idx === recent.length - 1;
-            const cx = idx * slotW + slotW / 2;
-            const bw = recent.length <= 4 ? (isCur ? 22 : 18) : (isCur ? 18 : 15);
-            const incH = Math.max(s.income > 0 ? 4 : 0, H - pb - y(s.income));
-            const expH = Math.max(s.expense > 0 ? 4 : 0, H - pb - y(s.expense));
-            return `<g opacity="${isCur ? 1 : 0.80}">
-              <rect x="${(cx - bw - 1.5).toFixed(1)}" y="${(H - pb - incH).toFixed(1)}" width="${bw}" height="${incH.toFixed(1)}" rx="3" fill="url(#${uid}-inc)" style="filter:drop-shadow(0 0 6px rgba(45,212,191,0.35))"/>
-              <rect x="${(cx + 1.5).toFixed(1)}" y="${(H - pb - expH).toFixed(1)}" width="${bw}" height="${expH.toFixed(1)}" rx="3" fill="url(#${uid}-exp)"/>
+            const cx = padX + idx * slotW + slotW / 2;
+            const bw = recent.length <= 4 ? (isCur ? 28 : 24) : (isCur ? 22 : 19);
+            const incH = Math.max(s.income > 0 ? 5 : 0, H - pb - y(s.income));
+            const expH = Math.max(s.expense > 0 ? 5 : 0, H - pb - y(s.expense));
+            return `<g opacity="${isCur ? 1 : 0.85}">
+              <rect x="${(cx - bw - 1.5).toFixed(1)}" y="${(H - pb - incH).toFixed(1)}" width="${bw}" height="${incH.toFixed(1)}" rx="4.5" fill="url(#${uid}-inc)" style="filter:drop-shadow(0 0 8px rgba(45,212,191,0.4))"/>
+              <rect x="${(cx + 1.5).toFixed(1)}" y="${(H - pb - expH).toFixed(1)}" width="${bw}" height="${expH.toFixed(1)}" rx="4" fill="url(#${uid}-exp)"/>
               <text x="${cx.toFixed(1)}" y="${H - 5}" text-anchor="middle" font-size="11" font-weight="${isCur ? '600' : '400'}" fill="${isCur ? '#F1F5F9' : '#94A3B8'}">${esc(monthShort(s.month))}</text>
             </g>`;
           }).join('')}
           <polygon points="${netAreaPts}" fill="url(#${uid}-area)"/>
-          <polyline fill="none" stroke="#38BDF8" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round" points="${netPts}" filter="url(#${uid}-glow)"/>
+          <polyline fill="none" stroke="#38BDF8" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" points="${netPts}" filter="url(#${uid}-glow)"/>
           ${recent.map((s, idx) => {
-            const cx = idx * slotW + slotW / 2;
+            const cx = padX + idx * slotW + slotW / 2;
             const ny = yNet(safeNum(s.net));
             const isCur = idx === recent.length - 1;
             const col = safeNum(s.net) >= 0 ? '#38BDF8' : '#F87171';
             return `<g>
-              <circle cx="${cx.toFixed(1)}" cy="${ny.toFixed(1)}" r="${isCur ? '6' : '4.2'}" fill="${col}" opacity="0.28"/>
-              <circle cx="${cx.toFixed(1)}" cy="${ny.toFixed(1)}" r="${isCur ? '3.4' : '2.3'}" fill="#E0F2FE" stroke="${col}" stroke-width="1.5"/>
+              <circle cx="${cx.toFixed(1)}" cy="${ny.toFixed(1)}" r="${isCur ? '7.5' : '5.5'}" fill="${col}" opacity="0.32" style="filter:blur(2px)"/>
+              <circle cx="${cx.toFixed(1)}" cy="${ny.toFixed(1)}" r="${isCur ? '3.5' : '2.8'}" fill="#E0F2FE" stroke="${col}" stroke-width="1.8"/>
             </g>`;
           }).join('')}
         </svg></div>`;
@@ -344,35 +346,40 @@ export function renderOvpCard(cardId, ctx) {
         .sort((a, b) => b.kg - a.kg);
       const secTotal = secRows.reduce((acc, s) => acc + s.kg, 0) || 0;
       const r = 38, cx = 50, cy = 50, circ = 2 * Math.PI * r;
+      const strokeW = 15;
       const uid = `co2-${isMobile ? 'm' : 'd'}`;
       let offset = 0;
-      const gapLen = secRows.length > 1 ? 6 : 0;
+      const gapLen = secRows.length > 1 ? 5 : 0;
       const defs = secRows.map(s => `<linearGradient id="${uid}-${s.id}" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${s.color}"/><stop offset="100%" stop-color="${s.colorEnd || s.color}"/></linearGradient>`).join('');
-      const arcs = secTotal > 0 ? secRows.map(s => {
+      const makeArcs = (withTitles) => secTotal > 0 ? secRows.map(s => {
         const rawLen = (s.kg / secTotal) * circ;
         const len = Math.max(rawLen > 2 ? 2 : 0, rawLen - gapLen);
-        const svg = `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="url(#${uid}-${s.id})" stroke-width="10" stroke-linecap="round" stroke-dasharray="${len.toFixed(2)} ${circ.toFixed(2)}" stroke-dashoffset="${(-offset).toFixed(2)}" transform="rotate(-90 ${cx} ${cy})"><title>${esc(s.label)}: ${esc(fmtCo2(s.kg))}</title></circle>`;
+        const titleEl = withTitles ? `<title>${esc(s.label)}: ${esc(fmtCo2(s.kg))}</title>` : '';
+        const svg = `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="url(#${uid}-${s.id})" stroke-width="${strokeW}" stroke-linecap="round" stroke-dasharray="${len.toFixed(2)} ${circ.toFixed(2)}" stroke-dashoffset="${(-offset).toFixed(2)}" transform="rotate(-90 ${cx} ${cy})">${titleEl}</circle>`;
         offset += rawLen;
         return svg;
-      }).join('') : `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#1E2633" stroke-width="10"/>`;
+      }).join('') : '';
+      const glowArcs = makeArcs(false);
+      offset = 0;
+      const sharpArcs = secTotal > 0 ? makeArcs(true) : `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#1E2633" stroke-width="${strokeW}"/>`;
       const bodyHtml = !hasCarbon
         ? '<p class="text-xs ovp-txt-dim py-2">CO₂e-Tabelle nicht verfügbar.</p>'
         : secTotal <= 0
           ? `<div class="flex items-center justify-between py-2 text-xs ovp-txt-dim"><span>Keine CO₂e-Buchungen in dieser Periode.</span></div>`
-          : `<div class="flex items-center gap-3">
+          : `<div class="flex items-center gap-3.5">
               <div class="ovp-hero-donut-box relative">
-                <svg viewBox="0 0 100 100" class="w-full h-full" aria-hidden="true">
+                <svg viewBox="0 0 100 100" overflow="visible" class="w-full h-full" aria-hidden="true">
                   <defs>${defs}
-                    <filter id="${uid}-glow" x="-15%" y="-15%" width="130%" height="130%">
-                      <feGaussianBlur stdDeviation="2" result="b"/>
-                      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+                    <filter id="${uid}-neon" x="-40%" y="-40%" width="180%" height="180%">
+                      <feGaussianBlur stdDeviation="4" result="blur"/>
                     </filter>
                   </defs>
-                  <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#1A222E" stroke-width="10"/>
-                  <g filter="url(#${uid}-glow)">${arcs}</g>
+                  <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#1E2633" stroke-width="${strokeW}"/>
+                  <g filter="url(#${uid}-neon)" opacity="0.62">${glowArcs}</g>
+                  <g>${sharpArcs}</g>
                 </svg>
-                <div class="absolute inset-0 flex flex-col items-center justify-center pointer-events-none px-2 text-center">
-                  <span class="text-[12px] font-mono font-semibold ovp-txt leading-tight whitespace-nowrap">${esc(fmtCo2(cSum.total))}</span>
+                <div class="absolute inset-0 flex flex-col items-center justify-center pointer-events-none px-3 text-center">
+                  <span class="text-[14px] font-mono font-bold ovp-txt leading-tight whitespace-nowrap">${esc(fmtCo2(cSum.total))}</span>
                   <span class="text-[10px] ovp-txt-muted mt-0.5 leading-none">CO₂e</span>
                 </div>
               </div>
