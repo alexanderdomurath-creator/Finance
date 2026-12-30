@@ -42,6 +42,7 @@
     amber_inventory: 'Amber (Belege/Tank)',
     finance_import: 'Bank-Import',
     manual_travel: 'Manuell / Reise',
+    google_timeline: 'Google Timeline',
     reconciliation: 'Abgleich'
   };
 

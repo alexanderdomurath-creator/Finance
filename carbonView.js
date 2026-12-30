@@ -1,8 +1,8 @@
-// carbonView.js – Tab „CO₂e“: CO₂-Cockpit (Sektor, Kostenträger, Status, Quelle, Verlauf), Rechner & Ledger
-import { confirmDialog } from './confirmDialog.js?v=20261230-018';
-import { makePicker, closePicker } from './picker.js?v=20261230-018';
-import { carbonCardMixins, SOURCE_BADGES } from './carbonCards.js?v=20261230-018';
-import { CarbonTimelineModal } from './carbonTimelineModal.js?v=20261230-018';
+﻿// carbonView.js – Tab „CO₂e“: CO₂-Cockpit (Sektor, Kostenträger, Status, Quelle, Verlauf), Rechner & Ledger
+import { confirmDialog } from './confirmDialog.js?v=20261230-019';
+import { makePicker, closePicker } from './picker.js?v=20261230-019';
+import { carbonCardMixins, SOURCE_BADGES } from './carbonCards.js?v=20261230-019';
+import { CarbonTimelineModal } from './carbonTimelineModal.js?v=20261230-019';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const numFmt = (n, d = 1) => Number(n || 0).toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -684,10 +684,11 @@ export class CarbonController {
             const wasteFrac = C.isWasteEntry(e) ? C.getWasteFraction(e) : null;
             const wasteLogId = C.extractWasteLogId(e);
             const finMatch = wasteLogId ? wasteFinMap.get(wasteLogId) : null;
+            const descTitle = `${C.activityLabel(e.activity_type)} · ${numFmt(e.quantity, 2)} ${e.unit}${e.notes ? ` · ${e.notes}` : ''}`;
             return `
               <div class="py-2.5">
-                <div class="flex flex-wrap items-center justify-between gap-2">
-                  <div class="min-w-0">
+                <div class="co2-journal-row">
+                  <div class="co2-journal-main">
                     <div class="flex flex-wrap items-center gap-1.5">
                       <span class="font-mono text-xs text-zinc-400">${esc(e.booking_date)}</span>
                       <span class="font-mono text-xs text-white" title="${esc(co?.name || '')}">${esc(co?.code || '–')}</span>
@@ -698,13 +699,13 @@ export class CarbonController {
                       ${finMatch && finMatch.eur4900 > 0 ? `<span class="px-1.5 py-0.5 rounded text-[10px] border bg-amber-500/15 text-amber-300 border-amber-500/30 font-mono">Kto 4900: ${eur(finMatch.eur4900)}</span>` : ''}
                       <span class="text-xs text-zinc-400">${esc(C.SECTORS[e.sector] || e.sector)}</span>
                     </div>
-                    <div class="text-xs text-zinc-300 mt-0.5">
+                    <div class="text-xs text-zinc-300 mt-0.5 co2-journal-desc" title="${esc(descTitle)}">
                       <span>${esc(C.activityLabel(e.activity_type))}</span> · <span class="font-mono">${numFmt(e.quantity, 2)} ${esc(e.unit)}</span>
                       ${e.notes ? `<span class="text-zinc-500"> · ${esc(e.notes)}</span>` : ''}
                     </div>
                   </div>
-                  <div class="flex flex-wrap items-center gap-1.5 shrink-0">
-                    <span class="font-mono text-sm font-medium mr-1 ${isOff ? 'text-emerald-400' : 'text-zinc-100'}">${numFmt(e.co2e_kg, 2)} kg</span>
+                  <div class="co2-journal-actions">
+                    <span class="font-mono text-sm font-medium mr-1 whitespace-nowrap ${isOff ? 'text-emerald-400' : 'text-zinc-100'}">${numFmt(e.co2e_kg, 2)} kg</span>
                     <button type="button" data-c-detail="${esc(e.id)}" class="text-xs px-2 py-1 rounded-lg border transition ${showDet ? 'stash-brand-grad font-semibold border-transparent' : 'border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-zinc-300'}">Details</button>
                     <button type="button" data-c-edit="${esc(e.id)}" class="text-xs px-2 py-1 rounded border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-zinc-200">Bearbeiten</button>
                     ${isEst ? `<button type="button" data-c-reconcile="${esc(e.id)}" class="text-xs px-2 py-1 rounded border border-amber-700 bg-amber-950/40 hover:bg-amber-900/50 text-amber-300">Abgleichen</button>` : ''}

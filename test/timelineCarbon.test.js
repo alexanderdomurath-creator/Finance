@@ -177,9 +177,24 @@ async function run() {
   assert.strictEqual(row.unit, 'km');
   assert.strictEqual(row.co2e_kg, 3.5275);
   assert.strictEqual(row.status, 'verified');
-  assert.strictEqual(row.source_system, 'manual_travel');
+  assert.strictEqual(row.source_system, 'google_timeline');
   assert.strictEqual(row.source_ref_id, car.dedupeKey);
   assert.ok(row.notes.includes('2 Pers.'));
+
+  // 6b. sourceSystem override & filterTrips (Zeitraum + Zero-Emission)
+  const manualRow = TC.buildCarbonLedgerRow(car, { costObjectId: 'cc-1200', factors, occupants: 1, sourceSystem: 'manual_travel' });
+  assert.strictEqual(manualRow.source_system, 'manual_travel');
+
+  const mixed = [
+    { bookingDate: '2022-12-31', isZeroEmission: false },
+    { bookingDate: '2023-01-01', isZeroEmission: false },
+    { bookingDate: '2024-06-15', isZeroEmission: true },
+    { bookingDate: '2025-12-31', isZeroEmission: false },
+    { bookingDate: '2026-01-01', isZeroEmission: false }
+  ];
+  assert.strictEqual(TC.filterTrips(mixed, { dateFrom: '2023-01-01', dateTo: '2025-12-31', includeZeroEmission: false }).length, 2);
+  assert.strictEqual(TC.filterTrips(mixed, { dateFrom: '2023-01-01', dateTo: '2025-12-31', includeZeroEmission: true }).length, 3);
+  assert.strictEqual(TC.filterTrips(mixed, { includeZeroEmission: true }).length, 5);
 
   // 7. Coordinate & visit-hint parsing for drilldown
   assert.deepStrictEqual(TC.parseLatLng('52.3759°, 9.7320°'), { lat: 52.3759, lng: 9.732 });

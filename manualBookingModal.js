@@ -1,5 +1,5 @@
-// manualBookingModal.js – Manuelle Buchung erfassen („FB50“-Dialog) & Ember-Rebook-Sync
-import { initInternalOrderPicker, closeInternalOrderPicker } from './internalOrderPicker.js?v=20261230-018';
+﻿// manualBookingModal.js – Manuelle Buchung erfassen („FB50“-Dialog) & Ember-Rebook-Sync
+import { initInternalOrderPicker, closeInternalOrderPicker } from './internalOrderPicker.js?v=20261230-019';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });

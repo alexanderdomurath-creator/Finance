@@ -358,6 +358,20 @@
     };
   }
 
+  function filterTrips(trips, opts) {
+    var options = opts || {};
+    var from = String(options.dateFrom || '').trim();
+    var to = String(options.dateTo || '').trim();
+    var includeZero = Boolean(options.includeZeroEmission);
+    return (trips || []).filter(function (t) {
+      if (!t) return false;
+      if (!includeZero && t.isZeroEmission) return false;
+      if (from && String(t.bookingDate || '') < from) return false;
+      if (to && String(t.bookingDate || '') > to) return false;
+      return true;
+    });
+  }
+
   /**
    * Erstellt einen einfügefertigen Datensatz für public.carbon_ledger.
    */
@@ -386,7 +400,7 @@
       co2e_kg: calc.co2eKg,
       is_offset_or_feedin: false,
       status: 'verified',
-      source_system: 'manual_travel',
+      source_system: options.sourceSystem || 'google_timeline',
       source_ref_id: trip.dedupeKey,
       notes: parts.join(' · ')
     };
@@ -421,6 +435,7 @@
     buildTimelineDedupeKey: buildTimelineDedupeKey,
     mapTimelineActivityType: mapTimelineActivityType,
     parseGoogleTimelineJson: parseGoogleTimelineJson,
+    filterTrips: filterTrips,
     resolveMobilityFactor: resolveMobilityFactor,
     calcTimelineTripCo2e: calcTimelineTripCo2e,
     pickMobilityCostObjects: pickMobilityCostObjects,

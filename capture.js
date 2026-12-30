@@ -1,10 +1,10 @@
-// =====================================================================
+﻿// =====================================================================
 // capture.js – Zentraler Unified-Capture-Helper für Stash
 // Einheitliche Erfassung über Kamera, Galerie / Fotos und Dokument / PDF
 // für alle Bilderfassungs- und Beleg-Upload-Stellen der App.
 // =====================================================================
 
-import { computeFileHash } from './dms.js?v=20261230-018';
+import { computeFileHash } from './dms.js?v=20261230-019';
 
 export const DEFAULT_MAX_BYTES = 20 * 1024 * 1024; // 20 MB
 

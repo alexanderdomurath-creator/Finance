@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="de">
 <head>
   <meta charset="UTF-8">
@@ -1145,9 +1145,46 @@
     html[data-theme="light"] .co2-bar-col:hover .co2-bar-col-bg {
       background: rgba(148, 163, 184, 0.22);
     }
+    .co2-journal-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem 0.75rem;
+    }
+    .co2-journal-main {
+      flex: 1 1 200px;
+      min-width: 0;
+    }
+    .co2-journal-desc {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .co2-journal-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.375rem;
+      flex-shrink: 0;
+    }
+    @media (min-width: 1024px) {
+      .co2-journal-row {
+        flex-wrap: nowrap;
+        align-items: center;
+      }
+      .co2-journal-main {
+        flex: 1 1 0%;
+        min-width: 0;
+      }
+      .co2-journal-actions {
+        flex-wrap: nowrap;
+        justify-content: flex-end;
+      }
+    }
   </style>
   <link rel="preconnect" href="https://odaxtofsxgzptrmwmpge.supabase.co" crossorigin>
-  <link rel="stylesheet" href="styles.css?v=20261230-018">
+  <link rel="stylesheet" href="styles.css?v=20261230-019">
 </head>
 <body class="bg-zinc-950 text-zinc-200 min-h-screen">
   <div class="sticky top-0 z-40">
@@ -1265,28 +1302,28 @@
   </nav>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
-  <script src="parse.js?v=20261230-018"></script>
-  <script src="report.js?v=20261230-018"></script>
-  <script src="ovpConfig.js?v=20261230-018"></script>
-  <script src="closing.js?v=20261230-018"></script>
-  <script src="timeLedger.js?v=20261230-018"></script>
-  <script src="paypal.js?v=20261230-018"></script>
-  <script src="amazon.js?v=20261230-018"></script>
-  <script src="myprotein.js?v=20261230-018"></script>
-  <script src="bahn.js?v=20261230-018"></script>
-  <script src="booking.js?v=20261230-018"></script>
-  <script src="detailProviders.js?v=20261230-018"></script>
-  <script src="rules.js?v=20261230-018"></script>
-  <script src="suggest.js?v=20261230-018"></script>
-  <script src="assets.js?v=20261230-018"></script>
-  <script src="carbon.js?v=20261230-018"></script>
-  <script src="timeline.js?v=20261230-018"></script>
-  <script src="timelineCarbon.js?v=20261230-018"></script>
-  <script src="payslip.js?v=20261230-018"></script>
-  <script src="invoices.js?v=20261230-018"></script>
-  <script src="clearing.js?v=20261230-018"></script>
-  <script src="documentLinks.js?v=20261230-018"></script>
-  <script type="module" src="app.js?v=20261230-018"></script>
+  <script src="parse.js?v=20261230-019"></script>
+  <script src="report.js?v=20261230-019"></script>
+  <script src="ovpConfig.js?v=20261230-019"></script>
+  <script src="closing.js?v=20261230-019"></script>
+  <script src="timeLedger.js?v=20261230-019"></script>
+  <script src="paypal.js?v=20261230-019"></script>
+  <script src="amazon.js?v=20261230-019"></script>
+  <script src="myprotein.js?v=20261230-019"></script>
+  <script src="bahn.js?v=20261230-019"></script>
+  <script src="booking.js?v=20261230-019"></script>
+  <script src="detailProviders.js?v=20261230-019"></script>
+  <script src="rules.js?v=20261230-019"></script>
+  <script src="suggest.js?v=20261230-019"></script>
+  <script src="assets.js?v=20261230-019"></script>
+  <script src="carbon.js?v=20261230-019"></script>
+  <script src="timeline.js?v=20261230-019"></script>
+  <script src="timelineCarbon.js?v=20261230-019"></script>
+  <script src="payslip.js?v=20261230-019"></script>
+  <script src="invoices.js?v=20261230-019"></script>
+  <script src="clearing.js?v=20261230-019"></script>
+  <script src="documentLinks.js?v=20261230-019"></script>
+  <script type="module" src="app.js?v=20261230-019"></script>
   
 <!-- Split- & Kategorisierungs-Modal -->
 <div id="doc-modal" class="fixed inset-0 z-50 hidden bg-black/80 backdrop-blur-sm flex stash-modal-backdrop justify-center">

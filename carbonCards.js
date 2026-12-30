@@ -14,6 +14,7 @@ export const SOURCE_BADGES = {
   amber_inventory: { short: 'Amber', cls: 'bg-amber-500/15 text-amber-300 border-amber-500/30' },
   finance_import: { short: 'Bank', cls: 'bg-sky-500/15 text-sky-300 border-sky-500/30' },
   manual_travel: { short: 'Manuell', cls: 'bg-zinc-800 text-zinc-300 border-zinc-700' },
+  google_timeline: { short: 'Timeline', cls: 'bg-teal-500/15 text-teal-300 border-teal-500/30' },
   reconciliation: { short: 'Abgleich', cls: 'bg-violet-500/15 text-violet-300 border-violet-500/30' }
 };
 

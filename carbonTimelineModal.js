@@ -57,6 +57,8 @@ export class CarbonTimelineModal {
     this.costCenterId = '';
     this.internalOrderId = '';
     this.showZeroEmission = false;
+    this.dateFrom = '';
+    this.dateTo = '';
     this.renderLimit = 250;
     this.expandedTripId = null;
     this.routeCache = new Map();
@@ -78,11 +80,13 @@ export class CarbonTimelineModal {
     this.prevBodyOverflow = document.body.style.overflow || '';
     document.body.style.overflow = 'hidden';
     this.showZeroEmission = false;
+    this.dateFrom = '';
+    this.dateTo = '';
     this.renderLimit = 250;
     this.costObjects = costObjects;
     this.existingRefs = new Set(
       (entries || [])
-        .filter(e => e.source_system === 'manual_travel' && e.source_ref_id)
+        .filter(e => (e.source_system === 'google_timeline' || e.source_system === 'manual_travel') && e.source_ref_id)
         .map(e => e.source_ref_id)
     );
 
@@ -139,9 +143,20 @@ export class CarbonTimelineModal {
   }
 
   getVisibleTrips() {
-    return this.showZeroEmission
-      ? this.trips
-      : this.trips.filter(t => !t.isZeroEmission);
+    const TC = window.FinTimelineCarbon;
+    if (TC && typeof TC.filterTrips === 'function') {
+      return TC.filterTrips(this.trips, {
+        dateFrom: this.dateFrom,
+        dateTo: this.dateTo,
+        includeZeroEmission: this.showZeroEmission
+      });
+    }
+    return this.trips.filter(t => {
+      if (!this.showZeroEmission && t.isZeroEmission) return false;
+      if (this.dateFrom && t.bookingDate < this.dateFrom) return false;
+      if (this.dateTo && t.bookingDate > this.dateTo) return false;
+      return true;
+    });
   }
 
   findNearestAirportLabel(coord) {
@@ -515,16 +530,25 @@ export class CarbonTimelineModal {
 
               <div class="flex flex-wrap items-center justify-between gap-2 bg-zinc-950/60 border border-zinc-800 rounded-xl px-3 py-2 text-xs">
                 <div class="flex flex-wrap items-center gap-1.5">
-                  <button type="button" id="tl-car-1" class="px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700">Alle PKW: 1 Pers.</button>
-                  <button type="button" id="tl-car-2" class="px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700">Alle PKW: 2 Pers.</button>
-                  <button type="button" id="tl-uncheck-dup" class="px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-amber-300 border border-zinc-700">Duplikate abwählen</button>
-                  <button type="button" id="tl-sel-all" class="px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700">Alle</button>
-                  <button type="button" id="tl-sel-none" class="px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700">Keine</button>
+                  <span class="text-zinc-400">Zeitraum:</span>
+                  <input type="date" id="tl-date-from" value="${esc(this.dateFrom)}" aria-label="Startdatum" class="bg-zinc-950 border border-zinc-800 rounded px-2 py-1 text-xs text-zinc-100">
+                  <span class="text-zinc-500">–</span>
+                  <input type="date" id="tl-date-to" value="${esc(this.dateTo)}" aria-label="Enddatum" class="bg-zinc-950 border border-zinc-800 rounded px-2 py-1 text-xs text-zinc-100">
+                  <button type="button" id="tl-range-2325" class="px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-teal-300 border border-zinc-700">2023–2025</button>
+                  <button type="button" id="tl-range-all" class="px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700">Alle</button>
                 </div>
                 <label class="inline-flex items-center gap-1.5 text-zinc-300 cursor-pointer select-none">
                   <input type="checkbox" id="tl-show-zero" class="rounded border-zinc-700 bg-zinc-950" ${this.showZeroEmission ? 'checked' : ''}>
                   <span>Zu Fuß / Fahrrad (0 kg CO₂e) einblenden</span>
                 </label>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-1.5 bg-zinc-950/40 border border-zinc-800/80 rounded-xl px-3 py-2 text-xs">
+                <button type="button" id="tl-car-1" class="px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700">Alle PKW: 1 Pers.</button>
+                <button type="button" id="tl-car-2" class="px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700">Alle PKW: 2 Pers.</button>
+                <button type="button" id="tl-uncheck-dup" class="px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-amber-300 border border-zinc-700">Duplikate abwählen</button>
+                <button type="button" id="tl-sel-all" class="px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700">Alle (sichtbar)</button>
+                <button type="button" id="tl-sel-none" class="px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700">Keine</button>
               </div>
 
               ${sum.fallbackUsed ? `<div class="text-[11px] text-amber-300/90 px-1">Hinweis: Für mindestens ein Verkehrsmittel (z. B. Bus) wurde der hinterlegte UBA-Fallback-Faktor verwendet, da kein passender Eintrag in <span class="font-mono">emission_factors</span> gefunden wurde.</div>` : ''}
@@ -632,7 +656,7 @@ export class CarbonTimelineModal {
 
           <button type="button" id="tl-float-top" title="Nach oben scrollen" style="bottom:4.25rem;right:1.25rem" class="hidden absolute z-20 px-2.5 py-1 rounded-full bg-zinc-900/95 hover:bg-zinc-800 text-zinc-200 border border-zinc-700 shadow-lg text-xs backdrop-blur-sm">↑ Nach oben</button>
           <div class="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-t border-zinc-800 bg-zinc-950/60">
-            <span class="text-[11px] text-zinc-500">${this.parseStats ? `Segmente gesamt: ${this.parseStats.totalSegments} · erkannt: ${this.parseStats.parsedCount}` : 'Sektor: Mobilität · Quelle: manual_travel'}</span>
+            <span class="text-[11px] text-zinc-500">${this.parseStats ? `Segmente gesamt: ${this.parseStats.totalSegments} · erkannt: ${this.parseStats.parsedCount}` : 'Sektor: Mobilität · Quelle: google_timeline'}</span>
             <div class="flex items-center gap-2">
               ${this.trips.length ? '<button type="button" id="tl-back-to-top" class="px-2.5 py-1.5 rounded-xl text-xs bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700" title="Zurück zum Anfang der Vorschau">↑ Nach oben</button>' : ''}
               <button type="button" id="tl-cancel" class="px-3 py-1.5 rounded-xl text-xs bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700" ${this.busy ? 'disabled' : ''}>Abbrechen</button>
@@ -686,6 +710,10 @@ export class CarbonTimelineModal {
 
     q('#tl-cc')?.addEventListener('change', e => { this.costCenterId = e.target.value; this.render(); });
     q('#tl-io')?.addEventListener('change', e => { this.internalOrderId = e.target.value; this.render(); });
+    q('#tl-date-from')?.addEventListener('change', e => { this.dateFrom = e.target.value || ''; this.renderLimit = 250; this.render(); });
+    q('#tl-date-to')?.addEventListener('change', e => { this.dateTo = e.target.value || ''; this.renderLimit = 250; this.render(); });
+    q('#tl-range-2325')?.addEventListener('click', () => { this.dateFrom = '2023-01-01'; this.dateTo = '2025-12-31'; this.renderLimit = 250; this.render(); });
+    q('#tl-range-all')?.addEventListener('click', () => { this.dateFrom = ''; this.dateTo = ''; this.renderLimit = 250; this.render(); });
     q('#tl-show-zero')?.addEventListener('change', e => { this.showZeroEmission = e.target.checked; this.render(); });
 
     q('#tl-car-1')?.addEventListener('click', () => {
