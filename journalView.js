@@ -1,15 +1,15 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { confirmDialog } from './confirmDialog.js?v=20261230-011';
-import { makePicker } from './picker.js?v=20261230-011';
-import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch, rematchDetailResult } from './journalDetailMatcher.js?v=20261230-011';
-import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261230-011';
-import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261230-011';
-import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261230-011';
-import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl, bindRowSplitDelegation } from './journalSplitModal.js?v=20261230-011';
-import { openDepositModal } from './depositModal.js?v=20261230-011';
-import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261230-011';
-import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261230-011';
-import { openManualBookingModal, buildManualPrefillFromDoc } from './manualBookingModal.js?v=20261230-011';
+import { confirmDialog } from './confirmDialog.js?v=20261230-012';
+import { makePicker } from './picker.js?v=20261230-012';
+import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch, rematchDetailResult } from './journalDetailMatcher.js?v=20261230-012';
+import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261230-012';
+import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261230-012';
+import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261230-012';
+import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl, bindRowSplitDelegation } from './journalSplitModal.js?v=20261230-012';
+import { openDepositModal } from './depositModal.js?v=20261230-012';
+import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261230-012';
+import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261230-012';
+import { openManualBookingModal, buildManualPrefillFromDoc } from './manualBookingModal.js?v=20261230-012';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 export function isExpenseAccount(accountNumber) {
@@ -3347,8 +3347,10 @@ export class JournalController {
     const toggleHtml = this.renderPositionViewToggleHtml();
     const dcSideHtml = this.renderDcSideFilterHtml();
     const posView = this.isPositionView();
-    if (posView ? !this.lineItems.length : !this.documents.length) {
-      return `${grpBanner}<div class="mb-2 flex flex-wrap items-center justify-end gap-1.5">${dcSideHtml}${toggleHtml}</div>`;
+    const exportCount = posView ? this.lineItems.length : this.documents.length;
+    const csvBtnHtml = this.renderCsvExportButtonHtml(exportCount);
+    if (!exportCount) {
+      return `${grpBanner}<div class="mb-2 flex flex-wrap items-center justify-end gap-1.5">${dcSideHtml}${toggleHtml}${csvBtnHtml}</div>`;
     }
     const ledgerViewActive = this.isLedgerViewActive();
     const invertExpense = this.isExpenseLedgerView();
@@ -3376,9 +3378,12 @@ export class JournalController {
           <span class="text-zinc-600 shrink-0">·</span>
           <span class="font-semibold shrink-0 ${saldoCls}">= ${this.formatCompactEur(s.sum)} €</span>
         </div>
-        <div class="flex items-center justify-between gap-1.5">
-          ${dcSideHtml}
-          ${toggleHtml}
+        <div class="flex items-center justify-between gap-1.5 min-w-0">
+          <div class="flex items-center gap-1.5 min-w-0 overflow-x-auto no-scrollbar">
+            ${dcSideHtml}
+            ${toggleHtml}
+          </div>
+          ${csvBtnHtml}
         </div>
       </div>
       <div class="hidden sm:flex flex-wrap mb-2 px-3 py-1.5 rounded-lg bg-zinc-950/70 border border-zinc-800 items-center justify-between gap-x-3 gap-y-1.5 text-xs whitespace-nowrap">
@@ -3394,9 +3399,191 @@ export class JournalController {
           <span class="text-zinc-400">Ausgaben <span class="text-zinc-200 font-medium">${this.formatSignedEur(s.outflow)}</span></span>
           <span class="text-zinc-600">·</span>
           <span class="text-zinc-300 font-semibold">Saldo <span class="${saldoCls}">${this.formatSignedEur(s.sum)}</span></span>
+          <span class="w-px h-3.5 bg-zinc-800 shrink-0" aria-hidden="true"></span>
+          ${csvBtnHtml}
         </div>
       </div>
     `;
+  }
+
+  renderCsvExportButtonHtml(exportCount) {
+    const disabled = exportCount <= 0;
+    const title = disabled
+      ? 'Keine Buchungen zum Exportieren'
+      : `Aktuelle Ansicht (${exportCount} ${this.isPositionView() ? (exportCount === 1 ? 'Position' : 'Positionen') : (exportCount === 1 ? 'Beleg' : 'Belege')}) als CSV herunterladen`;
+    return `<button type="button" data-action="export-journal-csv" ${disabled ? 'disabled aria-disabled="true"' : ''} title="${esc(title)}"
+      class="btn-export-journal-csv inline-flex items-center gap-1 px-2 py-0.5 rounded font-sans text-[11px] font-medium bg-zinc-900 hover:bg-zinc-800 border border-zinc-700/80 text-zinc-200 hover:text-white transition shrink-0 whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-zinc-900 disabled:hover:text-zinc-200">
+      <svg class="w-3 h-3 shrink-0 text-zinc-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+        <polyline points="7 10 12 15 17 10"/>
+        <line x1="12" y1="15" x2="12" y2="3"/>
+      </svg>
+      <span>CSV</span>
+    </button>`;
+  }
+
+  // RFC-4180 CSV-Zelle für DACH-Excel (Trennzeichen ';', Dezimalkomma).
+  // Neutralisiert Formula-Injection (=, +, -, @, Tab, CR) nur bei Nicht-Zahlen,
+  // damit negative Beträge wie "-27,94" als Zahlen lesbar bleiben.
+  formatCsvCell(val, { normalizeNewlines = false } = {}) {
+    let s = String(val ?? '');
+    if (normalizeNewlines) s = s.replace(/[\r\n]+/g, ' ').trim();
+    const trimmed = s.trim();
+    const isNumeric = /^-?\d+(?:[.,]\d+)?$/.test(trimmed);
+    if (/^[=+\-@\t\r]/.test(s) && !isNumeric) s = "'" + s;
+    return /[;"\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  }
+
+  formatCsvAmount(val) {
+    const n = Math.round((Number(val) || 0) * 100) / 100 || 0;
+    return n.toFixed(2).replace('.', ',');
+  }
+
+  getExportItems() {
+    const posView = this.isPositionView();
+    const tree = posView ? this.getLineGroupTree() : this.getGroupTree();
+    if (!tree) return posView ? [...this.lineItems] : [...this.documents];
+    const ordered = [];
+    const walk = (nodes) => {
+      for (const node of nodes || []) {
+        if (node.children) walk(node.children);
+        else if (posView && Array.isArray(node.lines)) ordered.push(...node.lines);
+        else if (!posView && Array.isArray(node.docs)) ordered.push(...node.docs);
+      }
+    };
+    walk(tree);
+    return ordered;
+  }
+
+  buildExportFilename() {
+    const now = new Date();
+    const pad = n => String(n).padStart(2, '0');
+    const dateStr = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+    const slug = (s) => String(s || '')
+      .toLowerCase()
+      .replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '');
+
+    const parts = ['stash-buchungen', dateStr];
+    if (this.isPositionView()) parts.push('positionen');
+    if (this.filters.dcSide === 'debit') parts.push('soll');
+    else if (this.filters.dcSide === 'credit') parts.push('haben');
+    if (this.filterMode === 'unassigned') parts.push('4990');
+    else if (this.filterMode === 'all') parts.push('inkl-stornos');
+
+    const catSel = Array.isArray(this.filters.category) ? this.filters.category : [];
+    if (catSel.length === 1) parts.push(`konto-${slug(catSel[0])}`);
+    const yearSel = Array.isArray(this.filters.year) ? this.filters.year : [];
+    if (yearSel.length === 1 && !this.filters.dateFrom && !this.filters.dateTo) parts.push(slug(yearSel[0]));
+    if (this.filters.dateFrom || this.filters.dateTo) {
+      parts.push([slug(this.filters.dateFrom), slug(this.filters.dateTo)].filter(Boolean).join('_'));
+    }
+
+    const base = parts.filter(Boolean).join('-').replace(/-+/g, '-').slice(0, 96).replace(/-+$/g, '');
+    return `${base || `stash-buchungen-${dateStr}`}.csv`;
+  }
+
+  buildJournalCsv() {
+    const posView = this.isPositionView();
+    const items = this.getExportItems();
+    const header = [
+      'Belegnr.', 'Datum', 'Konto', 'Geschäftspartner', 'Verwendungszweck',
+      'Gegenkonto', 'Kostenstelle', 'Innenauftrag', 'Profit Center',
+      'Betrag', 'Währung', 'Status', 'Typ'
+    ];
+    const rows = [header.map(h => this.formatCsvCell(h))];
+    const invertExpense = this.isExpenseLedgerView();
+
+    for (const raw of items) {
+      if (posView) {
+        const line = raw;
+        const e = this.buildLineRowEntry(line);
+        const docNum = window.FinParse?.getDocNumber ? window.FinParse.getDocNumber(line.doc) : '';
+        const accId = String(line.item?.account_id || '');
+        const accName = this.getAccountName(accId);
+        const counterText = accName && accName !== accId && !accName.startsWith(`${accId} `)
+          ? `${accId} ${accName}`
+          : (accName || accId);
+        const rawAmt = Math.round((Number(line.lineAmount) || 0) * 100) / 100 || 0;
+        const numAmt = invertExpense ? (-rawAmt || 0) : rawAmt;
+        const amountOut = e.isSalary ? e.mask : this.formatCsvAmount(numAmt);
+        const statusLabel = e.isOrigReversed
+          ? 'Storniert'
+          : (e.isStDoc ? 'Storno' : (e.isReversed ? 'Storniert' : (line.doc.status === 'open' ? 'Offen' : (line.doc.status === 'partially_cleared' ? 'Teilweise' : 'Gebucht'))));
+        const typLabel = line.isSplit ? 'Position (Split)' : 'Position';
+        rows.push([
+          this.formatCsvCell(docNum),
+          this.formatCsvCell(e.displayDate),
+          this.formatCsvCell(e.bankFullName),
+          this.formatCsvCell(e.creditor, { normalizeNewlines: true }),
+          this.formatCsvCell(e.descPurpose, { normalizeNewlines: true }),
+          this.formatCsvCell(counterText, { normalizeNewlines: true }),
+          this.formatCsvCell(e.costCenterText, { normalizeNewlines: true }),
+          this.formatCsvCell(e.internalOrderText, { normalizeNewlines: true }),
+          this.formatCsvCell(e.profitCenterText, { normalizeNewlines: true }),
+          this.formatCsvCell(amountOut),
+          this.formatCsvCell(line.doc.currency || 'EUR'),
+          this.formatCsvCell(statusLabel),
+          this.formatCsvCell(typLabel)
+        ]);
+      } else {
+        const doc = raw;
+        const e = this.buildRowEntry(doc);
+        const docNum = window.FinParse?.getDocNumber ? window.FinParse.getDocNumber(doc) : '';
+        const counterText = (e.counterItems || []).map(ci => {
+          const cid = String(ci.account_id || '');
+          const cname = this.getAccountName(cid);
+          return cname && cname !== cid && !cname.startsWith(`${cid} `) ? `${cid} ${cname}` : (cname || cid);
+        }).filter(Boolean).join(' | ');
+        const numAmt = Math.round((Number(e.bankItem?.amount) || 0) * 100) / 100 || 0;
+        const amountOut = e.isSalary ? e.mask : this.formatCsvAmount(numAmt);
+        const statusLabel = e.isOrigReversed
+          ? 'Storniert'
+          : (e.isStDoc ? 'Storno' : (e.isReversed ? 'Storniert' : (doc.status === 'open' ? 'Offen' : (doc.status === 'partially_cleared' ? 'Teilweise' : 'Gebucht'))));
+        rows.push([
+          this.formatCsvCell(docNum),
+          this.formatCsvCell(e.displayDate),
+          this.formatCsvCell(e.bankFullName),
+          this.formatCsvCell(e.creditor, { normalizeNewlines: true }),
+          this.formatCsvCell(e.descPurpose, { normalizeNewlines: true }),
+          this.formatCsvCell(counterText, { normalizeNewlines: true }),
+          this.formatCsvCell(e.costCenterText, { normalizeNewlines: true }),
+          this.formatCsvCell(e.internalOrderText, { normalizeNewlines: true }),
+          this.formatCsvCell(e.profitCenterText, { normalizeNewlines: true }),
+          this.formatCsvCell(amountOut),
+          this.formatCsvCell(doc.currency || 'EUR'),
+          this.formatCsvCell(statusLabel),
+          this.formatCsvCell('Beleg')
+        ]);
+      }
+    }
+
+    // UTF-8 BOM (\uFEFF) + Semikolon + CRLF für direktes Öffnen in Excel (DACH)
+    return {
+      csv: '\uFEFF' + rows.map(r => r.join(';')).join('\r\n'),
+      count: items.length,
+      filename: this.buildExportFilename(),
+      posView
+    };
+  }
+
+  exportJournalCsv() {
+    const { csv, count, filename, posView } = this.buildJournalCsv();
+    if (!count) {
+      this.onNotify('Keine Buchungen zum Exportieren vorhanden.');
+      return;
+    }
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+    this.onNotify(`✓ ${count} ${posView ? (count === 1 ? 'Position' : 'Positionen') : (count === 1 ? 'Beleg' : 'Belege')} als CSV exportiert (${filename}).`);
   }
 
   renderGrandTotalRow() {
@@ -3734,6 +3921,11 @@ export class JournalController {
     });
     this.container?.querySelector('#btn-empty-filter-reset')?.addEventListener('click', () => {
       this.applyJournalFilter({ reset: true }, 'manual');
+    });
+    this.container?.querySelectorAll('.btn-export-journal-csv[data-action="export-journal-csv"]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        this.exportJournalCsv();
+      });
     });
     this.container?.querySelectorAll('.dc-side-btn[data-dc-side]').forEach(btn => {
       btn.addEventListener('click', () => {
