@@ -1,0 +1,410 @@
+﻿// dashboardOvp.js – Vollständig anpassbare SAP Fiori Overview Page (OVP) für Desktop & Mobile.
+// 11 kompakte Preview-Karten mit Pointer-basiertem Drag & Drop (Mouse & Touch) und „Karten verwalten“-Sheet.
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
+const eur0 = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
+const pct0 = n => (Number.isFinite(n) ? (n * 100).toLocaleString('de-DE', { maximumFractionDigits: 0 }) + ' %' : '–');
+const safeNum = n => (Number.isFinite(Number(n)) ? Number(n) : 0);
+
+const LIQUID_ACCOUNT_IDS = new Set(['1010', '1020', '1110', '1120', '1200', '2110']);
+
+function wrapOvpCard({ id, title, badge = '', headerExtra = '', bodyHtml, footerHtml = '', openTarget = '', editMode = false, isMobile = false, alertStyle = false }) {
+  const borderCls = editMode
+    ? 'border-dashed border-emerald-500/50 bg-zinc-900/95'
+    : alertStyle
+      ? 'border-amber-500/50 bg-amber-500/10 hover:bg-amber-500/15'
+      : 'border-zinc-800 hover:border-zinc-600/90 bg-zinc-900/90 hover:bg-zinc-900';
+
+  const handleVisibleCls = editMode
+    ? 'opacity-100 text-emerald-400 hover:text-emerald-300'
+    : (isMobile ? 'hidden' : 'opacity-0 group-hover/ovp:opacity-100 text-zinc-500 hover:text-zinc-200');
+
+  const hideBtn = editMode
+    ? `<button type="button" data-ovp-hide="${esc(id)}" data-lp-stop title="Karte ausblenden" aria-label="Karte ausblenden" class="w-6 h-6 inline-flex items-center justify-center rounded-md bg-zinc-950/90 hover:bg-zinc-800 border border-zinc-700 text-zinc-300 hover:text-white text-xs shrink-0">×</button>`
+    : '';
+
+  const dragHandle = `<button type="button" data-ovp-handle="${esc(id)}" data-lp-stop title="Zum Umsortieren ziehen" aria-label="Zum Umsortieren ziehen" style="touch-action:none" class="${handleVisibleCls} w-6 h-6 inline-flex items-center justify-center rounded-md hover:bg-zinc-800/80 cursor-grab active:cursor-grabbing text-sm leading-none transition-opacity shrink-0">⋮⋮</button>`;
+
+  const navAttr = (!editMode && openTarget) ? `role="button" tabindex="0" data-ovp-open="${esc(openTarget)}"` : '';
+  const cursorCls = (!editMode && openTarget) ? 'cursor-pointer' : '';
+
+  return `<article data-ovp-card="${esc(id)}" ${navAttr} class="group/ovp flex flex-col justify-between rounded-2xl border p-3.5 transition-all select-none ${borderCls} ${cursorCls} focus:outline-none focus:ring-2 focus:ring-emerald-500/40 min-w-0">
+    <div class="min-w-0">
+      <div class="flex items-start justify-between gap-1.5 mb-2.5 min-h-[24px]">
+        <div class="flex items-center gap-1 min-w-0">
+          ${dragHandle}
+          <h3 class="text-[11px] uppercase tracking-wider font-semibold ${alertStyle ? 'text-amber-200' : 'text-zinc-400'} truncate">${esc(title)}</h3>
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0">
+          ${headerExtra}
+          ${badge ? `<span class="text-[10px] font-mono text-zinc-500 bg-zinc-950/80 border border-zinc-800 rounded-md px-1.5 py-0.5 whitespace-nowrap">${esc(badge)}</span>` : ''}
+          ${hideBtn}
+          ${!editMode && openTarget ? `<span class="text-zinc-500 group-hover/ovp:text-emerald-400 text-xs transition-colors" aria-hidden="true">›</span>` : ''}
+        </div>
+      </div>
+      ${bodyHtml}
+    </div>
+    ${footerHtml ? `<div class="pt-2.5 mt-2.5 border-t border-zinc-800/70">${footerHtml}</div>` : ''}
+  </article>`;
+}
+
+/** Erzeugt ein kompaktes Karten-HTML für die gegebene cardId. */
+export function renderOvpCard(cardId, ctx) {
+  const { isMobile, editMode, range, cur, nwLabel, nwDisplay, nwPrev, hasRealAssets, showTotalNw, series, monthShort, clearing, emberClearing, coRep, lpCoMode, clusters, hasCo, buildClusters, bal, map, equipmentTco, hasEquipmentTco, hideSal, docsCount } = ctx;
+  const limit = isMobile ? 3 : 5;
+
+  switch (cardId) {
+    case 'net-worth': {
+      const val = safeNum(nwDisplay);
+      const delta = nwPrev != null && Number.isFinite(nwPrev) ? val - nwPrev : null;
+      const deltaHtml = delta == null
+        ? '<span class="text-[10px] text-zinc-500">kein Vormonatsvergleich</span>'
+        : Math.abs(delta) < 0.005
+          ? '<span class="text-[10px] text-zinc-400">± 0 € vs. Vormonat</span>'
+          : `<span class="text-[10px] font-medium ${delta > 0 ? 'text-emerald-400' : 'text-amber-400'}">${delta > 0 ? '▲' : '▼'} ${esc(eur0(Math.abs(delta)))}</span> <span class="text-[10px] text-zinc-500">Vormonat</span>`;
+      const inc = safeNum(cur?.income), exp = safeNum(cur?.expense), net = safeNum(cur?.net);
+      const netSign = net > 0 ? '+' : (net < 0 ? '−' : '');
+      const toggle = hasRealAssets ? `<div class="inline-flex bg-zinc-950 p-0.5 rounded-md border border-zinc-800 text-[10px]" data-lp-stop>
+        <button type="button" data-nw-mode="liquid" class="px-1.5 py-0.5 rounded ${!showTotalNw ? 'stash-brand-grad font-semibold' : 'text-zinc-400'}">Liq.</button>
+        <button type="button" data-nw-mode="total" class="px-1.5 py-0.5 rounded ${showTotalNw ? 'stash-brand-grad font-semibold' : 'text-zinc-400'}">Ges.</button>
+      </div>` : '';
+      return wrapOvpCard({
+        id: cardId, title: nwLabel, headerExtra: toggle, openTarget: 'wealth', editMode, isMobile,
+        bodyHtml: `<div class="text-2xl font-semibold tracking-tight font-mono tabular-nums ${val >= 0 ? 'text-zinc-50' : 'text-amber-400'}">${esc(eur(val))}</div>
+          <div class="mt-0.5">${deltaHtml}</div>`,
+        footerHtml: `<div class="space-y-1 text-xs">
+          <div class="flex justify-between gap-2"><span class="text-zinc-500">Einnahmen</span><span class="font-mono tabular-nums text-emerald-400">${esc(eur0(inc))}</span></div>
+          <div class="flex justify-between gap-2"><span class="text-zinc-500">Ausgaben</span><span class="font-mono tabular-nums text-zinc-200">${esc(eur0(exp))}</span></div>
+          <div class="flex justify-between gap-2 font-semibold"><span class="text-zinc-400">Saldo</span><span class="font-mono tabular-nums ${net >= 0 ? 'text-emerald-400' : 'text-amber-400'}">${netSign}${esc(eur0(Math.abs(net)))}</span></div>
+        </div>`
+      });
+    }
+
+    case 'contribution-margin': {
+      const inc = safeNum(cur?.income), db1 = safeNum(cur?.cascade?.db1), db2 = safeNum(cur?.cascade?.db2), rest = safeNum(cur?.cascade?.rest);
+      const rows = [
+        { label: 'Einnahmen', val: inc, base: true, cls: 'bg-emerald-500' },
+        { label: 'DB I (Fix)', val: db1, cls: db1 >= 0 ? 'bg-sky-400' : 'bg-amber-400' },
+        { label: 'DB II (Var.)', val: db2, cls: db2 >= 0 ? 'bg-violet-400' : 'bg-amber-400' },
+        { label: 'Rest / DB III', val: rest, cls: rest >= 0 ? 'bg-emerald-400' : 'bg-amber-400' }
+      ];
+      const maxAbs = Math.max(1, ...rows.map(r => Math.abs(r.val)));
+      const bodyHtml = `<div class="space-y-2">${rows.map(r => {
+        const share = inc > 0 ? r.val / inc : null;
+        const w = Math.abs(r.val) < 0.005 ? 0 : Math.min(100, Math.max(3, (Math.abs(r.val) / maxAbs) * 100));
+        return `<div class="space-y-0.5">
+          <div class="flex justify-between gap-2 text-[11px]">
+            <span class="text-zinc-300 truncate">${esc(r.label)}</span>
+            <span class="font-mono tabular-nums shrink-0 ${r.val < -0.005 ? 'text-amber-400' : 'text-zinc-200'}">${esc(eur0(r.val))} <span class="text-zinc-500">${r.base ? (inc > 0 ? '100%' : '–') : (share == null ? '–' : pct0(share).replace(' %', '%'))}</span></span>
+          </div>
+          <div class="h-1.5 w-full bg-zinc-950 rounded-full overflow-hidden border border-zinc-800/60"><div class="h-full rounded-full ${r.cls}" style="width:${w.toFixed(1)}%"></div></div>
+        </div>`;
+      }).join('')}</div>`;
+      return wrapOvpCard({ id: cardId, title: 'Deckungsbeitrag', badge: range?.label || '', openTarget: 'db', editMode, isMobile, bodyHtml });
+    }
+
+    case 'monthly-flow': {
+      const recent = (series || []).slice(-4);
+      const current = recent.length ? recent[recent.length - 1] : null;
+      const maxVal = Math.max(1, ...recent.map(s => Math.max(safeNum(s.income), safeNum(s.expense))));
+      const hasData = recent.some(s => Math.abs(safeNum(s.income)) >= 0.005 || Math.abs(safeNum(s.expense)) >= 0.005);
+      let chartHtml = '<div class="h-24 flex items-center justify-center text-xs text-zinc-500">Keine Monatsdaten</div>';
+      if (hasData && current) {
+        const W = 260, H = 96, pt = 6, pb = 18;
+        const slotW = W / recent.length;
+        const y = v => pt + (H - pt - pb) * (1 - Math.max(0, v) / maxVal);
+        chartHtml = `<svg viewBox="0 0 ${W} ${H}" class="w-full max-h-[140px] h-24 overflow-visible" aria-hidden="true">
+          <line x1="0" y1="${H - pb}" x2="${W}" y2="${H - pb}" stroke="var(--border)" stroke-width="1"/>
+          ${recent.map((s, idx) => {
+            const isCur = idx === recent.length - 1;
+            const cx = idx * slotW + slotW / 2;
+            const bw = isCur ? 14 : 9;
+            const incH = Math.max(s.income > 0 ? 2 : 0, H - pb - y(s.income));
+            const expH = Math.max(s.expense > 0 ? 2 : 0, H - pb - y(s.expense));
+            return `<g opacity="${isCur ? 1 : 0.45}">
+              <rect x="${(cx - bw - 1).toFixed(1)}" y="${(H - pb - incH).toFixed(1)}" width="${bw}" height="${incH.toFixed(1)}" rx="2" fill="#10b981"/>
+              <rect x="${(cx + 1).toFixed(1)}" y="${(H - pb - expH).toFixed(1)}" width="${bw}" height="${expH.toFixed(1)}" rx="2" fill="#71717a"/>
+              <text x="${cx.toFixed(1)}" y="${H - 4}" text-anchor="middle" font-size="9" font-weight="${isCur ? '600' : '400'}" fill="${isCur ? '#e4e4e7' : '#71717a'}">${esc(monthShort(s.month))}</text>
+            </g>`;
+          }).join('')}
+        </svg>`;
+      }
+      const net = safeNum(current?.net);
+      return wrapOvpCard({
+        id: cardId, title: 'Einnahmen & Ausgaben', badge: '4M', openTarget: 'monthly', editMode, isMobile,
+        bodyHtml: chartHtml,
+        footerHtml: `<div class="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
+          <span class="flex items-center gap-1 text-emerald-400"><i class="w-2 h-2 rounded-sm bg-emerald-500 inline-block"></i>${esc(eur0(current?.income))}</span>
+          <span class="flex items-center gap-1 text-zinc-400"><i class="w-2 h-2 rounded-sm bg-zinc-500 inline-block"></i>${esc(eur0(current?.expense))}</span>
+          <span class="font-semibold ${net >= 0 ? 'text-emerald-400' : 'text-amber-400'}">${net > 0 ? '+' : ''}${esc(eur0(net))}</span>
+        </div>`
+      });
+    }
+
+    case 'clearing': {
+      const c4990 = safeNum(clearing?.count), s4990 = safeNum(clearing?.sum);
+      const c1900 = safeNum(emberClearing?.count), s1900 = safeNum(emberClearing?.sum);
+      const totalOpen = c4990 + c1900;
+      const isAlert = totalOpen > 0;
+      return wrapOvpCard({
+        id: cardId, title: 'Klärungsposten', badge: isAlert ? `${totalOpen} offen` : 'OK',
+        openTarget: 'clearing', editMode, isMobile, alertStyle: isAlert,
+        bodyHtml: isAlert
+          ? `<div class="text-2xl font-mono font-semibold text-amber-300 tabular-nums">${totalOpen}</div>
+             <div class="text-[11px] text-amber-200/80 mt-1 space-y-0.5">
+               ${c4990 ? `<div>4990: ${c4990} Beleg${c4990 === 1 ? '' : 'e'} (${esc(eur0(s4990))})</div>` : ''}
+               ${c1900 ? `<div>1900: ${c1900} Ember (${esc(eur0(s1900))})</div>` : ''}
+             </div>`
+          : `<div class="flex items-center gap-2 py-2 text-xs text-zinc-300"><span class="w-2 h-2 rounded-full bg-emerald-500"></span>Alles geklärt (4990 &amp; 1900 = 0)</div>`,
+        footerHtml: `<span class="text-[11px] font-medium ${isAlert ? 'text-amber-300' : 'text-zinc-400'}">${isAlert ? 'Jetzt klären →' : 'Zum Journal →'}</span>`
+      });
+    }
+
+    case 'orders-costcenters': {
+      const isIO = lpCoMode !== 'cc';
+      const filtered = (coRep?.rows || [])
+        .filter(r => r.type === (isIO ? 'INTERNAL_ORDER' : 'COST_CENTER'))
+        .map(r => ({ ...r, displayVal: safeNum(isIO ? (r.istPeriod > 0 ? r.istPeriod : r.ist) : r.istPeriod), segs: buildClusters(r) }))
+        .filter(r => r.displayVal > 0.005)
+        .sort((a, b) => b.displayVal - a.displayVal)
+        .slice(0, limit);
+      const maxVal = Math.max(1, ...filtered.map(r => r.displayVal));
+      const toggle = `<div class="inline-flex bg-zinc-950 p-0.5 rounded-md border border-zinc-800 text-[10px]" data-lp-stop>
+        <button type="button" data-lp-co-mode="io" class="px-1.5 py-0.5 rounded ${isIO ? 'stash-brand-grad font-semibold' : 'text-zinc-400'}">IA</button>
+        <button type="button" data-lp-co-mode="cc" class="px-1.5 py-0.5 rounded ${!isIO ? 'stash-brand-grad font-semibold' : 'text-zinc-400'}">KSt</button>
+      </div>`;
+      const bodyHtml = !hasCo
+        ? '<p class="text-xs text-zinc-500 py-3">CO-Modul nicht aktiv.</p>'
+        : !filtered.length
+          ? `<p class="text-xs text-zinc-500 py-3">Keine bebuchten ${isIO ? 'Aufträge' : 'Kostenstellen'}.</p>`
+          : `<div class="space-y-2">${filtered.map(r => {
+              const segSum = r.segs.reduce((s, x) => s + x.amount, 0) || r.displayVal || 1;
+              const barW = Math.min(100, Math.max(4, (r.displayVal / maxVal) * 100));
+              const segs = r.segs.map(s => `<div style="width:${((s.amount / segSum) * 100).toFixed(1)}%;background-color:${s.color}" title="${esc(s.label)}: ${esc(eur(s.amount))}" class="h-full first:rounded-l-full last:rounded-r-full"></div>`).join('');
+              return `<button type="button" data-lp-co-id="${esc(r.id)}" data-lp-stop class="w-full text-left hover:bg-zinc-800/40 rounded px-1 -mx-1 py-0.5 transition-colors">
+                <div class="flex justify-between gap-2 text-[11px] mb-0.5"><span class="text-zinc-200 truncate">${esc(r.name)}</span><span class="font-mono text-zinc-300 tabular-nums shrink-0">${esc(eur0(r.displayVal))}</span></div>
+                <div class="h-2 w-full bg-zinc-950 rounded-full overflow-hidden border border-zinc-800/60"><div class="h-full flex" style="width:${barW.toFixed(1)}%">${segs}</div></div>
+              </button>`;
+            }).join('')}</div>`;
+      return wrapOvpCard({
+        id: cardId, title: isIO ? 'Innenaufträge' : 'Kostenstellen',
+        headerExtra: toggle, openTarget: 'cost_objects', editMode, isMobile, bodyHtml
+      });
+    }
+
+    case 'cost-types': {
+      const items = (cur?.byCategory || []).slice(0, limit);
+      const totalExp = Math.max(1, safeNum(cur?.expense));
+      const bodyHtml = !items.length
+        ? '<p class="text-xs text-zinc-500 py-3">Keine Ausgaben im Zeitraum.</p>'
+        : `<div class="space-y-1.5">${items.map(c => {
+            const share = Math.max(0, safeNum(c.amount)) / totalExp;
+            return `<div class="space-y-0.5">
+              <div class="flex justify-between gap-2 text-[11px]"><span class="text-zinc-300 truncate">${esc(c.name)}</span><span class="font-mono tabular-nums text-zinc-200 shrink-0">${esc(eur0(c.amount))}</span></div>
+              <div class="h-1.5 w-full bg-zinc-950 rounded-full overflow-hidden"><div class="h-full bg-sky-400/80 rounded-full" style="width:${Math.min(100, Math.max(3, share * 100)).toFixed(1)}%"></div></div>
+            </div>`;
+          }).join('')}</div>`;
+      return wrapOvpCard({ id: cardId, title: 'Kostenarten', badge: `${items.length}/${(cur?.byCategory || []).length}`, openTarget: 'more:cat', editMode, isMobile, bodyHtml });
+    }
+
+    case 'top-merchants': {
+      const items = (cur?.byMerchant || []).slice(0, limit);
+      const bodyHtml = !items.length
+        ? '<p class="text-xs text-zinc-500 py-3">Keine Händlerbuchungen.</p>'
+        : `<div class="divide-y divide-zinc-800/50">${items.map(m => `<div class="flex items-center justify-between gap-2 py-1 text-[11px]">
+            <span class="text-zinc-300 truncate">${esc(m.name)} <span class="text-zinc-500">(${m.count}×)</span></span>
+            <span class="font-mono tabular-nums text-zinc-200 shrink-0">${esc(eur0(m.amount))}</span>
+          </div>`).join('')}</div>`;
+      return wrapOvpCard({ id: cardId, title: 'Top-Händler', badge: `Top ${items.length}`, openTarget: 'more:merchants', editMode, isMobile, bodyHtml });
+    }
+
+    case 'income': {
+      const items = (cur?.incomeByCategory || []).filter(c => !(hideSal && window.FinPrivacy?.isSalaryAccount(c.id, c.name))).slice(0, limit);
+      const bodyHtml = !items.length
+        ? '<p class="text-xs text-zinc-500 py-3">Keine sichtbaren Einnahmen.</p>'
+        : `<div class="divide-y divide-zinc-800/50">${items.map(c => `<div class="flex items-center justify-between gap-2 py-1 text-[11px]">
+            <span class="text-zinc-300 truncate"><span class="font-mono text-zinc-500 mr-1">${esc(c.id)}</span>${esc(c.name)}</span>
+            <span class="font-mono tabular-nums text-emerald-400 shrink-0">${esc(eur0(c.amount))}</span>
+          </div>`).join('')}</div>`;
+      return wrapOvpCard({ id: cardId, title: 'Einnahmen (3xxx)', badge: esc(eur0(cur?.income)), openTarget: 'more:income', editMode, isMobile, bodyHtml });
+    }
+
+    case 'equipment-tco': {
+      const rows = (hasEquipmentTco && Array.isArray(equipmentTco) ? equipmentTco : [])
+        .slice().sort((a, b) => safeNum(b.total_tco) - safeNum(a.total_tco)).slice(0, limit);
+      const bodyHtml = !rows.length
+        ? '<p class="text-xs text-zinc-500 py-3">Keine Equipment-Daten erfasst.</p>'
+        : `<div class="divide-y divide-zinc-800/50">${rows.map(r => `<div class="flex items-center justify-between gap-2 py-1 text-[11px]">
+            <span class="text-zinc-300 truncate">${esc(r.name)}</span>
+            <span class="font-mono tabular-nums text-sky-300 shrink-0">${esc(eur0(r.total_tco))}</span>
+          </div>`).join('')}</div>`;
+      return wrapOvpCard({ id: cardId, title: 'Equipment / TCO', badge: rows.length ? `${rows.length}` : '', openTarget: 'more:equipment', editMode, isMobile, bodyHtml });
+    }
+
+    case 'balances': {
+      const accRows = [];
+      for (const [id, v] of (bal ? bal.entries() : [])) {
+        if (!LIQUID_ACCOUNT_IDS.has(String(id)) && Math.abs(v) < 0.005) continue;
+        if (!LIQUID_ACCOUNT_IDS.has(String(id))) continue;
+        const a = map?.get(String(id));
+        accRows.push({ id: String(id), name: a?.name || String(id), amount: safeNum(v) });
+      }
+      accRows.sort((a, b) => a.id.localeCompare(b.id));
+      const shown = accRows.slice(0, isMobile ? 4 : 6);
+      const bodyHtml = !shown.length
+        ? '<p class="text-xs text-zinc-500 py-3">Keine liquiden Salden.</p>'
+        : `<div class="divide-y divide-zinc-800/50">${shown.map(a => `<div class="flex items-center justify-between gap-2 py-1 text-[11px]">
+            <span class="text-zinc-300 truncate"><span class="font-mono text-zinc-500 mr-1">${esc(a.id)}</span>${esc(a.name)}</span>
+            <span class="font-mono tabular-nums shrink-0 ${a.amount < 0 ? 'text-amber-400' : 'text-zinc-100'}">${esc(eur0(a.amount))}</span>
+          </div>`).join('')}</div>`;
+      return wrapOvpCard({ id: cardId, title: 'Kontostände', badge: `${shown.length}`, openTarget: 'more:accounts', editMode, isMobile, bodyHtml });
+    }
+
+    case 'actions-export': {
+      const bodyHtml = `<div class="space-y-1.5" data-lp-stop>
+        <button type="button" data-ovp-action="csv-matrix" class="w-full min-h-[36px] px-2.5 py-1.5 rounded-lg bg-zinc-950 hover:bg-zinc-800 border border-zinc-800 text-xs text-zinc-200 text-left flex items-center justify-between"><span>Monatsbericht CSV</span><span class="text-zinc-500">↓</span></button>
+        <button type="button" data-ovp-action="csv-docs" class="w-full min-h-[36px] px-2.5 py-1.5 rounded-lg bg-zinc-950 hover:bg-zinc-800 border border-zinc-800 text-xs text-zinc-200 text-left flex items-center justify-between"><span>Belegliste CSV</span><span class="text-zinc-500">↓</span></button>
+        <button type="button" data-ovp-action="reload" class="w-full min-h-[36px] px-2.5 py-1.5 rounded-lg bg-zinc-950 hover:bg-zinc-800 border border-zinc-800 text-xs text-zinc-300 text-left flex items-center justify-between"><span>Daten neu laden</span><span class="text-zinc-500">↻</span></button>
+      </div>`;
+      return wrapOvpCard({
+        id: cardId, title: 'Export & Aktionen', badge: `${docsCount || 0} Bel.`,
+        openTarget: 'more:export', editMode, isMobile, bodyHtml
+      });
+    }
+
+    default:
+      return '';
+  }
+}
+
+/** Empty-State, falls der Nutzer alle Karten ausgeblendet hat. */
+export function renderOvpEmptyState() {
+  return `<div class="stash-card rounded-2xl p-8 text-center space-y-3 border border-dashed border-zinc-700">
+    <div class="text-base font-medium text-zinc-200">Alle Karten sind ausgeblendet</div>
+    <p class="text-xs text-zinc-400">Blende einzelne Karten wieder ein oder stelle das Standard-Layout für diese Ansicht wieder her.</p>
+    <div class="flex flex-wrap justify-center gap-2">
+      <button type="button" data-ovp-manage class="px-3.5 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs font-medium text-zinc-100">Karten verwalten</button>
+      <button type="button" data-ovp-reset class="px-3.5 py-2 rounded-xl stash-brand-grad text-xs font-semibold">Standard wiederherstellen</button>
+    </div>
+  </div>`;
+}
+
+/** Pointer-basiertes Drag & Drop (Mouse & Touch) ohne externe Dependencies. */
+export function bindOvpDragAndDrop(gridEl, { onReorder }) {
+  if (!gridEl) return;
+  let draggingId = null;
+  let dropTargetEl = null;
+  let dropAfter = false;
+
+  const clearDropHighlight = () => {
+    if (dropTargetEl) {
+      dropTargetEl.style.outline = '';
+      dropTargetEl.style.outlineOffset = '';
+      dropTargetEl = null;
+    }
+  };
+
+  gridEl.querySelectorAll('[data-ovp-handle]').forEach(handle => {
+    handle.addEventListener('pointerdown', e => {
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      const cardEl = handle.closest('[data-ovp-card]');
+      if (!cardEl) return;
+      e.preventDefault();
+      e.stopPropagation();
+
+      draggingId = cardEl.dataset.ovpCard;
+      cardEl.style.opacity = '0.45';
+      cardEl.style.transform = 'scale(0.98)';
+      try { handle.setPointerCapture(e.pointerId); } catch {}
+
+      const onMove = ev => {
+        if (!draggingId) return;
+        const under = document.elementFromPoint(ev.clientX, ev.clientY);
+        const target = under?.closest('[data-ovp-card]');
+        clearDropHighlight();
+        if (target && target !== cardEl && gridEl.contains(target)) {
+          const rect = target.getBoundingClientRect();
+          dropAfter = (ev.clientY > rect.top + rect.height / 2) || (ev.clientX > rect.left + rect.width * 0.65);
+          target.style.outline = '2px dashed #10b981';
+          target.style.outlineOffset = '3px';
+          dropTargetEl = target;
+        }
+      };
+
+      const onUp = () => {
+        handle.removeEventListener('pointermove', onMove);
+        handle.removeEventListener('pointerup', onUp);
+        handle.removeEventListener('pointercancel', onUp);
+        cardEl.style.opacity = '';
+        cardEl.style.transform = '';
+        const targetId = dropTargetEl?.dataset?.ovpCard || null;
+        const srcId = draggingId;
+        const after = dropAfter;
+        draggingId = null;
+        clearDropHighlight();
+        if (srcId && targetId && srcId !== targetId && typeof onReorder === 'function') {
+          onReorder(srcId, targetId, after);
+        }
+      };
+
+      handle.addEventListener('pointermove', onMove);
+      handle.addEventListener('pointerup', onUp);
+      handle.addEventListener('pointercancel', onUp);
+    });
+  });
+}
+
+/** Modal / Bottom Sheet zum Ein-/Ausblenden & Zurücksetzen des aktuellen Viewport-Profils. */
+export function openManageCardsModal({ profile, cards, config, onToggle, onReset }) {
+  const overlay = document.createElement('div');
+  overlay.className = 'fixed inset-0 z-[70] bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4';
+  overlay.setAttribute('role', 'dialog');
+  overlay.setAttribute('aria-modal', 'true');
+  overlay.setAttribute('aria-label', 'Karten verwalten');
+  const close = () => { overlay.remove(); document.removeEventListener('keydown', onKey); };
+  const onKey = e => { if (e.key === 'Escape') close(); };
+  document.addEventListener('keydown', onKey);
+  overlay.addEventListener('click', e => { if (e.target === overlay) close(); });
+
+  const hiddenSet = new Set(config?.hidden || []);
+  const cardMap = new Map((cards || []).map(c => [c.id, c]));
+  const ordered = (config?.order || []).map(id => cardMap.get(id)).filter(Boolean);
+
+  overlay.innerHTML = `<div class="bg-zinc-900 border border-zinc-800 rounded-t-2xl sm:rounded-2xl w-full sm:max-w-md shadow-2xl max-h-[85vh] flex flex-col text-zinc-100">
+    <div class="flex items-center justify-between gap-2 px-4 py-3 border-b border-zinc-800">
+      <div>
+        <h3 class="text-sm font-semibold">Karten verwalten</h3>
+        <p class="text-[11px] text-zinc-400">Profil: ${profile === 'mobile' ? 'Mobile (1-spaltig)' : 'Desktop (Multi-Column)'}</p>
+      </div>
+      <button type="button" data-ovp-m-close class="w-8 h-8 rounded-lg hover:bg-zinc-800 text-zinc-400 hover:text-white text-lg leading-none" aria-label="Schließen">×</button>
+    </div>
+    <div class="p-3 overflow-y-auto divide-y divide-zinc-800/70">
+      ${ordered.map(c => {
+        const checked = !hiddenSet.has(c.id);
+        return `<label class="flex items-center justify-between gap-3 py-2.5 px-1.5 cursor-pointer hover:bg-zinc-800/40 rounded-lg min-h-[44px]">
+          <div class="min-w-0">
+            <div class="text-sm font-medium text-zinc-100 truncate">${esc(c.title)}</div>
+            <div class="text-[11px] text-zinc-500 truncate">${esc(c.desc)}</div>
+          </div>
+          <input type="checkbox" data-ovp-m-toggle="${esc(c.id)}" ${checked ? 'checked' : ''} class="w-4 h-4 accent-emerald-500 shrink-0"/>
+        </label>`;
+      }).join('')}
+    </div>
+    <div class="flex items-center justify-between gap-2 px-4 py-3 border-t border-zinc-800 bg-zinc-950/60">
+      <button type="button" data-ovp-m-reset class="text-xs text-amber-300 hover:text-amber-200 underline">Standard wiederherstellen</button>
+      <button type="button" data-ovp-m-close class="px-3.5 py-1.5 rounded-xl stash-brand-grad text-xs font-semibold">Fertig</button>
+    </div>
+  </div>`;
+
+  overlay.querySelectorAll('[data-ovp-m-close]').forEach(b => b.addEventListener('click', close));
+  overlay.querySelectorAll('[data-ovp-m-toggle]').forEach(inp => inp.addEventListener('change', () => {
+    const id = inp.dataset.ovpMToggle;
+    if (typeof onToggle === 'function') onToggle(id, inp.checked);
+  }));
+  overlay.querySelector('[data-ovp-m-reset]')?.addEventListener('click', () => {
+    if (typeof onReset === 'function') onReset();
+    close();
+  });
+
+  document.body.appendChild(overlay);
+}

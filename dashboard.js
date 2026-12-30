@@ -1,8 +1,8 @@
 // dashboard.js – Dashboard & Reporting für Stash (liest nur, bucht nichts). Rechenlogik: report.js (window.FinReport).
-import { showDrilldown } from './drilldown.js?v=20261230-002';
-import { openTimeLedgerModal } from './timeLedgerModal.js?v=20261230-002';
-import { renderWealthTile, renderDbTile, renderMonthlyTile, renderCostObjectsTile, renderClearingTile, renderMoreBar } from './dashboardLaunchpad.js?v=20261230-002';
-import { renderSubpageHeader, renderWealthDrilldown, renderDbDrilldown, renderMonthlyDrilldown, renderCostObjectDrilldown } from './dashboardDrilldowns.js?v=20261230-002';
+import { showDrilldown } from './drilldown.js?v=20261230-003';
+import { openTimeLedgerModal } from './timeLedgerModal.js?v=20261230-003';
+import { renderOvpCard, renderOvpEmptyState, bindOvpDragAndDrop, openManageCardsModal } from './dashboardOvp.js?v=20261230-003';
+import { renderSubpageHeader, renderWealthDrilldown, renderDbDrilldown, renderMonthlyDrilldown, renderCostObjectDrilldown } from './dashboardDrilldowns.js?v=20261230-003';
 const R = window.FinReport;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
@@ -66,6 +66,7 @@ export class DashboardController {
     }
     this.merchantsExpanded = false;
     this.selectedChartMonth = null;
+    this.ovpEditMode = false;
     this.activeView = 'launchpad'; // 'launchpad' | 'wealth' | 'db' | 'monthly' | 'cost_objects' | 'more'
     this.moreSection = null;
     this.selectedCoId = null;
@@ -308,17 +309,29 @@ export class DashboardController {
     const nwPrev = showTotalNw ? nwPrevObj.totalNet : nwPrevObj.liquidNet;
     const coRep = this.hasCo && this.costObjects.length ? R.costObjectReport(docs, map, this.costObjects, range) : { rows: [], uncoded: 0 };
 
+    const OVP = window.FinOvpConfig;
+    const ovpProfile = OVP ? OVP.getProfile(isMobile) : (isMobile ? 'mobile' : 'desktop');
+    const ovpConfig = OVP ? OVP.loadOvpConfig(ovpProfile) : { order: [], hidden: [] };
+    const isOvpHome = this.activeView === 'launchpad';
+    const editBtnHtml = isOvpHome ? (this.ovpEditMode
+      ? `<div class="flex items-center gap-1.5">
+          <button type="button" data-ovp-manage class="px-2.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs text-zinc-200 whitespace-nowrap">Karten</button>
+          <button type="button" data-ovp-edit-toggle class="px-2.5 py-1.5 rounded-lg stash-brand-grad text-xs font-semibold whitespace-nowrap">Fertig</button>
+        </div>`
+      : `<button type="button" data-ovp-edit-toggle title="Dashboard anpassen" aria-label="Dashboard anpassen" class="px-2.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs text-zinc-300 hover:text-white whitespace-nowrap transition-colors">Anpassen</button>`) : '';
+
     const stickyHeaderHtml = isMobile ? `
       <div class="sticky top-14 z-20 -mx-1 px-1 pt-1 pb-2 bg-[var(--bg)]/95 backdrop-blur">
-        <div class="min-h-[48px] flex items-center justify-between gap-2 bg-zinc-950/90 border border-zinc-800 rounded-xl px-2 py-1.5 shadow-lg">
+        <div class="min-h-[48px] flex items-center justify-between gap-1.5 bg-zinc-950/90 border border-zinc-800 rounded-xl px-2 py-1.5 shadow-lg">
           <div class="flex items-center gap-1 min-w-0 flex-1">
             ${canNav ? `<button type="button" data-nav="-1" class="w-9 h-9 flex items-center justify-center rounded-lg bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 text-base shrink-0" aria-label="Zurück">‹</button>` : ''}
-            <button type="button" id="dash-mob-period-btn" class="flex-1 min-w-0 h-9 px-3 rounded-lg bg-zinc-900/90 border border-zinc-800 hover:bg-zinc-800 flex items-center justify-center gap-1.5 text-sm font-medium text-zinc-100">
+            <button type="button" id="dash-mob-period-btn" class="flex-1 min-w-0 h-9 px-2.5 rounded-lg bg-zinc-900/90 border border-zinc-800 hover:bg-zinc-800 flex items-center justify-center gap-1 text-xs sm:text-sm font-medium text-zinc-100">
               <span class="truncate">${esc(range.label)}</span>
               <span class="text-zinc-400 text-xs shrink-0">▾</span>
             </button>
             ${canNav ? `<button type="button" data-nav="1" ${atEnd ? 'disabled' : ''} class="w-9 h-9 flex items-center justify-center rounded-lg bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 disabled:opacity-30 text-base shrink-0" aria-label="Weiter">›</button>` : ''}
           </div>
+          ${editBtnHtml}
           <button type="button" id="dash-mob-reload" aria-label="Neu laden" title="Neu laden" class="w-9 h-9 flex items-center justify-center rounded-lg bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 text-zinc-300 shrink-0">
             <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
           </button>
@@ -334,6 +347,7 @@ export class DashboardController {
           <div class="flex bg-zinc-900/90 p-1 rounded-lg border border-zinc-800 text-xs overflow-x-auto max-w-full">
             ${KINDS.map(([k, l]) => `<button data-kind="${k}" class="px-2.5 py-1 rounded whitespace-nowrap ${this.kind === k ? SEG_ON : SEG_OFF}">${l}</button>`).join('')}
           </div>
+          ${editBtnHtml}
           <button type="button" id="dash-reload" title="Neu laden" aria-label="Neu laden" class="px-2.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs text-zinc-400 hover:text-zinc-100 transition-colors">↻</button>
         </div>
       </div>`;
@@ -386,28 +400,37 @@ export class DashboardController {
         ${secHtml || '<p class="text-sm text-zinc-500 p-4">Keine Daten für diese Ansicht vorhanden.</p>'}
       </div>`;
     } else {
-      const wealthTile = renderWealthTile({ nwLabel, nwDisplay, nwPrev, cur, hasRealAssets, showTotalNw, nwSub, isMobile });
-      const dbTile = renderDbTile({ cur, rangeLabel: range.label });
-      const monthlyTile = renderMonthlyTile({ series, monthShort: R.monthShort });
-      const coTile = renderCostObjectsTile({
-        rows: coRep.rows, mode: this.lpCoMode, clusters: R.COST_CLUSTERS,
+      const hiddenSet = new Set(ovpConfig.hidden || []);
+      const visibleIds = (ovpConfig.order || []).filter(id => !hiddenSet.has(id));
+      const ovpCtx = {
+        isMobile, editMode: this.ovpEditMode, range, cur, nwLabel, nwDisplay, nwPrev,
+        hasRealAssets, showTotalNw, series, monthShort: R.monthShort, clearing, emberClearing,
+        coRep, lpCoMode: this.lpCoMode, clusters: R.COST_CLUSTERS,
         hasCo: this.hasCo && this.costObjects.length > 0,
-        buildClusters: row => R.costObjectClusters(row)
-      });
-      const clearingTile = renderClearingTile({ clearing4990: clearing, ember1900: emberClearing });
-      const assetHint = !hasRealAssets ? '<div class="flex justify-end"><button id="dash-add-asset" class="text-[11px] text-zinc-500 hover:text-emerald-400 transition-colors">+ Sachwert erfassen</button></div>' : '';
-
-      contentHtml = `
-        ${clearingTile}
-        <div class="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-4 gap-3 sm:gap-4 items-stretch">
-          ${wealthTile}
-          ${dbTile}
-          ${monthlyTile}
-          ${coTile}
-        </div>
-        ${assetHint}
-        ${renderMoreBar({ items: moreItems })}`;
-    }
+        buildClusters: row => R.costObjectClusters(row),
+        bal, map, equipmentTco: this.equipmentTco, hasEquipmentTco: this.hasEquipmentTco,
+        hideSal, docsCount: docs.length
+      };
+      const editBanner = this.ovpEditMode
+        ? `<div class="flex flex-wrap items-center justify-between gap-2 bg-emerald-500/10 border border-emerald-500/30 rounded-xl px-3 py-2 text-xs text-emerald-200">
+            <span><b>Anpassungsmodus (${ovpProfile === 'mobile' ? 'Mobile' : 'Desktop'}):</b> Karten am Griff ⋮⋮ ziehen oder mit × ausblenden.</span>
+            <div class="flex items-center gap-2">
+              <button type="button" data-ovp-manage class="underline hover:text-white">Karten verwalten</button>
+              <button type="button" data-ovp-reset class="text-amber-300 hover:text-amber-200 underline">Standard</button>
+            </div>
+          </div>`
+        : '';
+      const cardsHtml = visibleIds.map(id => renderOvpCard(id, ovpCtx)).join('');
+      const gridCls = isMobile
+        ? 'grid grid-cols-1 gap-3'
+        : 'grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-3 items-stretch';
+      contentHtml = visibleIds.length
+        ? `${editBanner}<div id="ovp-grid" class="${gridCls}">${cardsHtml}</div>`
+        : renderOvpEmptyState();
+      if (!hasRealAssets && !this.ovpEditMode) {
+        contentHtml += '<div class="flex justify-end mt-1"><button id="dash-add-asset" class="text-[11px] text-zinc-500 hover:text-emerald-400 transition-colors">+ Sachwert erfassen</button></div>';
+      }
+        }
 
     this.el.innerHTML = `
       <div class="w-full max-w-none space-y-4">
@@ -574,6 +597,78 @@ export class DashboardController {
       const docId = b.dataset.ddOpenDoc;
       if (docId) this.onNavigate('tx', { docId });
     }));
+    // OVP Edit Mode, Drag & Drop, Karten verwalten & Card Navigation
+    this.el.querySelectorAll('[data-ovp-edit-toggle]').forEach(b => b.addEventListener('click', () => {
+      this.ovpEditMode = !this.ovpEditMode;
+      this.render();
+    }));
+    this.el.querySelectorAll('[data-ovp-hide]').forEach(b => b.addEventListener('click', e => {
+      e.preventDefault(); e.stopPropagation();
+      if (!OVP) return;
+      const next = OVP.toggleCardVisibility(ovpConfig, b.dataset.ovpHide, false, ovpProfile);
+      OVP.saveOvpConfig(ovpProfile, next);
+      this.render();
+    }));
+    this.el.querySelectorAll('[data-ovp-reset]').forEach(b => b.addEventListener('click', () => {
+      if (!OVP) return;
+      OVP.resetOvpConfig(ovpProfile);
+      this.toast(`Standard-Layout (${ovpProfile === 'mobile' ? 'Mobile' : 'Desktop'}) wiederhergestellt`);
+      this.render();
+    }));
+    this.el.querySelectorAll('[data-ovp-manage]').forEach(b => b.addEventListener('click', () => {
+      if (!OVP) return;
+      openManageCardsModal({
+        profile: ovpProfile,
+        cards: OVP.OVP_CARDS,
+        config: OVP.loadOvpConfig(ovpProfile),
+        onToggle: (id, visible) => {
+          const curCfg = OVP.loadOvpConfig(ovpProfile);
+          OVP.saveOvpConfig(ovpProfile, OVP.toggleCardVisibility(curCfg, id, visible, ovpProfile));
+          this.render();
+        },
+        onReset: () => {
+          OVP.resetOvpConfig(ovpProfile);
+          this.toast(`Standard-Layout (${ovpProfile === 'mobile' ? 'Mobile' : 'Desktop'}) wiederhergestellt`);
+          this.render();
+        }
+      });
+    }));
+    this.el.querySelectorAll('[data-ovp-open]').forEach(card => {
+      const go = () => {
+        if (this.ovpEditMode) return;
+        const t = card.dataset.ovpOpen || '';
+        if (t === 'clearing') return this.onNavigate('tx', 'unassigned');
+        if (t.startsWith('more:')) { this.moreSection = t.slice(5); this.activeView = 'more'; }
+        else { this.activeView = t; }
+        this.render();
+        window.scrollTo({ top: 0 });
+      };
+      card.addEventListener('click', e => { if (e.target.closest('[data-lp-stop]')) return; go(); });
+      card.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target === card) { e.preventDefault(); go(); } });
+    });
+    this.el.querySelectorAll('[data-ovp-action]').forEach(b => b.addEventListener('click', e => {
+      e.preventDefault(); e.stopPropagation();
+      const act = b.dataset.ovpAction;
+      if (act === 'reload') return this.reload().catch(err => this.toast('Laden fehlgeschlagen: ' + (err.message || err)));
+      const expDocs = hideSal && window.FinPrivacy?.isSalaryDoc ? docs.filter(d => !window.FinPrivacy.isSalaryDoc(d)) : docs;
+      if (act === 'csv-matrix') {
+        const mx = R.monthMatrix(expDocs, map, range);
+        if (!mx.rows.length) return this.toast('Keine Buchungen im Zeitraum.');
+        this.download(`stash-monatsbericht-${range.from}_${range.to}.csv`, R.monthMatrixCsv(mx));
+      } else if (act === 'csv-docs') {
+        this.download(`stash-belege-${range.from}_${range.to}.csv`, R.documentsCsv(expDocs, map, range));
+      }
+    }));
+    const ovpGrid = this.el.querySelector('#ovp-grid');
+    if (ovpGrid && OVP) {
+      bindOvpDragAndDrop(ovpGrid, {
+        onReorder: (srcId, targetId, insertAfter) => {
+          const curCfg = OVP.loadOvpConfig(ovpProfile);
+          OVP.saveOvpConfig(ovpProfile, OVP.moveCardOrder(curCfg, srcId, targetId, insertAfter, ovpProfile));
+          this.render();
+        }
+      });
+    }
     this.bindCoFilters();
     this.bindChartTooltips();
     this.el.querySelector('#dash-csv-docs')?.addEventListener('click', () => {
