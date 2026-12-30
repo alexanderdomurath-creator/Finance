@@ -1,8 +1,8 @@
 // accountsView.js – Depot- & Kontenrahmen-Tab für Stash
-import { AI_DEFAULTS, getAiConfig, aiTestConnection, renderAiHowToHtml } from './aiSuggest.js?v=20261230-010';
-import { saveTimelineSyncKeyToProfile, saveAiConfigToProfile, isProfileSyncAvailable, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile, isAvatarSyncAvailable } from './profile.js?v=20261230-010';
-import { openCaptureSourceDialog } from './capture.js?v=20261230-010';
-import { openCashCountModal } from './cashCountModal.js?v=20261230-010';
+import { AI_DEFAULTS, getAiConfig, aiTestConnection, renderAiHowToHtml } from './aiSuggest.js?v=20261230-011';
+import { saveTimelineSyncKeyToProfile, saveAiConfigToProfile, isProfileSyncAvailable, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile, isAvatarSyncAvailable } from './profile.js?v=20261230-011';
+import { openCaptureSourceDialog } from './capture.js?v=20261230-011';
+import { openCashCountModal } from './cashCountModal.js?v=20261230-011';
 
 export function createAccountsView(ctx) {
   const { sb, ledger, $, esc, eur, CARD, INPUT, BTN, toast, fetchAll, loadAccounts, openDocumentInJournal, onNavigate, onBalanceChanged } = ctx;
@@ -204,6 +204,10 @@ async function renderAccounts() {
   visibleAccounts.forEach(a => rollup(a.id));
   // Anzeige-Saldo in natürlicher Richtung: Aktiva/Aufwand = Soll − Haben, Passiva/Eigenkapital/Ertrag = Haben − Soll
   const creditNature = a => ['liability', 'equity', 'income'].includes(window.FinReport.classify(a));
+  // Deaktiviert Browser- & Passwortmanager-Heuristiken (Chrome/Edge/Firefox/Safari, Bitwarden, 1Password)
+  const NO_AUTOFILL_FORM = 'autocomplete="off" novalidate data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other"';
+  const NO_AUTOFILL_INPUT = 'autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other"';
+
   const CLS_LABEL = { asset: 'Aktiva', liability: 'Passiva', equity: 'Eigenkapital', income: 'Ertrag', expense: 'Aufwand', other: 'Sonstige' };
   const ACCOUNT_HINTS = {
     '1330': 'Zeitliche Abgrenzung (z. B. Hotel im Folgejahr bezahlt)'
@@ -242,16 +246,18 @@ async function renderAccounts() {
 
     <div class="${CARD} mb-4">
       <h2 class="font-medium mb-3">Neues Konto im Kontenrahmen</h2>
-      <div class="grid sm:grid-cols-5 gap-2">
-        <input id="acc-id" placeholder="Nr. (z. B. 4350)" class="${INPUT} font-mono text-sm">
-        <input id="acc-name" placeholder="Bezeichnung" autocomplete="off" class="${INPUT} sm:col-span-2 text-sm">
-        <select id="acc-class" class="${INPUT} text-sm">${classOpts}</select>
-        <select id="acc-parent" class="${INPUT} text-sm">${parentOpts}</select>
-      </div>
-      <div class="mt-2 flex justify-between items-center">
-        <span class="text-xs text-zinc-500">Kontonummern folgen dem Kontenrahmen (1xxx Aktiva/Bank, 2xxx Passiva/Karte, 3xxx Ertrag, 4xxx Aufwand).</span>
-        <button id="acc-add" class="${BTN}">Konto anlegen</button>
-      </div>
+      <form id="acc-create-form" ${NO_AUTOFILL_FORM}>
+        <div class="grid sm:grid-cols-5 gap-2">
+          <input id="acc-id" type="text" inputmode="numeric" pattern="[0-9]*" name="acct_nr" placeholder="Nr. (z. B. 4350)" aria-label="Kontonummer" ${NO_AUTOFILL_INPUT} class="${INPUT} font-mono text-sm">
+          <input id="acc-name" type="text" name="acct_title" placeholder="Bezeichnung" aria-label="Kontobezeichnung" ${NO_AUTOFILL_INPUT} class="${INPUT} sm:col-span-2 text-sm">
+          <select id="acc-class" name="acct_class" aria-label="Kontenklasse" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" class="${INPUT} text-sm">${classOpts}</select>
+          <select id="acc-parent" name="acct_parent" aria-label="Oberkonto" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" class="${INPUT} text-sm">${parentOpts}</select>
+        </div>
+        <div class="mt-2 flex justify-between items-center gap-2">
+          <span class="text-xs text-zinc-500">Kontonummern folgen dem Kontenrahmen (1xxx Aktiva/Bank, 2xxx Passiva/Karte, 3xxx Ertrag, 4xxx Aufwand).</span>
+          <button id="acc-add" type="submit" class="${BTN}">Konto anlegen</button>
+        </div>
+      </form>
     </div>
 
     <div class="${CARD}">
@@ -329,27 +335,30 @@ async function renderAccounts() {
         </div>
         <span id="ai-status" class="text-xs ${aiCfg.apiKey ? 'text-emerald-400' : 'text-zinc-500'}">${aiCfg.apiKey ? 'Aktiv' : 'Nicht konfiguriert'}</span>
       </div>
-      <div class="grid grid-cols-12 gap-2 text-xs">
-        <select id="ai-provider" class="col-span-12 sm:col-span-3 bg-zinc-950 border border-zinc-800 rounded px-2.5 py-2 text-zinc-200">
-          <option value="gemini" ${aiCfg.provider === 'gemini' ? 'selected' : ''}>Google Gemini</option>
-          <option value="anthropic" ${aiCfg.provider === 'anthropic' ? 'selected' : ''}>Anthropic Claude</option>
-          <option value="openai" ${aiCfg.provider === 'openai' ? 'selected' : ''}>OpenAI ChatGPT</option>
-        </select>
-        <input id="ai-model" type="text" value="${esc(aiCfg.model)}" placeholder="Modell (z. B. gemini-3.5-flash-lite)" class="col-span-12 sm:col-span-4 bg-zinc-950 border border-zinc-800 rounded px-2.5 py-2 text-zinc-200 font-mono">
-        <div class="col-span-12 sm:col-span-5 flex gap-1.5">
-          <input id="ai-key" type="password" value="${esc(aiCfg.apiKey)}" placeholder="${esc(AI_DEFAULTS[aiCfg.provider]?.placeholder || 'API-Key einfügen…')}" autocomplete="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" class="flex-1 min-w-0 bg-zinc-950 border border-zinc-800 rounded px-2.5 py-2 text-zinc-200 font-mono">
-          <button id="ai-key-toggle" type="button" title="Key anzeigen / ausblenden" class="px-2.5 rounded border border-zinc-700 hover:bg-zinc-800 text-zinc-300">👁</button>
+      <form id="ai-config-form" ${NO_AUTOFILL_FORM} class="space-y-3">
+        <div class="grid grid-cols-12 gap-2 text-xs">
+          <select id="ai-provider" name="ai_provider" aria-label="KI-Anbieter" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" class="col-span-12 sm:col-span-3 bg-zinc-950 border border-zinc-800 rounded px-2.5 py-2 text-zinc-200">
+            <option value="gemini" ${aiCfg.provider === 'gemini' ? 'selected' : ''}>Google Gemini</option>
+            <option value="anthropic" ${aiCfg.provider === 'anthropic' ? 'selected' : ''}>Anthropic Claude</option>
+            <option value="openai" ${aiCfg.provider === 'openai' ? 'selected' : ''}>OpenAI ChatGPT</option>
+          </select>
+          <input id="ai-model" name="ai_model" type="text" value="${esc(aiCfg.model)}" placeholder="Modell (z. B. gemini-3.5-flash-lite)" aria-label="KI-Modell" ${NO_AUTOFILL_INPUT} class="col-span-12 sm:col-span-4 bg-zinc-950 border border-zinc-800 rounded px-2.5 py-2 text-zinc-200 font-mono">
+          <div class="col-span-12 sm:col-span-5 flex gap-1.5">
+            <input id="ai-key" name="ai_token" type="text" value="${esc(aiCfg.apiKey)}" placeholder="${esc(AI_DEFAULTS[aiCfg.provider]?.placeholder || 'API-Key einfügen…')}" aria-label="KI API-Token" ${NO_AUTOFILL_INPUT} data-masked="true" class="flex-1 min-w-0 bg-zinc-950 border border-zinc-800 rounded px-2.5 py-2 text-zinc-200 font-mono stash-secret-masked">
+            <button id="ai-key-toggle" type="button" title="Token anzeigen / ausblenden" aria-label="Token anzeigen oder ausblenden" aria-pressed="false" class="px-2.5 rounded border border-zinc-700 hover:bg-zinc-800 text-zinc-300">👁</button>
+          </div>
         </div>
-      </div>
-      <div id="ai-test-msg" class="text-[11px] hidden"></div>
-      <div class="flex flex-wrap justify-end gap-2">
-        <button id="ai-test" type="button" class="px-3 py-1.5 text-xs rounded border border-zinc-700 hover:bg-zinc-800 text-zinc-200">Verbindung testen</button>
-        ${aiCfg.apiKey ? '<button id="ai-clear" type="button" class="px-3 py-1.5 text-xs rounded border border-zinc-700 hover:bg-zinc-800 text-zinc-300">Key entfernen</button>' : ''}
-        <button id="ai-save" type="button" class="px-3 py-1.5 text-xs rounded-xl stash-brand-grad font-semibold transition hover:opacity-90">${profileSynced ? 'Im Profil speichern' : 'Lokal speichern'}</button>
-      </div>
+        <div id="ai-test-msg" class="text-[11px] hidden"></div>
+        <div class="flex flex-wrap justify-end gap-2">
+          <button id="ai-test" type="button" class="px-3 py-1.5 text-xs rounded border border-zinc-700 hover:bg-zinc-800 text-zinc-200">Verbindung testen</button>
+          ${aiCfg.apiKey ? '<button id="ai-clear" type="button" class="px-3 py-1.5 text-xs rounded border border-zinc-700 hover:bg-zinc-800 text-zinc-300">Key entfernen</button>' : ''}
+          <button id="ai-save" type="button" class="px-3 py-1.5 text-xs rounded-xl stash-brand-grad font-semibold transition hover:opacity-90">${profileSynced ? 'Im Profil speichern' : 'Lokal speichern'}</button>
+        </div>
+      </form>
       ${renderAiHowToHtml()}
     </div>`);
 
+  $('ai-config-form')?.addEventListener('submit', ev => ev.preventDefault());
   $('ai-provider').onchange = () => {
     const prov = $('ai-provider').value;
     $('ai-model').value = AI_DEFAULTS[prov]?.model || '';
@@ -357,7 +366,12 @@ async function renderAccounts() {
   };
   $('ai-key-toggle')?.addEventListener('click', () => {
     const k = $('ai-key');
-    if (k) k.type = k.type === 'password' ? 'text' : 'password';
+    const btn = $('ai-key-toggle');
+    if (!k) return;
+    const nextMasked = k.dataset.masked !== 'true';
+    k.dataset.masked = nextMasked ? 'true' : 'false';
+    k.classList.toggle('stash-secret-masked', nextMasked);
+    if (btn) btn.setAttribute('aria-pressed', nextMasked ? 'false' : 'true');
   });
   $('ai-test')?.addEventListener('click', async () => {
     const btn = $('ai-test');
@@ -434,12 +448,14 @@ async function renderAccounts() {
         </div>
         <span class="text-xs ${syncKey ? 'text-emerald-400' : 'text-zinc-500'}">${syncKey ? 'Aktiv' : 'Nicht konfiguriert'}</span>
       </div>
-      <div class="flex flex-wrap gap-2 text-xs">
-        <input id="acc-sync-key" type="text" value="${esc(syncKey)}" placeholder="sync_key aus Ember einfügen…" autocomplete="off" class="flex-1 min-w-[14rem] bg-zinc-950 border border-zinc-800 rounded px-2.5 py-2 text-zinc-200 font-mono">
+      <form id="acc-sync-form" ${NO_AUTOFILL_FORM} class="flex flex-wrap gap-2 text-xs">
+        <input id="acc-sync-key" name="timeline_sync_id" type="text" value="${esc(syncKey)}" placeholder="sync_key aus Ember einfügen…" aria-label="Timeline Sync-ID" ${NO_AUTOFILL_INPUT} class="flex-1 min-w-[14rem] bg-zinc-950 border border-zinc-800 rounded px-2.5 py-2 text-zinc-200 font-mono">
         ${syncKey ? '<button id="acc-sync-clear" type="button" class="px-3 py-1.5 rounded border border-zinc-700 hover:bg-zinc-800 text-zinc-300">Entfernen</button>' : ''}
         <button id="acc-sync-save" type="button" class="px-3 py-1.5 rounded-xl stash-brand-grad font-semibold transition hover:opacity-90">${profileSynced ? 'Im Profil speichern' : 'Lokal speichern'}</button>
-      </div>
+      </form>
     </div>`);
+
+  $('acc-sync-form')?.addEventListener('submit', ev => ev.preventDefault());
 
   $('acc-sync-save').onclick = async () => {
     const btn = $('acc-sync-save');
@@ -544,7 +560,8 @@ async function renderAccounts() {
     };
   }
 
-  $('acc-add').onclick = async () => {
+  $('acc-create-form')?.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
     const id = $('acc-id').value.trim();
     const name = $('acc-name').value.trim();
     if (!id || !name) return toast('Bitte Kontonummer und Bezeichnung eingeben.');
@@ -566,7 +583,7 @@ async function renderAccounts() {
       toast('Konto anlegen fehlgeschlagen: ' + (e.message || e));
       if ($('acc-add')) $('acc-add').disabled = false;
     }
-  };
+  });
 
   document.querySelectorAll('[data-cash-count]').forEach(btn => {
     btn.onclick = () => {
@@ -642,19 +659,20 @@ async function renderAccounts() {
       tr.insertAdjacentHTML('afterend', `
         <tr data-edit-row="${esc(acc.id)}" class="border-t border-zinc-800 bg-zinc-950/70">
           <td colspan="7" class="py-2.5 px-2">
-            <div class="grid sm:grid-cols-12 gap-2 items-center">
-              <input data-edit-name type="text" value="${esc(acc.name)}" placeholder="Bezeichnung" autocomplete="off" class="${INPUT} text-sm sm:col-span-5">
-              <select data-edit-class class="${INPUT} text-sm sm:col-span-2">${editClassOpts}</select>
-              <select data-edit-parent class="${INPUT} text-sm sm:col-span-3">${editParentOpts}</select>
+            <form data-edit-form ${NO_AUTOFILL_FORM} class="grid sm:grid-cols-12 gap-2 items-center">
+              <input data-edit-name name="acct_edit_title" type="text" value="${esc(acc.name)}" placeholder="Bezeichnung" aria-label="Kontobezeichnung" ${NO_AUTOFILL_INPUT} class="${INPUT} text-sm sm:col-span-5">
+              <select data-edit-class name="acct_edit_class" aria-label="Kontenklasse" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" class="${INPUT} text-sm sm:col-span-2">${editClassOpts}</select>
+              <select data-edit-parent name="acct_edit_parent" aria-label="Oberkonto" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" class="${INPUT} text-sm sm:col-span-3">${editParentOpts}</select>
               <div class="sm:col-span-2 flex justify-end gap-1.5">
-                <button data-save-acc type="button" class="${BTN} text-xs px-2.5 py-1.5">Speichern</button>
+                <button data-save-acc type="submit" class="${BTN} text-xs px-2.5 py-1.5">Speichern</button>
                 <button data-cancel-acc type="button" class="px-2.5 py-1.5 text-xs rounded border border-zinc-700 hover:bg-zinc-800 text-zinc-300">Abbrechen</button>
               </div>
-            </div>
+            </form>
           </td>
         </tr>`);
 
       const editRow = tr.nextElementSibling;
+      const editForm = editRow.querySelector('[data-edit-form]');
       const nameInput = editRow.querySelector('[data-edit-name]');
       const saveBtn = editRow.querySelector('[data-save-acc]');
       const save = async () => {
@@ -677,12 +695,11 @@ async function renderAccounts() {
         }
       };
 
-      saveBtn.onclick = save;
-      editRow.querySelector('[data-cancel-acc]').onclick = () => editRow.remove();
-      nameInput.onkeydown = (ev) => {
-        if (ev.key === 'Enter') { ev.preventDefault(); save(); }
+      editForm.addEventListener('submit', (ev) => { ev.preventDefault(); save(); });
+      editForm.addEventListener('keydown', (ev) => {
         if (ev.key === 'Escape') editRow.remove();
-      };
+      });
+      editRow.querySelector('[data-cancel-acc]').onclick = () => editRow.remove();
       nameInput.focus();
       nameInput.select();
     };

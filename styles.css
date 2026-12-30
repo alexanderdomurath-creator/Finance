@@ -208,3 +208,7 @@ html[data-theme="light"] .monthly-chart-tip-val {
 html[data-theme="light"] .monthly-chart-col:hover .monthly-chart-hit-bg {
   fill: rgba(148, 163, 184, 0.22);
 }
+/* API-Token optisch maskieren, ohne type="password"-Heuristiken auszulösen */
+.stash-secret-masked {
+  -webkit-text-security: disc;
+}
