@@ -179,23 +179,27 @@ export function renderMonthlyDrilldown({ series, selectedMonth, monthDocs, month
       const isSel = sel && s.month === sel.month;
       const incH = Math.max(s.income > 0 ? 2 : 0, H - pb - yBar(s.income));
       const expH = Math.max(s.expense > 0 ? 2 : 0, H - pb - yBar(s.expense));
-      return `<g class="cursor-pointer" data-dd-month="${esc(s.month)}">
-        <rect x="${(pl + i * slotW + 2).toFixed(1)}" y="${pt - 4}" width="${(slotW - 4).toFixed(1)}" height="${H - pt - pb + 4}" rx="6" fill="${isSel ? 'rgba(16,185,129,0.12)' : 'transparent'}"/>
-        <rect x="${(cx - bw - 1).toFixed(1)}" y="${(H - pb - incH).toFixed(1)}" width="${bw.toFixed(1)}" height="${incH.toFixed(1)}" rx="2.5" fill="#10b981" opacity="${isSel ? '1' : '0.8'}"/>
-        <rect x="${(cx + 1).toFixed(1)}" y="${(H - pb - expH).toFixed(1)}" width="${bw.toFixed(1)}" height="${expH.toFixed(1)}" rx="2.5" fill="#71717a" opacity="${isSel ? '1' : '0.75'}"/>
-        <circle cx="${cx.toFixed(1)}" cy="${yNet(safeNum(s.net)).toFixed(1)}" r="${isSel ? '4.5' : '3'}" fill="${safeNum(s.net) >= 0 ? '#38bdf8' : '#f59e0b'}" stroke="#09090b" stroke-width="1.5"/>
-        <text x="${cx.toFixed(1)}" y="${H - 10}" text-anchor="middle" font-size="10" font-weight="${isSel ? '700' : '400'}" fill="${isSel ? '#f4f4f5' : '#71717a'}">${esc(monthShort(s.month))}</text>
+      return `<g class="monthly-chart-col${isSel ? ' is-selected' : ''}" data-dd-month="${esc(s.month)}" data-tip-month-label="${esc(monthLabel(s.month))}" data-tip-income="${safeNum(s.income).toFixed(2)}" data-tip-expense="${safeNum(s.expense).toFixed(2)}" data-tip-net="${safeNum(s.net).toFixed(2)}">
+        <rect class="monthly-chart-hit-bg" x="${(pl + i * slotW + 2).toFixed(1)}" y="${pt - 6}" width="${(slotW - 4).toFixed(1)}" height="${H - pt + 2}" rx="6" fill="${isSel ? 'rgba(16,185,129,0.12)' : 'transparent'}"/>
+        <rect x="${(cx - bw - 1).toFixed(1)}" y="${(H - pb - incH).toFixed(1)}" width="${bw.toFixed(1)}" height="${incH.toFixed(1)}" rx="2.5" fill="#10b981" opacity="${isSel ? '1' : '0.8'}" pointer-events="none"/>
+        <rect x="${(cx + 1).toFixed(1)}" y="${(H - pb - expH).toFixed(1)}" width="${bw.toFixed(1)}" height="${expH.toFixed(1)}" rx="2.5" fill="#71717a" opacity="${isSel ? '1' : '0.75'}" pointer-events="none"/>
+        <circle cx="${cx.toFixed(1)}" cy="${yNet(safeNum(s.net)).toFixed(1)}" r="${isSel ? '4.5' : '3'}" fill="${safeNum(s.net) >= 0 ? '#38bdf8' : '#f59e0b'}" stroke="#09090b" stroke-width="1.5" pointer-events="none"/>
+        <text x="${cx.toFixed(1)}" y="${H - 10}" text-anchor="middle" font-size="10" font-weight="${isSel ? '700' : '400'}" fill="${isSel ? '#f4f4f5' : '#71717a'}" pointer-events="none">${esc(monthShort(s.month))}</text>
+        <rect x="${(pl + i * slotW).toFixed(1)}" y="0" width="${slotW.toFixed(1)}" height="${H}" fill="transparent"/>
       </g>`;
     }).join('');
 
-    chartHtml = `<div class="${isMobile ? 'overflow-x-auto pb-1' : ''}">
-      <svg viewBox="0 0 ${W} ${H}" class="${isMobile ? 'min-w-[540px]' : 'w-full'} h-56" role="img" aria-label="12-Monats-Balkendiagramm mit Saldo-Linie">
-        <line x1="${pl}" y1="${H - pb}" x2="${W - pr}" y2="${H - pb}" stroke="var(--border)" stroke-width="1"/>
-        ${bars}
-        <polyline fill="none" stroke="#38bdf8" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" points="${linePts}" opacity="0.9"/>
-      </svg>
+    chartHtml = `<div class="monthly-chart-wrap" data-monthly-chart>
+      <div class="monthly-chart-scroll">
+        <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" class="monthly-chart-svg" role="img" aria-label="12-Monats-Balkendiagramm mit Saldo-Linie">
+          <line x1="${pl}" y1="${H - pb}" x2="${W - pr}" y2="${H - pb}" stroke="var(--border)" stroke-width="1"/>
+          ${bars}
+          <polyline fill="none" stroke="#38bdf8" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" points="${linePts}" opacity="0.9" pointer-events="none"/>
+        </svg>
+      </div>
+      <div class="monthly-chart-tooltip" data-monthly-tip hidden role="tooltip" aria-hidden="true"></div>
     </div>
-    <div class="flex flex-wrap items-center gap-4 text-[11px] text-zinc-400 mt-1">
+    <div class="monthly-chart-legend flex flex-wrap items-center gap-4 text-[11px] text-zinc-400 mt-1.5">
       <span class="flex items-center gap-1.5"><i class="w-2.5 h-2.5 rounded-sm bg-emerald-500"></i>Einnahmen</span>
       <span class="flex items-center gap-1.5"><i class="w-2.5 h-2.5 rounded-sm bg-zinc-500"></i>Ausgaben</span>
       <span class="flex items-center gap-1.5"><i class="w-3 h-0.5 bg-sky-400 inline-block"></i>Saldo-Linie</span>

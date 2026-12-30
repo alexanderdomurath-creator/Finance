@@ -1,8 +1,8 @@
 // dashboard.js – Dashboard & Reporting für Stash (liest nur, bucht nichts). Rechenlogik: report.js (window.FinReport).
-import { showDrilldown } from './drilldown.js?v=20261230-009';
-import { openTimeLedgerModal } from './timeLedgerModal.js?v=20261230-009';
-import { renderOvpCard, renderOvpEmptyState, bindOvpDragAndDrop, openManageCardsModal } from './dashboardOvp.js?v=20261230-009';
-import { renderSubpageHeader, renderWealthDrilldown, renderDbDrilldown, renderMonthlyDrilldown, renderCostObjectDrilldown, renderInternalOrderDetailView } from './dashboardDrilldowns.js?v=20261230-009';
+import { showDrilldown } from './drilldown.js?v=20261230-010';
+import { openTimeLedgerModal } from './timeLedgerModal.js?v=20261230-010';
+import { renderOvpCard, renderOvpEmptyState, bindOvpDragAndDrop, openManageCardsModal } from './dashboardOvp.js?v=20261230-010';
+import { renderSubpageHeader, renderWealthDrilldown, renderDbDrilldown, renderMonthlyDrilldown, renderCostObjectDrilldown, renderInternalOrderDetailView } from './dashboardDrilldowns.js?v=20261230-010';
 const R = window.FinReport;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
@@ -607,6 +607,7 @@ export class DashboardController {
       this.selectedChartMonth = b.dataset.ddMonth;
       this.render();
     }));
+    this.bindMonthlyChartTooltips();
     this.el.querySelectorAll('[data-dd-journal-month]').forEach(b => b.addEventListener('click', () => {
       this.openJournalWithFilters(monthBounds(b.dataset.ddJournalMonth));
     }));
@@ -1032,6 +1033,58 @@ export class DashboardController {
   openJournalWithFilters(journalFilters) {
     if (!journalFilters) return;
     this.onNavigate('tx', { filter: 'active', journalFilters });
+  }
+
+  bindMonthlyChartTooltips() {
+    const wrap = this.el.querySelector('[data-monthly-chart]');
+    if (!wrap) return;
+    const tip = wrap.querySelector('[data-monthly-tip]');
+    const scroller = wrap.querySelector('.monthly-chart-scroll');
+    if (!tip) return;
+    const fmtEur = v => new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' }).format(Number(v || 0));
+    const hide = () => {
+      tip.hidden = true;
+      tip.setAttribute('aria-hidden', 'true');
+    };
+    const place = (clientX, clientY) => {
+      const rect = wrap.getBoundingClientRect();
+      const pad = 8;
+      const tipW = tip.offsetWidth || 190;
+      const tipH = tip.offsetHeight || 96;
+      const relX = clientX - rect.left;
+      const relY = clientY - rect.top;
+      const clampedX = Math.max(pad, Math.min(Math.max(pad, rect.width - tipW - pad), relX - tipW / 2));
+      let top = relY - tipH - 14;
+      if (top < pad) top = Math.min(Math.max(pad, rect.height - tipH - pad), relY + 14);
+      tip.style.left = `${clampedX}px`;
+      tip.style.top = `${top}px`;
+    };
+    const show = (col, clientX, clientY) => {
+      const label = col.dataset.tipMonthLabel || col.dataset.ddMonth || '';
+      const income = Number(col.dataset.tipIncome || 0);
+      const expense = Number(col.dataset.tipExpense || 0);
+      const net = Number(col.dataset.tipNet || 0);
+      tip.innerHTML = `<div class="monthly-chart-tip-title">${esc(label)}</div>
+        <div class="monthly-chart-tip-row"><span class="monthly-chart-tip-label"><i class="monthly-chart-tip-dot" style="background:#10b981"></i>Einnahmen</span><span class="monthly-chart-tip-val">${esc(fmtEur(income))}</span></div>
+        <div class="monthly-chart-tip-row"><span class="monthly-chart-tip-label"><i class="monthly-chart-tip-dot" style="background:#71717a"></i>Ausgaben</span><span class="monthly-chart-tip-val">${esc(fmtEur(expense))}</span></div>
+        <div class="monthly-chart-tip-row"><span class="monthly-chart-tip-label"><i class="monthly-chart-tip-dot" style="background:#38bdf8"></i>Saldo</span><span class="monthly-chart-tip-val">${esc(fmtEur(net))}</span></div>`;
+      tip.hidden = false;
+      tip.setAttribute('aria-hidden', 'false');
+      place(clientX, clientY);
+    };
+    wrap.querySelectorAll('.monthly-chart-col').forEach(col => {
+      col.addEventListener('pointerenter', e => {
+        if (e.pointerType !== 'mouse') return;
+        show(col, e.clientX, e.clientY);
+      });
+      col.addEventListener('pointermove', e => {
+        if (e.pointerType !== 'mouse' || tip.hidden) return;
+        place(e.clientX, e.clientY);
+      });
+      col.addEventListener('pointerleave', hide);
+    });
+    wrap.addEventListener('mouseleave', hide);
+    scroller?.addEventListener('scroll', hide, { passive: true });
   }
 
   bindChartTooltips() {
