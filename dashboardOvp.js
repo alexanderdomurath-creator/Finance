@@ -6,6 +6,15 @@ const pct0 = n => (Number.isFinite(n) ? (n * 100).toLocaleString('de-DE', { maxi
 const safeNum = n => (Number.isFinite(Number(n)) ? Number(n) : 0);
 
 const LIQUID_ACCOUNT_IDS = new Set(['1010', '1020', '1110', '1120', '1200', '2110']);
+const CO2_SECTORS = [
+  { id: 'mobility',    label: 'Mobilität',        color: '#38bdf8' },
+  { id: 'housing',     label: 'Wohnen & Energie', color: '#f59e0b' },
+  { id: 'nutrition',   label: 'Ernährung',        color: '#10b981' },
+  { id: 'consumption', label: 'Konsum',           color: '#a78bfa' }
+];
+const fmtCo2 = kg => Math.abs(Number(kg || 0)) >= 1000
+  ? `${(Number(kg) / 1000).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} t`
+  : `${Number(kg || 0).toLocaleString('de-DE', { maximumFractionDigits: 0 })} kg`;
 
 function wrapOvpCard({ id, title, badge = '', headerExtra = '', bodyHtml, footerHtml = '', openTarget = '', editMode = false, isMobile = false, alertStyle = false }) {
   const borderCls = editMode
@@ -47,7 +56,7 @@ function wrapOvpCard({ id, title, badge = '', headerExtra = '', bodyHtml, footer
 
 /** Erzeugt ein kompaktes Karten-HTML für die gegebene cardId. */
 export function renderOvpCard(cardId, ctx) {
-  const { isMobile, editMode, range, cur, nwLabel, nwDisplay, nwPrev, hasRealAssets, showTotalNw, series, monthShort, clearing, emberClearing, topClearingItems, coRep, lpCoMode, hasCo, buildClusters, bal, map, equipmentTco, hasEquipmentTco, hideSal, docsCount } = ctx;
+  const { isMobile, editMode, range, cur, avg6, nwLabel, nwDisplay, nwPrev, nwBuckets, hasRealAssets, showTotalNw, series, monthShort, clearing, emberClearing, topClearingItems, coRep, lpCoMode, hasCo, buildClusters, carbonSummary, hasCarbon, bal, map, equipmentTco, hasEquipmentTco, hideSal, docsCount } = ctx;
   const limit = isMobile ? 3 : 5;
 
   switch (cardId) {
@@ -66,12 +75,26 @@ export function renderOvpCard(cardId, ctx) {
         <button type="button" data-nw-mode="liquid" class="px-1.5 py-0.5 rounded ${!showTotalNw ? 'stash-brand-grad font-semibold' : 'text-zinc-400'}">Liq.</button>
         <button type="button" data-nw-mode="total" class="px-1.5 py-0.5 rounded ${showTotalNw ? 'stash-brand-grad font-semibold' : 'text-zinc-400'}">Ges.</button>
       </div>` : '';
+      const b = nwBuckets || { liquid1000: 0, depot1100: 0, assets1500: 0, debt2100: 0 };
+      const structItems = [
+        { label: '1000 Liq.', val: b.liquid1000, color: '#10b981' },
+        { label: '1100 Dep.', val: b.depot1100,  color: '#38bdf8' },
+        ...(b.assets1500 > 0 ? [{ label: '1500 Sach.', val: b.assets1500, color: '#a78bfa' }] : []),
+        ...(b.debt2100 > 0 ? [{ label: '2100 Sch.', val: b.debt2100, color: '#f59e0b' }] : [])
+      ].filter(x => x.val > 0.005);
+      const structSum = structItems.reduce((s, x) => s + x.val, 0) || 1;
+      const structBarHtml = structItems.length ? `<div class="mt-2 space-y-1">
+        <div class="ovp-bar-track-lg flex">${structItems.map(x => `<div style="width:${((x.val / structSum) * 100).toFixed(1)}%;background-color:${x.color}" title="${esc(x.label)}: ${esc(eur0(x.val))}" class="h-full"></div>`).join('')}</div>
+        <div class="flex flex-wrap gap-x-2 gap-y-0.5 text-[10px] text-zinc-400 font-mono tabular-nums">
+          ${structItems.map(x => `<span class="inline-flex items-center gap-1"><i class="w-1.5 h-1.5 rounded-full inline-block" style="background-color:${x.color}"></i>${esc(x.label)}</span>`).join('')}
+        </div>
+      </div>` : '';
       return wrapOvpCard({
         id: cardId, title: nwLabel, headerExtra: toggle, openTarget: 'wealth', editMode, isMobile,
         bodyHtml: `<div class="flex flex-wrap items-baseline justify-between gap-2">
           <div class="text-2xl font-semibold tracking-tight font-mono tabular-nums ${val >= 0 ? 'text-zinc-50' : 'text-amber-400'}">${esc(eur(val))}</div>
           <div>${deltaHtml}</div>
-        </div>`,
+        </div>${structBarHtml}`,
         footerHtml: `<div class="space-y-1 text-[11px]">
           <div class="flex justify-between gap-2"><span class="text-zinc-500">Einnahmen</span><span class="font-mono tabular-nums text-emerald-400">${esc(eur0(inc))}</span></div>
           <div class="flex justify-between gap-2"><span class="text-zinc-500">Ausgaben</span><span class="font-mono tabular-nums text-zinc-200">${esc(eur0(exp))}</span></div>
@@ -82,25 +105,36 @@ export function renderOvpCard(cardId, ctx) {
 
     case 'contribution-margin': {
       const inc = safeNum(cur?.income), db1 = safeNum(cur?.cascade?.db1), db2 = safeNum(cur?.cascade?.db2), rest = safeNum(cur?.cascade?.rest);
+      const hasAvg = avg6 && avg6.monthsUsed > 0;
       const rows = [
-        { label: 'Einnahmen', val: inc, base: true, cls: 'bg-emerald-500' },
-        { label: 'DB I (Fix)', val: db1, cls: db1 >= 0 ? 'bg-sky-400' : 'bg-amber-400' },
-        { label: 'DB II (Var.)', val: db2, cls: db2 >= 0 ? 'bg-violet-400' : 'bg-amber-400' },
-        { label: 'Rest / DB III', val: rest, cls: rest >= 0 ? 'bg-emerald-400' : 'bg-amber-400' }
+        { label: 'Einnahmen', val: inc, avg: hasAvg ? safeNum(avg6.income) : null, base: true, cls: 'bg-emerald-500' },
+        { label: 'DB I (Fix)', val: db1, avg: hasAvg ? safeNum(avg6.cascade?.db1) : null, cls: db1 >= 0 ? 'bg-sky-400' : 'bg-amber-400' },
+        { label: 'DB II (Var.)', val: db2, avg: hasAvg ? safeNum(avg6.cascade?.db2) : null, cls: db2 >= 0 ? 'bg-violet-400' : 'bg-amber-400' },
+        { label: 'Rest / DB III', val: rest, avg: hasAvg ? safeNum(avg6.cascade?.rest) : null, cls: rest >= 0 ? 'bg-emerald-400' : 'bg-amber-400' }
       ];
-      const maxAbs = Math.max(1, ...rows.map(r => Math.abs(r.val)));
+      const maxAbs = Math.max(1, ...rows.map(r => Math.max(Math.abs(r.val), r.avg != null ? Math.abs(r.avg) : 0)));
       const bodyHtml = `<div class="space-y-1.5">${rows.map(r => {
         const share = inc > 0 ? r.val / inc : null;
         const w = Math.abs(r.val) < 0.005 ? 0 : Math.min(100, Math.max(3, (Math.abs(r.val) / maxAbs) * 100));
-        return `<div class="space-y-0.5">
+        const markerLeft = r.avg != null && Math.abs(r.avg) >= 0.005 ? Math.min(98, Math.max(2, (Math.abs(r.avg) / maxAbs) * 100)) : null;
+        const avgDiff = r.avg != null ? r.val - r.avg : null;
+        const avgTip = r.avg != null ? `6M-Ø: ${eur0(r.avg)}` : '';
+        return `<div class="space-y-0.5" title="${esc(avgTip)}">
           <div class="flex justify-between gap-2 text-[11px]">
             <span class="text-zinc-300 truncate">${esc(r.label)}</span>
             <span class="font-mono tabular-nums shrink-0 ${r.val < -0.005 ? 'text-amber-400' : 'text-zinc-200'}">${esc(eur0(r.val))} <span class="text-zinc-500">${r.base ? (inc > 0 ? '100%' : '–') : pct0(share)}</span></span>
           </div>
-          <div class="ovp-bar-track"><div class="h-full rounded-full ${r.cls}" style="width:${w.toFixed(1)}%"></div></div>
+          <div class="ovp-bar-track">
+            <div class="h-full rounded-full ${r.cls}" style="width:${w.toFixed(1)}%"></div>
+            ${markerLeft != null ? `<span class="ovp-bar-marker" style="left:${markerLeft.toFixed(1)}%" title="${esc(avgTip)}"></span>` : ''}
+          </div>
+          ${!isMobile && avgDiff != null ? `<div class="flex justify-between text-[9px] text-zinc-500 font-mono tabular-nums leading-none">
+            <span>Ø6M: ${esc(eur0(r.avg))}</span>
+            <span class="${avgDiff >= 0 ? 'text-emerald-400/90' : 'text-amber-400/90'}">${avgDiff >= 0 ? '+' : '−'}${esc(eur0(Math.abs(avgDiff)))}</span>
+          </div>` : ''}
         </div>`;
       }).join('')}</div>`;
-      return wrapOvpCard({ id: cardId, title: 'Deckungsbeitrag', badge: range?.label || '', openTarget: 'db', editMode, isMobile, bodyHtml });
+      return wrapOvpCard({ id: cardId, title: 'Deckungsbeitrag', badge: hasAvg ? `Ø ${avg6.monthsUsed}M` : (range?.label || ''), openTarget: 'db', editMode, isMobile, bodyHtml });
     }
 
     case 'monthly-flow': {
@@ -113,24 +147,36 @@ export function renderOvpCard(cardId, ctx) {
 
       let chartHtml = '<div class="ovp-chart-box items-center justify-center text-xs text-zinc-500">Keine Monatsdaten</div>';
       if (hasData && current) {
-        const W = 280, H = 112, pt = 8, pb = 18;
+        const W = 280, H = 126, pt = 10, pb = 18;
         const slotW = W / recent.length;
         const y = v => pt + (H - pt - pb) * (1 - Math.max(0, v) / maxVal);
+        const minNet = Math.min(0, ...recent.map(s => safeNum(s.net)));
+        const maxNet = Math.max(maxVal * 0.45, ...recent.map(s => safeNum(s.net)));
+        const netSpan = Math.max(1, maxNet - minNet);
+        const yNet = v => pt + (H - pt - pb) * (1 - (v - minNet) / netSpan);
         const avgY = y(avgExp);
+        const netPts = recent.map((s, idx) => `${(idx * slotW + slotW / 2).toFixed(1)},${yNet(safeNum(s.net)).toFixed(1)}`).join(' ');
         chartHtml = `<div class="ovp-chart-box"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMax meet" aria-hidden="true">
           <line x1="0" y1="${H - pb}" x2="${W}" y2="${H - pb}" stroke="var(--border)" stroke-width="1"/>
-          ${avgExp > 0 ? `<line x1="0" y1="${avgY.toFixed(1)}" x2="${W}" y2="${avgY.toFixed(1)}" stroke="#71717a" stroke-width="1" stroke-dasharray="3 3" opacity="0.65"/>` : ''}
+          ${avgExp > 0 ? `<line x1="0" y1="${avgY.toFixed(1)}" x2="${W}" y2="${avgY.toFixed(1)}" stroke="#71717a" stroke-width="1" stroke-dasharray="3 3" opacity="0.5"/>` : ''}
           ${recent.map((s, idx) => {
             const isCur = idx === recent.length - 1;
             const cx = idx * slotW + slotW / 2;
             const bw = recent.length <= 4 ? (isCur ? 14 : 9) : (isCur ? 10 : 7);
             const incH = Math.max(s.income > 0 ? 2 : 0, H - pb - y(s.income));
             const expH = Math.max(s.expense > 0 ? 2 : 0, H - pb - y(s.expense));
-            return `<g opacity="${isCur ? 1 : 0.55}">
+            return `<g opacity="${isCur ? 1 : 0.6}">
               <rect x="${(cx - bw - 1).toFixed(1)}" y="${(H - pb - incH).toFixed(1)}" width="${bw}" height="${incH.toFixed(1)}" rx="2" fill="#10b981"/>
               <rect x="${(cx + 1).toFixed(1)}" y="${(H - pb - expH).toFixed(1)}" width="${bw}" height="${expH.toFixed(1)}" rx="2" fill="#71717a"/>
               <text x="${cx.toFixed(1)}" y="${H - 4}" text-anchor="middle" font-size="9" font-weight="${isCur ? '700' : '400'}" fill="${isCur ? '#f4f4f5' : '#71717a'}">${esc(monthShort(s.month))}</text>
             </g>`;
+          }).join('')}
+          <polyline fill="none" stroke="#38bdf8" stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round" points="${netPts}" opacity="0.92"/>
+          ${recent.map((s, idx) => {
+            const cx = idx * slotW + slotW / 2;
+            const ny = yNet(safeNum(s.net));
+            const isCur = idx === recent.length - 1;
+            return `<circle cx="${cx.toFixed(1)}" cy="${ny.toFixed(1)}" r="${isCur ? '3' : '2'}" fill="${safeNum(s.net) >= 0 ? '#38bdf8' : '#f59e0b'}" stroke="#09090b" stroke-width="1"/>`;
           }).join('')}
         </svg></div>`;
       }
@@ -154,7 +200,7 @@ export function renderOvpCard(cardId, ctx) {
       const topList = (topClearingItems || []).slice(0, isMobile ? 2 : 3);
       const topHtml = topList.length ? `<div class="mt-2 pt-2 border-t border-amber-500/20 space-y-1">
         ${topList.map(it => `<div class="flex items-center justify-between gap-2 text-[10px] text-amber-100/85">
-          <span class="truncate">${esc(it.label)}</span>
+          <span class="truncate">${it.date ? `<span class="font-mono text-amber-300/70 mr-1">${esc(it.date)}</span>` : ''}${esc(it.label)}</span>
           <span class="font-mono tabular-nums shrink-0">${esc(eur0(it.amount))}</span>
         </div>`).join('')}
       </div>` : '';
@@ -198,13 +244,18 @@ export function renderOvpCard(cardId, ctx) {
               const barW = Math.min(100, Math.max(4, (r.displayVal / maxVal) * 100));
               const segs = r.segs.map(s => `<div style="width:${((s.amount / segSum) * 100).toFixed(1)}%;background-color:${s.color}" title="${esc(s.label)}: ${esc(eur(s.amount))}" class="h-full first:rounded-l-full last:rounded-r-full"></div>`).join('');
               const topSeg = r.segs[0];
+              const hasBudget = r.budget != null && safeNum(r.budget) > 0;
+              const budRatio = hasBudget ? safeNum(r.ist) / safeNum(r.budget) : null;
+              const budBadge = hasBudget
+                ? `<span class="text-[9px] font-mono px-1 rounded ${budRatio > 1 ? 'bg-red-500/20 text-red-300' : budRatio > 0.8 ? 'bg-amber-500/20 text-amber-300' : 'bg-emerald-500/20 text-emerald-300'}" title="Budget: ${esc(eur0(r.budget))}">${esc(pct0(budRatio))} B</span>`
+                : '';
               return `<button type="button" data-lp-co-id="${esc(r.id)}" data-lp-stop class="w-full text-left hover:bg-zinc-800/40 rounded px-1 -mx-1 py-0.5 transition-colors">
                 <div class="flex justify-between gap-2 text-[11px] mb-0.5">
-                  <span class="text-zinc-200 truncate">${esc(r.name)}</span>
+                  <span class="text-zinc-200 truncate flex items-center gap-1 min-w-0"><span class="truncate">${esc(r.name)}</span>${budBadge}</span>
                   <span class="font-mono text-zinc-300 tabular-nums shrink-0">${esc(eur0(r.displayVal))}</span>
                 </div>
                 <div class="ovp-bar-track-lg"><div class="h-full flex" style="width:${barW.toFixed(1)}%">${segs}</div></div>
-                ${!isMobile && topSeg ? `<div class="flex items-center justify-between text-[10px] text-zinc-500 mt-0.5"><span class="truncate">${esc(topSeg.label)}</span><span class="font-mono">${esc(pct0(topSeg.amount / segSum))}</span></div>` : ''}
+                ${!isMobile && (topSeg || r.count) ? `<div class="flex items-center justify-between text-[10px] text-zinc-500 mt-0.5"><span class="truncate">${esc(topSeg?.label || '')}${topSeg ? ` ${esc(pct0(topSeg.amount / segSum))}` : ''}</span><span class="font-mono shrink-0">${r.count ? `${r.count}×` : ''}</span></div>` : ''}
               </button>`;
             }).join('')}</div>`;
       return wrapOvpCard({
@@ -231,14 +282,61 @@ export function renderOvpCard(cardId, ctx) {
       return wrapOvpCard({ id: cardId, title: 'Kostenarten', badge: `${items.length}/${(cur?.byCategory || []).length}`, openTarget: 'more:cat', editMode, isMobile, bodyHtml });
     }
 
+    case 'carbon-ledger': {
+      const cSum = carbonSummary || { total: 0, count: 0, bySector: {} };
+      const secRows = CO2_SECTORS
+        .map(s => ({ ...s, kg: safeNum(cSum.bySector?.[s.id]) }))
+        .filter(s => s.kg > 0.05)
+        .sort((a, b) => b.kg - a.kg);
+      const secTotal = secRows.reduce((acc, s) => acc + s.kg, 0) || 0;
+      const r = 30, cx = 41, cy = 41, circ = 2 * Math.PI * r;
+      let offset = 0;
+      const arcs = secTotal > 0 ? secRows.map(s => {
+        const len = (s.kg / secTotal) * circ;
+        const svg = `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${s.color}" stroke-width="11" stroke-dasharray="${len.toFixed(2)} ${circ.toFixed(2)}" stroke-dashoffset="${(-offset).toFixed(2)}" transform="rotate(-90 ${cx} ${cy})"><title>${esc(s.label)}: ${esc(fmtCo2(s.kg))}</title></circle>`;
+        offset += len;
+        return svg;
+      }).join('') : `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="rgba(63,63,70,0.45)" stroke-width="11"/>`;
+      const bodyHtml = !hasCarbon
+        ? '<p class="text-xs text-zinc-500 py-2">CO₂e-Tabelle nicht verfügbar.</p>'
+        : secTotal <= 0
+          ? `<div class="flex items-center justify-between py-2 text-xs text-zinc-500"><span>Keine CO₂e-Buchungen in dieser Periode.</span></div>`
+          : `<div class="flex items-center gap-3">
+              <div class="ovp-donut-box relative">
+                <svg viewBox="0 0 82 82" class="w-full h-full" aria-hidden="true">${arcs}</svg>
+                <div class="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+                  <span class="text-[11px] font-mono font-semibold text-zinc-100 leading-none">${esc(fmtCo2(cSum.total))}</span>
+                  <span class="text-[9px] text-zinc-500 mt-0.5">CO₂e</span>
+                </div>
+              </div>
+              <div class="flex-1 min-w-0 space-y-1">
+                ${secRows.slice(0, isMobile ? 3 : 4).map(s => `<div class="flex items-center justify-between gap-1.5 text-[11px]">
+                  <span class="flex items-center gap-1.5 min-w-0 text-zinc-300"><i class="w-2 h-2 rounded-full shrink-0" style="background-color:${s.color}"></i><span class="truncate">${esc(s.label)}</span></span>
+                  <span class="font-mono tabular-nums text-zinc-200 shrink-0">${esc(fmtCo2(s.kg))}</span>
+                </div>`).join('')}
+              </div>
+            </div>`;
+      return wrapOvpCard({
+        id: cardId, title: 'CO₂e-Fußabdruck', badge: cSum.count ? `${cSum.count} Eintr.` : (range?.label || ''),
+        openTarget: 'tab:co2', editMode, isMobile, bodyHtml
+      });
+    }
+
     case 'top-merchants': {
       const items = (cur?.byMerchant || []).slice(0, limit);
+      const maxM = Math.max(1, ...items.map(m => safeNum(m.amount)));
       const bodyHtml = !items.length
         ? '<p class="text-xs text-zinc-500 py-2">Keine Händlerbuchungen.</p>'
-        : `<div class="divide-y divide-zinc-800/50">${items.map(m => `<div class="flex items-center justify-between gap-2 py-1 text-[11px]">
-            <span class="text-zinc-300 truncate">${esc(m.name)} <span class="text-zinc-500">(${m.count}×)</span></span>
-            <span class="font-mono tabular-nums text-zinc-200 shrink-0">${esc(eur0(m.amount))}</span>
-          </div>`).join('')}</div>`;
+        : `<div class="space-y-1.5">${items.map(m => {
+            const w = Math.min(100, Math.max(4, (safeNum(m.amount) / maxM) * 100));
+            return `<div class="space-y-0.5">
+              <div class="flex items-center justify-between gap-2 text-[11px]">
+                <span class="text-zinc-300 truncate">${esc(m.name)} <span class="text-zinc-500">(${m.count}×)</span></span>
+                <span class="font-mono tabular-nums text-zinc-200 shrink-0">${esc(eur0(m.amount))}</span>
+              </div>
+              <div class="ovp-bar-track"><div class="h-full bg-emerald-500/75 rounded-full" style="width:${w.toFixed(1)}%"></div></div>
+            </div>`;
+          }).join('')}</div>`;
       return wrapOvpCard({ id: cardId, title: 'Top-Händler', badge: `Top ${items.length}`, openTarget: 'more:merchants', editMode, isMobile, bodyHtml });
     }
 

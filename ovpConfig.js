@@ -16,6 +16,7 @@
     { id: 'clearing',            title: 'Offene Klärungsposten',         desc: 'Action-Tile für Konto 4990 & 1900 (Ember)',           target: 'clearing' },
     { id: 'orders-costcenters',  title: 'Aufträge & Kostenstellen',      desc: 'Stacked Bars nach Kostenarten-Clustern',              target: 'cost_objects' },
     { id: 'cost-types',          title: 'Kostenarten',                   desc: 'Top-Ausgabenkonten mit Anteil & Betrag',              target: 'more:cat' },
+    { id: 'carbon-ledger',       title: 'CO₂e-Fußabdruck',               desc: 'Emissionen nach Sektor aus dem CO₂e-Hauptbuch',       target: 'tab:co2' },
     { id: 'top-merchants',       title: 'Top-Händler',                   desc: 'Wichtigste Zahlungsempfänger im Zeitraum',            target: 'more:merchants' },
     { id: 'income',              title: 'Einnahmen',                     desc: 'Aufschlüsselung nach Ertragskonten (3xxx)',           target: 'more:income' },
     { id: 'equipment-tco',       title: 'Equipment / TCO',               desc: 'Top-Assets mit laufenden Gesamtkosten',               target: 'more:equipment' },
@@ -27,7 +28,7 @@
   const VALID_SET = new Set(VALID_IDS);
 
   const DEFAULT_CONFIGS = {
-    desktop: { order: [...VALID_IDS], hidden: [] },
+    desktop: { order: [...VALID_IDS], hidden: ['equipment-tco'] },
     mobile:  {
       order: [
         'clearing',
@@ -36,13 +37,14 @@
         'monthly-flow',
         'orders-costcenters',
         'cost-types',
+        'carbon-ledger',
         'top-merchants',
         'balances',
         'income',
         'equipment-tco',
         'actions-export'
       ],
-      hidden: []
+      hidden: ['equipment-tco']
     }
   };
 
@@ -82,6 +84,10 @@
       for (const id of raw.hidden) {
         const s = String(id || '');
         if (VALID_SET.has(s)) hiddenSet.add(s);
+      }
+    } else if (Array.isArray(def.hidden)) {
+      for (const id of def.hidden) {
+        if (VALID_SET.has(id)) hiddenSet.add(id);
       }
     }
 

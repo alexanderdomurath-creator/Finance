@@ -28,8 +28,8 @@
   padding: 0.875rem;
 }
 .ovp-chart-box {
-  height: 120px;
-  max-height: 140px;
+  height: 136px;
+  max-height: 150px;
   width: 100%;
   overflow: hidden;
   display: flex;
@@ -38,16 +38,32 @@
 .ovp-chart-box > svg {
   width: 100%;
   height: 100%;
-  max-height: 140px;
+  max-height: 160px;
   display: block;
 }
 .ovp-bar-track {
+  position: relative;
   height: 6px;
   width: 100%;
   border-radius: 9999px;
-  overflow: hidden;
+  overflow: visible;
   background-color: rgba(9, 9, 11, 0.9);
   border: 1px solid rgba(39, 39, 42, 0.7);
+}
+.ovp-bar-marker {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 2px;
+  border-radius: 1px;
+  background-color: rgba(244, 244, 245, 0.75);
+  box-shadow: 0 0 0 1px rgba(9, 9, 11, 0.85);
+  pointer-events: none;
+  z-index: 2;
+}
+html[data-theme="light"] .ovp-bar-marker {
+  background-color: rgba(24, 24, 27, 0.75);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.85);
 }
 .ovp-bar-track-lg {
   height: 8px;
@@ -56,6 +72,11 @@
   overflow: hidden;
   background-color: rgba(9, 9, 11, 0.9);
   border: 1px solid rgba(39, 39, 42, 0.7);
+}
+.ovp-donut-box {
+  width: 82px;
+  height: 82px;
+  flex-shrink: 0;
 }
 .ovp-drop-target {
   outline: 2px dashed #10b981 !important;

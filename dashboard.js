@@ -1,8 +1,8 @@
 // dashboard.js – Dashboard & Reporting für Stash (liest nur, bucht nichts). Rechenlogik: report.js (window.FinReport).
-import { showDrilldown } from './drilldown.js?v=20261230-004';
-import { openTimeLedgerModal } from './timeLedgerModal.js?v=20261230-004';
-import { renderOvpCard, renderOvpEmptyState, bindOvpDragAndDrop, openManageCardsModal } from './dashboardOvp.js?v=20261230-004';
-import { renderSubpageHeader, renderWealthDrilldown, renderDbDrilldown, renderMonthlyDrilldown, renderCostObjectDrilldown } from './dashboardDrilldowns.js?v=20261230-004';
+import { showDrilldown } from './drilldown.js?v=20261230-005';
+import { openTimeLedgerModal } from './timeLedgerModal.js?v=20261230-005';
+import { renderOvpCard, renderOvpEmptyState, bindOvpDragAndDrop, openManageCardsModal } from './dashboardOvp.js?v=20261230-005';
+import { renderSubpageHeader, renderWealthDrilldown, renderDbDrilldown, renderMonthlyDrilldown, renderCostObjectDrilldown } from './dashboardDrilldowns.js?v=20261230-005';
 const R = window.FinReport;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
@@ -34,6 +34,8 @@ export class DashboardController {
     this.docs = null;
     this.costObjects = [];
     this.realAssets = [];
+    this.carbonEntries = [];
+    this.hasCarbon = true;
     this.equipmentTco = [];
     this.hasEquipmentTco = false;
     this.eqTcoFilter = 'all'; // 'all' | 'owned' | 'shared_rented'
@@ -133,7 +135,7 @@ export class DashboardController {
     this.el.innerHTML = `<div class="${CARD} text-sm text-zinc-400">Lade Hauptbuch…</div>`;
     this.hasCo = true;
     const hideSal = !!window.FinPrivacy?.isSalaryHidden();
-    const [coRes, assetRes, eqTcoRes, psRes, tlRes, docs] = await Promise.all([
+    const [coRes, assetRes, eqTcoRes, psRes, tlRes, co2Res, docs] = await Promise.all([
       this.sb.from('fin_cost_objects').select('*').order('code'),
       this.sb.from('fin_assets').select('*'),
       this.sb.from('v_equipment_tco').select('*').order('total_tco', { ascending: false }),
@@ -141,6 +143,7 @@ export class DashboardController {
         ? Promise.resolve({ data: [], error: null })
         : this.sb.from('fin_payslips').select('*').order('period', { ascending: false }),
       this.sb.from('time_ledger').select('*').order('booking_date', { ascending: false }),
+      this.sb.from('carbon_ledger').select('booking_date, sector, co2e_kg, is_offset').order('booking_date', { ascending: false }).limit(2000),
       this.loadDocs(true)
     ]);
     this.costObjects = coRes.error ? [] : (coRes.data || []);
@@ -151,6 +154,8 @@ export class DashboardController {
     this.payslips = psRes.error ? [] : (psRes.data || []);
     this.hasTimeLedger = !tlRes.error;
     this.timeEntries = tlRes.error ? [] : (tlRes.data || []);
+    this.hasCarbon = !co2Res.error;
+    this.carbonEntries = co2Res.error ? [] : (co2Res.data || []);
     this._payslipsSkippedWhileHidden = hideSal;
     this.docs = docs;
     this.loadedAt = new Date();
@@ -404,12 +409,16 @@ export class DashboardController {
       const hiddenSet = new Set(ovpConfig.hidden || []);
       const visibleIds = (ovpConfig.order || []).filter(id => !hiddenSet.has(id));
       const topClearingItems = this.buildTopClearingItems(docs);
+      const avg6 = R.dbAverages(docs, map, range.toMonth, 6);
+      const nwBuckets = this.buildNwBuckets(bal, effectiveReal, showTotalNw);
+      const carbonSummary = this.buildCarbonSummary(range);
       const ovpCtx = {
-        isMobile, editMode: this.ovpEditMode, range, cur, nwLabel, nwDisplay, nwPrev,
+        isMobile, editMode: this.ovpEditMode, range, cur, avg6, nwLabel, nwDisplay, nwPrev, nwBuckets,
         hasRealAssets, showTotalNw, series, monthShort: R.monthShort, clearing, emberClearing, topClearingItems,
         coRep, lpCoMode: this.lpCoMode, clusters: R.COST_CLUSTERS,
         hasCo: this.hasCo && this.costObjects.length > 0,
         buildClusters: row => R.costObjectClusters(row),
+        carbonSummary, hasCarbon: this.hasCarbon,
         bal, map, equipmentTco: this.equipmentTco, hasEquipmentTco: this.hasEquipmentTco,
         hideSal, docsCount: docs.length
       };
@@ -546,7 +555,7 @@ export class DashboardController {
     });
     // Launchpad & Drilldown Navigation
     this.el.querySelectorAll('[data-lp-open]').forEach(tile => {
-      const go = () => { this.activeView = tile.dataset.lpOpen; this.render(); window.scrollTo({ top: 0 }); };
+      const go = () => this.pushView(tile.dataset.lpOpen);
       tile.addEventListener('click', e => { if (e.target.closest('[data-lp-stop]')) return; go(); });
       tile.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target === tile) { e.preventDefault(); go(); } });
     });
@@ -564,10 +573,7 @@ export class DashboardController {
     }));
     this.el.querySelectorAll('[data-lp-clearing]').forEach(b => b.addEventListener('click', () => this.onNavigate('tx', 'unassigned')));
     this.el.querySelectorAll('[data-lp-more]').forEach(b => b.addEventListener('click', () => {
-      this.moreSection = b.dataset.lpMore;
-      this.activeView = 'more';
-      this.render();
-      window.scrollTo({ top: 0 });
+      this.pushView('more', { moreSection: b.dataset.lpMore });
     }));
     this.el.querySelectorAll('[data-dd-nw-toggle]').forEach(b => b.addEventListener('click', () => {
       const k = b.dataset.ddNwToggle;
@@ -633,6 +639,7 @@ export class DashboardController {
         if (this.ovpEditMode) return;
         const t = card.dataset.ovpOpen || '';
         if (t === 'clearing') return this.onNavigate('tx', 'unassigned');
+        if (t.startsWith('tab:')) return this.onNavigate(t.slice(4));
         if (t.startsWith('more:')) this.pushView('more', { moreSection: t.slice(5) });
         else this.pushView(t);
       };
@@ -698,6 +705,7 @@ export class DashboardController {
       }, '', '#dash');
     } catch {}
     this.render();
+    window.dispatchEvent(new CustomEvent('stash:dash-view-change'));
     window.scrollTo({ top: 0 });
   }
 
@@ -714,7 +722,9 @@ export class DashboardController {
       this.activeView = 'launchpad';
       this.moreSection = null;
     }
+    try { history.replaceState({ tab: 'dash', ovpView: this.activeView, moreSection: this.moreSection, selectedCoId: this.selectedCoId, kind: this.kind, anchor: this.anchor }, '', '#dash'); } catch {}
     this.render();
+    window.dispatchEvent(new CustomEvent('stash:dash-view-change'));
     window.scrollTo({ top: 0 });
   }
 
@@ -724,6 +734,7 @@ export class DashboardController {
     this.moreSection = null;
     this.ovpEditMode = false;
     if (this.el && this.el.isConnected && this.docs) this.render();
+    window.dispatchEvent(new CustomEvent('stash:dash-view-change'));
     window.scrollTo({ top: 0 });
   }
 
@@ -743,6 +754,49 @@ export class DashboardController {
     if (this.el && this.el.isConnected && this.docs) this.render();
   }
 
+  /** Struktur-Buckets für die Nettovermögens-Karte (1000 Liquide, 1100 Depot, 1500 Sachwerte vs. 2100 Schulden). */
+  buildNwBuckets(bal, effectiveReal, showTotalNw) {
+    let liquid1000 = 0, depot1100 = 0, assets1500 = 0, debt2100 = 0;
+    for (const [idRaw, valRaw] of (bal ? bal.entries() : [])) {
+      const id = String(idRaw);
+      const v = Number(valRaw) || 0;
+      if (id.startsWith('10') || id === '1200') liquid1000 += v;
+      else if (id.startsWith('11')) depot1100 += v;
+      else if (id.startsWith('15')) assets1500 += v;
+      else if (id.startsWith('21')) debt2100 += Math.abs(Math.min(0, v));
+    }
+    const real = showTotalNw ? Math.max(assets1500, Number(effectiveReal) || 0) : 0;
+    return {
+      liquid1000: Math.max(0, Math.round(liquid1000 * 100) / 100),
+      depot1100: Math.max(0, Math.round(depot1100 * 100) / 100),
+      assets1500: Math.max(0, Math.round(real * 100) / 100),
+      debt2100: Math.max(0, Math.round(debt2100 * 100) / 100)
+    };
+  }
+
+  /** Aggregiert carbon_ledger-Einträge im aktuellen Zeitraum nach Sektor. */
+  buildCarbonSummary(range) {
+    const entries = this.carbonEntries || [];
+    const bySector = { mobility: 0, housing: 0, nutrition: 0, consumption: 0 };
+    let total = 0, count = 0;
+    for (const e of entries) {
+      const dt = String(e.booking_date || '');
+      if (range?.from && dt < range.from) continue;
+      if (range?.to && dt > range.to) continue;
+      const kg = Number(e.co2e_kg) || 0;
+      if (e.is_offset) { total += kg; count++; continue; }
+      const sec = bySector[e.sector] != null ? e.sector : 'consumption';
+      bySector[sec] += kg;
+      total += kg;
+      count++;
+    }
+    return {
+      total: Math.round(total * 10) / 10,
+      count,
+      bySector: Object.fromEntries(Object.entries(bySector).map(([k, v]) => [k, Math.round(v * 10) / 10]))
+    };
+  }
+
   /** Größte offene Klärungsposten (4990 / 1900) für die kompakte Klärungsposten-Karte. */
   buildTopClearingItems(docs) {
     const out = [];
@@ -754,7 +808,7 @@ export class DashboardController {
         if (id === '4990' || id === '1900') { amt += Number(it.amount) || 0; hit = true; }
       }
       if (hit && Math.abs(amt) >= 0.005) {
-        out.push({ label: d.fin_merchants?.name || d.description || 'Offener Beleg', amount: Math.abs(amt) });
+        out.push({ date: String(d.posting_date || '').slice(5), label: d.fin_merchants?.name || d.description || 'Offener Beleg', amount: Math.abs(amt) });
       }
     }
     return out.sort((a, b) => b.amount - a.amount).slice(0, 3);
