@@ -17,6 +17,61 @@ const DEFAULT_FACETS = [
   { key: 'status', allLabel: 'Alle Status', sort: 'asc' }
 ];
 
+const RANGE_RE = /^(\d+)\s*(?:-|\u2013|\u2014|\.\.)\s*(\d+)$/;
+const PREFIX_RE = /^(\d+)\*$/;
+const EXACT_RE = /^\d+$/;
+
+function optionCode(o) {
+  const v = String(o?.value ?? '').trim();
+  if (EXACT_RE.test(v)) return v;
+  const m = String(o?.label ?? '').trim().match(/^(\d+)\b/);
+  return m ? m[1] : '';
+}
+
+export function parsePickerQuery(raw = '') {
+  const parts = String(raw ?? '').split(/[,;]+/).map(s => s.trim()).filter(Boolean);
+  const structured = [];
+  const text = [];
+  for (const part of parts) {
+    let m;
+    if ((m = part.match(RANGE_RE))) {
+      const a = Number(m[1]);
+      const b = Number(m[2]);
+      structured.push({ type: 'range', min: Math.min(a, b), max: Math.max(a, b) });
+    } else if ((m = part.match(PREFIX_RE))) {
+      structured.push({ type: 'prefix', prefix: m[1] });
+    } else if (EXACT_RE.test(part)) {
+      structured.push({ type: 'exact', code: part });
+    } else {
+      text.push(part.toLowerCase());
+    }
+  }
+  return { structured, text, isEmpty: !structured.length && !text.length };
+}
+
+export function matchesPickerOption(parsed, o) {
+  if (!parsed || parsed.isEmpty) return true;
+  if (parsed.structured.length) {
+    const code = optionCode(o);
+    if (!code) return false;
+    const ok = parsed.structured.some(t => {
+      if (t.type === 'range') {
+        const n = Number(code);
+        return n >= t.min && n <= t.max;
+      }
+      if (t.type === 'prefix') return code.startsWith(t.prefix);
+      if (t.type === 'exact') return code === t.code;
+      return false;
+    });
+    if (!ok) return false;
+  }
+  if (parsed.text.length) {
+    const haystack = `${o?.value ?? ''} ${o?.label ?? ''} ${o?.sub ?? ''} ${o?.search ?? ''}`.toLowerCase();
+    if (!parsed.text.every(t => haystack.includes(t))) return false;
+  }
+  return true;
+}
+
 export function makePicker({
   id = '',
   cls = '',
@@ -127,7 +182,7 @@ export function makePicker({
     const panel = document.createElement('div');
     panel.className = 'fixed inset-0 z-[70] bg-black/70 backdrop-blur-sm flex items-center justify-center p-2 sm:p-6';
     panel.innerHTML = `<div class="bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl w-full ${widthCls} flex flex-col overflow-hidden" style="max-height:96vh;max-height:96dvh">
-        <div class="flex flex-wrap items-center gap-2 p-2.5 sm:p-3 ${hasFilterBar ? 'pb-2 sm:pb-2' : 'border-b border-zinc-800'}">
+        <div class="flex flex-wrap items-center gap-2 p-2.5 sm:p-3 ${(!compact || hasFilterBar) ? 'pb-2 sm:pb-1.5' : 'border-b border-zinc-800'}">
           ${compact
             ? `<span class="flex-1 min-w-0 text-xs font-semibold text-zinc-200 truncate px-1">${esc(placeholder)}</span>`
             : `<input type="text" placeholder="Suchen…" class="flex-1 min-w-[10rem] bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-1.5 text-sm text-white placeholder-zinc-500">`
@@ -136,6 +191,7 @@ export function makePicker({
           <button type="button" data-clear class="shrink-0 px-2.5 py-1.5 text-xs rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300">Leeren</button>` : ''}
           <button type="button" data-close class="shrink-0 px-3 py-1.5 text-xs sm:text-sm rounded-lg ${multi ? 'stash-brand-grad font-semibold transition hover:opacity-90' : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-300'}">${multi ? 'Fertig' : 'Schließen'}</button>
         </div>
+        ${compact ? '' : `<div class="hidden sm:block px-3 pb-2 text-[11px] text-zinc-500 ${hasFilterBar ? '' : 'border-b border-zinc-800'}">Intervalle: 4300-4350, 45*${multi ? ' · Shift+Klick: Bereich' : ''}</div>`}
         ${filterBarHtml}
         <div data-list role="listbox" class="overflow-y-auto overscroll-contain p-2.5 sm:p-3 grid ${gridCls} content-start"></div>
       </div>`;
@@ -166,10 +222,12 @@ export function makePicker({
     syncFacetSelectStyles();
     const getQuery = () => (search ? search.value : '');
     let visibleItems = [];
+    let anchorCode = null;
     const fill = (q = '') => {
-      const f = q.trim().toLowerCase();
+      const parsed = parsePickerQuery(q);
+      const f = !parsed.isEmpty;
       const hasFacet = Object.values(activeFacets).some(Boolean);
-      const matchesQuery = o => !f || `${o.label} ${o.sub || ''} ${o.search || ''}`.toLowerCase().includes(f);
+      const matchesQuery = o => matchesPickerOption(parsed, o);
       visibleItems = options.filter(o => {
         if (isHiddenClosed(o)) return false;
         if (!matchesQuery(o)) return false;
@@ -179,6 +237,9 @@ export function makePicker({
         }
         return true;
       });
+      if (anchorCode != null && !visibleItems.some(o => !o.disabled && o.value === anchorCode)) {
+        anchorCode = null;
+      }
       const totalFacetItems = getTotalFacetItems();
       if (countEl) {
         const visibleFacetItems = visibleItems.filter(o => o.facets).length;
@@ -306,6 +367,9 @@ export function makePicker({
       cleanup();
       panel.remove();
     };
+    list.addEventListener('mousedown', ev => {
+      if (multi && ev.shiftKey && ev.target.closest('[data-v]')) ev.preventDefault();
+    });
     panel.addEventListener('click', ev => {
       ev.stopPropagation();
       if (ev.target === panel || ev.target.closest('[data-close]')) { closePicker(); return; }
@@ -333,7 +397,24 @@ export function makePicker({
       if (!b || b.disabled) return;
       if (multi) {
         const v = b.dataset.v;
-        if (selected.has(v)) selected.delete(v); else selected.add(v);
+        if (ev.shiftKey) ev.preventDefault();
+        const btns = getEnabledButtons();
+        const anchorIdx = anchorCode != null ? btns.findIndex(el => el.dataset.v === anchorCode) : -1;
+        const targetIdx = btns.indexOf(b);
+        if (ev.shiftKey && anchorIdx !== -1 && targetIdx !== -1) {
+          const start = Math.min(anchorIdx, targetIdx);
+          const end = Math.max(anchorIdx, targetIdx);
+          const shouldSelect = !selected.has(v);
+          for (let i = start; i <= end; i++) {
+            const code = btns[i].dataset.v;
+            if (!code) continue;
+            if (shouldSelect) selected.add(code);
+            else selected.delete(code);
+          }
+        } else {
+          if (selected.has(v)) selected.delete(v); else selected.add(v);
+          anchorCode = v;
+        }
         dirty = true; fill(getQuery()); render(); return;
       }
       input.value = b.dataset.v; render();
