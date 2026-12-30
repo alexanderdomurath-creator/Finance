@@ -320,10 +320,61 @@
     .journal-gear-btn { display: none; }
     .journal-desktop-table-wrap { display: none; }
     .journal-mobile-list-wrap { display: block; }
+    .journal-desktop-inline-flex { display: none; }
+    .journal-desktop-flex { display: none; }
+    .journal-mobile-only { display: inline-flex; }
+    .journal-mobile-block { display: block; }
     @media (min-width: 768px) {
       .journal-gear-btn { display: inline-flex; }
       .journal-desktop-table-wrap { display: block; overflow-x: auto; }
       .journal-mobile-list-wrap { display: none; }
+      .journal-desktop-inline-flex { display: inline-flex; }
+      .journal-desktop-flex { display: flex; }
+      .journal-mobile-only { display: none; }
+      .journal-mobile-block { display: none; }
+    }
+    @keyframes journal-spin {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+    .journal-spin {
+      animation: journal-spin 0.8s linear infinite;
+    }
+    .journal-mobile-card {
+      min-height: 52px;
+      padding: 0.625rem 0.5rem;
+    }
+    .journal-mobile-sheet-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 80;
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      background-color: rgba(0, 0, 0, 0.68);
+      backdrop-filter: blur(4px);
+      -webkit-backdrop-filter: blur(4px);
+    }
+    .journal-mobile-sheet-backdrop.hidden { display: none; }
+    .journal-mobile-sheet {
+      width: 100%;
+      max-width: 36rem;
+      max-height: 86vh;
+      overflow-y: auto;
+      background-color: var(--card);
+      border: 1px solid var(--border-strong);
+      border-bottom: 0;
+      border-top-left-radius: 1.5rem;
+      border-top-right-radius: 1.5rem;
+      padding: 0.625rem 1rem calc(1.25rem + env(safe-area-inset-bottom, 0px));
+      box-shadow: 0 -20px 50px -12px rgba(0, 0, 0, 0.6);
+    }
+    .journal-mobile-sheet-handle {
+      width: 2.5rem;
+      height: 0.25rem;
+      margin: 0 auto 0.75rem;
+      border-radius: 9999px;
+      background-color: var(--border-strong);
     }
     .journal-table {
       width: 100%;
@@ -1096,7 +1147,7 @@
     }
   </style>
   <link rel="preconnect" href="https://odaxtofsxgzptrmwmpge.supabase.co" crossorigin>
-  <link rel="stylesheet" href="styles.css?v=20261230-013">
+  <link rel="stylesheet" href="styles.css?v=20261230-014">
 </head>
 <body class="bg-zinc-950 text-zinc-200 min-h-screen">
   <div class="sticky top-0 z-40">
@@ -1214,28 +1265,28 @@
   </nav>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
-  <script src="parse.js?v=20261230-013"></script>
-  <script src="report.js?v=20261230-013"></script>
-  <script src="ovpConfig.js?v=20261230-013"></script>
-  <script src="closing.js?v=20261230-013"></script>
-  <script src="timeLedger.js?v=20261230-013"></script>
-  <script src="paypal.js?v=20261230-013"></script>
-  <script src="amazon.js?v=20261230-013"></script>
-  <script src="myprotein.js?v=20261230-013"></script>
-  <script src="bahn.js?v=20261230-013"></script>
-  <script src="booking.js?v=20261230-013"></script>
-  <script src="detailProviders.js?v=20261230-013"></script>
-  <script src="rules.js?v=20261230-013"></script>
-  <script src="suggest.js?v=20261230-013"></script>
-  <script src="assets.js?v=20261230-013"></script>
-  <script src="carbon.js?v=20261230-013"></script>
-  <script src="timeline.js?v=20261230-013"></script>
-  <script src="timelineCarbon.js?v=20261230-013"></script>
-  <script src="payslip.js?v=20261230-013"></script>
-  <script src="invoices.js?v=20261230-013"></script>
-  <script src="clearing.js?v=20261230-013"></script>
-  <script src="documentLinks.js?v=20261230-013"></script>
-  <script type="module" src="app.js?v=20261230-013"></script>
+  <script src="parse.js?v=20261230-014"></script>
+  <script src="report.js?v=20261230-014"></script>
+  <script src="ovpConfig.js?v=20261230-014"></script>
+  <script src="closing.js?v=20261230-014"></script>
+  <script src="timeLedger.js?v=20261230-014"></script>
+  <script src="paypal.js?v=20261230-014"></script>
+  <script src="amazon.js?v=20261230-014"></script>
+  <script src="myprotein.js?v=20261230-014"></script>
+  <script src="bahn.js?v=20261230-014"></script>
+  <script src="booking.js?v=20261230-014"></script>
+  <script src="detailProviders.js?v=20261230-014"></script>
+  <script src="rules.js?v=20261230-014"></script>
+  <script src="suggest.js?v=20261230-014"></script>
+  <script src="assets.js?v=20261230-014"></script>
+  <script src="carbon.js?v=20261230-014"></script>
+  <script src="timeline.js?v=20261230-014"></script>
+  <script src="timelineCarbon.js?v=20261230-014"></script>
+  <script src="payslip.js?v=20261230-014"></script>
+  <script src="invoices.js?v=20261230-014"></script>
+  <script src="clearing.js?v=20261230-014"></script>
+  <script src="documentLinks.js?v=20261230-014"></script>
+  <script type="module" src="app.js?v=20261230-014"></script>
   
 <!-- Split- & Kategorisierungs-Modal -->
 <div id="doc-modal" class="fixed inset-0 z-50 hidden bg-black/80 backdrop-blur-sm flex stash-modal-backdrop justify-center">

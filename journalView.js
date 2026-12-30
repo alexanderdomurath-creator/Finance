@@ -1,15 +1,15 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { confirmDialog } from './confirmDialog.js?v=20261230-013';
-import { makePicker } from './picker.js?v=20261230-013';
-import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch, rematchDetailResult } from './journalDetailMatcher.js?v=20261230-013';
-import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261230-013';
-import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261230-013';
-import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261230-013';
-import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl, bindRowSplitDelegation } from './journalSplitModal.js?v=20261230-013';
-import { openDepositModal } from './depositModal.js?v=20261230-013';
-import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261230-013';
-import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261230-013';
-import { openManualBookingModal, buildManualPrefillFromDoc } from './manualBookingModal.js?v=20261230-013';
+import { confirmDialog } from './confirmDialog.js?v=20261230-014';
+import { makePicker } from './picker.js?v=20261230-014';
+import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch, rematchDetailResult } from './journalDetailMatcher.js?v=20261230-014';
+import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261230-014';
+import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261230-014';
+import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261230-014';
+import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl, bindRowSplitDelegation } from './journalSplitModal.js?v=20261230-014';
+import { openDepositModal } from './depositModal.js?v=20261230-014';
+import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261230-014';
+import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261230-014';
+import { openManualBookingModal, buildManualPrefillFromDoc } from './manualBookingModal.js?v=20261230-014';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 export function isExpenseAccount(accountNumber) {
@@ -250,71 +250,11 @@ export class JournalController {
     this.pendingFilters = null;
     this.returnTo = null;
     this.returnToOpenItems = null;
+    this._onKeydown = null;
+    this._isManualRefreshing = false;
+    this._mobileSheetDocId = null;
     this.bindModalEvents();
     if (typeof document !== 'undefined') {
-      document.addEventListener('keydown', (e) => {
-        const modal = document.getElementById('doc-modal');
-        const modalOpen = modal && !modal.classList.contains('hidden');
-        if (modalOpen && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
-          if (document.querySelector('[role="alertdialog"]')) return;
-          const el = document.activeElement;
-          const tag = el?.tagName;
-          if (tag === 'TEXTAREA' || tag === 'SELECT' || el?.isContentEditable) return;
-          if (tag === 'INPUT' && !['checkbox', 'button', 'submit', 'reset'].includes(el.type)) return;
-          e.preventDefault();
-          this.navigateModal(e.key === 'ArrowLeft' ? -1 : 1);
-          return;
-        }
-        const anyOverlayOpen = modalOpen
-          || Boolean(document.querySelector('dialog[open], [role="alertdialog"]'))
-          || ['manual-booking-modal', 'deposit-modal', 'open-items-modal', 'capture-hub-modal', 'more-sheet-modal']
-            .some(id => { const el = document.getElementById(id); return el && !el.classList.contains('hidden'); });
-        const journalVisible = this.container && this.container.offsetParent !== null;
-        if (journalVisible && !anyOverlayOpen && e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
-          const el = document.activeElement;
-          const tag = el?.tagName;
-          if (tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT' && !el?.isContentEditable) {
-            const searchEl = this.container?.querySelector('#f-doc-search');
-            if (searchEl) {
-              e.preventDefault();
-              searchEl.focus();
-              if (typeof searchEl.select === 'function') searchEl.select();
-              return;
-            }
-          }
-        }
-        if (this.filterConfigOpen && e.key === 'Escape' && !e.ctrlKey && !e.metaKey && !e.altKey) {
-          e.preventDefault();
-          this.closeFilterConfigPopover();
-          return;
-        }
-        if (journalVisible && !anyOverlayOpen && e.key === 'Escape' && !e.ctrlKey && !e.metaKey && !e.altKey) {
-          const searchEl = this.container?.querySelector('#f-doc-search');
-          if (searchEl) {
-            if (searchEl.value || this.filters.textQuery) {
-              e.preventDefault();
-              searchEl.value = '';
-              this.filters.textQuery = '';
-              this.deepLinkDocTypesBypass = false;
-              this.applyFilters(true);
-              this.updateDocSearchClearUi();
-              return;
-            }
-            if (document.activeElement === searchEl) {
-              e.preventDefault();
-              searchEl.blur();
-              return;
-            }
-          }
-        }
-        if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z') {
-          const tag = document.activeElement?.tagName;
-          if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || document.activeElement?.isContentEditable) return;
-          if (anyOverlayOpen || !journalVisible || !this.undoStack.length || this._undoing) return;
-          e.preventDefault();
-          this.undoLastAction().catch(err => this.onNotify('Rückgängig fehlgeschlagen: ' + (err.message || err)));
-        }
-      });
       document.addEventListener('click', (e) => {
         if (this.filterConfigOpen && !this._suppressPopoverClose && !e.target.closest('#filter-config-wrap')) {
           this.closeFilterConfigPopover();
@@ -324,6 +264,128 @@ export class JournalController {
           this.container?.querySelector('#actions-menu-popover')?.classList.add('hidden');
         }
       });
+    }
+  }
+
+  attachKeydownListener() {
+    if (typeof document === 'undefined') return;
+    if (this._onKeydown) return;
+    this._onKeydown = (e) => {
+      const modal = document.getElementById('doc-modal');
+      const modalOpen = modal && !modal.classList.contains('hidden');
+      const mobileSheet = document.getElementById('journal-mobile-sheet');
+      const mobileSheetOpen = mobileSheet && !mobileSheet.classList.contains('hidden');
+      if (mobileSheetOpen && e.key === 'Escape' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        this.closeMobileDetailSheet();
+        return;
+      }
+      if (modalOpen && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+        if (document.querySelector('[role="alertdialog"]')) return;
+        const el = document.activeElement;
+        const tag = el?.tagName;
+        if (tag === 'TEXTAREA' || tag === 'SELECT' || el?.isContentEditable) return;
+        if (tag === 'INPUT' && !['checkbox', 'button', 'submit', 'reset'].includes(el.type)) return;
+        e.preventDefault();
+        this.navigateModal(e.key === 'ArrowLeft' ? -1 : 1);
+        return;
+      }
+      const anyOverlayOpen = modalOpen || mobileSheetOpen
+        || Boolean(document.querySelector('dialog[open], [role="alertdialog"]'))
+        || ['manual-booking-modal', 'deposit-modal', 'open-items-modal', 'capture-hub-modal', 'more-sheet-modal']
+          .some(id => { const el = document.getElementById(id); return el && !el.classList.contains('hidden'); });
+      const journalVisible = this.container && this.container.offsetParent !== null;
+      if (!journalVisible) return;
+      if (!anyOverlayOpen && e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const el = document.activeElement;
+        const tag = el?.tagName;
+        if (tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT' && !el?.isContentEditable) {
+          const searchEl = this.container?.querySelector('#f-doc-search');
+          if (searchEl) {
+            e.preventDefault();
+            searchEl.focus();
+            if (typeof searchEl.select === 'function') searchEl.select();
+            return;
+          }
+        }
+      }
+      if (!anyOverlayOpen && e.key.toLowerCase() === 'r' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const el = document.activeElement;
+        const tag = el?.tagName;
+        if (tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT' && !el?.isContentEditable) {
+          const isDesktop = typeof window !== 'undefined' && window.matchMedia
+            ? window.matchMedia('(min-width: 768px)').matches
+            : false;
+          if (isDesktop && !this._isManualRefreshing) {
+            e.preventDefault();
+            this.triggerManualRefresh();
+            return;
+          }
+        }
+      }
+      if (this.filterConfigOpen && e.key === 'Escape' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        this.closeFilterConfigPopover();
+        return;
+      }
+      if (!anyOverlayOpen && e.key === 'Escape' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const searchEl = this.container?.querySelector('#f-doc-search');
+        if (searchEl) {
+          if (searchEl.value || this.filters.textQuery) {
+            e.preventDefault();
+            searchEl.value = '';
+            this.filters.textQuery = '';
+            this.deepLinkDocTypesBypass = false;
+            this.applyFilters(true);
+            this.updateDocSearchClearUi();
+            return;
+          }
+          if (document.activeElement === searchEl) {
+            e.preventDefault();
+            searchEl.blur();
+            return;
+          }
+        }
+      }
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z') {
+        const tag = document.activeElement?.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || document.activeElement?.isContentEditable) return;
+        if (anyOverlayOpen || !this.undoStack.length || this._undoing) return;
+        e.preventDefault();
+        this.undoLastAction().catch(err => this.onNotify('Rückgängig fehlgeschlagen: ' + (err.message || err)));
+      }
+    };
+    document.addEventListener('keydown', this._onKeydown);
+  }
+
+  detachKeydownListener() {
+    if (typeof document !== 'undefined' && this._onKeydown) {
+      document.removeEventListener('keydown', this._onKeydown);
+      this._onKeydown = null;
+    }
+    this.closeMobileDetailSheet();
+  }
+
+  updateRefreshButtonUi() {
+    const btn = this.container?.querySelector('#btn-journal-refresh');
+    if (!btn) return;
+    btn.disabled = Boolean(this._isManualRefreshing);
+    btn.setAttribute('aria-busy', this._isManualRefreshing ? 'true' : 'false');
+    const icon = btn.querySelector('.journal-refresh-icon');
+    if (icon) icon.classList.toggle('journal-spin', Boolean(this._isManualRefreshing));
+  }
+
+  async triggerManualRefresh() {
+    if (this._isManualRefreshing) return;
+    this._isManualRefreshing = true;
+    this.updateRefreshButtonUi();
+    try {
+      await this.refresh();
+    } catch (err) {
+      this.onNotify('Auffrischen fehlgeschlagen: ' + (err?.message || err));
+    } finally {
+      this._isManualRefreshing = false;
+      this.updateRefreshButtonUi();
     }
   }
 
@@ -1084,10 +1146,7 @@ export class JournalController {
       row.classList.add('doc-deeplink-highlight');
       setTimeout(() => row.classList.remove('doc-deeplink-highlight'), 2400);
       if (isMobile) {
-        this.expandedMobileDocs.add(targetId);
-        row.querySelector('.doc-mobile-detail')?.classList.remove('hidden');
-        row.querySelector('.doc-mobile-chevron')?.classList.add('is-open');
-        row.setAttribute('aria-expanded', 'true');
+        this.openMobileDetailSheet(targetDoc);
       }
     }
   }
@@ -1511,6 +1570,7 @@ export class JournalController {
 
   async init(containerEl) {
     this.container = containerEl;
+    this.attachKeydownListener();
     await this.loadAccounts();
     await this.loadCostObjects();
     await this.loadEquipment();
@@ -3350,7 +3410,7 @@ export class JournalController {
     const exportCount = posView ? this.lineItems.length : this.documents.length;
     const csvBtnHtml = this.renderCsvExportButtonHtml(exportCount);
     if (!exportCount) {
-      return `${grpBanner}<div class="mb-2 flex flex-wrap items-center justify-end gap-1.5">${dcSideHtml}${toggleHtml}${csvBtnHtml}</div>`;
+      return `${grpBanner}<div class="journal-desktop-flex mb-2 flex-wrap items-center justify-end gap-1.5">${dcSideHtml}${toggleHtml}${csvBtnHtml}</div>`;
     }
     const ledgerViewActive = this.isLedgerViewActive();
     const invertExpense = this.isExpenseLedgerView();
@@ -3368,25 +3428,15 @@ export class JournalController {
       : '';
     const exactHint = `Gesamtsumme (${labelCount}${ledgerViewActive ? ', Sachkontosicht' : ''}): ${inflowLabel} ${this.formatSignedEur(s.inflow)} · Ausgaben ${this.formatSignedEur(s.outflow)} · Saldo ${this.formatSignedEur(s.sum)}`;
     return `${grpBanner}
-      <div class="sm:hidden mb-1.5 flex flex-col gap-1.5">
+      <div class="journal-mobile-block mb-2">
         <div id="journal-summary-mobile" role="button" tabindex="0" title="${esc(exactHint)}"
           data-summary-hint="${esc(exactHint)}"
-          class="w-full min-w-0 px-2.5 py-1.5 rounded-lg bg-zinc-950/70 border border-zinc-800 journal-summary-compact flex items-center justify-between gap-1.5 text-[11px] font-mono tabular-nums whitespace-nowrap cursor-pointer">
-          <span class="text-zinc-400 shrink-0">∑ ${s.activeCount}${posView ? ' Pos.' : ''}</span>
-          <span class="text-zinc-600 shrink-0">·</span>
-          <span class="shrink-0"><span class="text-emerald-400 font-medium">${this.formatCompactEur(s.inflow)}</span> <span class="text-zinc-500">/</span> <span class="text-zinc-300 font-medium">${this.formatCompactEur(s.outflow)}</span></span>
-          <span class="text-zinc-600 shrink-0">·</span>
-          <span class="font-semibold shrink-0 ${saldoCls}">= ${this.formatCompactEur(s.sum)} €</span>
-        </div>
-        <div class="flex items-center justify-between gap-1.5 min-w-0">
-          <div class="flex items-center gap-1.5 min-w-0 overflow-x-auto no-scrollbar">
-            ${dcSideHtml}
-            ${toggleHtml}
-          </div>
-          ${csvBtnHtml}
+          class="w-full min-w-0 px-3 py-2 rounded-lg bg-zinc-950/70 border border-zinc-800 flex items-center justify-between gap-2 text-xs font-mono tabular-nums whitespace-nowrap cursor-pointer">
+          <span class="text-zinc-400 font-sans shrink-0">${s.activeCount} ${posView ? (s.activeCount === 1 ? 'Position' : 'Positionen') : (s.activeCount === 1 ? 'Beleg' : 'Belege')}</span>
+          <span class="font-semibold shrink-0 ${saldoCls}">Saldo ${this.formatSignedEur(s.sum)}</span>
         </div>
       </div>
-      <div class="hidden sm:flex flex-wrap mb-2 px-3 py-1.5 rounded-lg bg-zinc-950/70 border border-zinc-800 items-center justify-between gap-x-4 gap-y-1.5 text-xs">
+      <div class="journal-desktop-flex flex-wrap mb-2 px-3 py-1.5 rounded-lg bg-zinc-950/70 border border-zinc-800 items-center justify-between gap-x-4 gap-y-1.5 text-xs">
         <div class="flex items-center gap-2 min-w-0">
           <span class="text-zinc-400 font-medium whitespace-nowrap shrink-0">Gesamtsumme <span class="text-zinc-500">(${esc(labelCount)})</span></span>
           ${ledgerBadge}
@@ -3413,7 +3463,7 @@ export class JournalController {
       ? 'Keine Buchungen zum Exportieren'
       : `Aktuelle Ansicht (${exportCount} ${this.isPositionView() ? (exportCount === 1 ? 'Position' : 'Positionen') : (exportCount === 1 ? 'Beleg' : 'Belege')}) als CSV herunterladen`;
     return `<button type="button" data-action="export-journal-csv" ${disabled ? 'disabled aria-disabled="true"' : ''} title="${esc(title)}"
-      class="btn-export-journal-csv inline-flex items-center gap-1 px-2 py-0.5 sm:ml-2 rounded-md font-sans text-xs font-medium bg-zinc-950/80 hover:bg-zinc-800/80 border border-zinc-800 hover:border-zinc-700 text-zinc-400 hover:text-zinc-100 transition shrink-0 whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-zinc-950/80 disabled:hover:border-zinc-800 disabled:hover:text-zinc-400">
+      class="btn-export-journal-csv journal-desktop-inline-flex items-center gap-1 px-2 py-0.5 sm:ml-2 rounded-md font-sans text-xs font-medium bg-zinc-950/80 hover:bg-zinc-800/80 border border-zinc-800 hover:border-zinc-700 text-zinc-400 hover:text-zinc-100 transition shrink-0 whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-zinc-950/80 disabled:hover:border-zinc-800 disabled:hover:text-zinc-400">
       <svg class="w-3 h-3 shrink-0 opacity-80" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
         <polyline points="7 10 12 15 17 10"/>
@@ -4030,29 +4080,29 @@ export class JournalController {
         triggerSelector: '[data-split-trigger]',
         onSplit: (row, docId, e) => {
           const doc = this.documents.find(d => String(d.id) === String(docId));
-          if (!doc || this.isDocReversed(doc)) return;
-          const isMobileOpenBtn = Boolean(e?.target?.closest?.('.doc-mobile-open-btn'));
-          if (isMobileOpenBtn) {
-            e.stopPropagation();
-            this.openModal(doc);
-            return;
-          }
+          if (!doc) return;
           const isMobile = typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(max-width: 767px)').matches;
           if (isMobile && e?.type === 'click') {
-            const idStr = String(doc.id);
-            const nextOpen = !this.expandedMobileDocs.has(idStr);
-            if (nextOpen) this.expandedMobileDocs.add(idStr);
-            else this.expandedMobileDocs.delete(idStr);
-            const detailEl = row.querySelector('.doc-mobile-detail');
-            const chevEl = row.querySelector('.doc-mobile-chevron');
-            if (detailEl) detailEl.classList.toggle('hidden', !nextOpen);
-            if (chevEl) chevEl.classList.toggle('is-open', nextOpen);
-            row.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
-            this.updateMobileToggleAllLabel();
+            const lineKey = row.dataset.lineKey || '';
+            const line = lineKey ? this.lineItems.find(l => l.lineKey === lineKey) : null;
+            this.openMobileDetailSheet(doc, line);
             return;
           }
+          if (this.isDocReversed(doc)) return;
           this.openModal(doc);
         }
+      });
+      // Reversed rows are marked data-split-disabled, so bind mobile click directly to let users inspect & rebook in bottom sheet
+      viewsWrap.querySelectorAll('#doc-list-mobile .doc-row[data-split-disabled="true"]').forEach(row => {
+        row.addEventListener('click', (e) => {
+          if (e.target.closest('input, label, button, a')) return;
+          const docId = row.dataset.docId;
+          const doc = this.documents.find(d => String(d.id) === String(docId));
+          if (!doc) return;
+          const lineKey = row.dataset.lineKey || '';
+          const line = lineKey ? this.lineItems.find(l => l.lineKey === lineKey) : null;
+          this.openMobileDetailSheet(doc, line);
+        });
       });
     }
     this.container?.querySelectorAll('.doc-row').forEach(row => {
@@ -4804,12 +4854,12 @@ export class JournalController {
       ${this.returnTo ? `<div class="mb-2 sm:mb-3"><button type="button" id="btn-journal-return" class="inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-zinc-800 transition-colors">← Zurück zu ${esc(this.returnTo.label)}</button></div>` : ''}
       <div class="bg-zinc-900/90 border border-zinc-800 rounded-xl p-2 sm:p-5">
         <div class="mb-1.5 sm:mb-3">
-          <div class="flex flex-wrap items-center justify-between gap-1.5 sm:gap-2">
-            <div class="flex flex-wrap items-center gap-1.5 sm:gap-2 w-full sm:w-auto">
-              <div class="flex items-center justify-between gap-1.5 w-full sm:w-auto">
-                <div class="flex items-center gap-1.5 sm:gap-2 min-w-0">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+              <div class="flex items-center justify-between gap-2 w-full sm:w-auto">
+                <div class="flex items-center gap-2 min-w-0">
                   <span id="doc-count" class="text-xs sm:text-sm text-zinc-300 font-medium truncate">${this.countLabel()}</span>
-                  <select id="doc-load-limit" aria-label="Anzahl zu ladender Belege" class="py-1 sm:py-1.5 bg-zinc-950 border border-zinc-800 rounded-lg px-2 text-xs text-zinc-300 focus:outline-none focus:border-emerald-500 shrink-0">
+                  <select id="doc-load-limit" aria-label="Anzahl zu ladender Belege" class="py-1.5 bg-zinc-950 border border-zinc-800 rounded-lg px-2 text-xs text-zinc-300 focus:outline-none focus:border-emerald-500 shrink-0">
                     <option value="300" ${this.loadLimit === '300' ? 'selected' : ''}>Letzte 300</option>
                     <option value="1000" ${this.loadLimit === '1000' ? 'selected' : ''}>Letzte 1.000</option>
                     <option value="3000" ${this.loadLimit === '3000' ? 'selected' : ''}>Letzte 3.000</option>
@@ -4817,10 +4867,13 @@ export class JournalController {
                   </select>
                 </div>
                 <div class="flex items-center gap-1 shrink-0">
-                  <div id="actions-menu-wrap" class="relative sm:hidden shrink-0">
-                    <button id="btn-actions-menu" type="button" aria-label="Weitere Aktionen" class="px-2 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border ${this.actionsMenuOpen || this.mass.open || this.showRules || this.openItems ? 'border-emerald-500 text-emerald-300' : 'border-zinc-700 text-zinc-200'} text-xs font-bold leading-none transition">⋯</button>
-                    <div id="actions-menu-popover" class="${this.actionsMenuOpen ? '' : 'hidden '}absolute right-0 top-full mt-1.5 w-56 z-40 bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl p-1 space-y-0.5">
+                  <div id="actions-menu-wrap" class="relative journal-mobile-only shrink-0">
+                    <button id="btn-actions-menu" type="button" aria-label="Weitere Aktionen" class="inline-flex items-center justify-center rounded-lg bg-zinc-800 hover:bg-zinc-700 border ${this.actionsMenuOpen || this.mass.open || this.showRules || this.openItems ? 'border-emerald-500 text-emerald-300' : 'border-zinc-700 text-zinc-200'} text-sm font-bold leading-none transition" style="min-width:36px;min-height:36px">⋯</button>
+                    <div id="actions-menu-popover" class="${this.actionsMenuOpen ? '' : 'hidden '}absolute right-0 top-full mt-1.5 w-60 z-40 bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl p-1 space-y-0.5">
                       <button type="button" data-action="undo" id="btn-undo-mobile" ${this._undoing || !this.undoStack.length ? 'disabled' : ''} class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs text-zinc-200 hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-between"><span>↩ Rückgängig</span><span class="undo-count text-zinc-400">${this.undoStack.length || ''}</span></button>
+                      <button type="button" data-action="group-month" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs ${this.groupBy.length === 1 && this.groupBy[0] === 'month' ? 'bg-zinc-800 text-emerald-300' : 'text-zinc-200 hover:bg-zinc-800'} flex items-center justify-between"><span>Nach Monat gruppieren</span><span>${this.groupBy.length === 1 && this.groupBy[0] === 'month' ? '✓' : ''}</span></button>
+                      <button type="button" data-action="group-side" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs ${this.groupBy.length === 1 && this.groupBy[0] === 'side' ? 'bg-zinc-800 text-emerald-300' : 'text-zinc-200 hover:bg-zinc-800'} flex items-center justify-between"><span>Soll/Haben gruppieren</span><span>${this.groupBy.length === 1 && this.groupBy[0] === 'side' ? '✓' : ''}</span></button>
+                      <div class="my-1 border-t border-zinc-800"></div>
                       <button type="button" data-action="open-items" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs text-zinc-200 hover:bg-zinc-800">Offene Posten</button>
                       <button type="button" data-action="paypal" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs text-zinc-200 hover:bg-zinc-800">PayPal / Amazon / DB / Myprotein</button>
                       <button type="button" data-action="deposit" class="journal-action-btn w-full text-left px-3 py-2 rounded-lg text-xs text-zinc-200 hover:bg-zinc-800">Pfand-Foto</button>
@@ -4834,20 +4887,26 @@ export class JournalController {
                 </div>
               </div>
               <div class="flex items-center justify-between gap-1.5 w-full sm:w-auto">
-                <div class="flex bg-zinc-950 p-0.5 sm:p-1 rounded-lg border border-zinc-800 text-xs items-center">
-                  <button data-filter="active" class="filter-btn px-2 sm:px-2.5 py-1 rounded whitespace-nowrap transition-colors ${this.filterMode === 'active' ? 'stash-brand-grad font-semibold' : 'text-zinc-400 hover:text-zinc-200'}">Aktiv</button>
-                  <button data-filter="unassigned" title="${esc(clearingUi.title)}" class="filter-btn px-2 sm:px-2.5 py-1 rounded whitespace-nowrap transition-colors ${this.filterMode === 'unassigned' ? 'stash-brand-grad font-semibold' : 'text-zinc-400 hover:text-zinc-200'}">
+                <div class="flex bg-zinc-950 p-1 rounded-lg border border-zinc-800 text-xs items-center w-full sm:w-auto justify-between sm:justify-start">
+                  <button data-filter="active" class="filter-btn flex-1 sm:flex-initial px-2.5 py-1.5 sm:py-1 rounded whitespace-nowrap transition-colors ${this.filterMode === 'active' ? 'stash-brand-grad font-semibold' : 'text-zinc-400 hover:text-zinc-200'}">Aktiv</button>
+                  <button data-filter="unassigned" title="${esc(clearingUi.title)}" class="filter-btn flex-1 sm:flex-initial px-2.5 py-1.5 sm:py-1 rounded whitespace-nowrap transition-colors ${this.filterMode === 'unassigned' ? 'stash-brand-grad font-semibold' : 'text-zinc-400 hover:text-zinc-200'}">
                     <span class="sm:hidden">${clearingUi.mobile}</span><span class="hidden sm:inline">${clearingUi.desktop}</span>
                   </button>
-                  <button data-filter="all" class="filter-btn px-2 sm:px-2.5 py-1 rounded whitespace-nowrap transition-colors ${this.filterMode === 'all' ? 'stash-brand-grad font-semibold' : 'text-zinc-400 hover:text-zinc-200'}">
+                  <button data-filter="all" class="filter-btn flex-1 sm:flex-initial px-2.5 py-1.5 sm:py-1 rounded whitespace-nowrap transition-colors ${this.filterMode === 'all' ? 'stash-brand-grad font-semibold' : 'text-zinc-400 hover:text-zinc-200'}">
                     <span class="sm:hidden">Alle</span><span class="hidden sm:inline">Inkl. Stornos</span>
                   </button>
                 </div>
-                <button id="btn-view-mode-month-mobile" type="button" aria-pressed="${this.groupBy.length === 1 && this.groupBy[0] === 'month'}" class="sm:hidden px-2 py-1 rounded-lg border text-xs font-medium shrink-0 transition ${this.groupBy.length === 1 && this.groupBy[0] === 'month' ? 'bg-zinc-800 border-emerald-500/60 text-emerald-300' : 'bg-zinc-800/90 hover:bg-zinc-700 border-zinc-700 text-zinc-300'}">Monat</button>
-                <button id="btn-view-mode-side-mobile" type="button" aria-pressed="${this.groupBy.length === 1 && this.groupBy[0] === 'side'}" class="sm:hidden px-2 py-1 rounded-lg border text-xs font-medium shrink-0 transition ${this.groupBy.length === 1 && this.groupBy[0] === 'side' ? 'bg-zinc-800 border-emerald-500/60 text-emerald-300' : 'bg-zinc-800/90 hover:bg-zinc-700 border-zinc-700 text-zinc-300'}">S/H</button>
               </div>
             </div>
-            <div class="hidden sm:flex items-center gap-2 shrink-0">
+            <div class="journal-desktop-flex items-center gap-2 shrink-0">
+              <button id="btn-journal-refresh" type="button" ${this._isManualRefreshing ? 'disabled aria-busy="true"' : ''} title="Buchungsdaten neu laden (R)" aria-label="Buchungsdaten auffrischen (R)" class="journal-desktop-inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition whitespace-nowrap bg-zinc-950/70 hover:bg-zinc-800 border-zinc-800 text-zinc-300 hover:text-zinc-100 disabled:opacity-50 disabled:cursor-not-allowed">
+                <svg class="journal-refresh-icon w-3.5 h-3.5 shrink-0 ${this._isManualRefreshing ? 'journal-spin' : ''}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+                  <polyline points="21 3 21 9 15 9"/>
+                </svg>
+                <span>Auffrischen</span>
+                <kbd class="hidden lg:inline-flex items-center px-1 py-0 text-[10px] font-mono rounded border border-zinc-700 text-zinc-500">R</kbd>
+              </button>
               <button data-action="undo" id="btn-undo" type="button" ${this._undoing || !this.undoStack.length ? 'disabled' : ''} title="${esc(this.undoStack.length ? `Rückgängig: ${this.undoStack[this.undoStack.length - 1].label} (Strg+Z)` : 'Nichts zum Rückgängigmachen')}" class="${toolIdle} disabled:opacity-40 disabled:cursor-not-allowed">${this._undoing ? 'Rückgängig…' : (this.undoStack.length ? `↩ Rückgängig (${this.undoStack.length})` : '↩ Rückgängig')}</button>
               <button data-action="reconcile" id="btn-reconcile-transfers" type="button" class="journal-action-btn px-3 py-1.5 rounded-xl stash-brand-grad text-xs font-semibold transition hover:opacity-90 whitespace-nowrap inline-flex items-center">
                 Umbuchungen abgleichen
@@ -4855,7 +4914,7 @@ export class JournalController {
             </div>
           </div>
 
-          <div class="hidden sm:flex flex-wrap items-center gap-1.5 pt-2.5 mt-2.5 border-t border-zinc-800/80">
+          <div class="journal-desktop-flex flex-wrap items-center gap-1.5 pt-2.5 mt-2.5 border-t border-zinc-800/80">
             <button data-action="open-items" id="btn-open-items" type="button" class="${this.openItems ? toolActive : toolIdle}">
               <span class="rounded-full" style="width:6px;height:6px;background:${unassignedCount > 0 ? '#fbbf24' : '#34d399'};display:inline-block"></span>
               <span>Offene Posten</span>
@@ -4911,19 +4970,22 @@ export class JournalController {
           </div>
           <div class="journal-mobile-list-wrap">
             <div class="flex items-center justify-between gap-2 px-2 pb-1.5 text-[11px] uppercase tracking-wide text-zinc-500 border-b border-zinc-800">
-              <div class="flex items-center gap-2 shrink-0">
-                <label class="flex items-center gap-2 shrink-0 cursor-pointer" title="Alle sichtbaren Belege auswählen">
-                  <input type="checkbox" id="select-all-docs-mobile" class="rounded border-zinc-600 bg-zinc-950 text-emerald-500 focus:ring-0 cursor-pointer">
-                  <span>Alle</span>
-                </label>
-                <button id="btn-mobile-toggle-all" type="button" class="px-1.5 py-0.5 rounded bg-zinc-800/80 border border-zinc-700 text-[10px] text-zinc-300 normal-case tracking-normal whitespace-nowrap">Alle auf</button>
-              </div>
+              <label class="flex items-center gap-2 shrink-0 cursor-pointer" title="Alle sichtbaren Belege auswählen">
+                <input type="checkbox" id="select-all-docs-mobile" class="rounded border-zinc-600 bg-zinc-950 text-emerald-500 focus:ring-0 cursor-pointer">
+                <span>Alle</span>
+              </label>
               <span class="pr-1">Betrag</span>
             </div>
             <div id="doc-list-mobile" class="divide-y divide-zinc-800/80">
               ${this.renderDocListHtml()}
             </div>
           </div>
+        </div>
+      </div>
+      <div id="journal-mobile-sheet" class="journal-mobile-sheet-backdrop hidden" role="dialog" aria-modal="true" aria-label="Buchungsdetails">
+        <div class="journal-mobile-sheet">
+          <div class="journal-mobile-sheet-handle" aria-hidden="true"></div>
+          <div id="journal-mobile-sheet-body"></div>
         </div>
       </div>
     `;
@@ -4974,11 +5036,27 @@ export class JournalController {
     this.container.querySelector('#btn-mobile-toggle-all')?.addEventListener('click', () => {
       this.toggleAllMobileDocs();
     });
+    this.container.querySelector('#btn-journal-refresh')?.addEventListener('click', () => {
+      this.triggerManualRefresh();
+    });
+    this.container.querySelector('#journal-mobile-sheet')?.addEventListener('click', (e) => {
+      if (e.target.id === 'journal-mobile-sheet') this.closeMobileDetailSheet();
+    });
     this.container.querySelectorAll('.journal-action-btn').forEach(btn => {
       btn.addEventListener('click', () => {
         this.actionsMenuOpen = false;
         this.container.querySelector('#actions-menu-popover')?.classList.add('hidden');
         switch (btn.dataset.action) {
+          case 'group-month': {
+            const isMonth = this.groupBy.length === 1 && this.groupBy[0] === 'month';
+            this.setGroupMode(isMonth ? 'flat' : 'month');
+            break;
+          }
+          case 'group-side': {
+            const isSide = this.groupBy.length === 1 && this.groupBy[0] === 'side';
+            this.setGroupMode(isSide ? 'flat' : 'side');
+            break;
+          }
           case 'undo': this.undoLastAction().catch(e => this.onNotify('Rückgängig fehlgeschlagen: ' + (e.message || e))); break;
           case 'open-items': openOpenItemsModal(this).catch(e => this.onNotify('Offene Posten konnten nicht geladen werden: ' + (e.message || e))); break;
           case 'rules': this.showRules = !this.showRules; this.renderList(); break;
@@ -5546,7 +5624,7 @@ export class JournalController {
           <span class="filters-toggle-arrow text-[10px] leading-none text-zinc-400" aria-hidden="true">${this.filtersOpen ? '▴' : '▾'}</span>
         </button>
       </div>
-      <div id="doc-type-chip-bar" class="doc-type-chip-bar flex-1 min-w-0" role="group" aria-label="Belegarten filtern">
+      <div id="doc-type-chip-bar" class="doc-type-chip-bar journal-desktop-flex flex-1 min-w-0" role="group" aria-label="Belegarten filtern">
         ${this.renderDocTypeChipsHtml()}
       </div>
     `;
@@ -5618,11 +5696,7 @@ export class JournalController {
           firstRow.classList.add('doc-deeplink-highlight');
           setTimeout(() => firstRow.classList.remove('doc-deeplink-highlight'), 2000);
           if (isMobile) {
-            this.expandedMobileDocs.add(docId);
-            firstRow.querySelector('.doc-mobile-detail')?.classList.remove('hidden');
-            firstRow.querySelector('.doc-mobile-chevron')?.classList.add('is-open');
-            firstRow.setAttribute('aria-expanded', 'true');
-            this.updateMobileToggleAllLabel();
+            if (doc) this.openMobileDetailSheet(doc);
           } else if (doc && !this.isDocReversed(doc)) {
             this.openModal(doc);
           }
@@ -5948,88 +6022,27 @@ export class JournalController {
     const item = line.item || {};
     const {
       isReversed, isStDoc, isOrigReversed, isSelected,
-      amountColor, amountText, isSalary, mask, creditor, descPurpose, docNote,
-      bankItem, bankShort, displayDate, shortDate, createdTime, dateTitle,
-      dbBtnMobile, amznBtnMobile, dmsBtnMobile, verBadge, revBadgeText, revJumpLinkHtml, revReasonHtml,
-      clearingStatusBadge, groupBorderClass, isEmber1900, dmsRef,
-      docNumBadgeMobile
+      amountColor, amountText, creditor, shortDate, groupBorderClass
     } = entry;
-    const docIdStr = String(doc.id);
     const accId = String(item.account_id || '');
     const accName = this.getAccountName(accId);
-    const isMobileExpanded = this.expandedMobileDocs.has(docIdStr);
-    const isOpen1900 = isEmber1900 && doc.source === 'ember_receipt' && doc.status === 'open';
-    const compactSplitIndicator = line.isSplit
-      ? `<span class="inline-flex items-center px-1 rounded text-[9px] font-medium bg-sky-500/10 border border-sky-500/30 text-sky-300 shrink-0" title="Teilbetrag von ${esc(isSalary ? mask : this.formatSignedEur(line.totalDocAmount))}">Split</span>`
-      : '';
-    const compactDmsIndicator = dmsRef
-      ? `<span class="text-[10px] shrink-0" title="Beleg angehängt" aria-label="Beleg angehängt">📎</span>`
-      : '';
-    const compactOpenDot = isOpen1900
-      ? `<span class="rounded-full shrink-0" style="width:6px;height:6px;background:#fb923c;display:inline-block" title="Offen 1900"></span>`
-      : '';
-    const compactRevIndicator = isOrigReversed
-      ? `<span class="text-[9px] uppercase bg-red-950 text-red-400 px-1 rounded whitespace-nowrap shrink-0">Storniert</span>`
-      : (isStDoc ? `<span class="text-[9px] uppercase bg-rose-950 text-rose-300 px-1 rounded whitespace-nowrap shrink-0">Storno</span>` : '');
     const coLabel = item.cost_object_id ? this.costObjectLabel(item.cost_object_id) : '';
-    const badgeStyle = accId === '4990'
-      ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
-      : 'bg-zinc-800 text-zinc-300 border-zinc-700';
+    const subLabel = coLabel || accName || accId || '';
 
     return `
-      <div data-doc-id="${esc(doc.id)}" data-split-row-id="${esc(doc.id)}" data-line-key="${esc(line.lineKey)}" ${isReversed ? 'data-split-disabled="true" aria-disabled="true"' : 'role="button" tabindex="0"'} aria-expanded="${isMobileExpanded ? 'true' : 'false'}" class="doc-row journal-mobile-row py-2 px-2 flex flex-col gap-0 rounded-lg transition ${groupBorderClass} ${isOrigReversed ? 'opacity-60' : (isStDoc ? 'opacity-85' : (isReversed ? 'opacity-60' : 'hover:bg-zinc-800/40 cursor-pointer'))} ${isSelected ? 'bg-zinc-800/60' : ''}">
-        <div class="flex items-center gap-2 w-full min-w-0">
-          <label data-select-col class="doc-select-wrap journal-check-col select-none flex items-center shrink-0 p-0.5 ${isReversed ? 'cursor-not-allowed' : 'cursor-pointer'}" title="${isReversed ? 'Bereits storniert' : 'Beleg auswählen (Shift+Klick für Bereich)'}">
-            <input type="checkbox" data-doc-id="${esc(doc.id)}" ${isReversed ? 'disabled' : ''} ${isSelected ? 'checked' : ''} class="doc-select rounded border-zinc-600 bg-zinc-950 text-emerald-500 focus:ring-0 ${isReversed ? 'opacity-30 cursor-not-allowed' : 'cursor-pointer'}">
-          </label>
-          <div class="flex-1 min-w-0 space-y-0.5">
-            <div class="flex items-center justify-between gap-2 min-w-0">
-              <div class="flex items-center gap-1.5 min-w-0">
-                ${docNumBadgeMobile}
-                <span class="font-mono text-[11px] text-zinc-500 shrink-0">${esc(shortDate)}</span>
-                ${compactOpenDot}
-                ${compactDmsIndicator}
-                ${compactSplitIndicator}
-                ${compactRevIndicator}
-              </div>
-              <div class="flex items-center gap-1 shrink-0">
-                <span class="font-mono text-sm font-semibold tabular-nums whitespace-nowrap ${amountColor}">${amountText}</span>
-                <span class="doc-mobile-chevron text-xs text-zinc-500 ${isMobileExpanded ? 'is-open' : ''}" aria-hidden="true">▸</span>
-              </div>
-            </div>
-            <div class="flex items-center justify-between gap-2 min-w-0">
-              <span class="text-sm font-semibold truncate ${creditor ? 'text-white' : 'text-amber-300'}" title="${esc(creditor)}">${esc(creditor || 'Geschäftspartner unbekannt')}</span>
-              ${accId ? `<span class="font-mono text-[11px] shrink-0 ${accId === '4990' ? 'text-amber-400' : 'text-zinc-400'}">${esc(accId)}</span>` : ''}
-            </div>
+      <div data-doc-id="${esc(doc.id)}" data-split-row-id="${esc(doc.id)}" data-line-key="${esc(line.lineKey)}" ${isReversed ? 'data-split-disabled="true" aria-disabled="true"' : 'role="button" tabindex="0"'} class="doc-row journal-mobile-card flex items-center gap-2.5 w-full min-w-0 rounded-lg transition cursor-pointer ${groupBorderClass} ${isOrigReversed ? 'opacity-60' : (isStDoc ? 'opacity-85' : (isReversed ? 'opacity-60' : 'hover:bg-zinc-800/40'))} ${isSelected ? 'bg-zinc-800/60' : ''}">
+        <label data-select-col class="doc-select-wrap journal-check-col select-none flex items-center shrink-0 p-1 ${isReversed ? 'cursor-not-allowed' : 'cursor-pointer'}" title="${isReversed ? 'Bereits storniert' : 'Beleg auswählen'}">
+          <input type="checkbox" data-doc-id="${esc(doc.id)}" ${isReversed ? 'disabled' : ''} ${isSelected ? 'checked' : ''} class="doc-select rounded border-zinc-600 bg-zinc-950 text-emerald-500 focus:ring-0 ${isReversed ? 'opacity-30 cursor-not-allowed' : 'cursor-pointer'}">
+        </label>
+        <div class="flex-1 min-w-0 space-y-0.5">
+          <div class="flex items-center justify-between gap-2 min-w-0">
+            <span class="text-sm font-semibold truncate ${creditor ? 'text-white' : 'text-amber-300'}">${esc(creditor || 'Geschäftspartner unbekannt')}</span>
+            <span class="font-mono text-sm font-semibold tabular-nums whitespace-nowrap shrink-0 ${amountColor}">${amountText}</span>
           </div>
-        </div>
-
-        <div class="doc-mobile-detail ${isMobileExpanded ? '' : 'hidden'} mt-2 ml-6 rounded-lg px-2.5 py-2 space-y-1.5 text-xs">
-          <div class="font-semibold text-white break-words">${esc(creditor || 'Geschäftspartner unbekannt')}</div>
-          ${descPurpose ? `<div class="text-zinc-300 break-words leading-snug">${esc(descPurpose)}</div>` : ''}
-          ${line.isSplit ? `<div class="text-[11px] text-sky-300/90">Teilbetrag von ${esc(isSalary ? mask : this.formatSignedEur(line.totalDocAmount))} (Gesamtbeleg)</div>` : ''}
-          ${revReasonHtml}
-          ${docNote ? `<div class="text-sky-300/90 break-words"><span class="text-[10px] uppercase tracking-wide text-sky-400/80 mr-1">Notiz:</span>${esc(docNote)}</div>` : ''}
-          <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-zinc-400">
-            <span class="font-mono"${dateTitle}>${esc(displayDate)}${createdTime ? ` · ${esc(createdTime)} Uhr` : ''}</span>
-            ${bankShort ? `<span>· ${esc(this.getAccountName(bankItem.account_id))}</span>` : ''}
+          <div class="flex items-center justify-between gap-2 min-w-0 text-xs">
+            <span class="truncate ${accId === '4990' ? 'text-amber-400' : 'text-zinc-400'}">${esc(subLabel)}</span>
+            <span class="font-mono text-[11px] text-zinc-500 whitespace-nowrap shrink-0">${esc(shortDate)}</span>
           </div>
-          <div class="flex flex-wrap items-center gap-1.5 pt-0.5">
-            ${verBadge}
-            ${isOrigReversed ? `<span class="text-[10px] uppercase bg-red-950 text-red-400 px-1.5 py-0.5 rounded border border-red-900/50 whitespace-nowrap shrink-0">${esc(revBadgeText)}</span>` : (isStDoc ? `<span class="text-[10px] uppercase bg-rose-950 text-rose-300 px-1.5 py-0.5 rounded border border-rose-900/50 whitespace-nowrap shrink-0">${esc(revBadgeText)}</span>` : (isReversed ? `<span class="text-[10px] uppercase bg-red-950 text-red-400 px-1.5 py-0.5 rounded border border-red-900/50 whitespace-nowrap shrink-0">${esc(revBadgeText)}</span>` : ''))}
-            ${revJumpLinkHtml}
-            ${dbBtnMobile}
-            ${amznBtnMobile}
-            ${dmsBtnMobile}
-            ${clearingStatusBadge}
-          </div>
-          <div class="flex flex-wrap items-center gap-1 pt-0.5">
-            <span class="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] leading-tight border ${badgeStyle}">${esc(accName)}</span>
-            ${coLabel ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] leading-tight border bg-sky-500/10 text-sky-300 border-sky-500/30">${esc(coLabel)}</span>` : ''}
-          </div>
-          ${!isReversed
-            ? `<div class="pt-1 flex justify-end"><button type="button" data-split-trigger class="doc-mobile-open-btn px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-[11px] font-medium text-emerald-300 transition">Gesamtbeleg öffnen →</button></div>`
-            : `<div class="pt-1 flex justify-end"><button type="button" data-doc-id="${esc(doc.id)}" class="rebook-doc-btn px-2.5 py-1 rounded-lg bg-violet-500/15 hover:bg-violet-500/25 border border-violet-500/40 text-[11px] font-medium text-violet-200 transition">Als neue Buchung übernehmen</button></div>`}
         </div>
       </div>
     `;
@@ -6053,99 +6066,175 @@ export class JournalController {
     const entry = this.buildRowEntry(doc);
     const {
       counterItems, isReversed, isStDoc, isOrigReversed, isSelected,
-      amountColor, amountText, isSalary, mask, creditor, descPurpose, docNote,
-      bankItem, bankShort, displayDate, shortDate, createdTime, dateTitle,
-      dbBtnMobile, amznBtnMobile, dmsBtnMobile, verBadge, revBadgeText, revJumpLinkHtml, revReasonHtml,
-      clearingGroup, clearingStatusBadge, clearingChipHtml, groupBorderClass, isEmber1900, dmsRef,
-      docNumBadgeMobile
+      amountColor, amountText, creditor, shortDate,
+      clearingGroup, groupBorderClass
     } = entry;
-    const docIdStr = String(doc.id);
-    const mobileBadges = counterItems.map(ci => {
-      const badgeStyle = ci.account_id === '4990'
-        ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
-        : 'bg-zinc-800 text-zinc-300 border-zinc-700';
-      const co = ci.cost_object_id ? this.costObjectLabel(ci.cost_object_id) : '';
-      const coOpen = !isReversed && this.coAvailable && this.hasCoColumn
-        && doc.source === 'ember_receipt'
-        && this.isExpenseAccount(ci.account_id)
-        && !ci.cost_object_id;
-      return `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] leading-tight border ${badgeStyle}">
-        ${esc(this.getAccountName(ci.account_id))}${counterItems.length > 1 ? ` (${isSalary ? mask : `${Math.abs(Number(ci.amount)).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`})` : ''}
-      </span>${co ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] leading-tight border bg-sky-500/10 text-sky-300 border-sky-500/30">${esc(co)}</span>` : (coOpen ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] leading-tight border bg-amber-500/15 text-amber-300 border-amber-500/30">Kontierung offen</span>` : '')}`;
-    }).join('');
-    const isMobileExpanded = this.expandedMobileDocs.has(docIdStr);
     const primaryCounter = counterItems[0] || null;
     const primaryCode = primaryCounter ? String(primaryCounter.account_id || '') : '';
+    const primaryCo = primaryCounter?.cost_object_id ? this.costObjectLabel(primaryCounter.cost_object_id) : '';
+    const primaryAccountName = primaryCode ? this.getAccountName(primaryCode) : '';
     const extraSplitCount = Math.max(0, counterItems.length - 1);
-    const isOpen1900 = isEmber1900 && doc.source === 'ember_receipt' && doc.status === 'open';
-    const compactSplitIndicator = extraSplitCount > 0
-      ? `<span class="inline-flex items-center px-1 rounded text-[9px] font-mono bg-zinc-800 border border-zinc-700 text-zinc-400 shrink-0" title="${counterItems.length} Split-Positionen">×${counterItems.length}</span>`
-      : '';
-    const compactDmsIndicator = dmsRef
-      ? `<span class="text-[10px] shrink-0" title="Beleg angehängt" aria-label="Beleg angehängt">📎</span>`
-      : '';
-    const compactOpenDot = isOpen1900
-      ? `<span class="rounded-full shrink-0" style="width:6px;height:6px;background:#fb923c;display:inline-block" title="Offen 1900"></span>`
-      : '';
-    const compactRevIndicator = isOrigReversed
-      ? `<span class="text-[9px] uppercase bg-red-950 text-red-400 px-1 rounded whitespace-nowrap shrink-0">Storniert</span>`
-      : (isStDoc ? `<span class="text-[9px] uppercase bg-rose-950 text-rose-300 px-1 rounded whitespace-nowrap shrink-0">Storno</span>` : '');
+    const subLabel = primaryCo
+      ? primaryCo
+      : (primaryAccountName ? `${primaryAccountName}${extraSplitCount > 0 ? ` +${extraSplitCount}` : ''}` : '');
 
     return `
-      <div data-doc-id="${esc(doc.id)}" data-split-row-id="${esc(doc.id)}" ${isReversed ? 'data-split-disabled="true" aria-disabled="true"' : 'role="button" tabindex="0"'} aria-expanded="${isMobileExpanded ? 'true' : 'false'}" class="doc-row journal-mobile-row py-2 px-2 flex flex-col gap-0 rounded-lg transition ${groupBorderClass} ${isOrigReversed ? 'opacity-60' : (isStDoc ? 'opacity-85' : (isReversed ? 'opacity-60' : 'hover:bg-zinc-800/40 cursor-pointer'))} ${isSelected ? 'bg-zinc-800/60' : ''}">
-        <div class="flex items-center gap-2 w-full min-w-0">
-          <label data-select-col class="doc-select-wrap journal-check-col select-none flex items-center shrink-0 p-0.5 ${isReversed ? 'cursor-not-allowed' : 'cursor-pointer'}" title="${isReversed ? 'Bereits storniert' : 'Beleg auswählen (Shift+Klick für Bereich)'}">
-            <input type="checkbox" data-doc-id="${esc(doc.id)}" ${isReversed ? 'disabled' : ''} ${isSelected ? 'checked' : ''} class="doc-select rounded border-zinc-600 bg-zinc-950 text-emerald-500 focus:ring-0 ${isReversed ? 'opacity-30 cursor-not-allowed' : 'cursor-pointer'}">
-          </label>
-          <div class="flex-1 min-w-0 space-y-0.5">
-            <div class="flex items-center justify-between gap-2 min-w-0">
-              <div class="flex items-center gap-1.5 min-w-0">
-                ${docNumBadgeMobile}
-                <span class="font-mono text-[11px] text-zinc-500 shrink-0">${esc(shortDate)}</span>
-                ${compactOpenDot}
-                ${compactDmsIndicator}
-                ${compactSplitIndicator}
-                ${compactRevIndicator}
-              </div>
-              <div class="flex items-center gap-1 shrink-0">
-                <span class="font-mono text-sm font-semibold tabular-nums whitespace-nowrap ${amountColor}">${amountText}</span>
-                <span class="doc-mobile-chevron text-xs text-zinc-500 ${isMobileExpanded ? 'is-open' : ''}" aria-hidden="true">▸</span>
-              </div>
-            </div>
-            <div class="flex items-center justify-between gap-2 min-w-0">
-              <span class="text-sm font-semibold truncate ${creditor ? 'text-white' : 'text-amber-300'}" title="${esc(creditor)}">${esc(creditor || 'Geschäftspartner unbekannt')}</span>
-              ${primaryCode ? `<span class="font-mono text-[11px] shrink-0 ${primaryCode === '4990' ? 'text-amber-400' : 'text-zinc-400'}">${esc(primaryCode)}${extraSplitCount > 0 ? ` +${extraSplitCount}` : ''}</span>` : ''}
-            </div>
+      <div data-doc-id="${esc(doc.id)}" data-split-row-id="${esc(doc.id)}" ${isReversed ? 'data-split-disabled="true" aria-disabled="true"' : 'role="button" tabindex="0"'} class="doc-row journal-mobile-card flex items-center gap-2.5 w-full min-w-0 rounded-lg transition cursor-pointer ${groupBorderClass} ${isOrigReversed ? 'opacity-60' : (isStDoc ? 'opacity-85' : (isReversed ? 'opacity-60' : 'hover:bg-zinc-800/40'))} ${isSelected ? 'bg-zinc-800/60' : ''}">
+        <label data-select-col class="doc-select-wrap journal-check-col select-none flex items-center shrink-0 p-1 ${isReversed ? 'cursor-not-allowed' : 'cursor-pointer'}" title="${isReversed ? 'Bereits storniert' : 'Beleg auswählen'}">
+          <input type="checkbox" data-doc-id="${esc(doc.id)}" ${isReversed ? 'disabled' : ''} ${isSelected ? 'checked' : ''} class="doc-select rounded border-zinc-600 bg-zinc-950 text-emerald-500 focus:ring-0 ${isReversed ? 'opacity-30 cursor-not-allowed' : 'cursor-pointer'}">
+        </label>
+        <div class="flex-1 min-w-0 space-y-0.5">
+          <div class="flex items-center justify-between gap-2 min-w-0">
+            <span class="text-sm font-semibold truncate ${creditor ? 'text-white' : 'text-amber-300'}">${esc(creditor || 'Geschäftspartner unbekannt')}</span>
+            <span class="font-mono text-sm font-semibold tabular-nums whitespace-nowrap shrink-0 ${amountColor}">${amountText}</span>
           </div>
-        </div>
-
-        <div class="doc-mobile-detail ${isMobileExpanded ? '' : 'hidden'} mt-2 ml-6 rounded-lg px-2.5 py-2 space-y-1.5 text-xs">
-          <div class="font-semibold text-white break-words">${esc(creditor || 'Geschäftspartner unbekannt')}</div>
-          ${descPurpose ? `<div class="text-zinc-300 break-words leading-snug">${esc(descPurpose)}</div>` : ''}
-          ${revReasonHtml}
-          ${docNote ? `<div class="text-sky-300/90 break-words"><span class="text-[10px] uppercase tracking-wide text-sky-400/80 mr-1">Notiz:</span>${esc(docNote)}</div>` : ''}
-          <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-zinc-400">
-            <span class="font-mono"${dateTitle}>${esc(displayDate)}${createdTime ? ` · ${esc(createdTime)} Uhr` : ''}</span>
-            ${bankShort ? `<span>· ${esc(this.getAccountName(bankItem.account_id))}</span>` : ''}
+          <div class="flex items-center justify-between gap-2 min-w-0 text-xs">
+            <span class="truncate ${primaryCode === '4990' ? 'text-amber-400' : 'text-zinc-400'}">${esc(subLabel || (isOrigReversed ? 'Storniert' : (isStDoc ? 'Storno' : '')))}</span>
+            <span class="font-mono text-[11px] text-zinc-500 whitespace-nowrap shrink-0">${esc(shortDate)}</span>
           </div>
-          <div class="flex flex-wrap items-center gap-1.5 pt-0.5">
-            ${verBadge}
-            ${isOrigReversed ? `<span class="text-[10px] uppercase bg-red-950 text-red-400 px-1.5 py-0.5 rounded border border-red-900/50 whitespace-nowrap shrink-0">${esc(revBadgeText)}</span>` : (isStDoc ? `<span class="text-[10px] uppercase bg-rose-950 text-rose-300 px-1.5 py-0.5 rounded border border-rose-900/50 whitespace-nowrap shrink-0">${esc(revBadgeText)}</span>` : (isReversed ? `<span class="text-[10px] uppercase bg-red-950 text-red-400 px-1.5 py-0.5 rounded border border-red-900/50 whitespace-nowrap shrink-0">${esc(revBadgeText)}</span>` : ''))}
-            ${revJumpLinkHtml}
-            ${dbBtnMobile}
-            ${amznBtnMobile}
-            ${dmsBtnMobile}
-            ${clearingStatusBadge}
-            ${clearingChipHtml}
-          </div>
-          ${mobileBadges ? `<div class="flex flex-wrap items-center gap-1 pt-0.5">${mobileBadges}</div>` : ''}
-          ${!isReversed
-            ? `<div class="pt-1 flex justify-end"><button type="button" data-split-trigger class="doc-mobile-open-btn px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-[11px] font-medium text-emerald-300 transition">Bearbeiten / Aufteilen →</button></div>`
-            : `<div class="pt-1 flex justify-end"><button type="button" data-doc-id="${esc(doc.id)}" class="rebook-doc-btn px-2.5 py-1 rounded-lg bg-violet-500/15 hover:bg-violet-500/25 border border-violet-500/40 text-[11px] font-medium text-violet-200 transition">Als neue Buchung übernehmen</button></div>`}
         </div>
       </div>
       ${clearingGroup && this.expandedClearingGroups.has(clearingGroup.groupId) ? this.renderClearingThreadHtml(clearingGroup) : ''}
     `;
+  }
+
+  closeMobileDetailSheet() {
+    this._mobileSheetDocId = null;
+    const sheet = this.container?.querySelector('#journal-mobile-sheet') || document.getElementById('journal-mobile-sheet');
+    if (sheet) sheet.classList.add('hidden');
+  }
+
+  openMobileDetailSheet(doc, line = null) {
+    if (!doc) return;
+    const sheet = this.container?.querySelector('#journal-mobile-sheet') || document.getElementById('journal-mobile-sheet');
+    const body = sheet?.querySelector('#journal-mobile-sheet-body');
+    if (!sheet || !body) return;
+    this._mobileSheetDocId = String(doc.id);
+    const entry = line ? this.buildLineRowEntry(line) : this.buildRowEntry(doc);
+    const {
+      isReversed, isStDoc, isOrigReversed,
+      amountColor, amountText, isSalary, mask, creditor, descPurpose, docNote,
+      bankItem, bankShort, displayDate, createdTime, dateTitle,
+      dbBtnMobile, amznBtnMobile, dmsBtnMobile, verBadge, revBadgeText, revJumpLinkHtml, revReasonHtml,
+      clearingStatusBadge, clearingChipHtml, docNumBadgeMobile,
+      costCenterText, internalOrderText, profitCenterText
+    } = entry;
+
+    const counterItems = line ? (line.item ? [line.item] : []) : (entry.counterItems || []);
+    const badgesHtml = counterItems.map(ci => {
+      const badgeStyle = ci.account_id === '4990'
+        ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+        : 'bg-zinc-800 text-zinc-300 border-zinc-700';
+      const co = ci.cost_object_id ? this.costObjectLabel(ci.cost_object_id) : '';
+      return `<span class="inline-flex items-center px-2 py-0.5 rounded text-xs border ${badgeStyle}">
+        ${esc(this.getAccountName(ci.account_id))}${counterItems.length > 1 ? ` (${isSalary ? mask : `${Math.abs(Number(ci.amount)).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`})` : ''}
+      </span>${co ? `<span class="inline-flex items-center px-2 py-0.5 rounded text-xs border bg-sky-500/10 text-sky-300 border-sky-500/30">${esc(co)}</span>` : ''}`;
+    }).join('');
+
+    const coDetailsRows = [
+      costCenterText ? `<div class="flex justify-between gap-3"><span class="text-zinc-500">Kostenstelle</span><span class="text-sky-300 text-right">${esc(costCenterText)}</span></div>` : '',
+      internalOrderText ? `<div class="flex justify-between gap-3"><span class="text-zinc-500">Innenauftrag</span><span class="text-sky-300 text-right">${esc(internalOrderText)}</span></div>` : '',
+      profitCenterText ? `<div class="flex justify-between gap-3"><span class="text-zinc-500">Profit Center</span><span class="text-violet-300 text-right">${esc(profitCenterText)}</span></div>` : ''
+    ].filter(Boolean).join('');
+
+    body.innerHTML = `
+      <div class="space-y-3">
+        <div class="flex items-start justify-between gap-3">
+          <div class="min-w-0 space-y-1">
+            <div class="text-base font-semibold text-white break-words">${esc(creditor || 'Geschäftspartner unbekannt')}</div>
+            <div class="flex flex-wrap items-center gap-1.5">
+              ${docNumBadgeMobile}
+              ${verBadge}
+              ${isOrigReversed ? `<span class="text-[10px] uppercase bg-red-950 text-red-400 px-1.5 py-0.5 rounded border border-red-900/50">${esc(revBadgeText)}</span>` : (isStDoc ? `<span class="text-[10px] uppercase bg-rose-950 text-rose-300 px-1.5 py-0.5 rounded border border-rose-900/50">${esc(revBadgeText)}</span>` : (isReversed ? `<span class="text-[10px] uppercase bg-red-950 text-red-400 px-1.5 py-0.5 rounded border border-red-900/50">${esc(revBadgeText)}</span>` : ''))}
+            </div>
+          </div>
+          <div class="text-right shrink-0">
+            <div class="font-mono text-lg font-bold tabular-nums ${amountColor}">${amountText}</div>
+            <button type="button" id="btn-mobile-sheet-close" aria-label="Schließen" class="mt-1 px-2 py-0.5 rounded-lg text-xs text-zinc-400 hover:text-zinc-100 bg-zinc-800/80 border border-zinc-700">Schließen</button>
+          </div>
+        </div>
+
+        <div class="rounded-xl bg-zinc-950/70 border border-zinc-800 p-3 space-y-1.5 text-xs">
+          <div class="flex justify-between gap-3"><span class="text-zinc-500">Datum</span><span class="font-mono text-zinc-200"${dateTitle}>${esc(displayDate)}${createdTime ? ` · ${esc(createdTime)} Uhr` : ''}</span></div>
+          ${bankShort ? `<div class="flex justify-between gap-3"><span class="text-zinc-500">Konto</span><span class="text-zinc-200 text-right">${esc(this.getAccountName(bankItem.account_id))}</span></div>` : ''}
+          ${line?.isSplit ? `<div class="flex justify-between gap-3"><span class="text-zinc-500">Gesamtbeleg</span><span class="font-mono text-sky-300">${esc(isSalary ? mask : this.formatSignedEur(line.totalDocAmount))}</span></div>` : ''}
+          ${coDetailsRows}
+        </div>
+
+        ${descPurpose ? `<div class="text-xs text-zinc-300 break-words leading-relaxed"><div class="text-[10px] uppercase tracking-wide text-zinc-500 mb-0.5">Verwendungszweck</div>${esc(descPurpose)}</div>` : ''}
+        ${docNote ? `<div class="text-xs text-sky-300/90 break-words"><div class="text-[10px] uppercase tracking-wide text-sky-400/80 mb-0.5">Notiz</div>${esc(docNote)}</div>` : ''}
+        ${revReasonHtml ? `<div class="text-xs">${revReasonHtml}</div>` : ''}
+
+        ${badgesHtml ? `<div class="flex flex-wrap items-center gap-1.5">${badgesHtml}</div>` : ''}
+
+        <div class="flex flex-wrap items-center gap-1.5">
+          ${revJumpLinkHtml}
+          ${dbBtnMobile}
+          ${amznBtnMobile}
+          ${dmsBtnMobile}
+          ${clearingStatusBadge || ''}
+          ${clearingChipHtml || ''}
+        </div>
+
+        <div class="pt-2 border-t border-zinc-800 flex items-center justify-end gap-2">
+          ${!isReversed
+            ? `<button type="button" id="btn-mobile-sheet-edit" class="w-full py-2.5 px-4 rounded-xl stash-brand-grad text-sm font-semibold text-center">Bearbeiten / Aufteilen →</button>`
+            : `<button type="button" id="btn-mobile-sheet-rebook" class="w-full py-2.5 px-4 rounded-xl bg-violet-500/20 hover:bg-violet-500/30 border border-violet-500/40 text-sm font-semibold text-violet-200 text-center">Als neue Buchung übernehmen</button>`}
+        </div>
+      </div>
+    `;
+
+    body.querySelector('#btn-mobile-sheet-close')?.addEventListener('click', () => this.closeMobileDetailSheet());
+    body.querySelector('.doc-copy-btn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const num = String(e.currentTarget.dataset.copyDoc || '').trim();
+      if (num) this.copyDocNumber(num, e.currentTarget);
+    });
+    body.querySelector('.reversal-jump-btn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const targetId = String(e.currentTarget.dataset.partnerId || '').trim();
+      const targetDoc = String(e.currentTarget.dataset.partnerDoc || '').trim();
+      this.closeMobileDetailSheet();
+      this.jumpToReversalPartner(targetId, targetDoc).catch(err => {
+        this.onNotify('Sprung zum Partnerbeleg fehlgeschlagen: ' + (err.message || err));
+      });
+    });
+    body.querySelector('.db-lookup-btn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.openDbLookup(e.currentTarget.dataset.order);
+    });
+    body.querySelector('.dms-open-btn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (doc?.dms_ref) openDmsPreviewModal(doc.dms_ref, { sb: this.sb, title: doc.fin_merchants?.name || doc.dms_ref.fileName });
+    });
+    body.querySelector('.clearing-jump-btn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const targetId = e.currentTarget.dataset.targetDocId;
+      this.closeMobileDetailSheet();
+      if (targetId) this.focusDocument(targetId);
+    });
+    body.querySelector('#btn-mobile-sheet-edit')?.addEventListener('click', () => {
+      this.closeMobileDetailSheet();
+      this.openModal(doc);
+    });
+    body.querySelector('#btn-mobile-sheet-rebook')?.addEventListener('click', () => {
+      this.closeMobileDetailSheet();
+      const merchantName = doc.fin_merchants?.name || '';
+      openManualBookingModal({
+        sb: this.sb,
+        ledger: this.ledger,
+        prefill: buildManualPrefillFromDoc(doc, { merchantName }),
+        onNotify: this.onNotify,
+        onSaved: async () => {
+          await this.refresh();
+          try {
+            window.dispatchEvent(new CustomEvent('stash:documents-changed', { detail: { source: 'manual_booking' } }));
+          } catch {}
+        }
+      });
+    });
+
+    sheet.classList.remove('hidden');
   }
 
   // --- Modal & Split-Editor Logik ---
