@@ -1,8 +1,8 @@
 // carbonView.js – Tab „CO₂e“: CO₂-Cockpit (Sektor, Kostenträger, Status, Quelle, Verlauf), Rechner & Ledger
-import { confirmDialog } from './confirmDialog.js?v=20261230-020';
-import { makePicker, closePicker } from './picker.js?v=20261230-020';
-import { carbonCardMixins, SOURCE_BADGES } from './carbonCards.js?v=20261230-020';
-import { CarbonTimelineModal } from './carbonTimelineModal.js?v=20261230-020';
+import { confirmDialog } from './confirmDialog.js?v=20261230-021';
+import { makePicker, closePicker } from './picker.js?v=20261230-021';
+import { carbonCardMixins, SOURCE_BADGES } from './carbonCards.js?v=20261230-021';
+import { CarbonTimelineModal } from './carbonTimelineModal.js?v=20261230-021';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const numFmt = (n, d = 1) => Number(n || 0).toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -708,20 +708,11 @@ export class CarbonController {
                     <span class="font-mono text-sm font-medium mr-1 whitespace-nowrap ${isOff ? 'text-emerald-400' : 'text-zinc-100'}">${numFmt(e.co2e_kg, 2)} kg</span>
                     <button type="button" data-c-detail="${esc(e.id)}" class="text-xs px-2 py-1 rounded-lg border transition ${showDet ? 'stash-brand-grad font-semibold border-transparent' : 'border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-zinc-300'}">Details</button>
                     <button type="button" data-c-edit="${esc(e.id)}" class="text-xs px-2 py-1 rounded border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-zinc-200">Bearbeiten</button>
-                    ${isEst ? `<button type="button" data-c-reconcile="${esc(e.id)}" class="text-xs px-2 py-1 rounded border border-amber-700 bg-amber-950/40 hover:bg-amber-900/50 text-amber-300">Abgleichen</button>` : ''}
-                    ${isEst ? `<button type="button" data-c-verify="${esc(e.id)}" class="text-xs px-2 py-1 rounded-lg stash-brand-grad font-semibold transition hover:opacity-90">Verifizieren</button>` : ''}
                     ${!isOff ? `<button type="button" data-c-reverse="${esc(e.id)}" class="text-xs px-2 py-1 rounded border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-amber-300">Storno</button>` : ''}
                     <button type="button" data-c-del="${esc(e.id)}" class="text-xs px-2 py-1 rounded border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-red-300">Löschen</button>
                   </div>
                 </div>
-                ${showDet ? this.renderEntryDetail(e, co, finMatch) : ''}
-                ${showRec ? `
-                  <div class="mt-2 p-2.5 rounded-lg bg-zinc-950 border border-zinc-800 flex flex-wrap items-center gap-2 text-xs">
-                    <span class="text-zinc-400">Echte Menge (${esc(e.unit)}):</span>
-                    <input id="c-rec-qty" inputmode="decimal" class="bg-zinc-900 border border-zinc-700 rounded px-2 py-1 text-white w-28" value="${esc(e.quantity)}">
-                    <button type="button" data-c-rec-save="${esc(e.id)}" class="px-2.5 py-1 rounded-lg stash-brand-grad font-semibold transition hover:opacity-90">Übernehmen &amp; verifizieren</button>
-                    <button type="button" data-c-rec-cancel class="px-2 py-1 rounded bg-zinc-800 text-zinc-300">Abbrechen</button>
-                  </div>` : ''}
+                ${showDet ? this.renderEntryDetail(e, co, finMatch, showRec) : ''}
               </div>`;
           }).join('')}
         </div>
@@ -736,8 +727,10 @@ export class CarbonController {
     `;
   }
 
-  renderEntryDetail(e, co, finMatch = null) {
+  renderEntryDetail(e, co, finMatch = null, showRec = false) {
     const C = window.FinCarbon;
+    const isEst = e.status === 'estimated';
+    const isOff = e.is_offset_or_feedin || Number(e.co2e_kg) < 0;
     const refInfo = C.describeCarbonSourceRef(e.source_system, e.source_ref_id);
     const factor = C.resolveFactor(this.factors, e.activity_type, e.unit, e.booking_date);
     const factorRow = this.factors.find(f =>
@@ -764,6 +757,18 @@ export class CarbonController {
           ${finMatch ? `<div><span class="text-zinc-500">Finanzbeleg (Kto 4900):</span> <span class="font-mono text-amber-300">${eur(finMatch.eur4900)}</span> <span class="text-zinc-500">(${esc(finMatch.doc.posting_date)} · ${esc(finMatch.doc.raw_hash || '')})</span></div>` : ''}
         </div>
         ${e.notes ? `<div class="pt-1 border-t border-zinc-800/80 text-zinc-300"><span class="text-zinc-500">Notiz:</span> ${esc(e.notes)}</div>` : ''}
+        ${!isOff ? `
+          <div class="pt-2 border-t border-zinc-800/80 flex flex-wrap items-center justify-between gap-2">
+            <span class="text-[11px] text-zinc-500">Menge &amp; aktuellen Emissionsfaktor abgleichen (setzt Status auf <span class="font-mono text-zinc-400">verified</span>).</span>
+            <button type="button" data-c-reconcile="${esc(e.id)}" class="text-xs px-2.5 py-1 rounded border transition ${showRec ? 'bg-zinc-700 text-white border-zinc-600' : isEst ? 'border-amber-700 bg-amber-950/40 hover:bg-amber-900/50 text-amber-300' : 'border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-zinc-200'}">${showRec ? 'Abgleich schließen' : 'Abgleichen'}</button>
+          </div>
+          ${showRec ? `
+            <div class="p-2.5 rounded-lg bg-zinc-900/80 border border-zinc-800 flex flex-wrap items-center gap-2 text-xs">
+              <span class="text-zinc-400">Echte Menge (${esc(e.unit)}):</span>
+              <input id="c-rec-qty" inputmode="decimal" class="bg-zinc-950 border border-zinc-700 rounded px-2 py-1 text-white w-28" value="${esc(e.quantity)}">
+              <button type="button" data-c-rec-save="${esc(e.id)}" class="px-2.5 py-1 rounded-lg stash-brand-grad font-semibold transition hover:opacity-90">Übernehmen &amp; verifizieren</button>
+              <button type="button" data-c-rec-cancel class="px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300">Abbrechen</button>
+            </div>` : ''}` : ''}
       </div>`;
   }
 
@@ -838,12 +843,13 @@ export class CarbonController {
                 <button type="button" id="c-ed-recalc" title="CO₂e aus Emissionsfaktor neu berechnen" class="px-2.5 py-1.5 rounded bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 shrink-0">↻</button>
               </div>
             </label>
-            <label class="text-zinc-400">Status
-              <select id="c-ed-status" class="${INPUT} mt-1">
-                <option value="verified" ${e.status === 'verified' ? 'selected' : ''}>verified</option>
-                <option value="estimated" ${e.status === 'estimated' ? 'selected' : ''}>estimated</option>
-              </select>
-            </label>
+            <div class="text-zinc-400">Status
+              <input id="c-ed-status" type="hidden" value="${e.status === 'estimated' ? 'estimated' : 'verified'}">
+              <div class="mt-1 grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-zinc-950 border border-zinc-800" role="group" aria-label="Status">
+                <button type="button" data-c-ed-status="estimated" aria-pressed="${e.status === 'estimated' ? 'true' : 'false'}" class="px-2 py-1.5 rounded text-xs font-medium transition ${e.status === 'estimated' ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40' : 'text-zinc-400 hover:text-zinc-200 border border-transparent'}">estimated</button>
+                <button type="button" data-c-ed-status="verified" aria-pressed="${e.status !== 'estimated' ? 'true' : 'false'}" class="px-2 py-1.5 rounded text-xs font-medium transition ${e.status !== 'estimated' ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40' : 'text-zinc-400 hover:text-zinc-200 border border-transparent'}">verified</button>
+              </div>
+            </div>
             <label class="flex items-center gap-2 text-zinc-300 sm:col-span-2 pt-1">
               <input id="c-ed-offset" type="checkbox" class="rounded bg-zinc-950 border-zinc-700" ${e.is_offset_or_feedin ? 'checked' : ''}> Gutschrift / Offset / Einspeisung
             </label>
@@ -1336,7 +1342,12 @@ export class CarbonController {
       this.runAnnualReconciliation().catch(e => this.onNotify('Abgleich fehlgeschlagen: ' + (e.message || e)));
     });
     this.container.querySelectorAll('[data-c-detail]').forEach(b => {
-      b.onclick = () => { this.detailId = this.detailId === b.dataset.cDetail ? null : b.dataset.cDetail; this.render(); };
+      b.onclick = () => {
+        const next = this.detailId === b.dataset.cDetail ? null : b.dataset.cDetail;
+        this.detailId = next;
+        if (this.reconcileId && this.reconcileId !== next) this.reconcileId = null;
+        this.render();
+      };
     });
     this.container.querySelectorAll('[data-c-edit]').forEach(b => {
       b.onclick = () => { this.editId = b.dataset.cEdit; this.render(); };
@@ -1350,9 +1361,6 @@ export class CarbonController {
     this.container.querySelector('[data-c-rec-cancel]')?.addEventListener('click', () => { this.reconcileId = null; this.render(); });
     this.container.querySelectorAll('[data-c-rec-save]').forEach(b => {
       b.onclick = () => this.reconcileOne(b.dataset.cRecSave).catch(e => this.onNotify('Abgleich fehlgeschlagen: ' + (e.message || e)));
-    });
-    this.container.querySelectorAll('[data-c-verify]').forEach(b => {
-      b.onclick = () => this.verify(b.dataset.cVerify).catch(e => this.onNotify('Verifizieren fehlgeschlagen: ' + (e.message || e)));
     });
     this.container.querySelectorAll('[data-c-del]').forEach(b => {
       b.onclick = () => this.remove(b.dataset.cDel).catch(e => this.onNotify('Löschen fehlgeschlagen: ' + (e.message || e)));
@@ -1414,6 +1422,24 @@ export class CarbonController {
         setEditOccupants(Number(e.target.value));
       });
       this.container.querySelector('#c-ed-recalc')?.addEventListener('click', () => recalcEdit({ notify: true }));
+      this.container.querySelectorAll('[data-c-ed-status]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const val = btn.dataset.cEdStatus === 'estimated' ? 'estimated' : 'verified';
+          const inputEl = this.container.querySelector('#c-ed-status');
+          if (inputEl) inputEl.value = val;
+          this.container.querySelectorAll('[data-c-ed-status]').forEach(b => {
+            const isActive = b.dataset.cEdStatus === val;
+            b.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+            b.className = `px-2 py-1.5 rounded text-xs font-medium transition ${
+              isActive
+                ? (val === 'estimated'
+                  ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                  : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40')
+                : 'text-zinc-400 hover:text-zinc-200 border border-transparent'
+            }`;
+          });
+        });
+      });
       this.container.querySelector('#c-ed-save')?.addEventListener('click', () => {
         this.saveEdit().catch(e => this.onNotify('Speichern fehlgeschlagen: ' + (e.message || e)));
       });
@@ -1450,10 +1476,12 @@ export class CarbonController {
       date: entry.booking_date,
       factors: this.factors
     });
-    const { error } = await this.sb.from('carbon_ledger')
+    const { data: updated, error } = await this.sb.from('carbon_ledger')
       .update({ quantity: qty, co2e_kg: res.co2eKg, status: 'verified' })
-      .eq('id', id);
+      .eq('id', id)
+      .select('id');
     if (error) throw error;
+    if (!updated?.length) throw new Error('Eintrag konnte nicht aktualisiert werden (nicht gefunden oder keine Berechtigung).');
     this.reconcileId = null;
     await this.load();
     this.render();
@@ -1598,7 +1626,7 @@ export class CarbonController {
     if (!Number.isFinite(quantity) || quantity <= 0) return this.onNotify('Bitte eine gültige Menge > 0 eingeben.');
     if (!Number.isFinite(co2e_kg)) return this.onNotify('Bitte einen gültigen CO₂e-Wert eingeben.');
 
-    const { error } = await this.sb.from('carbon_ledger').update({
+    const { data: updated, error } = await this.sb.from('carbon_ledger').update({
       booking_date,
       sector,
       cost_object_id,
@@ -1609,8 +1637,9 @@ export class CarbonController {
       is_offset_or_feedin,
       status,
       notes
-    }).eq('id', this.editId);
+    }).eq('id', this.editId).select('id');
     if (error) throw error;
+    if (!updated?.length) throw new Error('Eintrag konnte nicht aktualisiert werden (nicht gefunden oder keine Berechtigung).');
     this.editId = null;
     await this.load();
     this.render();
@@ -1650,14 +1679,6 @@ export class CarbonController {
     await this.load();
     this.render();
     this.onNotify('Stornobuchung angelegt');
-  }
-
-  async verify(id) {
-    const { error } = await this.sb.from('carbon_ledger').update({ status: 'verified' }).eq('id', id);
-    if (error) throw error;
-    await this.load();
-    this.render();
-    this.onNotify('Buchung als verifiziert markiert');
   }
 
   async remove(id) {
