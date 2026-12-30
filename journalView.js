@@ -1,15 +1,15 @@
 // journalView.js – Buchungsjournal & Split-Editor für Stash
-import { confirmDialog } from './confirmDialog.js?v=20261230-012';
-import { makePicker } from './picker.js?v=20261230-012';
-import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch, rematchDetailResult } from './journalDetailMatcher.js?v=20261230-012';
-import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261230-012';
-import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261230-012';
-import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261230-012';
-import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl, bindRowSplitDelegation } from './journalSplitModal.js?v=20261230-012';
-import { openDepositModal } from './depositModal.js?v=20261230-012';
-import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261230-012';
-import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261230-012';
-import { openManualBookingModal, buildManualPrefillFromDoc } from './manualBookingModal.js?v=20261230-012';
+import { confirmDialog } from './confirmDialog.js?v=20261230-013';
+import { makePicker } from './picker.js?v=20261230-013';
+import { loadDetailFile, renderDetailPanel, mountDetailBatchBar, applyDetailBatch, rematchDetailResult } from './journalDetailMatcher.js?v=20261230-013';
+import { loadRules as loadRulesImpl, saveRuleRows as saveRuleRowsImpl, renderRulesPanel as renderRulesPanelImpl, bindRulesPanel as bindRulesPanelImpl } from './journalRulesPanel.js?v=20261230-013';
+import { checkDuplicates as checkDuplicatesImpl, reverseDuplicateIds as reverseDuplicateIdsImpl, closeDedupeModal as closeDedupeModalImpl, getDedupeGroupFlags as getDedupeGroupFlagsImpl, getFilteredDedupeGroups as getFilteredDedupeGroupsImpl, updateDedupeProgress as updateDedupeProgressImpl, renderDedupeModal as renderDedupeModalImpl } from './journalDedupeModal.js?v=20261230-013';
+import { loadMassMerchants as loadMassMerchantsImpl, fetchMassItems as fetchMassItemsImpl, mountMassPanel as mountMassPanelImpl } from './journalMassPanel.js?v=20261230-013';
+import { openModal as openModalImpl, getNavigableDocs as getNavigableDocsImpl, updateModalNav as updateModalNavImpl, navigateModal as navigateModalImpl, ensureHistoryIndex as ensureHistoryIndexImpl, showModalSuggestion as showModalSuggestionImpl, loadReceiptLines as loadReceiptLinesImpl, appendSplitRow as appendSplitRowImpl, recalcSplitBalance as recalcSplitBalanceImpl, setModalProgress as setModalProgressImpl, triggerReturn as triggerReturnImpl, bindModalEvents as bindModalEventsImpl, saveModalSplits as saveModalSplitsImpl, bindRowSplitDelegation } from './journalSplitModal.js?v=20261230-013';
+import { openDepositModal } from './depositModal.js?v=20261230-013';
+import { openOpenItemsModal } from './journalOpenItemsModal.js?v=20261230-013';
+import { openDmsPreviewModal, flushDmsQueue } from './dms.js?v=20261230-013';
+import { openManualBookingModal, buildManualPrefillFromDoc } from './manualBookingModal.js?v=20261230-013';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 export function isExpenseAccount(accountNumber) {
@@ -3386,20 +3386,21 @@ export class JournalController {
           ${csvBtnHtml}
         </div>
       </div>
-      <div class="hidden sm:flex flex-wrap mb-2 px-3 py-1.5 rounded-lg bg-zinc-950/70 border border-zinc-800 items-center justify-between gap-x-3 gap-y-1.5 text-xs whitespace-nowrap">
+      <div class="hidden sm:flex flex-wrap mb-2 px-3 py-1.5 rounded-lg bg-zinc-950/70 border border-zinc-800 items-center justify-between gap-x-4 gap-y-1.5 text-xs">
         <div class="flex items-center gap-2 min-w-0">
-          <span class="text-zinc-400 font-medium shrink-0">Gesamtsumme <span class="text-zinc-500">(${esc(labelCount)})</span></span>
+          <span class="text-zinc-400 font-medium whitespace-nowrap shrink-0">Gesamtsumme <span class="text-zinc-500">(${esc(labelCount)})</span></span>
           ${ledgerBadge}
           ${dcSideHtml}
           ${toggleHtml}
         </div>
-        <div class="flex items-center gap-x-3 font-mono tabular-nums shrink-0">
-          <span class="text-zinc-400">${inflowLabel} <span class="text-emerald-400 font-medium">${this.formatSignedEur(s.inflow)}</span></span>
-          <span class="text-zinc-600">·</span>
-          <span class="text-zinc-400">Ausgaben <span class="text-zinc-200 font-medium">${this.formatSignedEur(s.outflow)}</span></span>
-          <span class="text-zinc-600">·</span>
-          <span class="text-zinc-300 font-semibold">Saldo <span class="${saldoCls}">${this.formatSignedEur(s.sum)}</span></span>
-          <span class="w-px h-3.5 bg-zinc-800 shrink-0" aria-hidden="true"></span>
+        <div class="flex items-center gap-3 shrink-0">
+          <div class="flex items-center gap-x-2.5 font-mono tabular-nums whitespace-nowrap shrink-0">
+            <span class="text-zinc-400 whitespace-nowrap shrink-0">${inflowLabel} <span class="text-emerald-400 font-medium">${this.formatSignedEur(s.inflow)}</span></span>
+            <span class="text-zinc-600 shrink-0">·</span>
+            <span class="text-zinc-400 whitespace-nowrap shrink-0">Ausgaben <span class="text-zinc-200 font-medium">${this.formatSignedEur(s.outflow)}</span></span>
+            <span class="text-zinc-600 shrink-0">·</span>
+            <span class="text-zinc-300 font-semibold whitespace-nowrap shrink-0">Saldo <span class="${saldoCls}">${this.formatSignedEur(s.sum)}</span></span>
+          </div>
           ${csvBtnHtml}
         </div>
       </div>
@@ -3412,8 +3413,8 @@ export class JournalController {
       ? 'Keine Buchungen zum Exportieren'
       : `Aktuelle Ansicht (${exportCount} ${this.isPositionView() ? (exportCount === 1 ? 'Position' : 'Positionen') : (exportCount === 1 ? 'Beleg' : 'Belege')}) als CSV herunterladen`;
     return `<button type="button" data-action="export-journal-csv" ${disabled ? 'disabled aria-disabled="true"' : ''} title="${esc(title)}"
-      class="btn-export-journal-csv inline-flex items-center gap-1 px-2 py-0.5 rounded font-sans text-[11px] font-medium bg-zinc-900 hover:bg-zinc-800 border border-zinc-700/80 text-zinc-200 hover:text-white transition shrink-0 whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-zinc-900 disabled:hover:text-zinc-200">
-      <svg class="w-3 h-3 shrink-0 text-zinc-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      class="btn-export-journal-csv inline-flex items-center gap-1 px-2 py-0.5 sm:ml-2 rounded-md font-sans text-xs font-medium bg-zinc-950/80 hover:bg-zinc-800/80 border border-zinc-800 hover:border-zinc-700 text-zinc-400 hover:text-zinc-100 transition shrink-0 whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-zinc-950/80 disabled:hover:border-zinc-800 disabled:hover:text-zinc-400">
+      <svg class="w-3 h-3 shrink-0 opacity-80" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
         <polyline points="7 10 12 15 17 10"/>
         <line x1="12" y1="15" x2="12" y2="3"/>
