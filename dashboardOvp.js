@@ -180,7 +180,7 @@ export function renderOvpCard(cardId, ctx) {
             const expH = Math.max(s.expense > 0 ? 5 : 0, H - pb - y(s.expense));
             return `<g opacity="${isCur ? 1 : 0.85}">
               <rect x="${(cx - bw - 1.5).toFixed(1)}" y="${(H - pb - incH).toFixed(1)}" width="${bw}" height="${incH.toFixed(1)}" rx="4.5" fill="url(#${uid}-inc)" style="${INCOME_BAR_GLOW}"/>
-              <rect x="${(cx + 1.5).toFixed(1)}" y="${(H - pb - expH).toFixed(1)}" width="${bw}" height="${expH.toFixed(1)}" rx="4" fill="url(#${uid}-exp)"/>
+              <rect x="${(cx + 1.5).toFixed(1)}" y="${(H - pb - expH).toFixed(1)}" width="${bw}" height="${expH.toFixed(1)}" rx="4" fill="url(#${uid}-exp)" stroke="rgba(148,163,184,0.25)" stroke-width="1"/>
               <text x="${cx.toFixed(1)}" y="${H - 5}" text-anchor="middle" font-size="11" font-weight="${isCur ? '600' : '400'}" fill="${isCur ? '#F1F5F9' : '#94A3B8'}">${esc(monthShort(s.month))}</text>
             </g>`;
           }).join('')}
@@ -200,7 +200,7 @@ export function renderOvpCard(cardId, ctx) {
         bodyHtml: chartHtml,
         footerHtml: `<div class="ovp-flow-legend">
           <span class="ovp-flow-legend-item"><i class="ovp-dot" style="background-color:#2DD4BF"></i>Einnahmen <strong class="font-mono ovp-txt">${esc(eur0(current?.income))}</strong></span>
-          <span class="ovp-flow-legend-item"><i class="ovp-dot" style="background-color:#475569"></i>Ausgaben <strong class="font-mono ovp-txt">${esc(eur0(current?.expense))}</strong></span>
+          <span class="ovp-flow-legend-item"><i class="ovp-dot" style="background-color:#64748B"></i>Ausgaben <strong class="font-mono ovp-txt">${esc(eur0(current?.expense))}</strong></span>
           <span class="ovp-flow-legend-item"><i class="ovp-swatch-line" style="background-color:#38BDF8"></i>Saldo <strong class="font-mono ${net >= 0 ? 'ovp-c-pos' : 'ovp-c-neg'}">${net > 0 ? '+' : ''}${esc(eur0(net))}</strong></span>
         </div>`
       });
@@ -316,16 +316,16 @@ export function renderOvpCard(cardId, ctx) {
         .filter(s => s.kg > 0.05)
         .sort((a, b) => b.kg - a.kg);
       const secTotal = secRows.reduce((acc, s) => acc + s.kg, 0) || 0;
-      const r = 38, cx = 50, cy = 50, circ = 2 * Math.PI * r;
-      const strokeW = 15;
+      const r = 40, cx = 50, cy = 50, circ = 2 * Math.PI * r;
+      const strokeW = 11;
       const uid = `co2-${isMobile ? 'm' : 'd'}`;
       let offset = 0;
-      const gapLen = secRows.length > 1 ? 5 : 0;
+      const gapLen = secRows.length > 1 ? 1.8 : 0;
       const makeArcs = (withTitles) => secTotal > 0 ? secRows.map(s => {
         const rawLen = (s.kg / secTotal) * circ;
-        const len = Math.max(rawLen > 2 ? 2 : 0, rawLen - gapLen);
+        const len = Math.max(rawLen > 0.8 ? 1.2 : 0, rawLen > 3 ? rawLen - gapLen : rawLen);
         const titleEl = withTitles ? `<title>${esc(s.label)}: ${esc(fmtCo2(s.kg))}</title>` : '';
-        const svg = `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="url(#${uid}-${s.id})" stroke-width="${strokeW}" stroke-linecap="round" stroke-dasharray="${len.toFixed(2)} ${circ.toFixed(2)}" stroke-dashoffset="${(-offset).toFixed(2)}" transform="rotate(-90 ${cx} ${cy})">${titleEl}</circle>`;
+        const svg = `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="url(#${uid}-${s.id})" stroke-width="${strokeW}" stroke-linecap="butt" stroke-dasharray="${len.toFixed(2)} ${circ.toFixed(2)}" stroke-dashoffset="${(-offset).toFixed(2)}" transform="rotate(-90 ${cx} ${cy})">${titleEl}</circle>`;
         offset += rawLen;
         return svg;
       }).join('') : '';
@@ -341,7 +341,7 @@ export function renderOvpCard(cardId, ctx) {
                 <svg viewBox="0 0 100 100" overflow="visible" class="w-full h-full" aria-hidden="true">
                   ${buildDonutDefs(uid, secRows)}
                   <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#1E2633" stroke-width="${strokeW}"/>
-                  <g filter="url(#${uid}-neon)" opacity="0.62">${glowArcs}</g>
+                  <g filter="url(#${uid}-neon)" opacity="0.38">${glowArcs}</g>
                   <g>${sharpArcs}</g>
                 </svg>
                 <div class="absolute inset-0 flex flex-col items-center justify-center pointer-events-none px-3 text-center">

@@ -40,8 +40,8 @@ export function buildFlowChartDefs(uid) {
       <stop offset="100%" stop-color="#0F766E" stop-opacity="0.25"/>
     </linearGradient>
     <linearGradient id="${uid}-exp" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#334155" stop-opacity="0.72"/>
-      <stop offset="100%" stop-color="#1E293B" stop-opacity="0.58"/>
+      <stop offset="0%" stop-color="#64748B" stop-opacity="0.88"/>
+      <stop offset="100%" stop-color="#334155" stop-opacity="0.45"/>
     </linearGradient>
     <linearGradient id="${uid}-area" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0%" stop-color="rgba(56,189,248,0.18)"/>

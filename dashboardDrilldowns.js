@@ -188,7 +188,7 @@ export function renderMonthlyDrilldown({ series, selectedMonth, monthDocs, month
       return `<g class="monthly-chart-col${isSel ? ' is-selected' : ''}" data-dd-month="${esc(s.month)}" data-tip-month-label="${esc(monthLabel(s.month))}" data-tip-income="${safeNum(s.income).toFixed(2)}" data-tip-expense="${safeNum(s.expense).toFixed(2)}" data-tip-net="${safeNum(s.net).toFixed(2)}">
         <rect class="monthly-chart-hit-bg" x="${(pl + i * slotW + 3).toFixed(1)}" y="${pt - 8}" width="${(slotW - 6).toFixed(1)}" height="${H - pt + 2}" rx="8" fill="${isSel ? 'rgba(45,212,191,0.06)' : 'transparent'}" stroke="${isSel ? 'rgba(45,212,191,0.22)' : 'transparent'}" stroke-width="1"/>
         <rect x="${(cx - bw - 1.5).toFixed(1)}" y="${(H - pb - incH).toFixed(1)}" width="${bw.toFixed(1)}" height="${incH.toFixed(1)}" rx="4.5" fill="url(#${uid}-inc)" opacity="${isSel ? '1' : '0.88'}" style="${INCOME_BAR_GLOW}" pointer-events="none"/>
-        <rect x="${(cx + 1.5).toFixed(1)}" y="${(H - pb - expH).toFixed(1)}" width="${bw.toFixed(1)}" height="${expH.toFixed(1)}" rx="4" fill="url(#${uid}-exp)" opacity="${isSel ? '1' : '0.85'}" pointer-events="none"/>
+        <rect x="${(cx + 1.5).toFixed(1)}" y="${(H - pb - expH).toFixed(1)}" width="${bw.toFixed(1)}" height="${expH.toFixed(1)}" rx="4" fill="url(#${uid}-exp)" stroke="rgba(148,163,184,0.25)" stroke-width="1" opacity="${isSel ? '1' : '0.9'}" pointer-events="none"/>
         <text x="${cx.toFixed(1)}" y="${H - 9}" text-anchor="middle" font-size="11" font-weight="${isSel ? '600' : '400'}" fill="${isSel ? '#2DD4BF' : '#94A3B8'}" pointer-events="none">${esc(monthShort(s.month))}</text>
         <rect x="${(pl + i * slotW).toFixed(1)}" y="0" width="${slotW.toFixed(1)}" height="${H}" fill="transparent"/>
       </g>`;
@@ -217,7 +217,7 @@ export function renderMonthlyDrilldown({ series, selectedMonth, monthDocs, month
     </div>
     <div class="monthly-chart-legend ovp-flow-legend mt-2.5">
       <span class="ovp-flow-legend-item"><i class="ovp-dot" style="background-color:#2DD4BF"></i>Einnahmen</span>
-      <span class="ovp-flow-legend-item"><i class="ovp-dot" style="background-color:#475569"></i>Ausgaben</span>
+      <span class="ovp-flow-legend-item"><i class="ovp-dot" style="background-color:#64748B"></i>Ausgaben</span>
       <span class="ovp-flow-legend-item"><i class="ovp-swatch-line" style="background-color:#38BDF8"></i>Saldo</span>
     </div>`;
   }

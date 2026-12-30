@@ -1115,7 +1115,7 @@ export class DashboardController {
       const net = Number(col.dataset.tipNet || 0);
       tip.innerHTML = `<div class="monthly-chart-tip-title">${esc(label)}</div>
         <div class="monthly-chart-tip-row"><span class="monthly-chart-tip-label"><i class="monthly-chart-tip-dot" style="background:#2DD4BF"></i>Einnahmen</span><span class="monthly-chart-tip-val">${esc(fmtEur(income))}</span></div>
-        <div class="monthly-chart-tip-row"><span class="monthly-chart-tip-label"><i class="monthly-chart-tip-dot" style="background:#475569"></i>Ausgaben</span><span class="monthly-chart-tip-val">${esc(fmtEur(expense))}</span></div>
+        <div class="monthly-chart-tip-row"><span class="monthly-chart-tip-label"><i class="monthly-chart-tip-dot" style="background:#64748B"></i>Ausgaben</span><span class="monthly-chart-tip-val">${esc(fmtEur(expense))}</span></div>
         <div class="monthly-chart-tip-row"><span class="monthly-chart-tip-label"><i class="monthly-chart-tip-dot" style="background:#38BDF8"></i>Saldo</span><span class="monthly-chart-tip-val">${esc(fmtEur(net))}</span></div>`;
       tip.hidden = false;
       tip.setAttribute('aria-hidden', 'false');
@@ -1624,7 +1624,7 @@ export class DashboardController {
       return `<g opacity="${o}" class="group/bar cursor-pointer" data-tip-title="${esc(R.monthLabel(s.month))}" data-tip-lines="${esc(tipLines)}" ${tipJournalAttr(monthBounds(s.month))}>
         <rect x="${x.toFixed(1)}" y="${pt}" width="${bw.toFixed(1)}" height="${H - pt - pb}" rx="4" fill="rgba(45,212,191,0.06)" stroke="rgba(45,212,191,0.2)" class="opacity-0 group-hover/bar:opacity-100 transition-opacity"/>
         ${incBar}
-        <rect x="${expX.toFixed(1)}" y="${y(s.expense).toFixed(1)}" width="${w.toFixed(1)}" height="${(H - pb - y(s.expense)).toFixed(1)}" rx="3" fill="url(#stash-chart-exp)"/>
+        <rect x="${expX.toFixed(1)}" y="${y(s.expense).toFixed(1)}" width="${w.toFixed(1)}" height="${(H - pb - y(s.expense)).toFixed(1)}" rx="3" fill="url(#stash-chart-exp)" stroke="rgba(148,163,184,0.25)" stroke-width="1"/>
         <text x="${(x + bw / 2).toFixed(1)}" y="${H - 8}" text-anchor="middle" font-size="${series.length > 18 ? 8 : 10}" fill="var(--text-dim)">${R.monthShort(s.month)}${s.month.endsWith('-01') || i === 0 ? ' ' + s.month.slice(2, 4) : ''}</text></g>`;
     }).join('');
     const gridV = [0.5, 1].map(f => `<line x1="${pl}" x2="${W - pr}" y1="${y(max * f).toFixed(1)}" y2="${y(max * f).toFixed(1)}" stroke="var(--border)" stroke-dasharray="3 3"/>
