@@ -1,5 +1,5 @@
 // importView.js – CSV-Import-Tab, SAP-PDF-Gehaltsimport & Live-Verbuchungsmonitor für Stash
-import { createPayslipView } from './payslipView.js?v=20261230-025';
+import { createPayslipView } from './payslipView.js?v=20261230-026';
 
 export function createImportView(ctx) {
   const { sb, $, esc, eur, CARD, INPUT, BTN, toast, fetchAll, getPaymentAccounts, refreshOpenBadge, importer, ledger, diag, BANK_PROFILES, onImportDoneTx, openDocumentInJournal } = ctx;
@@ -1057,7 +1057,7 @@ async function runImport() {
     };
     await raw('fin_accounts', 'fin_accounts?select=id&limit=5');
     await raw('fin_documents (1 Zeile)', 'fin_documents?select=id&limit=1');
-    await raw('fin_documents raw_hash (1000)', 'fin_documents?select=raw_hash&raw_hash=not.is.null&limit=1000');
+    diag.add('Duplikat-Vorabprüfung: gezielte gechunkte raw_hash-Abfrage (.in) statt 1000er Full-Scan.');
     await raw('fin_merchants (5000)', 'fin_merchants?select=id,name,default_account_id&limit=5000');
   })();
 

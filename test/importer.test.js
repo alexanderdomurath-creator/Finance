@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { BANK_PROFILES, detectBankProfileFromText, normalizeHashText, buildImportBaseKey, computeImportHashes } from '../importer.js';
+import { BankImporter, HASH_CHUNK_SIZE, BANK_PROFILES, detectBankProfileFromText, normalizeHashText, buildImportBaseKey, computeImportHashes } from '../importer.js';
 
 // 1. Auto-Erkennung deutscher und englischer PayPal-CSVs
 const deHeader = '"Datum","Uhrzeit","Zeitzone","Name","Typ","Status","Währung","Brutto","Gebühr","Netto","Transaktionscode","Zugehöriger Transaktionscode","Auswirkung auf Guthaben"';
@@ -120,5 +120,122 @@ const ppNoCode = await computeImportHashes([
 assert.equal(ppNoCode[0].occurrence, 1);
 assert.equal(ppNoCode[1].occurrence, 2);
 assert.notEqual(ppNoCode[0].importHash, ppNoCode[1].importHash);
+
+// 11. fetchExistingHashes: leere / ungültige Liste -> sofort leeres Set ohne Supabase-Request
+{
+  let calls = 0;
+  const sb = {
+    from() { calls++; throw new Error('Darf nicht aufgerufen werden'); }
+  };
+  const importer = new BankImporter(sb, {});
+  const emptyRes = await importer.fetchExistingHashes([]);
+  assert.equal(emptyRes.size, 0);
+  const invalidRes = await importer.fetchExistingHashes([
+    { rawHash: '' },
+    { rawHash: '   ' },
+    { rawHash: null },
+    { rawHash: 123 },
+    {}
+  ]);
+  assert.equal(invalidRes.size, 0);
+  assert.equal(calls, 0);
+}
+
+// 12. fetchExistingHashes: wenige Zeilen -> 1 deduplizierter .in()-Request
+{
+  const captured = [];
+  const sb = {
+    from(table) {
+      assert.equal(table, 'fin_documents');
+      return {
+        select(cols) {
+          assert.equal(cols, 'raw_hash');
+          return {
+            async in(col, values) {
+              assert.equal(col, 'raw_hash');
+              captured.push(values);
+              return { data: values.filter(v => v === 'h2').map(raw_hash => ({ raw_hash })), error: null };
+            }
+          };
+        }
+      };
+    }
+  };
+  const importer = new BankImporter(sb, {});
+  const res = await importer.fetchExistingHashes([
+    { rawHash: 'h1' },
+    { rawHash: ' h2 ' },
+    { rawHash: 'h2' },
+    { rawHash: '' },
+    { rawHash: 'h3' }
+  ]);
+  assert.equal(captured.length, 1);
+  assert.deepEqual(captured[0], ['h1', 'h2', 'h3']);
+  assert.deepEqual([...res], ['h2']);
+}
+
+// 13. fetchExistingHashes: > 200 Zeilen -> Chunking & Treffer jenseits der ersten 1.000 Zeilen
+{
+  assert.equal(HASH_CHUNK_SIZE, 200);
+  const allDbRows = Array.from({ length: 3500 }, (_, i) => `db-hash-${i}`);
+  const dbSet = new Set(allDbRows);
+  const chunkSizes = [];
+  const sb = {
+    from(table) {
+      assert.equal(table, 'fin_documents');
+      return {
+        select(cols) {
+          assert.equal(cols, 'raw_hash');
+          return {
+            async in(col, values) {
+              assert.equal(col, 'raw_hash');
+              chunkSizes.push(values.length);
+              const hits = values.filter(v => dbSet.has(v)).map(raw_hash => ({ raw_hash }));
+              return { data: hits, error: null };
+            }
+          };
+        }
+      };
+    }
+  };
+  const importer = new BankImporter(sb, {});
+  const candidates = Array.from({ length: 450 }, (_, i) => ({
+    rawHash: i === 10 ? 'db-hash-1200' : i === 440 ? 'db-hash-3499' : `new-hash-${i}`
+  }));
+  const res = await importer.fetchExistingHashes(candidates);
+  assert.deepEqual(chunkSizes, [200, 200, 50]);
+  assert.equal(res.size, 2);
+  assert.equal(res.has('db-hash-1200'), true);
+  assert.equal(res.has('db-hash-3499'), true);
+}
+
+// 14. fetchExistingHashes: Supabase-Fehler im Chunk wird sauber geworfen
+{
+  let attempt = 0;
+  const sb = {
+    from() {
+      return {
+        select() {
+          return {
+            async in(_col, values) {
+              attempt++;
+              if (values.includes('h200')) {
+                return { data: null, error: { message: 'PostgREST timeout' } };
+              }
+              return { data: [], error: null };
+            }
+          };
+        }
+      };
+    }
+  };
+  const importer = new BankImporter(sb, {});
+  const candidates = Array.from({ length: 205 }, (_, i) => ({ rawHash: `h${i}` }));
+  await assert.rejects(
+    () => importer.fetchExistingHashes(candidates),
+    /Duplikat-Vorabprüfung fehlgeschlagen \(Chunk 2\/2\): PostgREST timeout/
+  );
+  assert.ok(attempt >= 2);
+}
 
 console.log('importer.test.js OK');

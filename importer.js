@@ -1,5 +1,7 @@
 // importer.js – CSV-Parser & Hauptbuch-Belegbuchung
-import { callWithRetry } from './ledger.js?v=20261230-025';
+import { callWithRetry, diag } from './ledger.js?v=20261230-026';
+
+export const HASH_CHUNK_SIZE = 200;
 
 export const BANK_PROFILES = {
   dkb_giro: {
@@ -618,49 +620,51 @@ export class BankImporter {
   }
 
   /**
-   * Lädt vorhandene import_hash- und raw_hash-Werte im relevanten Zeitraum (paginiert, mit Timeout).
-   * Fällt automatisch auf raw_hash zurück, solange die Spalte import_hash noch nicht migriert wurde.
+   * Prüft gezielt die raw_hash-Kandidaten des aktuellen Imports in Chunks (Default: 200)
+   * per .in('raw_hash', chunk) gegen public.fin_documents und umgeht so das 1.000-Zeilen-Limit.
    */
-  async fetchExistingHashes(prepared, onRetry = null) {
+  async fetchExistingHashes(prepared, onRetry = null, chunkSize = HASH_CHUNK_SIZE) {
     const known = new Set();
-    try {
-      const dates = prepared.map(p => p.tx.postingDate).filter(Boolean).sort();
-      let useImportHash = true;
-      for (let from = 0; ; from += 1000) {
-        let res = await callWithRetry(
-          () => {
-            const selectCols = useImportHash ? 'raw_hash, import_hash' : 'raw_hash';
-            let q = this.sb.from('fin_documents').select(selectCols);
-            q = useImportHash
-              ? q.or('raw_hash.not.is.null,import_hash.not.is.null')
-              : q.not('raw_hash', 'is', null);
-            if (dates.length) q = q.gte('posting_date', dates[0]).lte('posting_date', dates.at(-1));
-            return q.range(from, from + 999);
-          },
-          { timeoutMs: 12000, retries: 1, label: 'Duplikat-Vorabprüfung', onRetry }
-        );
-        if (res.error && useImportHash && /import_hash/i.test(res.error.message || '')) {
-          useImportHash = false;
-          res = await callWithRetry(
-            () => {
-              let q = this.sb.from('fin_documents').select('raw_hash').not('raw_hash', 'is', null);
-              if (dates.length) q = q.gte('posting_date', dates[0]).lte('posting_date', dates.at(-1));
-              return q.range(from, from + 999);
-            },
-            { timeoutMs: 12000, retries: 1, label: 'Duplikat-Vorabprüfung', onRetry }
-          );
-        }
-        if (res.error) throw res.error;
-        const data = res.data || [];
-        data.forEach(r => {
-          if (r.raw_hash) known.add(r.raw_hash);
-          if (r.import_hash) known.add(r.import_hash);
-        });
-        if (data.length < 1000) break;
-      }
-    } catch (e) {
-      console.warn('Vorab-Hash-Prüfung übersprungen (DB-Constraint schützt weiterhin):', e.message || e);
+    const candidates = [];
+    const seen = new Set();
+    for (const p of Array.isArray(prepared) ? prepared : []) {
+      const raw = typeof p === 'string' ? p : (p?.rawHash ?? p?.raw_hash ?? p?.importHash ?? '');
+      if (typeof raw !== 'string') continue;
+      const hash = raw.trim();
+      if (!hash || seen.has(hash)) continue;
+      seen.add(hash);
+      candidates.push(hash);
     }
+
+    if (!candidates.length) {
+      diag.add('Duplikat-Vorabprüfung: 0 gültige raw_hash-Kandidaten – keine Abfrage nötig.');
+      return known;
+    }
+
+    const size = Math.max(1, Number(chunkSize) || HASH_CHUNK_SIZE);
+    const totalChunks = Math.ceil(candidates.length / size);
+    const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+
+    for (let i = 0; i < totalChunks; i++) {
+      const chunk = candidates.slice(i * size, (i + 1) * size);
+      const label = `Duplikat-Vorabprüfung (Chunk ${i + 1}/${totalChunks})`;
+      const res = await callWithRetry(
+        () => this.sb
+          .from('fin_documents')
+          .select('raw_hash')
+          .in('raw_hash', chunk),
+        { timeoutMs: 12000, retries: 1, label, onRetry }
+      );
+      if (res?.error) {
+        throw new Error(`Duplikat-Vorabprüfung fehlgeschlagen (Chunk ${i + 1}/${totalChunks}): ${res.error.message || res.error}`);
+      }
+      for (const r of res?.data || []) {
+        if (r?.raw_hash) known.add(r.raw_hash);
+      }
+    }
+
+    const elapsedMs = Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0);
+    diag.add(`Duplikat-Vorabprüfung: ${candidates.length} Hashes in ${totalChunks} Chunk${totalChunks === 1 ? '' : 's'} geprüft · ${known.size} Duplikat${known.size === 1 ? '' : 'e'} gefunden (${elapsedMs} ms)`);
     return known;
   }
 
