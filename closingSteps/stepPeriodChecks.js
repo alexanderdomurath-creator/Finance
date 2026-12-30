@@ -55,7 +55,7 @@ export const stepPeriodChecks = {
 
         ${(co2.entry_count || 0) === 0 ? `
           <div class="bg-amber-950/30 border border-amber-700/40 rounded-lg p-3 text-xs text-amber-300">
-            Hinweis: Für ${esc(ctx.period)} liegen noch keine Einträge in <code class="font-mono">carbon_ledger</code> vor. Falls Energie-/Mobilitäts- oder Amber-Verbräuche angefallen sind, bitte prüfen oder oben bewusst abhaken.
+            Hinweis: Für ${esc(ctx.period)} liegen noch keine Einträge in <code class="font-mono">carbon_ledger</code> vor. Falls Energie-/Mobilitäts- oder ember-Verbräuche angefallen sind, bitte prüfen oder oben bewusst abhaken.
           </div>
         ` : ''}
       </div>
