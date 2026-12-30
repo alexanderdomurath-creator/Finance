@@ -1,8 +1,8 @@
 // carbonView.js – Tab „CO₂e“: CO₂-Cockpit (Sektor, Kostenträger, Status, Quelle, Verlauf), Rechner & Ledger
-import { confirmDialog } from './confirmDialog.js?v=20261230-008';
-import { makePicker, closePicker } from './picker.js?v=20261230-008';
-import { carbonCardMixins, SOURCE_BADGES } from './carbonCards.js?v=20261230-008';
-import { CarbonTimelineModal } from './carbonTimelineModal.js?v=20261230-008';
+import { confirmDialog } from './confirmDialog.js?v=20261230-009';
+import { makePicker, closePicker } from './picker.js?v=20261230-009';
+import { carbonCardMixins, SOURCE_BADGES } from './carbonCards.js?v=20261230-009';
+import { CarbonTimelineModal } from './carbonTimelineModal.js?v=20261230-009';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const numFmt = (n, d = 1) => Number(n || 0).toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -362,8 +362,8 @@ export class CarbonController {
         </div>
 
         <!-- 2. Analytics-Zentrum (8/4 Multi-Column auf Desktop) -->
-        <div class="grid grid-cols-1 xl:grid-cols-12 gap-3 items-start">
-          <div class="xl:col-span-8 min-w-0">
+        <div class="co2-analytics-grid">
+          <div class="min-w-0">
             ${this.collapsibleCard(
               'sec:c-chart',
               `<h3 class="text-sm font-medium text-zinc-100">CO₂e-Verlauf je Monat${this.excludeFlights ? ' <span class="text-[11px] font-normal text-sky-300">· ohne Flüge</span>' : ''}</h3>`,
@@ -409,7 +409,7 @@ export class CarbonController {
             )}
           </div>
 
-          <div class="xl:col-span-4 space-y-2.5 min-w-0">
+          <div class="space-y-3 min-w-0">
             <div class="bg-zinc-900 border border-zinc-800 rounded-xl p-3 space-y-2">
               <div class="flex items-center justify-between gap-2">
                 <div class="flex items-center gap-1.5 min-w-0">
@@ -454,7 +454,7 @@ export class CarbonController {
               </div>
             </div>
 
-            <div class="grid grid-cols-2 gap-2">
+            <div class="co2-mini-grid">
               <div role="button" tabindex="0" data-c-pick-scope="waste" class="bg-zinc-900 border border-zinc-800 rounded-xl p-2.5 cursor-pointer transition-colors ${this.filterScope === 'waste' ? 'ring-1 ring-emerald-500/60 bg-zinc-800/60' : 'hover:border-zinc-700'}">
                 <div class="flex items-center justify-between gap-1">
                   <div class="text-[10px] uppercase tracking-wider text-zinc-500 truncate">Entsorgung 3.5</div>
@@ -485,7 +485,7 @@ export class CarbonController {
         </div>
 
         <!-- 3. Cross-Filter Breakdown-Grid (4 nebeneinander auf Desktop) -->
-        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3 items-start">
+        <div class="co2-breakdown-grid">
           ${this.collapsibleCard('sec:c-sector', `<h3 class="text-xs font-semibold uppercase tracking-wider text-zinc-300">Nach Sektor</h3>`, this.renderSectorCard(sum), { cardClass: 'bg-zinc-900 border border-zinc-800 rounded-xl p-3' })}
           ${this.collapsibleCard('sec:c-source', `<h3 class="text-xs font-semibold uppercase tracking-wider text-zinc-300">Datenquelle &amp; Status</h3>`, this.renderSourceCard(sum), { cardClass: 'bg-zinc-900 border border-zinc-800 rounded-xl p-3' })}
           ${this.collapsibleCard('sec:c-co', `<h3 class="text-xs font-semibold uppercase tracking-wider text-zinc-300">Kostenträger (CO-PA)</h3>`, this.renderCostObjectCard(sum), { cardClass: 'bg-zinc-900 border border-zinc-800 rounded-xl p-3' })}

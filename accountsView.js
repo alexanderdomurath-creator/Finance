@@ -1,8 +1,8 @@
 // accountsView.js – Depot- & Kontenrahmen-Tab für Stash
-import { AI_DEFAULTS, getAiConfig, aiTestConnection, renderAiHowToHtml } from './aiSuggest.js?v=20261230-008';
-import { saveTimelineSyncKeyToProfile, saveAiConfigToProfile, isProfileSyncAvailable, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile, isAvatarSyncAvailable } from './profile.js?v=20261230-008';
-import { openCaptureSourceDialog } from './capture.js?v=20261230-008';
-import { openCashCountModal } from './cashCountModal.js?v=20261230-008';
+import { AI_DEFAULTS, getAiConfig, aiTestConnection, renderAiHowToHtml } from './aiSuggest.js?v=20261230-009';
+import { saveTimelineSyncKeyToProfile, saveAiConfigToProfile, isProfileSyncAvailable, getProfileAvatar, resizeAvatarFile, saveProfileAvatarToProfile, isAvatarSyncAvailable } from './profile.js?v=20261230-009';
+import { openCaptureSourceDialog } from './capture.js?v=20261230-009';
+import { openCashCountModal } from './cashCountModal.js?v=20261230-009';
 
 export function createAccountsView(ctx) {
   const { sb, ledger, $, esc, eur, CARD, INPUT, BTN, toast, fetchAll, loadAccounts, openDocumentInJournal, onNavigate, onBalanceChanged } = ctx;
