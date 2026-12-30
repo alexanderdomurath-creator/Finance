@@ -112,10 +112,15 @@ export function makePicker({
     } else {
       l = labelOf(input.value) || '';
     }
-    btn.innerHTML = `<span class="truncate ${l ? '' : 'text-zinc-500'}">${esc(l || placeholder)}</span>
+    const displayText = l || placeholder;
+    btn.title = displayText;
+    btn.innerHTML = `<span class="min-w-0 truncate whitespace-nowrap ${l ? '' : 'text-zinc-500'}">${esc(displayText)}</span>
       <svg class="w-3.5 h-3.5 shrink-0 text-zinc-400" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8l5 5 5-5"/></svg>`;
   };
   render();
+  input.addEventListener('change', () => {
+    if (!multi) render();
+  });
   wrap.append(input, btn);
 
   btn.addEventListener('click', (e) => {

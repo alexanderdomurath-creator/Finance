@@ -1,5 +1,5 @@
 // dashboardOvp.js – Dichte, anpassbare SAP Fiori Overview Page (OVP) für Desktop (5-Spalten-Grid) & Mobile (1 Spalte).
-import { CAT_COLORS, CO2_SECTORS, buildFlowChartDefs, buildDonutDefs, renderSaldoPoint, barGlowStyle, INCOME_BAR_GLOW } from './chartTheme.js?v=20261231-004';
+import { CAT_COLORS, CO2_SECTORS, buildFlowChartDefs, buildDonutDefs, renderSaldoPoint, barGlowStyle, INCOME_BAR_GLOW } from './chartTheme.js?v=20261231-005';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
 const eur0 = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });

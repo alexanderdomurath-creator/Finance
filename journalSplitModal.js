@@ -1,9 +1,9 @@
 // journalSplitModal.js – Split- & Kategorisierungs-Modal inkl. KI-/Historien-Vorschläge, Bon-Positionen und Storno
-import { confirmDialog } from './confirmDialog.js?v=20261231-004';
-import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261231-004';
-import { makePicker, closePicker } from './picker.js?v=20261231-004';
-import { uploadDmsFile, openDmsPreviewModal, enqueueOfflineDms, hasPendingDmsForDoc, normalizeDmsRef } from './dms.js?v=20261231-004';
-import { openCaptureSourceDialog } from './capture.js?v=20261231-004';
+import { confirmDialog } from './confirmDialog.js?v=20261231-005';
+import { getAiConfig, suggestWithAi } from './aiSuggest.js?v=20261231-005';
+import { makePicker, closePicker } from './picker.js?v=20261231-005';
+import { uploadDmsFile, openDmsPreviewModal, enqueueOfflineDms, hasPendingDmsForDoc, normalizeDmsRef } from './dms.js?v=20261231-005';
+import { openCaptureSourceDialog } from './capture.js?v=20261231-005';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const isReversedDoc = doc => Boolean(doc && (String(doc.status || '').toLowerCase() === 'reversed' || doc.reversed_by_doc_id || doc.is_reversed));
@@ -1013,19 +1013,35 @@ export function appendSplitRow(ctx, selectedAccountId = '4100', signedAmount = 0
         .join('')
     : '';
 
+  const initMonths = Math.max(1, parseInt(accrualMonths, 10) || 1);
+  const startAccrualExpanded = initMonths > 1;
+
   row.innerHTML = `
     <div class="acc-slot col-span-12 sm:col-span-5"></div>
-    <input type="text" placeholder="Belegtext / Artikelname" value="${esc(note)}" class="split-note col-span-7 sm:col-span-4 min-w-0 w-full bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs text-zinc-200">
+    <input type="text" placeholder="Belegtext / Artikelname" value="${esc(note)}" title="${esc(note || 'Belegtext / Artikelname')}" class="split-note col-span-7 sm:col-span-4 min-w-0 w-full bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs text-zinc-200">
     <input type="text" inputmode="decimal" value="${formatSplitAmountInput(signedAmount)}" placeholder="0,00" class="split-amount col-span-4 sm:col-span-2 min-w-0 w-full bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs font-mono text-right text-white">
     <button type="button" class="btn-remove-row col-span-1 min-w-0 text-zinc-500 hover:text-red-400 text-center text-sm">✕</button>
     ${withEq ? `<label class="col-span-12 sm:col-span-6 flex items-center gap-1.5 text-[11px] text-zinc-400 min-w-0">
       <span class="shrink-0">Equipment / Kfz</span>
       <select class="split-equipment flex-1 min-w-0 bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs text-zinc-200">${eqOptionsHtml}</select>
     </label>` : ''}
-    ${withCo ? `<div class="co-slot col-span-12 sm:col-span-9 flex flex-col sm:flex-row sm:flex-wrap gap-1.5 min-w-0"><button type="button" class="btn-new-co order-last shrink-0 px-2.5 py-1.5 text-xs rounded border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-emerald-400" title="Kostenstelle, Innenauftrag oder Profit Center neu anlegen">+ Neu</button></div>
-    <label class="col-span-12 sm:col-span-3 flex items-center sm:justify-end gap-1.5 text-xs text-zinc-400">auf
-      <input type="number" min="1" step="1" value="${Number(accrualMonths) || 1}" class="split-accrual w-14 bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs font-mono text-right text-white">Monate
-    </label>
+    ${withCo ? `<div class="split-co-row col-span-12 min-w-0">
+      <div class="co-slot min-w-0">
+        <button type="button" class="btn-new-co order-last shrink-0 whitespace-nowrap px-2.5 py-1.5 text-xs rounded border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-emerald-400" title="Kostenstelle, Innenauftrag oder Profit Center neu anlegen">+ Neu</button>
+      </div>
+      <div class="split-accrual-wrap shrink-0 flex items-center gap-1">
+        <button type="button" class="btn-toggle-accrual ${startAccrualExpanded ? 'hidden' : ''} inline-flex items-center gap-1 whitespace-nowrap shrink-0 px-2 py-1.5 text-xs rounded border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-zinc-200 transition" title="Auf mehrere Monate verteilen" aria-expanded="${startAccrualExpanded ? 'true' : 'false'}">
+          <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+          <span class="accrual-chip-label">${initMonths > 1 ? `÷ ${initMonths} M.` : 'Perioden'}</span>
+        </button>
+        <div class="split-accrual-expanded ${startAccrualExpanded ? '' : 'hidden'} flex items-center gap-1 text-xs text-zinc-400 whitespace-nowrap">
+          <span>auf</span>
+          <input type="number" min="1" step="1" value="${initMonths}" title="Verteilung auf mehrere Monate (Periodenabgrenzung)" class="split-accrual w-14 bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs font-mono text-right text-white">
+          <span>Monate</span>
+          <button type="button" class="btn-collapse-accrual px-1.5 py-1 text-xs rounded text-zinc-500 hover:text-zinc-200 hover:bg-zinc-800 transition" title="Perioden-Eingabe einklappen" aria-label="Perioden-Eingabe einklappen">×</button>
+        </div>
+      </div>
+    </div>
     <div class="io-suggest hidden col-span-12 flex flex-wrap items-center gap-1.5 text-[11px]"></div>
     <div class="new-co hidden col-span-12 grid grid-cols-6 gap-1.5 border border-zinc-800 rounded-lg p-2 bg-zinc-900/60">
       <select class="nc-type ${newCoCls} col-span-3 sm:col-span-2"><option value="INTERNAL_ORDER">Innenauftrag</option><option value="COST_CENTER">Kostenstelle</option><option value="PROFIT_CENTER">Profit Center</option></select>
@@ -1042,9 +1058,22 @@ export function appendSplitRow(ctx, selectedAccountId = '4100', signedAmount = 0
     </div>` : ''}
   `;
   row.querySelector('.acc-slot').replaceWith(makePicker({ cls: 'split-account', options: accOptions, value: selectedAccountId, wrapCls: 'col-span-12 sm:col-span-5 min-w-0', btnCls: 'text-xs text-white' }));
+  const noteInput = row.querySelector('.split-note');
+  if (noteInput) {
+    const syncNoteTitle = () => { noteInput.title = noteInput.value || noteInput.placeholder || ''; };
+    noteInput.addEventListener('input', syncNoteTitle);
+    noteInput.addEventListener('change', syncNoteTitle);
+  }
   if (withEq) {
     const eqSelect = row.querySelector('.split-equipment');
+    const syncEqTitle = () => {
+      if (!eqSelect) return;
+      const opt = eqSelect.options[eqSelect.selectedIndex];
+      eqSelect.title = opt ? opt.textContent : '';
+    };
+    syncEqTitle();
     eqSelect?.addEventListener('change', () => {
+      syncEqTitle();
       const eq = ctx.equipment.find(e => String(e.id) === String(eqSelect.value || ''));
       if (!eq) return;
       // default_expense_account nur vorbelegen, wenn Konto in der Zeile noch leer (bzw. 4990 Klärung) ist
@@ -1063,6 +1092,48 @@ export function appendSplitRow(ctx, selectedAccountId = '4100', signedAmount = 0
     });
   }
   if (withCo) {
+    const accrualInput = row.querySelector('.split-accrual');
+    const accrualToggle = row.querySelector('.btn-toggle-accrual');
+    const accrualExpanded = row.querySelector('.split-accrual-expanded');
+    const accrualCollapse = row.querySelector('.btn-collapse-accrual');
+    const accrualChipLabel = row.querySelector('.accrual-chip-label');
+    const getMonths = () => Math.max(1, parseInt(accrualInput?.value, 10) || 1);
+    const syncAccrualChip = () => {
+      const m = getMonths();
+      if (accrualChipLabel) accrualChipLabel.textContent = m > 1 ? `÷ ${m} M.` : 'Perioden';
+      if (accrualToggle) {
+        const isActive = m > 1;
+        accrualToggle.classList.toggle('text-amber-300', isActive);
+        accrualToggle.classList.toggle('border-amber-500/40', isActive);
+        accrualToggle.classList.toggle('bg-amber-500/10', isActive);
+        accrualToggle.classList.toggle('text-zinc-400', !isActive);
+        accrualToggle.classList.toggle('border-zinc-700', !isActive);
+        accrualToggle.classList.toggle('bg-zinc-900', !isActive);
+        accrualToggle.title = isActive ? `Auf ${m} Monate verteilt (klicken zum Bearbeiten)` : 'Auf mehrere Monate verteilen';
+      }
+    };
+    const setAccrualExpanded = (expanded, focus = false) => {
+      if (!accrualExpanded || !accrualToggle) return;
+      accrualExpanded.classList.toggle('hidden', !expanded);
+      accrualToggle.classList.toggle('hidden', expanded);
+      accrualToggle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+      syncAccrualChip();
+      if (expanded && focus && accrualInput) {
+        accrualInput.focus();
+        accrualInput.select?.();
+      }
+    };
+    syncAccrualChip();
+    accrualToggle?.addEventListener('click', () => setAccrualExpanded(true, true));
+    accrualCollapse?.addEventListener('click', () => setAccrualExpanded(false));
+    accrualInput?.addEventListener('input', syncAccrualChip);
+    accrualInput?.addEventListener('change', () => {
+      const m = getMonths();
+      if (accrualInput) accrualInput.value = String(m);
+      syncAccrualChip();
+      if (m > 1) setAccrualExpanded(true);
+    });
+
     const slot = row.querySelector('.co-slot');
     const byId = id => ctx.costObjects.find(c => c.id === id);
     const state = { cc: '', io: '', pc: '' };
@@ -1087,9 +1158,9 @@ export function appendSplitRow(ctx, selectedAccountId = '4100', signedAmount = 0
       const pcOpts = [{ value: '', label: 'Kein Profit Center' }].concat(ctx.costObjects
         .filter(c => c.type === 'PROFIT_CENTER' && (c.status !== 'CLOSED' || c.id === state.pc))
         .map(c => ({ value: c.id, label: `${c.code} – ${c.name}${closedTag(c)}` })));
-      const ccP = makePicker({ cls: 'split-cc', options: ccOpts, value: state.cc, wrapCls: 'cc-wrap flex-1 min-w-[7.5rem]', btnCls: 'text-xs text-sky-200' });
-      const ioP = makePicker({ cls: 'split-io', options: ioOpts, value: state.io, wrapCls: 'io-wrap flex-1 min-w-[7.5rem]', btnCls: 'text-xs text-sky-200', initialFacets: state.cc ? { cc: state.cc } : null });
-      const pcP = makePicker({ cls: 'split-pc', options: pcOpts, value: state.pc, wrapCls: 'pc-wrap flex-1 min-w-[7.5rem]', btnCls: 'text-xs text-sky-200' });
+      const ccP = makePicker({ cls: 'split-cc', options: ccOpts, value: state.cc, wrapCls: 'cc-wrap min-w-0', btnCls: 'text-xs text-sky-200 whitespace-nowrap' });
+      const ioP = makePicker({ cls: 'split-io', options: ioOpts, value: state.io, wrapCls: 'io-wrap min-w-0', btnCls: 'text-xs text-sky-200 whitespace-nowrap', initialFacets: state.cc ? { cc: state.cc } : null });
+      const pcP = makePicker({ cls: 'split-pc', options: pcOpts, value: state.pc, wrapCls: 'pc-wrap min-w-0', btnCls: 'text-xs text-sky-200 whitespace-nowrap' });
       ccP.querySelector('input').addEventListener('change', ev => {
         state.cc = ev.target.value;
         if (state.cc) state.pc = '';
