@@ -1,5 +1,5 @@
 // dashboardOvp.js – Dichte, anpassbare SAP Fiori Overview Page (OVP) für Desktop (5-Spalten-Grid) & Mobile (1 Spalte).
-import { CAT_COLORS, CO2_SECTORS, buildFlowChartDefs, buildDonutDefs, renderSaldoPoint, barGlowStyle, INCOME_BAR_GLOW, tipAttr } from './chartTheme.js?v=20261231-009';
+import { CAT_COLORS, CO2_SECTORS, buildFlowChartDefs, buildDonutDefs, renderSaldoPoint, barGlowStyle, INCOME_BAR_GLOW, tipAttr } from './chartTheme.js?v=20261231-010';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
 const eur0 = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
@@ -389,7 +389,7 @@ export function renderOvpCard(cardId, ctx) {
           return svg;
         }).join('');
       };
-      const glowArcs = makeArcs(false, strokeW + 2);
+      const glowArcs = makeArcs(false, strokeW + 4);
       const sharpArcs = secTotal > 0 ? makeArcs(true, strokeW) : `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#1E2633" stroke-width="${strokeW}"/>`;
       const bodyHtml = !hasCarbon
         ? '<p class="text-xs ovp-txt-dim py-2">CO₂e-Tabelle nicht verfügbar.</p>'
@@ -401,7 +401,7 @@ export function renderOvpCard(cardId, ctx) {
                   ${buildDonutDefs(uid, secRows)}
                   <circle cx="${cx}" cy="${cy}" r="${r - strokeW / 2}" fill="url(#${uid}-center-glow)"/>
                   <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#1E2633" stroke-width="${strokeW}"/>
-                  <g filter="url(#${uid}-neon)" opacity="0.40">${glowArcs}</g>
+                  <g filter="url(#${uid}-neon)" opacity="0.68">${glowArcs}</g>
                   <g>${sharpArcs}</g>
                 </svg>
                 <div class="absolute inset-0 flex flex-col items-center justify-center pointer-events-none px-3 text-center">
