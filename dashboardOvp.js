@@ -1,5 +1,5 @@
 // dashboardOvp.js – Dichte, anpassbare SAP Fiori Overview Page (OVP) für Desktop (5-Spalten-Grid) & Mobile (1 Spalte).
-import { CAT_COLORS, CO2_SECTORS, buildFlowChartDefs, buildDonutDefs, renderSaldoPoint, barGlowStyle, INCOME_BAR_GLOW, tipAttr } from './chartTheme.js?v=20261231-008';
+import { CAT_COLORS, CO2_SECTORS, buildFlowChartDefs, buildDonutDefs, renderSaldoPoint, barGlowStyle, INCOME_BAR_GLOW, tipAttr } from './chartTheme.js?v=20261231-009';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
 const eur0 = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
@@ -140,7 +140,7 @@ export function renderOvpCard(cardId, ctx) {
           </div>
           <div class="ovp-bar-track">
             <div class="h-full rounded-full" style="width:${w.toFixed(1)}%;background-color:${r.color};${barGlowStyle(r.color)}"></div>
-            ${markerLeft != null ? `<span class="ovp-bar-marker" style="left:${markerLeft.toFixed(1)}%" title="${esc(avgTip)}"></span>` : ''}
+            ${markerLeft != null ? `<span class="ovp-bar-marker" style="left:${markerLeft.toFixed(1)}%"></span>` : ''}
           </div>
           ${avgDiff != null ? `<div class="flex items-center justify-between gap-2 text-[10px] font-mono tabular-nums leading-tight">
             <span class="ovp-txt-muted">Ø6M: ${esc(eur0(r.avg))}</span>

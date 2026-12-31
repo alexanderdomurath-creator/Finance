@@ -1,9 +1,9 @@
 // dashboard.js – Dashboard & Reporting für Stash (liest nur, bucht nichts). Rechenlogik: report.js (window.FinReport).
-import { showDrilldown } from './drilldown.js?v=20261231-008';
-import { openTimeLedgerModal } from './timeLedgerModal.js?v=20261231-008';
-import { renderOvpCard, renderOvpEmptyState, bindOvpDragAndDrop, openManageCardsModal } from './dashboardOvp.js?v=20261231-008';
-import { renderSubpageHeader, renderWealthDrilldown, renderDbDrilldown, renderMonthlyDrilldown, renderCostObjectDrilldown, renderInternalOrderDetailView } from './dashboardDrilldowns.js?v=20261231-008';
-import { buildFlowChartDefs, INCOME_BAR_GLOW, initStashTooltips } from './chartTheme.js?v=20261231-008';
+import { showDrilldown } from './drilldown.js?v=20261231-009';
+import { openTimeLedgerModal } from './timeLedgerModal.js?v=20261231-009';
+import { renderOvpCard, renderOvpEmptyState, bindOvpDragAndDrop, openManageCardsModal } from './dashboardOvp.js?v=20261231-009';
+import { renderSubpageHeader, renderWealthDrilldown, renderDbDrilldown, renderMonthlyDrilldown, renderCostObjectDrilldown, renderInternalOrderDetailView } from './dashboardDrilldowns.js?v=20261231-009';
+import { buildFlowChartDefs, INCOME_BAR_GLOW, initStashTooltips } from './chartTheme.js?v=20261231-009';
 const R = window.FinReport;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
