@@ -342,16 +342,19 @@ export class LedgerService {
     rawHash,
     importHash = null,
     targetAccountId = '4990',
+    skipAutoRules = false,
     onRetry = null
   }) {
     if (amount === 0) return null;
 
     const effectiveImportHash = importHash || rawHash || null;
-    const merchant = await this.upsertMerchant(counterparty, onRetry);
-    const ruleMatch = this.manualRules.length && globalThis.FinRules
+    const merchant = skipAutoRules ? null : await this.upsertMerchant(counterparty, onRetry);
+    const ruleMatch = !skipAutoRules && this.manualRules.length && globalThis.FinRules
       ? globalThis.FinRules.suggest(`${counterparty} ${purpose}`, this.manualRules)
       : null;
-    const resolvedTarget = ruleMatch?.account_id || merchant?.default_account_id || targetAccountId;
+    const resolvedTarget = skipAutoRules
+      ? targetAccountId
+      : (ruleMatch?.account_id || merchant?.default_account_id || targetAccountId);
 
     const items = [
       {

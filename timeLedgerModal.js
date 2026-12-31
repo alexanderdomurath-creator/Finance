@@ -1,6 +1,6 @@
 // timeLedgerModal.js – Erfassung & Verwaltung kalkulatorischer Eigenleistungen (public.time_ledger / ILV)
 // Mobile: Bottom Sheet (Single-Column, kompakte Karten) | Desktop: Zweispaltiger Dialog (Formular + Liste side-by-side)
-import { confirmDialog } from './confirmDialog.js?v=20261231-010';
+import { confirmDialog } from './confirmDialog.js?v=20261231-011';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });

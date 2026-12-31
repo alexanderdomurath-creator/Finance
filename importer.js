@@ -1,7 +1,65 @@
 // importer.js – CSV-Parser & Hauptbuch-Belegbuchung
-import { callWithRetry, diag } from './ledger.js?v=20261231-010';
+import { callWithRetry, diag } from './ledger.js?v=20261231-011';
 
 export const HASH_CHUNK_SIZE = 200;
+
+export const TR_ACCOUNTS = {
+  CASH: '1030',
+  DEPOT: '1110',
+  DELIVERY_COUNTER: '1120'
+};
+
+export function formatTrFeeTaxNote(fee, tax) {
+  const fmt = (v) => Number(v).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €';
+  const parts = [];
+  if (Number.isFinite(fee) && Math.abs(fee) > 0.004) parts.push(`Gebühr ${fmt(Math.abs(fee))}`);
+  if (Number.isFinite(tax) && Math.abs(tax) > 0.004) parts.push(`Steuer ${fmt(Math.abs(tax))}`);
+  return parts.join(' · ');
+}
+
+export function resolveTrRouting({ category, type, amount, hasAsset = false }) {
+  const cat = String(category || '').trim().toUpperCase();
+  const typ = String(type || '').trim().toUpperCase();
+  const isBuyOrSell = /^(BUY|SELL|SAVINGS_PLAN|SAVINGS PLAN|TRADE)$/i.test(typ);
+
+  if (cat === 'TRADING' || (!cat && isBuyOrSell && hasAsset)) {
+    return {
+      category: 'TRADING',
+      bookingKind: 'trading',
+      targetBankAccountId: TR_ACCOUNTS.CASH,
+      counterAccountId: TR_ACCOUNTS.DEPOT,
+      isTransfer: true,
+      requiresReview: false,
+      routeLabel: amount < 0
+        ? `${TR_ACCOUNTS.CASH} → ${TR_ACCOUNTS.DEPOT}`
+        : `${TR_ACCOUNTS.DEPOT} → ${TR_ACCOUNTS.CASH}`
+    };
+  }
+
+  if (cat === 'DELIVERY') {
+    return {
+      category: 'DELIVERY',
+      bookingKind: 'delivery',
+      targetBankAccountId: TR_ACCOUNTS.DEPOT,
+      counterAccountId: TR_ACCOUNTS.DELIVERY_COUNTER,
+      isTransfer: true,
+      requiresReview: true,
+      routeLabel: amount < 0
+        ? `${TR_ACCOUNTS.DEPOT} → ${TR_ACCOUNTS.DELIVERY_COUNTER}`
+        : `${TR_ACCOUNTS.DELIVERY_COUNTER} → ${TR_ACCOUNTS.DEPOT}`
+    };
+  }
+
+  return {
+    category: cat || 'CASH',
+    bookingKind: 'cash',
+    targetBankAccountId: TR_ACCOUNTS.CASH,
+    counterAccountId: null,
+    isTransfer: false,
+    requiresReview: false,
+    routeLabel: TR_ACCOUNTS.CASH
+  };
+}
 
 export const BANK_PROFILES = {
   dkb_giro: {
@@ -50,7 +108,8 @@ export const BANK_PROFILES = {
   },
   tr_csv: {
     label: 'Trade Republic (CSV)',
-    accountId: '1110',
+    accountId: TR_ACCOUNTS.CASH,
+    multiAccount: true,
     delimiter: ',',
     headerKeys: ['Date', 'Amount'],
     altHeaderKeys: ['date', 'amount'],
@@ -58,25 +117,49 @@ export const BANK_PROFILES = {
     mapRow: (row) => {
       const rawDate = row['Date'] || row['date'] || row['datetime'] || '';
       const rawAmount = row['Amount'] ?? row['amount'] ?? '';
+      const amount = typeof rawAmount === 'number' ? rawAmount : parseLocaleFloat(String(rawAmount));
       const title = (row['Title'] || row['name'] || '').trim();
       const note = (row['Note'] || row['description'] || '').trim();
       const type = (row['Type'] || row['type'] || '').trim();
       const category = (row['Category'] || row['category'] || '').trim().toUpperCase();
       const hasAsset = Boolean((row['symbol'] || row['Symbol'] || row['asset_class'] || row['shares'] || '').trim());
-      const isTrOwn = category === 'TRADING' || hasAsset ||
-        /^(INTEREST|DIVIDEND|BUY|SELL|SAVINGS_PLAN|SAVINGS PLAN|TRADE|TAX|FEE|CASHBACK|SAVEBACK|ROUND_UP|REWARD|BONUS)/i.test(type);
+      const rawFee = row['fee'] ?? row['Fee'] ?? row['Gebühr'] ?? '';
+      const rawTax = row['tax'] ?? row['Tax'] ?? row['Steuer'] ?? '';
+      const fee = Math.abs(parseLocaleFloat(String(rawFee)) || 0);
+      const tax = Math.abs(parseLocaleFloat(String(rawTax)) || 0);
+      const txId = (row['transaction_id'] || row['Transaction ID'] || '').trim();
+
+      const routing = resolveTrRouting({ category, type, amount, hasAsset });
+      const isTrOwn = routing.isTransfer || hasAsset ||
+        /^(INTEREST|DIVIDEND|BUY|SELL|SAVINGS_PLAN|SAVINGS PLAN|TRADE|TAX|FEE|CASHBACK|SAVEBACK|ROUND_UP|REWARD|BONUS|STOCKPERK)/i.test(type);
       const counterparty = !isTrOwn && title ? title : 'Trade Republic';
       const detail = note || type;
+      const feeTaxNote = formatTrFeeTaxNote(fee, tax);
       const purposeParts = isTrOwn && title && title.toLowerCase() !== detail.toLowerCase()
         ? [title, detail]
         : [detail || title];
+      if (routing.bookingKind === 'delivery' && !purposeParts.some(p => /depot|übertrag|delivery/i.test(p))) {
+        purposeParts.unshift('Depotübertrag');
+      }
+      if (feeTaxNote) purposeParts.push(feeTaxNote);
+
       return {
         docDate: parseGermanDate(rawDate),
         postingDate: parseGermanDate(rawDate),
-        amount: typeof rawAmount === 'number' ? rawAmount : parseFloat(String(rawAmount).replace(',', '.')),
+        amount,
         counterparty,
         purpose: sanitizePurpose(purposeParts.filter(Boolean).join(' · ')),
-        ref: row['transaction_id'] ? `tr:${row['transaction_id']}` : null
+        ref: txId ? `tr:${txId}` : null,
+        category: routing.category,
+        type,
+        bookingKind: routing.bookingKind,
+        targetBankAccountId: routing.targetBankAccountId,
+        counterAccountId: routing.counterAccountId,
+        isTransfer: routing.isTransfer,
+        requiresReview: routing.requiresReview,
+        routeLabel: routing.routeLabel,
+        ...(fee > 0.004 ? { fee } : {}),
+        ...(tax > 0.004 ? { tax } : {})
       };
     }
   },
@@ -192,8 +275,11 @@ export class BankImporter {
    * Hauptfunktion: CSV einlesen, vorhandene Hashes & Händler vorab abgleichen,
    * gegen 1900-Bons prüfen und parallelisiert mit Timeout-Schutz buchen.
    */
-  async importCsvFile(file, profileKey, { bankAccountId, previewData, signal, onProgress, skipIndices, previewDedupeDone = false, invoiceMatches = null, emberMatches = null } = {}) {
+  async importCsvFile(file, profileKey, { bankAccountId, previewData, signal, onProgress, skipIndices, previewDedupeDone = false, invoiceMatches = null, emberMatches = null, counterAccountOverrides = null } = {}) {
     const skipSet = skipIndices instanceof Set ? skipIndices : new Set(Array.isArray(skipIndices) ? skipIndices : []);
+    const overrideMap = counterAccountOverrides instanceof Map
+      ? counterAccountOverrides
+      : new Map(Object.entries(counterAccountOverrides || {}).map(([k, v]) => [Number(k), String(v || '').trim()]));
     const hasExplicitInvMap = invoiceMatches !== null && invoiceMatches !== undefined;
     const invMatchMap = invoiceMatches instanceof Map
       ? invoiceMatches
@@ -277,9 +363,9 @@ export class BankImporter {
       }
     }
 
-    // 3. Neue Händler für nicht-doppelte Zeilen vorab in Batches anlegen
+    // 3. Neue Händler für nicht-doppelte Zeilen vorab in Batches anlegen (ohne reine Umbuchungen)
     const newMerchantNames = prepared
-      .filter(p => !existingHashes.has(p.rawHash))
+      .filter(p => !existingHashes.has(p.rawHash) && !p.tx.isTransfer)
       .map(p => p.tx.counterparty);
     if (newMerchantNames.length && typeof this.ledger.preloadMerchants === 'function') {
       await this.ledger.preloadMerchants(newMerchantNames, notifyRetry, { skipContext: hasSplitMerchantContext });
@@ -330,11 +416,17 @@ export class BankImporter {
           continue;
         }
 
+        const rowBankAccountId = tx.targetBankAccountId || targetBankAccountId;
+        const rowCounterOverride = overrideMap.get(idx);
+        const rowCounterAccountId = rowCounterOverride || tx.counterAccountId || null;
+        const isPresetTransfer = Boolean(tx.isTransfer && rowCounterAccountId);
+
         // Strikter Vorrang: ZUERST offene Posten (Sonstige Verbindlichkeiten / fin_invoices) prüfen,
         // bevor Ember-Bons oder Auto-Kategorisierungsregeln (z. B. "Apotheke" -> 4630) greifen.
-        let confirmedInvMatch = tx.amount < 0 ? invMatchMap.get(idx) : null;
+        // Reine Depot-/Cash-Umbuchungen (TRADING / DELIVERY) werden nie mit Rechnungen oder Bons verrechnet.
+        let confirmedInvMatch = !isPresetTransfer && tx.amount < 0 ? invMatchMap.get(idx) : null;
         let reservedInvoice = null;
-        if (!confirmedInvMatch && !hasExplicitInvMap && tx.amount < 0 && openInvoices.length && globalThis.FinInvoices?.matchCsvRowToInvoices) {
+        if (!isPresetTransfer && !confirmedInvMatch && !hasExplicitInvMap && tx.amount < 0 && openInvoices.length && globalThis.FinInvoices?.matchCsvRowToInvoices) {
           const autoMatch = globalThis.FinInvoices.matchCsvRowToInvoices(tx, openInvoices);
           if (autoMatch?.tier === 'strong' && autoMatch.preselect && autoMatch.best?.invoice) {
             const matchedInv = autoMatch.best.invoice;
@@ -348,13 +440,13 @@ export class BankImporter {
             };
           }
         }
-        const confirmedEmber = tx.amount < 0 ? emberMatchMap.get(idx) : null;
+        const confirmedEmber = !isPresetTransfer && tx.amount < 0 ? emberMatchMap.get(idx) : null;
 
         // Synchron in JS reservieren, damit kein zweiter Worker denselben Bon greift
         let matchedReceipts = [];
         let emberMatchSource = 'auto_import';
         let emberDiffAccountId = null;
-        if (!confirmedInvMatch && tx.amount < 0 && openEmberDocs.length) {
+        if (!isPresetTransfer && !confirmedInvMatch && tx.amount < 0 && openEmberDocs.length) {
           if (confirmedEmber?.docIds?.length) {
             const wantIds = new Set(confirmedEmber.docIds.map(String));
             matchedReceipts = openEmberDocs.filter(d => wantIds.has(String(d.id)));
@@ -385,7 +477,7 @@ export class BankImporter {
           try {
             await this.ledger.clearInvoiceWithPayment({
               invoice: confirmedInvMatch.invoice,
-              bankAccountId: targetBankAccountId,
+              bankAccountId: rowBankAccountId,
               amount: Math.abs(tx.amount),
               clearingDate: tx.postingDate,
               rawHash,
@@ -410,7 +502,7 @@ export class BankImporter {
             if (typeof this.ledger.clearEmberReceiptsWithBank === 'function') {
               await this.ledger.clearEmberReceiptsWithBank({
                 emberDocs: matchedReceipts,
-                bankAccountId: targetBankAccountId,
+                bankAccountId: rowBankAccountId,
                 bankAmount: tx.amount,
                 postingDate: tx.postingDate,
                 rawHash,
@@ -424,7 +516,7 @@ export class BankImporter {
             } else {
               await this.ledger.clearEmberReceiptWithBank({
                 emberDocId: matchedReceipts[0].id,
-                bankAccountId: targetBankAccountId,
+                bankAccountId: rowBankAccountId,
                 bankAmount: tx.amount,
                 postingDate: tx.postingDate,
                 rawHash,
@@ -465,29 +557,37 @@ export class BankImporter {
             const res = await this.ledger.postBankTransaction({
               docDate: effectiveDocDate,
               postingDate: tx.postingDate,
-              bankAccountId: targetBankAccountId,
+              bankAccountId: rowBankAccountId,
               amount: tx.amount,
               counterparty: tx.counterparty,
               purpose: tx.purpose,
               rawHash,
               importHash: entry.importHash || rawHash,
+              targetAccountId: isPresetTransfer ? rowCounterAccountId : '4990',
+              skipAutoRules: isPresetTransfer,
               onRetry: notifyRetry
             });
 
-            targetAccount = res?.targetAccountId || '4990';
+            targetAccount = res?.targetAccountId || (isPresetTransfer ? rowCounterAccountId : '4990');
             if (res?.skipped) {
               stats.skippedDuplicates++;
               outcome = 'duplicate';
             } else if (res?.id) {
               stats.booked++;
-              if (targetAccount === '4990') {
+              if (isPresetTransfer) {
+                stats.autoCategorized++;
+                outcome = 'booked_transfer';
+                targetAccount = tx.amount < 0
+                  ? `${rowBankAccountId} → ${rowCounterAccountId}`
+                  : `${rowCounterAccountId} → ${rowBankAccountId}`;
+              } else if (targetAccount === '4990') {
                 stats.unassigned4990++;
                 outcome = 'booked_4990';
               } else {
                 stats.autoCategorized++;
                 outcome = 'booked_rule';
               }
-              if (typeof this.ledger.postCarbonForBankTx === 'function') {
+              if (!isPresetTransfer && typeof this.ledger.postCarbonForBankTx === 'function') {
                 const cRes = await this.ledger.postCarbonForBankTx(tx, rawHash);
                 if (cRes && !cRes.skipped) stats.carbonBooked++;
               }
@@ -556,6 +656,17 @@ export class BankImporter {
     const dates = remaining.map(p => p.tx.postingDate).filter(Boolean).sort();
     const minDate = window.FinParse.shiftDate(dates[0], -2);
     const maxDate = window.FinParse.shiftDate(dates.at(-1), 2);
+
+    const relevantAccountIds = new Set();
+    for (const p of remaining) {
+      const primaryAcc = String(p.tx.targetBankAccountId || targetBankAccountId || '');
+      if (primaryAcc) relevantAccountIds.add(primaryAcc);
+      if (p.tx.bookingKind === 'trading' && p.tx.counterAccountId) {
+        relevantAccountIds.add(String(p.tx.counterAccountId));
+      }
+    }
+    if (!relevantAccountIds.size) return [];
+
     const existingDocs = [];
 
     for (let from = 0; ; from += 1000) {
@@ -571,29 +682,90 @@ export class BankImporter {
       );
       if (error) throw error;
       for (const doc of data || []) {
-        const bankItem = (doc.fin_document_items || []).find(i => String(i.account_id) === String(targetBankAccountId));
-        if (!bankItem) continue;
-        const itemDescs = (doc.fin_document_items || [])
+        const items = doc.fin_document_items || [];
+        const matchingItems = items.filter(i => relevantAccountIds.has(String(i.account_id)));
+        if (!matchingItems.length) continue;
+        const itemDescs = items
           .map(i => i.description)
           .filter(desc => desc && desc !== 'Split-Buchung Bankseite');
-        existingDocs.push({
-          id: doc.id,
-          posting_date: doc.posting_date,
-          status: doc.status,
-          account_id: String(bankItem.account_id),
-          amount: Number(bankItem.amount),
-          counterparty: doc.fin_merchants?.name || '',
-          description: [...new Set(itemDescs)].join(' ')
-        });
+        const commonDesc = [...new Set(itemDescs)].join(' ');
+        for (const item of matchingItems) {
+          existingDocs.push({
+            id: doc.id,
+            posting_date: doc.posting_date,
+            status: doc.status,
+            account_id: String(item.account_id),
+            amount: Number(item.amount),
+            counterparty: doc.fin_merchants?.name || '',
+            description: commonDesc
+          });
+        }
       }
       if (!data || data.length < 1000) break;
     }
 
-    return window.FinParse.findImportDuplicates(remaining, existingDocs, {
-      bankAccountId: targetBankAccountId,
-      maxDays: 2,
-      amountTol: 0.01
-    });
+    // Erst gegen das jeweilige primäre Zielkonto (z. B. 1030 für CASH/TRADING, 1110 für DELIVERY) prüfen.
+    const byPrimaryAccount = new Map();
+    for (const p of remaining) {
+      const acc = String(p.tx.targetBankAccountId || targetBankAccountId || '');
+      if (!byPrimaryAccount.has(acc)) byPrimaryAccount.set(acc, []);
+      byPrimaryAccount.get(acc).push(p);
+    }
+
+    const usedDocIds = new Set();
+    const matchedIdx = new Set();
+    const allMatches = [];
+    const availablePool = () => existingDocs.filter(d => !usedDocIds.has(d.id));
+
+    for (const [accId, group] of byPrimaryAccount.entries()) {
+      const hits = window.FinParse.findImportDuplicates(group, availablePool(), {
+        bankAccountId: accId,
+        maxDays: 2,
+        amountTol: 0.01
+      });
+      for (const m of hits) {
+        if (!usedDocIds.has(m.matchedDoc.id)) {
+          usedDocIds.add(m.matchedDoc.id);
+          matchedIdx.add(m.idx);
+          allMatches.push(m);
+        }
+      }
+    }
+
+    // Zweitpass für TRADING-Zeilen: prüft zusätzlich gegen 1110 (Depot),
+    // um bereits als reine Depot-Bewegung importierte Altbuchungen (gleiches oder umgedrehtes Vorzeichen) abzufangen.
+    const unmatchedTrading = remaining.filter(
+      p => !matchedIdx.has(p.idx) && p.tx.bookingKind === 'trading' && p.tx.counterAccountId
+    );
+    for (const p of unmatchedTrading) {
+      const depotAcc = String(p.tx.counterAccountId);
+      const sameSignHits = window.FinParse.findImportDuplicates([p], availablePool(), {
+        bankAccountId: depotAcc,
+        maxDays: 2,
+        amountTol: 0.01
+      });
+      if (sameSignHits.length) {
+        const m = sameSignHits[0];
+        usedDocIds.add(m.matchedDoc.id);
+        matchedIdx.add(m.idx);
+        allMatches.push({ ...m, matchedAccount: depotAcc, legacyDepotMatch: true });
+        continue;
+      }
+      const invertedCand = { ...p, tx: { ...p.tx, amount: -Number(p.tx.amount) } };
+      const invSignHits = window.FinParse.findImportDuplicates([invertedCand], availablePool(), {
+        bankAccountId: depotAcc,
+        maxDays: 2,
+        amountTol: 0.01
+      });
+      if (invSignHits.length) {
+        const m = invSignHits[0];
+        usedDocIds.add(m.matchedDoc.id);
+        matchedIdx.add(m.idx);
+        allMatches.push({ ...m, tx: p.tx, matchedAccount: depotAcc, legacyDepotMatch: true });
+      }
+    }
+
+    return allMatches;
   }
 
   /**
@@ -837,7 +1009,7 @@ export function normalizeHashText(str) {
 }
 
 export function buildImportBaseKey(tx, targetBankAccountId) {
-  const sourceAccount = normalizeHashText(tx.sourceAccount || targetBankAccountId || '');
+  const sourceAccount = normalizeHashText(tx.sourceAccount || tx.targetBankAccountId || targetBankAccountId || '');
   const wertstellung = normalizeHashText(tx.wertstellung || tx.docDate || tx.postingDate || '');
   const betragCents = Math.round((Number(tx.amount) || 0) * 100);
   const normEmpfaenger = normalizeHashText(tx.counterparty || '');

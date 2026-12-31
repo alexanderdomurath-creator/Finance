@@ -1,6 +1,6 @@
 // dashboardDrilldowns.js – Fokussierte SAP Fiori Drilldown-Subpages (Analytical / Object Page -> Line Item).
 // Rein funktionales Rendering; nutzt die bereits berechneten Daten aus report.js & das zentrale Chart-Design-System.
-import { buildFlowChartDefs, renderSaldoPoint, barGlowStyle, INCOME_BAR_GLOW, tipAttr } from './chartTheme.js?v=20261231-010';
+import { buildFlowChartDefs, renderSaldoPoint, barGlowStyle, INCOME_BAR_GLOW, tipAttr } from './chartTheme.js?v=20261231-011';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
 const eur0 = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });

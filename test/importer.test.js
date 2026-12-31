@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { BankImporter, HASH_CHUNK_SIZE, BANK_PROFILES, detectBankProfileFromText, normalizeHashText, buildImportBaseKey, computeImportHashes } from '../importer.js';
+import { BankImporter, HASH_CHUNK_SIZE, BANK_PROFILES, TR_ACCOUNTS, resolveTrRouting, formatTrFeeTaxNote, detectBankProfileFromText, normalizeHashText, buildImportBaseKey, computeImportHashes } from '../importer.js';
 
 // 1. Auto-Erkennung deutscher und englischer PayPal-CSVs
 const deHeader = '"Datum","Uhrzeit","Zeitzone","Name","Typ","Status","Währung","Brutto","Gebühr","Netto","Transaktionscode","Zugehöriger Transaktionscode","Auswirkung auf Guthaben"';
@@ -236,6 +236,263 @@ assert.notEqual(ppNoCode[0].importHash, ppNoCode[1].importHash);
     /Duplikat-Vorabprüfung fehlgeschlagen \(Chunk 2\/2\): PostgREST timeout/
   );
   assert.ok(attempt >= 2);
+}
+
+// 15. Trade Republic Multi-Konto-Profil: Konstanten & resolveTrRouting
+assert.equal(BANK_PROFILES.tr_csv.multiAccount, true);
+assert.equal(BANK_PROFILES.tr_csv.accountId, TR_ACCOUNTS.CASH);
+assert.equal(TR_ACCOUNTS.CASH, '1030');
+assert.equal(TR_ACCOUNTS.DEPOT, '1110');
+assert.equal(TR_ACCOUNTS.DELIVERY_COUNTER, '1120');
+
+assert.deepEqual(resolveTrRouting({ category: 'CASH', type: 'CUSTOMER_INPAYMENT', amount: 500 }), {
+  category: 'CASH',
+  bookingKind: 'cash',
+  targetBankAccountId: '1030',
+  counterAccountId: null,
+  isTransfer: false,
+  requiresReview: false,
+  routeLabel: '1030'
+});
+
+assert.deepEqual(resolveTrRouting({ category: 'TRADING', type: 'BUY', amount: -250 }), {
+  category: 'TRADING',
+  bookingKind: 'trading',
+  targetBankAccountId: '1030',
+  counterAccountId: '1110',
+  isTransfer: true,
+  requiresReview: false,
+  routeLabel: '1030 → 1110'
+});
+
+assert.deepEqual(resolveTrRouting({ category: 'TRADING', type: 'SELL', amount: 300 }), {
+  category: 'TRADING',
+  bookingKind: 'trading',
+  targetBankAccountId: '1030',
+  counterAccountId: '1110',
+  isTransfer: true,
+  requiresReview: false,
+  routeLabel: '1110 → 1030'
+});
+
+assert.deepEqual(resolveTrRouting({ category: 'DELIVERY', type: 'TRANSFER_OUT', amount: -1000 }), {
+  category: 'DELIVERY',
+  bookingKind: 'delivery',
+  targetBankAccountId: '1110',
+  counterAccountId: '1120',
+  isTransfer: true,
+  requiresReview: true,
+  routeLabel: '1110 → 1120'
+});
+
+assert.deepEqual(resolveTrRouting({ category: 'DELIVERY', type: 'TRANSFER_IN', amount: 1000 }), {
+  category: 'DELIVERY',
+  bookingKind: 'delivery',
+  targetBankAccountId: '1110',
+  counterAccountId: '1120',
+  isTransfer: true,
+  requiresReview: true,
+  routeLabel: '1120 → 1110'
+});
+
+assert.equal(formatTrFeeTaxNote(1, 2.5), 'Gebühr 1,00 € · Steuer 2,50 €');
+assert.equal(formatTrFeeTaxNote(0, 0), '');
+
+// 16. Trade Republic mapRow: CASH, TRADING (inkl. fee/tax), DELIVERY, transaction_id
+{
+  const tr = BANK_PROFILES.tr_csv;
+  const cashRow = tr.mapRow({
+    transaction_id: 'TX-CASH-1',
+    date: '2026-12-01',
+    category: 'CASH',
+    type: 'CUSTOMER_INPAYMENT',
+    amount: '500.00',
+    name: 'Max Mustermann',
+    description: 'Einzahlung'
+  });
+  assert.equal(cashRow.targetBankAccountId, '1030');
+  assert.equal(cashRow.counterAccountId, null);
+  assert.equal(cashRow.bookingKind, 'cash');
+  assert.equal(cashRow.isTransfer, false);
+  assert.equal(cashRow.ref, 'tr:TX-CASH-1');
+
+  const buyRow = tr.mapRow({
+    transaction_id: 'TX-BUY-1',
+    date: '2026-12-02',
+    category: 'TRADING',
+    type: 'BUY',
+    amount: '-100.00',
+    name: 'MSCI World ETF',
+    description: 'Sparplan',
+    fee: '1.00',
+    tax: '0.00'
+  });
+  assert.equal(buyRow.targetBankAccountId, '1030');
+  assert.equal(buyRow.counterAccountId, '1110');
+  assert.equal(buyRow.bookingKind, 'trading');
+  assert.equal(buyRow.isTransfer, true);
+  assert.equal(buyRow.requiresReview, false);
+  assert.equal(buyRow.routeLabel, '1030 → 1110');
+  assert.equal(buyRow.fee, 1);
+  assert.equal(buyRow.tax, undefined);
+  assert.match(buyRow.purpose, /Gebühr 1,00 €/);
+
+  const delivRow = tr.mapRow({
+    transaction_id: 'TX-DEL-1',
+    date: '2026-12-03',
+    category: 'DELIVERY',
+    type: 'TRANSFER_OUT',
+    amount: '-450.00',
+    name: 'Depotübertrag',
+    description: 'Auslieferung'
+  });
+  assert.equal(delivRow.targetBankAccountId, '1110');
+  assert.equal(delivRow.counterAccountId, '1120');
+  assert.equal(delivRow.bookingKind, 'delivery');
+  assert.equal(delivRow.isTransfer, true);
+  assert.equal(delivRow.requiresReview, true);
+  assert.equal(delivRow.routeLabel, '1110 → 1120');
+}
+
+// 17. importCsvFile: Multi-Konto-Verbuchung & counterAccountOverrides für DELIVERY
+{
+  const posted = [];
+  const mockSb = {
+    from() {
+      return {
+        select() {
+          return {
+            async in() { return { data: [], error: null }; },
+            eq() { return this; },
+            neq() { return this; },
+            gte() { return this; },
+            lte() { return this; },
+            order() { return this; },
+            limit() { return Promise.resolve({ data: [], error: null }); },
+            range() { return Promise.resolve({ data: [], error: null }); }
+          };
+        }
+      };
+    }
+  };
+  const mockLedger = {
+    clearMerchantCache() {},
+    async preloadMerchantContext() {},
+    async preloadMerchants() {},
+    async postBankTransaction(args) {
+      posted.push(args);
+      return { id: `doc-${posted.length}`, skipped: false, targetAccountId: args.targetAccountId };
+    }
+  };
+  const importer = new BankImporter(mockSb, mockLedger);
+  const tr = BANK_PROFILES.tr_csv;
+  const rows = [
+    tr.mapRow({ transaction_id: 'T1', date: '2026-12-01', category: 'CASH', type: 'CUSTOMER_INBOUND', amount: '200.00', name: 'Einzahlung' }),
+    tr.mapRow({ transaction_id: 'T2', date: '2026-12-02', category: 'TRADING', type: 'BUY', amount: '-150.00', name: 'ETF Kauf', fee: '1.00' }),
+    tr.mapRow({ transaction_id: 'T3', date: '2026-12-03', category: 'TRADING', type: 'SELL', amount: '180.00', name: 'ETF Verkauf', tax: '4.50' }),
+    tr.mapRow({ transaction_id: 'T4', date: '2026-12-04', category: 'DELIVERY', type: 'TRANSFER_OUT', amount: '-500.00', name: 'Depotübertrag' })
+  ];
+  const stats = await importer.importCsvFile(null, 'tr_csv', {
+    bankAccountId: '1030',
+    previewData: { profileKey: 'tr_csv', profile: tr, rows, ignoredZero: 0, skippedInvalid: 0 },
+    previewDedupeDone: true,
+    counterAccountOverrides: new Map([[3, '1125']])
+  });
+  assert.equal(stats.booked, 4);
+  assert.equal(posted.length, 4);
+
+  const byDate = Object.fromEntries(posted.map(p => [p.postingDate, p]));
+  assert.equal(byDate['2026-12-01'].bankAccountId, '1030');
+  assert.equal(byDate['2026-12-01'].targetAccountId, '4990');
+  assert.equal(byDate['2026-12-01'].skipAutoRules, false);
+
+  assert.equal(byDate['2026-12-02'].bankAccountId, '1030');
+  assert.equal(byDate['2026-12-02'].targetAccountId, '1110');
+  assert.equal(byDate['2026-12-02'].skipAutoRules, true);
+  assert.equal(byDate['2026-12-02'].amount, -150);
+
+  assert.equal(byDate['2026-12-03'].bankAccountId, '1030');
+  assert.equal(byDate['2026-12-03'].targetAccountId, '1110');
+  assert.equal(byDate['2026-12-03'].skipAutoRules, true);
+  assert.equal(byDate['2026-12-03'].amount, 180);
+
+  assert.equal(byDate['2026-12-04'].bankAccountId, '1110');
+  assert.equal(byDate['2026-12-04'].targetAccountId, '1125');
+  assert.equal(byDate['2026-12-04'].skipAutoRules, true);
+  assert.equal(byDate['2026-12-04'].amount, -500);
+}
+
+// 18. findContentDuplicates: Multi-Konto (1030 / 1110) inkl. Depot-Altbuchung für TRADING
+{
+  const { createRequire } = await import('node:module');
+  const require = createRequire(import.meta.url);
+  const FinParse = require('../parse.js');
+  const prevWindow = globalThis.window;
+  globalThis.window = { FinParse };
+  try {
+    const existing = [
+      {
+        id: 'existing-cash',
+        posting_date: '2026-12-01',
+        status: 'cleared',
+        fin_merchants: { name: 'Trade Republic' },
+        fin_document_items: [
+          { account_id: '1030', amount: 200, description: 'Einzahlung' },
+          { account_id: '4990', amount: -200, description: 'Einzahlung' }
+        ]
+      },
+      {
+        id: 'existing-legacy-depot',
+        posting_date: '2026-12-02',
+        status: 'cleared',
+        fin_merchants: { name: 'Trade Republic' },
+        fin_document_items: [
+          { account_id: '1110', amount: -150, description: 'MSCI World ETF Kauf' },
+          { account_id: '4990', amount: 150, description: 'MSCI World ETF Kauf' }
+        ]
+      },
+      {
+        id: 'existing-delivery',
+        posting_date: '2026-12-04',
+        status: 'cleared',
+        fin_merchants: { name: 'Trade Republic' },
+        fin_document_items: [
+          { account_id: '1110', amount: -500, description: 'Depotübertrag' },
+          { account_id: '1120', amount: 500, description: 'Depotübertrag' }
+        ]
+      }
+    ];
+    const mockSb = {
+      from() {
+        return {
+          select() {
+            return {
+              neq() { return this; },
+              gte() { return this; },
+              lte() { return this; },
+              async range() { return { data: existing, error: null }; }
+            };
+          }
+        };
+      }
+    };
+    const importer = new BankImporter(mockSb, {});
+    const tr = BANK_PROFILES.tr_csv;
+    const remaining = [
+      { idx: 0, tx: tr.mapRow({ date: '2026-12-01', category: 'CASH', type: 'CUSTOMER_INBOUND', amount: '200.00', name: 'Einzahlung' }) },
+      { idx: 1, tx: tr.mapRow({ date: '2026-12-02', category: 'TRADING', type: 'BUY', amount: '-150.00', name: 'MSCI World ETF', description: 'Kauf' }) },
+      { idx: 2, tx: tr.mapRow({ date: '2026-12-04', category: 'DELIVERY', type: 'TRANSFER_OUT', amount: '-500.00', name: 'Depotübertrag' }) },
+      { idx: 3, tx: tr.mapRow({ date: '2026-12-05', category: 'TRADING', type: 'BUY', amount: '-75.00', name: 'Neuer ETF', description: 'Sparplan' }) }
+    ];
+    const dups = await importer.findContentDuplicates(remaining, '1030');
+    assert.equal(dups.length, 3);
+    assert.deepEqual(dups.map(d => d.idx).sort(), [0, 1, 2]);
+    const tradingDup = dups.find(d => d.idx === 1);
+    assert.equal(tradingDup.legacyDepotMatch, true);
+    assert.equal(tradingDup.matchedAccount, '1110');
+  } finally {
+    globalThis.window = prevWindow;
+  }
 }
 
 console.log('importer.test.js OK');

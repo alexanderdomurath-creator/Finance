@@ -1,5 +1,5 @@
 // importView.js – CSV-Import-Tab, SAP-PDF-Gehaltsimport & Live-Verbuchungsmonitor für Stash
-import { createPayslipView } from './payslipView.js?v=20261231-010';
+import { createPayslipView } from './payslipView.js?v=20261231-011';
 
 export function createImportView(ctx) {
   const { sb, $, esc, eur, CARD, INPUT, BTN, toast, fetchAll, getPaymentAccounts, refreshOpenBadge, importer, ledger, diag, BANK_PROFILES, onImportDoneTx, openDocumentInJournal } = ctx;
@@ -93,10 +93,14 @@ function renderImport() {
           </span>
           <select id="imp-profile" class="${INPUT} w-full mt-1 text-sm text-zinc-200">${profileOpts}</select>
         </label>
-        <label class="text-xs font-medium text-zinc-400">
+        <label id="imp-acc-wrap" class="text-xs font-medium text-zinc-400">
           <span>Buchungskonto im Hauptbuch</span>
           <select id="imp-acc" class="${INPUT} w-full mt-1 text-sm text-zinc-200">${accOpts}</select>
         </label>
+        <div id="imp-multi-acc-hint" class="hidden text-xs text-sky-200 bg-sky-500/10 border border-sky-500/30 rounded-xl px-3 py-2 flex items-center gap-2">
+          <span class="inline-flex items-center justify-center w-5 h-5 rounded-full bg-sky-500/20 text-sky-300 shrink-0 text-[11px] font-bold">⇄</span>
+          <span>Automatische Aufteilung: <b>CASH → 1030</b>, <b>TRADING → 1030 ↔ 1110</b>, <b>DELIVERY → 1110 ↔ 1120</b></span>
+        </div>
       </div>
     </div>
     <div id="imp-preview" class="mt-4"></div>
@@ -104,6 +108,12 @@ function renderImport() {
     <div id="imp-payslips" class="mt-4"></div>`;
 
   let selectedFile = null;
+
+  const updateAccountModeUi = (profileKey) => {
+    const isMulti = Boolean(BANK_PROFILES[profileKey]?.multiAccount);
+    $('imp-acc-wrap')?.classList.toggle('hidden', isMulti);
+    $('imp-multi-acc-hint')?.classList.toggle('hidden', !isMulti);
+  };
 
   const setFileUi = (file) => {
     selectedFile = file;
@@ -118,6 +128,7 @@ function renderImport() {
       $('imp-detected-badge').classList.add('hidden');
       pendingImport = null;
       $('imp-preview').innerHTML = '';
+      updateAccountModeUi($('imp-profile')?.value || '');
     }
   };
 
@@ -168,7 +179,9 @@ function renderImport() {
   };
 
   $('imp-profile').onchange = async () => {
-    const prof = BANK_PROFILES[$('imp-profile').value];
+    const pk = $('imp-profile').value;
+    const prof = BANK_PROFILES[pk];
+    updateAccountModeUi(pk);
     if (prof && [...$('imp-acc').options].some(o => o.value === prof.accountId)) {
       $('imp-acc').value = prof.accountId;
     }
@@ -407,25 +420,71 @@ function renderImportCoverage(box, cov, payAccounts) {
   }
 }
 
+function formatTrFeeHint(t) {
+  const parts = [];
+  if (Number(t.fee) > 0.004) parts.push(`Gebühr ${eur(t.fee)}`);
+  if (Number(t.tax) > 0.004) parts.push(`Steuer ${eur(t.tax)}`);
+  return parts.join(' · ');
+}
+
+function renderMultiRouteCell(t, idx, accounts) {
+  const kind = t.bookingKind || 'cash';
+  if (kind === 'trading') {
+    const dirLabel = t.amount < 0 ? 'Kauf' : 'Verkauf';
+    return `
+      <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-medium bg-sky-500/15 text-sky-300 border border-sky-500/35 whitespace-nowrap" title="${dirLabel}: Umbuchung ohne GuV-Wirkung">
+        ⇄ ${esc(t.routeLabel || '1030 ↔ 1110')}
+      </span>`;
+  }
+  if (kind === 'delivery') {
+    const candidates = (accounts || []).filter(a => a.account_class === 'asset' && a.is_active !== false && String(a.id) !== '1110' && String(a.id) !== '1000' && String(a.id) !== '1100');
+    const defaultCounter = String(t.counterAccountId || '1120');
+    const hasDefault = candidates.some(a => String(a.id) === defaultCounter);
+    const opts = [
+      ...(!hasDefault ? `<option value="${esc(defaultCounter)}" selected>${esc(defaultCounter)} – Gegenkonto</option>` : ''),
+      ...candidates.map(a => `<option value="${esc(a.id)}" ${String(a.id) === defaultCounter ? 'selected' : ''}>${esc(a.id)} – ${esc(a.name)}</option>`)
+    ].join('');
+    const dirText = t.amount < 0 ? '1110 →' : '→ 1110';
+    return `
+      <div class="flex flex-col items-start gap-1">
+        <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-500/15 text-amber-300 border border-amber-500/35 whitespace-nowrap" title="Prüfpflichtige Depot-Umbuchung – Gegenkonto bei Bedarf anpassen">
+          ⚠ Prüfen · ${dirText} ${esc(defaultCounter)}
+        </span>
+        <select class="imp-row-counter-acc bg-zinc-950 border border-amber-500/35 rounded px-1.5 py-0.5 text-[10px] text-zinc-200 max-w-[165px]" data-idx="${idx}" title="Gegenkonto für Depotübertrag">
+          ${opts}
+        </select>
+      </div>`;
+  }
+  return `
+    <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-mono bg-zinc-800 text-zinc-300 border border-zinc-700 whitespace-nowrap">
+      ${esc(t.targetBankAccountId || '1030')}
+    </span>`;
+}
+
 async function handlePreviewFile(file) {
   const out = $('imp-preview');
   out.innerHTML = `<div class="${CARD} text-sm text-zinc-400 flex items-center gap-2"><span class="inline-block w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span> Analysiere „${esc(file.name)}“…</div>`;
   try {
     const forced = $('imp-profile').value;
     const prev = await importer.previewCsvFile(file, forced);
+    const isMultiAccount = Boolean(prev.profile?.multiAccount);
 
     $('imp-detected-badge')?.classList.toggle('hidden', !!forced);
+    $('imp-acc-wrap')?.classList.toggle('hidden', isMultiAccount);
+    $('imp-multi-acc-hint')?.classList.toggle('hidden', !isMultiAccount);
 
-    if (!forced && prev.profile?.accountId && [...$('imp-acc').options].some(o => o.value === prev.profile.accountId)) {
+    if (!isMultiAccount && !forced && prev.profile?.accountId && [...$('imp-acc').options].some(o => o.value === prev.profile.accountId)) {
       $('imp-acc').value = prev.profile.accountId;
     }
-    const missingProfileAcc = prev.profile?.accountId && ![...$('imp-acc').options].some(o => o.value === prev.profile.accountId);
+    const missingProfileAcc = !isMultiAccount && prev.profile?.accountId && ![...$('imp-acc').options].some(o => o.value === prev.profile.accountId);
 
-    const bankAccountId = $('imp-acc').value || prev.profile.accountId;
-    pendingImport = { file, profileKey: prev.profileKey, bankAccountId, preview: prev, dedupeDone: false };
+    const bankAccountId = isMultiAccount ? (prev.profile.accountId || '1030') : ($('imp-acc').value || prev.profile.accountId);
+    pendingImport = { file, profileKey: prev.profileKey, bankAccountId, preview: prev, dedupeDone: false, isMultiAccount };
 
     const accObj = ctx.accounts.find(a => a.id === bankAccountId);
-    const accLabel = accObj ? `${accObj.id} – ${accObj.name}` : bankAccountId;
+    const accLabel = isMultiAccount
+      ? 'Automatische Aufteilung (1030 / 1110 / 1120)'
+      : (accObj ? `${accObj.id} – ${accObj.name}` : bankAccountId);
 
     const dates = prev.rows.map(r => r.postingDate).filter(Boolean).sort();
     const dateSpan = dates.length ? (dates[0] === dates.at(-1) ? dates[0] : `${dates[0]} bis ${dates.at(-1)}`) : '–';
@@ -470,23 +529,28 @@ async function handlePreviewFile(file) {
             <thead class="sticky top-0 bg-zinc-900/95 backdrop-blur text-xs text-zinc-400 border-b border-zinc-800">
               <tr>
                 <th class="text-left py-2 px-3 font-medium">Valuta</th>
+                ${isMultiAccount ? '<th class="text-left py-2 px-3 font-medium">Zielkonto / Typ</th>' : ''}
                 <th class="text-left py-2 px-3 font-medium">Gegenpartei</th>
                 <th class="text-left py-2 px-3 font-medium hidden sm:table-cell">Verwendungszweck</th>
                 <th class="text-right py-2 px-3 font-medium">Betrag</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-zinc-800/70">
-              ${prev.rows.slice(0, 150).map((t, idx) => `
+              ${prev.rows.slice(0, 150).map((t, idx) => {
+                const feeHint = isMultiAccount ? formatTrFeeHint(t) : '';
+                return `
                 <tr class="hover:bg-zinc-800/30" data-preview-row="${idx}">
-                  <td class="py-1.5 px-3 whitespace-nowrap font-mono text-xs text-zinc-400">${esc(t.postingDate)}</td>
-                  <td class="py-1.5 px-3 text-zinc-200 max-w-[200px] sm:max-w-[260px]">
+                  <td class="py-1.5 px-3 whitespace-nowrap font-mono text-xs text-zinc-400 align-top">${esc(t.postingDate)}</td>
+                  ${isMultiAccount ? `<td class="py-1.5 px-3 align-top">${renderMultiRouteCell(t, idx, ctx.accounts)}</td>` : ''}
+                  <td class="py-1.5 px-3 text-zinc-200 max-w-[200px] sm:max-w-[260px] align-top">
                     <div class="truncate">${esc(t.counterparty || '–')}</div>
+                    ${feeHint ? `<div class="text-[10px] text-amber-300/90 mt-0.5">${esc(feeHint)}</div>` : ''}
                     <div class="imp-row-op-badge mt-0.5 hidden"></div>
                   </td>
-                  <td class="py-1.5 px-3 text-zinc-500 text-xs truncate max-w-[260px] hidden sm:table-cell">${esc((t.purpose || '').slice(0, 80))}</td>
-                  <td class="py-1.5 px-3 text-right whitespace-nowrap font-mono text-xs font-medium ${t.amount < 0 ? 'text-zinc-200' : 'text-emerald-400'}">${t.amount >= 0 ? '+' : ''}${eur(t.amount)}</td>
-                </tr>
-              `).join('')}
+                  <td class="py-1.5 px-3 text-zinc-500 text-xs truncate max-w-[260px] hidden sm:table-cell align-top">${esc((t.purpose || '').slice(0, 80))}</td>
+                  <td class="py-1.5 px-3 text-right whitespace-nowrap font-mono text-xs font-medium align-top ${t.amount < 0 ? 'text-zinc-200' : 'text-emerald-400'}">${t.amount >= 0 ? '+' : ''}${eur(t.amount)}</td>
+                </tr>`;
+              }).join('')}
             </tbody>
           </table>
         </div>
@@ -592,13 +656,16 @@ async function refreshPreviewDuplicates(rows, bankAccountId) {
             const tx = m.tx;
             const doc = m.matchedDoc;
             const docLabel = [doc.posting_date, doc.counterparty || doc.description || '–', `${doc.amount >= 0 ? '+' : ''}${eur(doc.amount)}`].join(' · ');
+            const dupSourceHint = m.legacyDepotMatch
+              ? `Depot-Altbuchung auf ${m.matchedAccount || doc.account_id}: `
+              : 'Bereits gebucht: ';
             return `
               <label class="flex items-start justify-between gap-2 py-1.5 text-xs cursor-pointer">
                 <span class="flex items-start gap-2 min-w-0">
                   <input type="checkbox" class="imp-dup-skip mt-0.5 rounded border-amber-500/50 bg-zinc-950 text-amber-500 focus:ring-0" data-idx="${m.idx}" checked>
                   <span class="min-w-0">
-                    <span class="block text-zinc-100 truncate">CSV: ${esc(tx.postingDate)} · ${esc(tx.counterparty || 'Buchung')}</span>
-                    <span class="block text-[11px] text-amber-300/80 truncate">Bereits gebucht: ${esc(docLabel)}</span>
+                    <span class="block text-zinc-100 truncate">CSV: ${esc(tx.postingDate)} · ${esc(tx.counterparty || 'Buchung')}${tx.routeLabel ? ` · ${esc(tx.routeLabel)}` : ''}</span>
+                    <span class="block text-[11px] text-amber-300/80 truncate">${esc(dupSourceHint)}${esc(docLabel)}</span>
                   </span>
                 </span>
                 <span class="font-mono shrink-0 ${tx.amount >= 0 ? 'text-emerald-300' : 'text-zinc-200'}">${tx.amount >= 0 ? '+' : ''}${eur(tx.amount)}</span>
@@ -843,6 +910,8 @@ function outcomeBadgeHtml(item) {
       return `<span class="px-2 py-0.5 rounded text-[11px] bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 shrink-0">✓ Rechnung ${esc(item.targetAccount)}</span>`;
     case 'cleared_ember':
       return `<span class="px-2 py-0.5 rounded text-[11px] bg-sky-500/15 text-sky-300 border border-sky-500/30 shrink-0">⚡ Bon 1900</span>${item.emberCoOpen ? ` <span class="px-2 py-0.5 rounded text-[11px] bg-amber-500/15 text-amber-300 border border-amber-500/30 shrink-0">Kontierung offen</span>` : ''}`;
+    case 'booked_transfer':
+      return `<span class="px-2 py-0.5 rounded text-[11px] bg-sky-500/15 text-sky-300 border border-sky-500/30 shrink-0">⇄ ${esc(item.targetAccount)}</span>`;
     case 'booked_rule':
       return `<span class="px-2 py-0.5 rounded text-[11px] bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 shrink-0">✓ Konto ${esc(item.targetAccount)}</span>`;
     case 'booked_4990':
@@ -860,7 +929,13 @@ async function runImport() {
   const p = pendingImport;
   if (!p) return;
 
-  const targetAcc = $('imp-acc')?.value || p.bankAccountId;
+  const targetAcc = p.isMultiAccount ? (p.bankAccountId || '1030') : ($('imp-acc')?.value || p.bankAccountId);
+  const counterAccountOverrides = new Map();
+  document.querySelectorAll('#imp-preview .imp-row-counter-acc').forEach((sel) => {
+    const idx = Number(sel.dataset.idx);
+    const val = String(sel.value || '').trim();
+    if (Number.isFinite(idx) && val) counterAccountOverrides.set(idx, val);
+  });
   const skipIndices = new Set(
     [...document.querySelectorAll('#imp-dedupe-box .imp-dup-skip:checked')].map(el => Number(el.dataset.idx))
   );
@@ -1086,6 +1161,7 @@ async function runImport() {
       previewDedupeDone: Boolean(p.dedupeDone),
       invoiceMatches,
       emberMatches,
+      counterAccountOverrides,
       signal: abortCtrl.signal,
       onProgress: (ev) => {
         if ((ev.phase === 'dedupe' || ev.phase === 'ember' || ev.phase === 'retry') && ev.message && $('prog-current')) {
