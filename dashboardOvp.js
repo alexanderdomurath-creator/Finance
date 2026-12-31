@@ -1,5 +1,5 @@
 // dashboardOvp.js – Dichte, anpassbare SAP Fiori Overview Page (OVP) für Desktop (5-Spalten-Grid) & Mobile (1 Spalte).
-import { CAT_COLORS, CO2_SECTORS, buildFlowChartDefs, buildDonutDefs, renderSaldoPoint, barGlowStyle, INCOME_BAR_GLOW } from './chartTheme.js?v=20261231-006';
+import { CAT_COLORS, CO2_SECTORS, buildFlowChartDefs, buildDonutDefs, renderSaldoPoint, barGlowStyle, INCOME_BAR_GLOW } from './chartTheme.js?v=20261231-007';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
 const eur0 = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
@@ -322,7 +322,7 @@ export function renderOvpCard(cardId, ctx) {
       const gapLen = secRows.length > 1 ? 1.2 : 0;
       const visualRows = (() => {
         if (!secTotal || secRows.length <= 1) return secRows.map(s => ({ ...s, visualRatio: secTotal > 0 ? 1 : 0 }));
-        const minVisualRatio = Math.min(0.032, 0.4 / secRows.length);
+        const minVisualRatio = Math.min(0.04, 0.4 / secRows.length);
         const ratios = secRows.map(s => s.kg / secTotal);
         let deficit = 0;
         const boosted = ratios.map(rat => {
@@ -347,7 +347,7 @@ export function renderOvpCard(cardId, ctx) {
           return svg;
         }).join('');
       };
-      const glowArcs = makeArcs(false, strokeW + 4);
+      const glowArcs = makeArcs(false, strokeW + 6);
       const sharpArcs = secTotal > 0 ? makeArcs(true, strokeW) : `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#1E2633" stroke-width="${strokeW}"/>`;
       const bodyHtml = !hasCarbon
         ? '<p class="text-xs ovp-txt-dim py-2">CO₂e-Tabelle nicht verfügbar.</p>'
@@ -359,7 +359,7 @@ export function renderOvpCard(cardId, ctx) {
                   ${buildDonutDefs(uid, secRows)}
                   <circle cx="${cx}" cy="${cy}" r="${r - strokeW / 2}" fill="url(#${uid}-center-glow)"/>
                   <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#1E2633" stroke-width="${strokeW}"/>
-                  <g filter="url(#${uid}-neon)" opacity="0.75">${glowArcs}</g>
+                  <g filter="url(#${uid}-neon)" opacity="1">${glowArcs}</g>
                   <g>${sharpArcs}</g>
                 </svg>
                 <div class="absolute inset-0 flex flex-col items-center justify-center pointer-events-none px-3 text-center">

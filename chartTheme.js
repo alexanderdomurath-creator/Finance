@@ -67,9 +67,9 @@ export function buildDonutDefs(uid, sectors = CO2_SECTORS) {
       <stop offset="65%" stop-color="rgba(45,212,191,0.03)"/>
       <stop offset="100%" stop-color="rgba(45,212,191,0)"/>
     </radialGradient>
-    <filter id="${uid}-neon" x="-70%" y="-70%" width="240%" height="240%">
-      <feGaussianBlur in="SourceGraphic" stdDeviation="8" result="blurOuter"/>
-      <feGaussianBlur in="SourceGraphic" stdDeviation="3" result="blurInner"/>
+    <filter id="${uid}-neon" x="-80%" y="-80%" width="260%" height="260%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="12" result="blurOuter"/>
+      <feGaussianBlur in="SourceGraphic" stdDeviation="4" result="blurInner"/>
       <feMerge>
         <feMergeNode in="blurOuter"/>
         <feMergeNode in="blurInner"/>
