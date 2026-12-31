@@ -67,9 +67,9 @@ export function buildDonutDefs(uid, sectors = CO2_SECTORS) {
       <stop offset="65%" stop-color="rgba(45,212,191,0.03)"/>
       <stop offset="100%" stop-color="rgba(45,212,191,0)"/>
     </radialGradient>
-    <filter id="${uid}-neon" x="-80%" y="-80%" width="260%" height="260%">
-      <feGaussianBlur in="SourceGraphic" stdDeviation="12" result="blurOuter"/>
-      <feGaussianBlur in="SourceGraphic" stdDeviation="4" result="blurInner"/>
+    <filter id="${uid}-neon" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="6" result="blurOuter"/>
+      <feGaussianBlur in="SourceGraphic" stdDeviation="2" result="blurInner"/>
       <feMerge>
         <feMergeNode in="blurOuter"/>
         <feMergeNode in="blurInner"/>
@@ -100,3 +100,141 @@ export function barGlowStyle(color) {
 
 /** Dezenter SVG drop-shadow Glow für Einnahmen-Balken. */
 export const INCOME_BAR_GLOW = 'filter:drop-shadow(0 0 8px rgba(45,212,191,0.35))';
+
+const _escTip = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+/**
+ * Serialisiert ein Tooltip-Objekt sicher als data-stash-tip-Attribut.
+ * Format: { title, badge?, rows: [{ label, value, color?, tone? ('pos'|'neg'|'warn') }], note? }
+ */
+export function tipAttr(payload) {
+  if (!payload) return '';
+  try {
+    return `data-stash-tip="${_escTip(JSON.stringify(payload))}"`;
+  } catch {
+    return '';
+  }
+}
+
+let _tooltipsBound = false;
+
+/**
+ * Initialisiert einmalig das globale, leichtgewichtige Custom-Tooltip-System
+ * (Desktop Mouse-Hover via pointerType === 'mouse', Touch-safe, Viewport-Kollisionsschutz).
+ */
+export function initStashTooltips() {
+  if (_tooltipsBound || typeof document === 'undefined') return;
+  _tooltipsBound = true;
+
+  let tipEl = document.getElementById('stash-chart-tooltip');
+  if (!tipEl) {
+    tipEl = document.createElement('div');
+    tipEl.id = 'stash-chart-tooltip';
+    tipEl.className = 'stash-chart-tooltip';
+    tipEl.setAttribute('role', 'tooltip');
+    tipEl.setAttribute('aria-hidden', 'true');
+    tipEl.hidden = true;
+    document.body.appendChild(tipEl);
+  }
+
+  let activeTarget = null;
+  let activeDonutWrap = null;
+
+  const setDonutDim = (segEl) => {
+    const wrap = segEl?.closest('[data-co2-donut]');
+    if (activeDonutWrap && activeDonutWrap !== wrap) {
+      activeDonutWrap.querySelectorAll('[data-co2-seg]').forEach(el => { el.style.opacity = ''; });
+      activeDonutWrap = null;
+    }
+    if (!wrap) return;
+    activeDonutWrap = wrap;
+    const key = segEl.getAttribute('data-co2-seg');
+    wrap.querySelectorAll('[data-co2-seg]').forEach(el => {
+      el.style.opacity = el.getAttribute('data-co2-seg') === key ? '1' : '0.42';
+    });
+  };
+
+  const clearDonutDim = () => {
+    if (!activeDonutWrap) return;
+    activeDonutWrap.querySelectorAll('[data-co2-seg]').forEach(el => { el.style.opacity = ''; });
+    activeDonutWrap = null;
+  };
+
+  const hide = () => {
+    tipEl.hidden = true;
+    tipEl.setAttribute('aria-hidden', 'true');
+    activeTarget = null;
+    clearDonutDim();
+  };
+
+  const place = (clientX, clientY) => {
+    const pad = 12;
+    const offset = 14;
+    const vw = window.innerWidth || document.documentElement.clientWidth || 1024;
+    const vh = window.innerHeight || document.documentElement.clientHeight || 768;
+    const tw = tipEl.offsetWidth || 190;
+    const th = tipEl.offsetHeight || 80;
+    let left = clientX + offset;
+    if (left + tw + pad > vw) left = clientX - tw - offset;
+    if (left < pad) left = pad;
+    let top = clientY + offset;
+    if (top + th + pad > vh) top = clientY - th - offset;
+    if (top < pad) top = pad;
+    tipEl.style.left = `${left}px`;
+    tipEl.style.top = `${top}px`;
+  };
+
+  const renderTip = (raw) => {
+    let data = null;
+    try { data = JSON.parse(raw); } catch { return false; }
+    if (!data || (!data.title && !(data.rows && data.rows.length))) return false;
+    const badgeHtml = data.badge ? `<span class="stash-tip-badge">${_escTip(data.badge)}</span>` : '';
+    const titleHtml = data.title
+      ? `<div class="stash-tip-head"><span class="stash-tip-title">${_escTip(data.title)}</span>${badgeHtml}</div>`
+      : '';
+    const rowsHtml = (data.rows || []).map(r => {
+      const dot = r.color ? `<i class="stash-tip-dot" style="background-color:${_escTip(r.color)}"></i>` : '';
+      const toneCls = r.tone === 'pos' ? ' is-pos' : r.tone === 'neg' ? ' is-neg' : r.tone === 'warn' ? ' is-warn' : '';
+      return `<div class="stash-tip-row"><span class="stash-tip-label">${dot}<span>${_escTip(r.label)}</span></span><span class="stash-tip-val${toneCls}">${_escTip(r.value)}</span></div>`;
+    }).join('');
+    const noteHtml = data.note ? `<div class="stash-tip-note">${_escTip(data.note)}</div>` : '';
+    tipEl.innerHTML = `${titleHtml}${rowsHtml ? `<div class="stash-tip-rows">${rowsHtml}</div>` : ''}${noteHtml}`;
+    return true;
+  };
+
+  document.addEventListener('pointerover', e => {
+    if (e.pointerType !== 'mouse') return;
+    const target = e.target?.closest?.('[data-stash-tip]');
+    if (!target) {
+      if (activeTarget) hide();
+      return;
+    }
+    if (target !== activeTarget) {
+      const ok = renderTip(target.getAttribute('data-stash-tip'));
+      if (!ok) { hide(); return; }
+      activeTarget = target;
+      tipEl.hidden = false;
+      tipEl.setAttribute('aria-hidden', 'false');
+      if (target.hasAttribute('data-co2-seg')) setDonutDim(target);
+      else clearDonutDim();
+    }
+    place(e.clientX, e.clientY);
+  }, true);
+
+  document.addEventListener('pointermove', e => {
+    if (e.pointerType !== 'mouse' || tipEl.hidden || !activeTarget) return;
+    place(e.clientX, e.clientY);
+  }, { passive: true, capture: true });
+
+  document.addEventListener('pointerout', e => {
+    if (e.pointerType !== 'mouse' || !activeTarget) return;
+    const next = e.relatedTarget?.closest?.('[data-stash-tip]');
+    if (!next) hide();
+  }, true);
+
+  document.addEventListener('pointerdown', e => {
+    if (e.pointerType !== 'mouse') hide();
+  }, { passive: true });
+  window.addEventListener('scroll', hide, { passive: true, capture: true });
+  window.addEventListener('blur', hide);
+}

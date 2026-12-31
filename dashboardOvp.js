@@ -1,5 +1,5 @@
 // dashboardOvp.js – Dichte, anpassbare SAP Fiori Overview Page (OVP) für Desktop (5-Spalten-Grid) & Mobile (1 Spalte).
-import { CAT_COLORS, CO2_SECTORS, buildFlowChartDefs, buildDonutDefs, renderSaldoPoint, barGlowStyle, INCOME_BAR_GLOW } from './chartTheme.js?v=20261231-007';
+import { CAT_COLORS, CO2_SECTORS, buildFlowChartDefs, buildDonutDefs, renderSaldoPoint, barGlowStyle, INCOME_BAR_GLOW, tipAttr } from './chartTheme.js?v=20261231-008';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
 const eur0 = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
@@ -85,8 +85,11 @@ export function renderOvpCard(cardId, ctx) {
       const structSum = structItems.reduce((s, x) => s + x.val, 0) || 1;
       const structBarHtml = structItems.length ? `<div>
         <div class="ovp-bar-track-lg flex" style="gap:2px">${structItems.map(x => {
+          const share = x.val / structSum;
           const glow = x.color === '#2DD4BF' ? 'box-shadow:0 0 8px rgba(45,212,191,0.28);' : (x.color === '#38BDF8' ? 'box-shadow:0 0 8px rgba(56,189,248,0.25);' : '');
-          return `<div style="width:${((x.val / structSum) * 100).toFixed(1)}%;background-color:${x.color};${glow}" title="${esc(x.label)}: ${esc(eur0(x.val))}" class="h-full first:rounded-l-full last:rounded-r-full"></div>`;
+          const labelFull = x.label === 'Liq.' ? 'Liquide Mittel' : x.label === 'Dep.' ? 'Depot' : x.label === 'Sach.' ? 'Sachwerte' : x.label === 'Sch.' ? 'Schulden' : x.label;
+          const tip = tipAttr({ title: labelFull, badge: pct0(share), rows: [{ label: 'Betrag', value: eur(x.val), color: x.color }] });
+          return `<div ${tip} style="width:${(share * 100).toFixed(1)}%;background-color:${x.color};${glow}" class="h-full first:rounded-l-full last:rounded-r-full cursor-default"></div>`;
         }).join('')}</div>
         <div class="ovp-nw-legend">
           ${structItems.map(x => `<span class="ovp-nw-legend-item"><i class="ovp-dot" style="background-color:${x.color}"></i>${esc(x.label)}</span>`).join('')}
@@ -124,8 +127,12 @@ export function renderOvpCard(cardId, ctx) {
         const w = Math.abs(r.val) < 0.005 ? 0 : Math.min(100, Math.max(3, (Math.abs(r.val) / maxAbs) * 100));
         const markerLeft = r.avg != null && Math.abs(r.avg) >= 0.005 ? Math.min(98, Math.max(2, (Math.abs(r.avg) / maxAbs) * 100)) : null;
         const avgDiff = r.avg != null ? r.val - r.avg : null;
-        const avgTip = r.avg != null ? `6M-Ø: ${eur0(r.avg)}` : '';
-        return `<div class="space-y-1" title="${esc(avgTip)}">
+        const tipRows = [{ label: 'Ist-Wert', value: eur(r.val), color: r.color, tone: r.val < -0.005 ? 'neg' : (r.base ? 'pos' : undefined) }];
+        if (share != null) tipRows.push({ label: 'Anteil', value: r.base ? (inc > 0 ? '100%' : '–') : pct0(share) });
+        if (r.avg != null) tipRows.push({ label: 'Ø 6 Monate', value: eur(r.avg) });
+        if (avgDiff != null) tipRows.push({ label: 'Delta vs. Ø6M', value: `${avgDiff >= 0 ? '+' : '−'}${eur(Math.abs(avgDiff))}`, tone: avgDiff >= 0 ? 'pos' : 'neg' });
+        const tip = tipAttr({ title: r.label, rows: tipRows });
+        return `<div class="space-y-1 cursor-default" ${tip}>
           <div class="ovp-db-grid">
             <span class="ovp-txt truncate">${esc(r.label)}</span>
             <span class="font-mono tabular-nums text-right ${r.val < -0.005 ? 'ovp-c-neg' : 'ovp-txt'}">${esc(eur0(r.val))}</span>
@@ -178,7 +185,17 @@ export function renderOvpCard(cardId, ctx) {
             const bw = recent.length <= 4 ? (isCur ? 28 : 24) : (isCur ? 22 : 19);
             const incH = Math.max(s.income > 0 ? 5 : 0, H - pb - y(s.income));
             const expH = Math.max(s.expense > 0 ? 5 : 0, H - pb - y(s.expense));
-            return `<g opacity="${isCur ? 1 : 0.85}">
+            const net = safeNum(s.net);
+            const tip = tipAttr({
+              title: `${monthShort(s.month)} ${String(s.month || '').slice(0, 4)}`.trim(),
+              rows: [
+                { label: 'Einnahmen', value: eur(s.income), color: '#2DD4BF' },
+                { label: 'Ausgaben', value: eur(s.expense), color: '#64748B' },
+                { label: 'Netto-Saldo', value: `${net > 0 ? '+' : ''}${eur(net)}`, color: '#38BDF8', tone: net >= 0 ? 'pos' : 'neg' }
+              ]
+            });
+            return `<g opacity="${isCur ? 1 : 0.85}" class="cursor-pointer" ${tip}>
+              <rect x="${(padX + idx * slotW).toFixed(1)}" y="${pt - 6}" width="${slotW.toFixed(1)}" height="${H - pt + 6}" fill="transparent"/>
               <rect x="${(cx - bw - 1.5).toFixed(1)}" y="${(H - pb - incH).toFixed(1)}" width="${bw}" height="${incH.toFixed(1)}" rx="4.5" fill="url(#${uid}-inc)" style="${INCOME_BAR_GLOW}"/>
               <rect x="${(cx + 1.5).toFixed(1)}" y="${(H - pb - expH).toFixed(1)}" width="${bw}" height="${expH.toFixed(1)}" rx="4" fill="url(#${uid}-exp)" stroke="rgba(148,163,184,0.25)" stroke-width="1"/>
               <text x="${cx.toFixed(1)}" y="${H - 5}" text-anchor="middle" font-size="11" font-weight="${isCur ? '600' : '400'}" fill="${isCur ? '#F1F5F9' : '#94A3B8'}">${esc(monthShort(s.month))}</text>
@@ -265,7 +282,17 @@ export function renderOvpCard(cardId, ctx) {
               const segs = r.segs.length
                 ? r.segs.map((s, si) => {
                     const col = CAT_COLORS[si % CAT_COLORS.length];
-                    return `<div style="width:${((s.amount / segSum) * 100).toFixed(1)}%;background-color:${col};${barGlowStyle(col)}" title="${esc(s.label)}: ${esc(eur(s.amount))}" class="h-full first:rounded-l-full last:rounded-r-full"></div>`;
+                    const share = s.amount / segSum;
+                    const tip = tipAttr({
+                      title: r.name,
+                      badge: r.count ? `${r.count}×` : undefined,
+                      rows: [
+                        { label: s.label, value: eur(s.amount), color: col },
+                        { label: 'Anteil am Objekt', value: pct0(share) },
+                        { label: 'Gesamt', value: eur(r.displayVal) }
+                      ]
+                    });
+                    return `<div ${tip} style="width:${(share * 100).toFixed(1)}%;background-color:${col};${barGlowStyle(col)}" class="h-full first:rounded-l-full last:rounded-r-full"></div>`;
                   }).join('')
                 : `<div style="width:100%;background-color:${fallbackColor}" class="h-full rounded-full"></div>`;
               const topSeg = r.segs[0];
@@ -298,12 +325,18 @@ export function renderOvpCard(cardId, ctx) {
         ? '<p class="text-xs ovp-txt-dim py-2">Keine Ausgaben im Zeitraum.</p>'
         : `<div class="space-y-2.5">${items.map((c, idx) => {
             const share = Math.max(0, safeNum(c.amount)) / totalExp;
-            return `<div class="space-y-1">
+            const col = catPalette[idx % catPalette.length];
+            const tipRows = [
+              { label: 'Betrag', value: eur(c.amount), color: col },
+              { label: 'Anteil', value: pct0(share) }
+            ];
+            if (c.count) tipRows.push({ label: 'Buchungen', value: `${c.count}×` });
+            return `<div class="space-y-1 cursor-default" ${tipAttr({ title: c.name, rows: tipRows })}>
               <div class="flex justify-between gap-2 text-[11px]">
                 <span class="ovp-txt truncate">${esc(c.name)}</span>
                 <span class="font-mono tabular-nums ovp-txt shrink-0">${esc(eur0(c.amount))} <span class="ovp-txt-muted ml-1">${esc(pct0(share))}</span></span>
               </div>
-              <div class="ovp-bar-track"><div class="h-full rounded-full" style="width:${Math.min(100, Math.max(3, share * 100)).toFixed(1)}%;background-color:${catPalette[idx % catPalette.length]};${barGlowStyle(catPalette[idx % catPalette.length])}"></div></div>
+              <div class="ovp-bar-track"><div class="h-full rounded-full" style="width:${Math.min(100, Math.max(3, share * 100)).toFixed(1)}%;background-color:${col};${barGlowStyle(col)}"></div></div>
             </div>`;
           }).join('')}</div>`;
       return wrapOvpCard({ id: cardId, title: 'Kostenarten', badge: `${items.length}/${(cur?.byCategory || []).length}`, openTarget: 'more:cat', editMode, isMobile, extraCls, bodyHtml });
@@ -335,31 +368,40 @@ export function renderOvpCard(cardId, ctx) {
         }
         return secRows.map((s, i) => ({ ...s, visualRatio: boosted[i] }));
       })();
-      const makeArcs = (withTitles, width) => {
+      const makeArcs = (withTips, width) => {
         if (secTotal <= 0) return '';
         let offset = 0;
         return visualRows.map(s => {
           const rawLen = s.visualRatio * circ;
           const len = Math.max(0, rawLen - gapLen);
-          const titleEl = withTitles ? `<title>${esc(s.label)}: ${esc(fmtCo2(s.kg))}</title>` : '';
-          const svg = `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="url(#${uid}-${s.id})" stroke-width="${width}" stroke-linecap="butt" stroke-dasharray="${len.toFixed(2)} ${circ.toFixed(2)}" stroke-dashoffset="${(-offset).toFixed(2)}" transform="rotate(-90 ${cx} ${cy})">${titleEl}</circle>`;
+          const share = secTotal > 0 ? s.kg / secTotal : 0;
+          const tip = withTips ? ` data-co2-seg="${esc(s.id)}" ${tipAttr({
+            title: s.label,
+            badge: (share * 100).toLocaleString('de-DE', { minimumFractionDigits: share < 0.01 ? 2 : 1, maximumFractionDigits: share < 0.01 ? 2 : 1 }) + ' %',
+            rows: [
+              { label: 'Ausstoß', value: fmtCo2(s.kg), color: s.color },
+              { label: 'Gesamt CO₂e', value: fmtCo2(secTotal) }
+            ],
+            note: cSum.count ? `${cSum.count} Einträge in der Periode` : undefined
+          })}` : '';
+          const svg = `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="url(#${uid}-${s.id})" stroke-width="${width}" stroke-linecap="butt" stroke-dasharray="${len.toFixed(2)} ${circ.toFixed(2)}" stroke-dashoffset="${(-offset).toFixed(2)}" transform="rotate(-90 ${cx} ${cy})"${tip}${withTips ? ' class="cursor-pointer"' : ''}></circle>`;
           offset += rawLen;
           return svg;
         }).join('');
       };
-      const glowArcs = makeArcs(false, strokeW + 6);
+      const glowArcs = makeArcs(false, strokeW + 2);
       const sharpArcs = secTotal > 0 ? makeArcs(true, strokeW) : `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#1E2633" stroke-width="${strokeW}"/>`;
       const bodyHtml = !hasCarbon
         ? '<p class="text-xs ovp-txt-dim py-2">CO₂e-Tabelle nicht verfügbar.</p>'
         : secTotal <= 0
           ? `<div class="flex items-center justify-between py-2 text-xs ovp-txt-dim"><span>Keine CO₂e-Buchungen in dieser Periode.</span></div>`
-          : `<div class="flex items-center gap-3.5">
+          : `<div class="flex items-center gap-3.5" data-co2-donut>
               <div class="ovp-hero-donut-box relative p-1" style="overflow:visible">
                 <svg viewBox="0 0 100 100" overflow="visible" class="w-full h-full" aria-hidden="true">
                   ${buildDonutDefs(uid, secRows)}
                   <circle cx="${cx}" cy="${cy}" r="${r - strokeW / 2}" fill="url(#${uid}-center-glow)"/>
                   <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#1E2633" stroke-width="${strokeW}"/>
-                  <g filter="url(#${uid}-neon)" opacity="1">${glowArcs}</g>
+                  <g filter="url(#${uid}-neon)" opacity="0.40">${glowArcs}</g>
                   <g>${sharpArcs}</g>
                 </svg>
                 <div class="absolute inset-0 flex flex-col items-center justify-center pointer-events-none px-3 text-center">
@@ -368,13 +410,26 @@ export function renderOvpCard(cardId, ctx) {
                 </div>
               </div>
               <div class="flex-1 min-w-0 space-y-2">
-                ${secRows.slice(0, isMobile ? 3 : 4).map(s => `<div class="space-y-0.5">
-                  <div class="flex items-center justify-between gap-1.5 text-[11px]">
-                    <span class="flex items-center gap-1.5 min-w-0 ovp-txt"><i class="ovp-dot" style="background-color:${s.color}"></i><span class="truncate">${esc(s.label)}</span></span>
-                    <span class="font-mono tabular-nums ovp-txt shrink-0">${esc(fmtCo2(s.kg))}</span>
-                  </div>
-                  <div class="ovp-bar-track"><div class="h-full rounded-full" style="width:${Math.min(100, Math.max(4, (s.kg / secTotal) * 100)).toFixed(1)}%;background-color:${s.color}"></div></div>
-                </div>`).join('')}
+                ${secRows.slice(0, isMobile ? 3 : 4).map(s => {
+                  const share = s.kg / secTotal;
+                  const pctStr = (share * 100).toLocaleString('de-DE', { minimumFractionDigits: share < 0.01 ? 2 : 1, maximumFractionDigits: share < 0.01 ? 2 : 1 }) + ' %';
+                  const barTip = tipAttr({
+                    title: s.label,
+                    badge: pctStr,
+                    rows: [
+                      { label: 'Ausstoß', value: fmtCo2(s.kg), color: s.color },
+                      { label: 'Gesamt CO₂e', value: fmtCo2(secTotal) }
+                    ],
+                    note: cSum.count ? `${cSum.count} Einträge in der Periode` : undefined
+                  });
+                  return `<div class="space-y-0.5 cursor-pointer" data-co2-seg="${esc(s.id)}" ${barTip}>
+                    <div class="flex items-center justify-between gap-1.5 text-[11px]">
+                      <span class="flex items-center gap-1.5 min-w-0 ovp-txt"><i class="ovp-dot" style="background-color:${s.color}"></i><span class="truncate">${esc(s.label)}</span></span>
+                      <span class="font-mono tabular-nums ovp-txt shrink-0">${esc(fmtCo2(s.kg))}</span>
+                    </div>
+                    <div class="ovp-bar-track"><div class="h-full rounded-full" style="width:${Math.min(100, Math.max(4, share * 100)).toFixed(1)}%;background-color:${s.color}"></div></div>
+                  </div>`;
+                }).join('')}
               </div>
             </div>`;
       return wrapOvpCard({

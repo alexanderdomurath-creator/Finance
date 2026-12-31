@@ -1,9 +1,9 @@
 // dashboard.js – Dashboard & Reporting für Stash (liest nur, bucht nichts). Rechenlogik: report.js (window.FinReport).
-import { showDrilldown } from './drilldown.js?v=20261231-007';
-import { openTimeLedgerModal } from './timeLedgerModal.js?v=20261231-007';
-import { renderOvpCard, renderOvpEmptyState, bindOvpDragAndDrop, openManageCardsModal } from './dashboardOvp.js?v=20261231-007';
-import { renderSubpageHeader, renderWealthDrilldown, renderDbDrilldown, renderMonthlyDrilldown, renderCostObjectDrilldown, renderInternalOrderDetailView } from './dashboardDrilldowns.js?v=20261231-007';
-import { buildFlowChartDefs, INCOME_BAR_GLOW } from './chartTheme.js?v=20261231-007';
+import { showDrilldown } from './drilldown.js?v=20261231-008';
+import { openTimeLedgerModal } from './timeLedgerModal.js?v=20261231-008';
+import { renderOvpCard, renderOvpEmptyState, bindOvpDragAndDrop, openManageCardsModal } from './dashboardOvp.js?v=20261231-008';
+import { renderSubpageHeader, renderWealthDrilldown, renderDbDrilldown, renderMonthlyDrilldown, renderCostObjectDrilldown, renderInternalOrderDetailView } from './dashboardDrilldowns.js?v=20261231-008';
+import { buildFlowChartDefs, INCOME_BAR_GLOW, initStashTooltips } from './chartTheme.js?v=20261231-008';
 const R = window.FinReport;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
@@ -1085,9 +1085,12 @@ export class DashboardController {
   }
 
   bindMonthlyChartTooltips() {
+    initStashTooltips();
     const wrap = this.el.querySelector('[data-monthly-chart]');
     if (!wrap) return;
     const tip = wrap.querySelector('[data-monthly-tip]');
+    if (tip) tip.hidden = true;
+    return;
     const scroller = wrap.querySelector('.monthly-chart-scroll');
     if (!tip) return;
     const fmtEur = v => new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' }).format(Number(v || 0));
@@ -1137,6 +1140,7 @@ export class DashboardController {
   }
 
   bindChartTooltips() {
+    initStashTooltips();
     const tip = this.el.querySelector('#dash-chart-tip');
     if (!tip) return;
     let hideTimer = null;

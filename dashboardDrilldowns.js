@@ -1,6 +1,6 @@
 // dashboardDrilldowns.js – Fokussierte SAP Fiori Drilldown-Subpages (Analytical / Object Page -> Line Item).
 // Rein funktionales Rendering; nutzt die bereits berechneten Daten aus report.js & das zentrale Chart-Design-System.
-import { buildFlowChartDefs, renderSaldoPoint, barGlowStyle, INCOME_BAR_GLOW } from './chartTheme.js?v=20261231-007';
+import { buildFlowChartDefs, renderSaldoPoint, barGlowStyle, INCOME_BAR_GLOW, tipAttr } from './chartTheme.js?v=20261231-008';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
 const eur0 = n => Number(n || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
@@ -185,7 +185,16 @@ export function renderMonthlyDrilldown({ series, selectedMonth, monthDocs, month
       const isSel = sel && s.month === sel.month;
       const incH = Math.max(s.income > 0 ? 5 : 0, H - pb - yBar(s.income));
       const expH = Math.max(s.expense > 0 ? 5 : 0, H - pb - yBar(s.expense));
-      return `<g class="monthly-chart-col${isSel ? ' is-selected' : ''}" data-dd-month="${esc(s.month)}" data-tip-month-label="${esc(monthLabel(s.month))}" data-tip-income="${safeNum(s.income).toFixed(2)}" data-tip-expense="${safeNum(s.expense).toFixed(2)}" data-tip-net="${safeNum(s.net).toFixed(2)}">
+      const net = safeNum(s.net);
+      const colTip = tipAttr({
+        title: monthLabel(s.month),
+        rows: [
+          { label: 'Einnahmen', value: eur(s.income), color: '#2DD4BF' },
+          { label: 'Ausgaben', value: eur(s.expense), color: '#64748B' },
+          { label: 'Netto-Saldo', value: `${net > 0 ? '+' : ''}${eur(net)}`, color: '#38BDF8', tone: net >= 0 ? 'pos' : 'neg' }
+        ]
+      });
+      return `<g class="monthly-chart-col${isSel ? ' is-selected' : ''}" data-dd-month="${esc(s.month)}" ${colTip}>
         <rect class="monthly-chart-hit-bg" x="${(pl + i * slotW + 3).toFixed(1)}" y="${pt - 8}" width="${(slotW - 6).toFixed(1)}" height="${H - pt + 2}" rx="8" fill="${isSel ? 'rgba(45,212,191,0.06)' : 'transparent'}" stroke="${isSel ? 'rgba(45,212,191,0.22)' : 'transparent'}" stroke-width="1"/>
         <rect x="${(cx - bw - 1.5).toFixed(1)}" y="${(H - pb - incH).toFixed(1)}" width="${bw.toFixed(1)}" height="${incH.toFixed(1)}" rx="4.5" fill="url(#${uid}-inc)" opacity="${isSel ? '1' : '0.88'}" style="${INCOME_BAR_GLOW}" pointer-events="none"/>
         <rect x="${(cx + 1.5).toFixed(1)}" y="${(H - pb - expH).toFixed(1)}" width="${bw.toFixed(1)}" height="${expH.toFixed(1)}" rx="4" fill="url(#${uid}-exp)" stroke="rgba(148,163,184,0.25)" stroke-width="1" opacity="${isSel ? '1' : '0.9'}" pointer-events="none"/>
@@ -336,7 +345,19 @@ export function renderInternalOrderDetailView({
         const segs = groupBy === 'cost_center' ? (r.byCostCenter || []) : (r.byCluster || []);
         const segSum = segs.reduce((s, x) => s + Math.max(0, safeNum(x.amount)), 0) || Math.max(1, r.totalAmount);
         const barW = r.totalAmount <= 0 ? 0 : Math.min(100, Math.max(4, (r.totalAmount / maxAmount) * 100));
-        const segHtml = segs.map(s => `<div style="width:${((Math.max(0, s.amount) / segSum) * 100).toFixed(1)}%;background-color:${s.color};${barGlowStyle(s.color)}" title="${esc(s.label)}: ${esc(eur(s.amount))}" class="h-full first:rounded-l-full last:rounded-r-full"></div>`).join('');
+        const segHtml = segs.map(s => {
+          const share = Math.max(0, s.amount) / segSum;
+          const tip = tipAttr({
+            title: r.name,
+            badge: r.count ? `${r.count}×` : undefined,
+            rows: [
+              { label: s.label, value: eur(s.amount), color: s.color },
+              { label: 'Anteil am IA', value: pct0(share) },
+              { label: 'Gesamt', value: eur(r.totalAmount) }
+            ]
+          });
+          return `<div ${tip} style="width:${(share * 100).toFixed(1)}%;background-color:${s.color};${barGlowStyle(s.color)}" class="h-full first:rounded-l-full last:rounded-r-full"></div>`;
+        }).join('');
         const topSeg = segs[0];
         const sharePct = topSeg && segSum > 0 ? pct0(topSeg.amount / segSum) : '';
         return `<button type="button" data-io-select="${esc(r.id)}" class="w-full text-left rounded-xl px-2.5 py-2 transition-colors ${isSel ? 'bg-emerald-500/10 ring-1 ring-emerald-500/40' : 'hover:bg-zinc-800/45'}">
@@ -364,7 +385,7 @@ export function renderInternalOrderDetailView({
         const pShare = Math.max(0, safeNum(p.amount)) / denom;
         const pBarW = Math.min(100, Math.max(2, pShare * 100));
         return `<div class="rounded-xl border border-zinc-800/70 bg-zinc-950/50 overflow-hidden">
-          <button type="button" data-io-acc-filter="parent:${esc(p.id)}" class="w-full text-left px-3 py-2 transition-colors ${pActive ? 'bg-emerald-500/15 ring-1 ring-inset ring-emerald-500/40' : 'hover:bg-zinc-800/40'}">
+          <button type="button" data-io-acc-filter="parent:${esc(p.id)}" ${tipAttr({ title: `${p.id} ${p.name}`, badge: `${p.count}×`, rows: [{ label: 'Betrag', value: eur(p.amount), color: p.color }, { label: 'Anteil', value: pct0(pShare) }] })} class="w-full text-left px-3 py-2 transition-colors ${pActive ? 'bg-emerald-500/15 ring-1 ring-inset ring-emerald-500/40' : 'hover:bg-zinc-800/40'}">
             <div class="flex items-center justify-between gap-2 text-xs">
               <span class="flex items-center gap-1.5 min-w-0 font-semibold text-zinc-100">
                 <i class="w-2 h-2 rounded-sm shrink-0" style="background-color:${p.color}"></i>

@@ -212,6 +212,102 @@ html[data-theme="light"] .monthly-chart-tip-val {
 html[data-theme="light"] .monthly-chart-col:hover .monthly-chart-hit-bg {
   fill: rgba(148, 163, 184, 0.22);
 }
+/* --- Global Stash Custom Chart Tooltip --- */
+.stash-chart-tooltip {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 9999;
+  pointer-events: none;
+  min-width: 176px;
+  max-width: 268px;
+  padding: 0.55rem 0.7rem;
+  border-radius: 0.65rem;
+  border: 1px solid #1E2633;
+  background: rgba(15, 23, 42, 0.94);
+  color: #F1F5F9;
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  font-size: 0.75rem;
+  line-height: 1.35;
+}
+.stash-chart-tooltip[hidden] { display: none; }
+.stash-tip-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  margin-bottom: 0.32rem;
+  padding-bottom: 0.25rem;
+  border-bottom: 1px solid rgba(51, 65, 85, 0.55);
+}
+.stash-tip-title {
+  font-weight: 600;
+  color: #F1F5F9;
+}
+.stash-tip-badge {
+  font-size: 10px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  color: #94A3B8;
+  background: rgba(30, 41, 59, 0.8);
+  padding: 0.06rem 0.35rem;
+  border-radius: 9999px;
+  white-space: nowrap;
+}
+.stash-tip-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 0.16rem;
+}
+.stash-tip-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.8rem;
+}
+.stash-tip-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.38rem;
+  color: #94A3B8;
+}
+.stash-tip-dot {
+  width: 0.48rem;
+  height: 0.48rem;
+  border-radius: 9999px;
+  flex-shrink: 0;
+}
+.stash-tip-val {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: #F1F5F9;
+  white-space: nowrap;
+}
+.stash-tip-val.is-pos { color: #2DD4BF; }
+.stash-tip-val.is-neg { color: #F87171; }
+.stash-tip-val.is-warn { color: #F59E0B; }
+.stash-tip-note {
+  margin-top: 0.28rem;
+  padding-top: 0.22rem;
+  border-top: 1px solid rgba(51, 65, 85, 0.4);
+  font-size: 10px;
+  color: #94A3B8;
+}
+[data-co2-seg] { transition: opacity 0.14s ease; }
+html[data-theme="light"] .stash-chart-tooltip {
+  background: rgba(255, 255, 255, 0.97);
+  border-color: rgba(203, 213, 225, 0.95);
+  color: #0F172A;
+  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.14);
+}
+html[data-theme="light"] .stash-tip-head { border-bottom-color: rgba(226, 232, 240, 0.95); }
+html[data-theme="light"] .stash-tip-title,
+html[data-theme="light"] .stash-tip-val { color: #0F172A; }
+html[data-theme="light"] .stash-tip-label,
+html[data-theme="light"] .stash-tip-note { color: #475569; }
+html[data-theme="light"] .stash-tip-badge { background: #F1F5F9; color: #475569; }
 /* Missing grid-span helpers for precompiled Tailwind styles.css (detail views) */
 .col-span-5 { grid-column: span 5 / span 5; }
 @media (min-width: 1024px) {
